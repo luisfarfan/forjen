@@ -14,6 +14,7 @@ use tree_sitter::{Node, Parser};
 
 use crate::lang::{Lang, Languages, extension, grammar, role};
 use crate::packs::hex;
+use crate::read::{Measure, Reader};
 
 /// Name of the entity that stands for control flow at module level (a script body).
 pub const MODULE: &str = "<module>";
@@ -109,9 +110,15 @@ fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mu
         suppressions: Vec::new(),
         windows: Vec::new(),
         shapes: HashMap::new(),
+        callbacks: std::collections::HashSet::new(),
         generated: false,
     };
     walker.mark_code(root);
+    if !lang.def.blank_string_lines_are_code {
+        for (row, line) in text.lines().enumerate().take(walker.code.len()) {
+            walker.code[row] &= !line.trim().is_empty();
+        }
+    }
     walker.collect(root, "", false, false);
     walker.module_entity(root);
     out.code_lines = walker.code.iter().filter(|c| **c).count() as u32;
@@ -145,12 +152,6 @@ fn depth(root: Node<'_>) -> usize {
     }
 }
 
-struct Measure {
-    cyclomatic: u32,
-    cognitive: u32,
-    nesting: u32,
-}
-
 struct Walker<'a> {
     lang: &'a Lang,
     src: &'a [u8],
@@ -162,29 +163,26 @@ struct Walker<'a> {
     suppressions: Vec<Suppression>,
     windows: Vec<Window>,
     shapes: HashMap<usize, (u64, u32)>,
+    /// Function entities that are not members of a class: callbacks named after what holds them,
+    /// functions inside the values of its fields.
+    callbacks: std::collections::HashSet<usize>,
     generated: bool,
 }
 
 impl<'a> Walker<'a> {
+    fn reader(&self) -> Reader<'_> {
+        Reader { lang: self.lang, src: self.src, code: &self.code }
+    }
+
+    /// The text of a node, for as long as the source lives.
     fn text(&self, node: Node<'_>) -> &'a str {
-        std::str::from_utf8(&self.src[node.start_byte()..node.end_byte()]).unwrap_or("")
-    }
-
-    fn rows(node: Node<'_>) -> (usize, usize) {
-        let (start, end) = (node.start_position(), node.end_position());
-        let last = if end.column == 0 && end.row > start.row { end.row - 1 } else { end.row };
-        (start.row, last)
-    }
-
-    fn span(&self, node: Node<'_>) -> u32 {
-        let (start, end) = Self::rows(node);
-        self.code.get(start..=end.min(self.code.len() - 1)).map_or(0, |rows| rows.iter().filter(|c| **c).count() as u32)
+        std::str::from_utf8(&self.src[node.byte_range()]).unwrap_or("")
     }
 
     // --- code lines, comments -------------------------------------------------------------------------
 
     fn mark_code(&mut self, node: Node<'_>) {
-        let roles = self.lang.roles(node.kind());
+        let roles = self.reader().roles(node);
         if roles & role::COMMENT != 0 {
             self.comment(node);
             return;
@@ -195,9 +193,10 @@ impl<'a> Walker<'a> {
         if roles & role::DOCSTRING_STATEMENT != 0 && self.is_docstring(node) {
             return;
         }
-        if node.child_count() == 0 {
+        // Every line of a string that spans several is code, the blank ones too: it is one value.
+        if node.child_count() == 0 || roles & role::STRING != 0 {
             if node.end_byte() > node.start_byte() {
-                let (start, end) = Self::rows(node);
+                let (start, end) = Reader::rows(node);
                 for row in start..=end.min(self.code.len() - 1) {
                     self.code[row] = true;
                 }
@@ -254,7 +253,7 @@ impl<'a> Walker<'a> {
     // --- entities --------------------------------------------------------------------------------------
 
     fn collect(&mut self, node: Node<'_>, scope: &str, in_function: bool, deferred: bool) {
-        let roles = self.lang.roles(node.kind());
+        let roles = self.reader().roles(node);
         if roles & role::COMMENT != 0 {
             return;
         }
@@ -267,12 +266,14 @@ impl<'a> Walker<'a> {
         let mut inside = in_function;
         let mut own_scope: Option<String> = None;
         let mut class_index: Option<usize> = None;
-        let mut function_index: Option<usize> = None;
         if roles & role::FUNCTION != 0 {
             inside = true;
-            if let Some((name, name_id)) = self.entity_name(node, in_function) {
+            if let Some((name, name_id)) = self.reader().entity_name(node, in_function) {
                 let qualified = qualify(scope, &name);
-                function_index = Some(self.entities.len());
+                let direct = name_id.is_some() || node.parent().is_some_and(|p| self.lang.def.names.from_parent.contains_key(p.kind()));
+                if !(direct && self.reader().is_member(node)) {
+                    self.callbacks.insert(self.entities.len());
+                }
                 self.function(node, &qualified, name_id);
                 // A callback named after the call that takes it is not a namespace for what it holds.
                 if name_id.is_some() || !name.ends_with(" callback") {
@@ -280,18 +281,18 @@ impl<'a> Walker<'a> {
                 }
             }
         } else if roles & role::CLASS != 0
-            && let Some((name, name_id)) = self.entity_name(node, in_function)
+            && let Some((name, name_id)) = self.reader().entity_name(node, in_function)
         {
             let qualified = qualify(scope, &name);
             class_index = Some(self.entities.len());
-            let (start, end) = Self::rows(node);
+            let (start, end) = self.reader().extent(node);
             self.entities.push(Entity {
                 kind: EntityKind::Class,
                 name: qualified.clone(),
                 line: start as u32 + 1,
                 end: end as u32 + 1,
-                code_lines: self.span(node),
-                span_lines: self.span(node),
+                code_lines: self.reader().span(self.lang.outer(node)),
+                span_lines: self.reader().span(self.lang.outer(node)),
                 cyclomatic: 0,
                 cognitive: 0,
                 nesting: 0,
@@ -310,20 +311,13 @@ impl<'a> Walker<'a> {
         for child in node.children(&mut cursor) {
             self.collect(child, scope, inside, deferred);
         }
-        if let Some(index) = function_index.filter(|_| !self.lang.def.nested_lines_count_in_parent) {
-            let (mut nested, mut reach) = (0, 0);
-            for entity in &self.entities[index + 1..] {
-                if entity.line > reach {
-                    nested += entity.span_lines; // outermost nested entities only
-                    reach = entity.end;
-                }
-            }
-            self.entities[index].code_lines = self.entities[index].code_lines.saturating_sub(nested);
-        }
         if let Some(index) = class_index {
             let prefix = format!("{}.", self.entities[index].name);
             let mut members: Vec<String> = self.entities[index + 1..]
                 .iter()
+                .enumerate()
+                .filter(|(offset, _)| !self.callbacks.contains(&(index + 1 + offset)))
+                .map(|(_, e)| e)
                 .filter(|e| e.kind == EntityKind::Function)
                 .filter(|e| e.name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('.')))
                 .map(|e| e.hash.clone())
@@ -334,125 +328,26 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// The name of a function or class and, when the name is part of the node, the id of its name node.
-    fn entity_name(&self, node: Node<'_>, in_function: bool) -> Option<(String, Option<usize>)> {
-        let names = &self.lang.def.names;
-        for field in &names.fields {
-            if let Some(name) = node.child_by_field_name(field) {
-                return Some((clean(self.text(name)), Some(name.id())));
-            }
-        }
-        if let Some(parent) = node.parent()
-            && let Some(field) = names.from_parent.get(parent.kind())
-            && let Some(name) = parent.child_by_field_name(field)
-            && name.id() != node.id()
-        {
-            return Some((clean(self.text(name)), None));
-        }
-        if !in_function {
-            // A callback registered at module level: named after the call that takes it.
-            let call = node.parent().into_iter().chain(node.parent().and_then(|p| p.parent())).find(|n| names.callback_of.contains_key(n.kind()));
-            if let Some(callee) = call.and_then(|c| c.child_by_field_name(&names.callback_of[c.kind()])) {
-                return Some((format!("{} callback", clean(self.text(callee))), None));
-            }
-        }
-        names.anonymous_are_entities.then(|| (format!("<anonymous:{}>", node.start_position().row + 1), None))
-    }
-
     fn function(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>) {
         let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
-        self.visit(node, 0, 0, true, &mut measure);
-        let (start, end) = Self::rows(node);
+        self.reader().visit(node, 0, 0, true, &mut measure);
+        let (start, end) = self.reader().extent(node);
         let entity = Entity {
             kind: EntityKind::Function,
             name: qualified.into(),
             line: start as u32 + 1,
             end: end as u32 + 1,
-            code_lines: self.span(node),
-            span_lines: self.span(node),
+            code_lines: self.reader().own_lines(node),
+            span_lines: self.reader().span(self.lang.outer(node)),
             cyclomatic: measure.cyclomatic,
             cognitive: measure.cognitive,
             nesting: measure.nesting,
-            params: self.params(node),
+            params: self.reader().params(node),
             methods: 0,
             hash: self.hash(&[node], name_id),
             member_hashes: Vec::new(),
         };
         self.entities.push(entity);
-    }
-
-    /// Complexity of the nodes that belong to one function: nested named functions and classes are
-    /// entities of their own; anonymous functions belong to the function that holds them.
-    fn visit(&self, node: Node<'_>, level: u32, depth: u32, in_function: bool, m: &mut Measure) {
-        let chain = self.lang.is(node.kind(), role::CHAIN_PARENT);
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            let roles = self.lang.roles(child.kind());
-            if roles & (role::COMMENT | role::CLASS) != 0 {
-                continue;
-            }
-            if roles & role::FUNCTION != 0 {
-                if self.entity_name(child, in_function).is_none() {
-                    self.visit(child, level + 1, depth, true, m);
-                }
-                continue;
-            }
-            // `else if`: the second `if` continues the chain instead of nesting inside the first.
-            let chained = chain && roles & (role::NESTING | role::COGNITIVE) != 0;
-            if roles & role::DECISION != 0 {
-                m.cyclomatic += 1;
-            }
-            if let Some(op) = self.lang.boolean_operator(child) {
-                m.cyclomatic += 1;
-                if self.lang.boolean_operator(node) != Some(op) {
-                    m.cognitive += 1; // one per run of the same operator
-                }
-            }
-            if roles & role::COGNITIVE != 0 {
-                m.cognitive += if chained { 1 } else { 1 + level };
-            }
-            if roles & role::COGNITIVE_FLAT != 0 && !self.continues_chain(child) {
-                m.cognitive += 1;
-            }
-            let deeper = u32::from(roles & role::NESTING != 0 && !chained);
-            m.nesting = m.nesting.max(depth + deeper);
-            self.visit(child, level + deeper, depth + deeper, in_function, m);
-        }
-    }
-
-    /// An `else` that directly holds the next `if` of a chain: the `if` carries the increment.
-    fn continues_chain(&self, node: Node<'_>) -> bool {
-        if !self.lang.is(node.kind(), role::CHAIN_PARENT) {
-            return false;
-        }
-        let mut cursor = node.walk();
-        node.children(&mut cursor).any(|c| self.lang.is(c.kind(), role::COGNITIVE))
-    }
-
-    fn params(&self, node: Node<'_>) -> u32 {
-        let params = &self.lang.def.params;
-        if !params.field.is_empty()
-            && let Some(list) = node.child_by_field_name(&params.field)
-        {
-            let mut cursor = list.walk();
-            return list
-                .named_children(&mut cursor)
-                .filter(|p| !params.ignore_kinds.iter().any(|k| k == p.kind()))
-                .filter(|p| !params.skip.iter().any(|s| s == self.first_identifier(*p)))
-                .count() as u32;
-        }
-        u32::from(!params.single_field.is_empty() && node.child_by_field_name(&params.single_field).is_some())
-    }
-
-    fn first_identifier(&self, node: Node<'_>) -> &'a str {
-        let mut current = node;
-        while current.child_count() > 0 {
-            match current.child(0) {
-                Some(child) => current = child,
-                None => break,
-            }
-        }
-        self.text(current)
     }
 
     /// Structural hash: the tokens of the nodes without comments, documentation, layout or the entity's
@@ -466,7 +361,7 @@ impl<'a> Walker<'a> {
     }
 
     fn tokens(&self, node: Node<'_>, skip: Option<usize>, hasher: &mut Sha256) {
-        let roles = self.lang.roles(node.kind());
+        let roles = self.reader().roles(node);
         if Some(node.id()) == skip || roles & role::COMMENT != 0 {
             return;
         }
@@ -486,30 +381,24 @@ impl<'a> Walker<'a> {
 
     /// Control flow outside any function or class: a script's body is judged as one function.
     fn module_entity(&mut self, root: Node<'_>) {
-        let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
-        self.visit(root, 0, 0, false, &mut measure);
-        if measure.cyclomatic <= 1 {
-            return;
-        }
+        // Only the statements that hold control flow: constants, tables and calls at module level are
+        // not a function body.
         let mut cursor = root.walk();
-        let statements: Vec<Node<'_>> = root
-            .named_children(&mut cursor)
-            .filter(|c| self.lang.roles(c.kind()) & (role::COMMENT | role::IMPORT) == 0)
-            .filter(|c| {
-                let (start, end) = Self::rows(*c);
-                !self.entities.iter().any(|e| e.line as usize > start && e.end as usize <= end + 1)
-            })
-            .collect();
+        let statements: Vec<Node<'_>> = root.named_children(&mut cursor).filter(|c| self.reader().roles(*c) & role::NESTING != 0).collect();
         let (Some(first), Some(last)) = (statements.first(), statements.last()) else {
             return;
         };
+        let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
+        for statement in &statements {
+            self.reader().step(root, *statement, 0, 0, false, &mut measure);
+        }
         let entity = Entity {
             kind: EntityKind::Function,
             name: MODULE.into(),
             line: first.start_position().row as u32 + 1,
-            end: Self::rows(*last).1 as u32 + 1,
-            code_lines: statements.iter().map(|s| self.span(*s)).sum(),
-            span_lines: statements.iter().map(|s| self.span(*s)).sum(),
+            end: Reader::rows(*last).1 as u32 + 1,
+            code_lines: statements.iter().map(|s| self.reader().span(*s)).sum(),
+            span_lines: statements.iter().map(|s| self.reader().span(*s)).sum(),
             cyclomatic: measure.cyclomatic,
             cognitive: measure.cognitive,
             nesting: measure.nesting,
@@ -553,7 +442,7 @@ impl<'a> Walker<'a> {
         if statements.len() < 2 {
             return;
         }
-        let sizes: Vec<u32> = statements.iter().map(|s| self.span(*s)).collect();
+        let sizes: Vec<u32> = statements.iter().map(|s| self.reader().span(*s)).collect();
         let shapes: Vec<(u64, u32)> = statements.iter().map(|s| self.shape(*s, Some(block))).collect();
         for i in 0..statements.len() {
             let (mut lines, mut weight) = (0u32, 0u32);
@@ -569,7 +458,7 @@ impl<'a> Walker<'a> {
                         self.windows.push(Window {
                             hash: hex(&hasher.finalize()[..8]),
                             start: statements[i].start_position().row as u32 + 1,
-                            end: Self::rows(statements[j]).1 as u32 + 1,
+                            end: Reader::rows(statements[j]).1 as u32 + 1,
                         });
                     }
                     break;
@@ -584,7 +473,7 @@ impl<'a> Walker<'a> {
         if let Some(hit) = self.shapes.get(&node.id()) {
             return *hit;
         }
-        let roles = self.lang.roles(node.kind());
+        let roles = self.reader().roles(node);
         let result = if roles & role::LITERAL != 0 {
             (fnv(FNV_START, b"L"), 1)
         } else if roles & role::IDENTIFIER != 0 {
@@ -629,12 +518,6 @@ fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 
 fn qualify(scope: &str, name: &str) -> String {
     if scope.is_empty() { name.to_string() } else { format!("{scope}.{name}") }
-}
-
-/// A name on one line, without dots (they separate scopes) and of a bounded length.
-fn clean(text: &str) -> String {
-    let joined: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    joined.replace('.', "·").chars().take(80).collect()
 }
 
 fn imported_name(raw: &str) -> Option<String> {

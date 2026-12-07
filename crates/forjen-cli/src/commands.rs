@@ -158,6 +158,38 @@ pub fn check(ctx: &Ctx, json: bool) -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
+/// The numbers behind a finding: what the analyzer sees in each file, with nothing judged.
+pub fn measure(ctx: &Ctx, files: &[String], json: bool) -> Result<i32, String> {
+    let languages = forjen_static::lang::Languages::core();
+    let mut sources = Vec::new();
+    for file in files {
+        safe::relative(file)?;
+        let text = safe::read_text(&ctx.root, file, safe::MAX_FILE_BYTES)
+            .ok_or_else(|| format!("{file}: not a readable text file inside {}", ctx.root.display()))?;
+        if languages.for_path(file).is_none() {
+            return Err(format!("{file}: not a language FORJEN analyzes"));
+        }
+        sources.push((file.clone(), text));
+    }
+    let analyses = forjen_static::analyze::analyze_many(&languages, &sources, &forjen_static::analyze::Limits::default());
+    if json {
+        println!("{}", serde_json::to_string_pretty(&analyses).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
+    for (path, analysis) in &analyses {
+        if let Some(error) = &analysis.error {
+            println!("{path}: not analyzed: {error}");
+            continue;
+        }
+        println!("{path}: {} code line(s)", analysis.code_lines);
+        println!("  {:>5} {:>5} {:>5} {:>5} {:>5} {:>6}  name", "line", "lines", "cyclo", "cogn", "nest", "params");
+        for e in &analysis.entities {
+            println!("  {:>5} {:>5} {:>5} {:>5} {:>5} {:>6}  {}", e.line, e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params, e.name);
+        }
+    }
+    Ok(exit::PASS)
+}
+
 /// The remedy for each rule: the core's, with what the local packs in use add or replace.
 pub fn remediation(ctx: &Ctx) -> Remediation {
     let mut all = Remediation::new();

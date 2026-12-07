@@ -26,3 +26,6 @@ First internal version.
 - Guides (start, improve, maintain), remedies per rule, local packs.
 - Versioned JSON Schemas for every document.
 - 83 conformance cases, end-to-end and adversarial test suites.
+- `forjen measure`, and metrics calibrated function by function against a reference implementation.
+- `forjen verify --head REV --profile FILE`: judging a past commit without checking it out.
+- Local packs wired into discovery, remedies, guides, the lock and the doctor.

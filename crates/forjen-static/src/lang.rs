@@ -45,6 +45,7 @@ pub struct Lang {
     roles: HashMap<String, u16>,
     booleans: HashMap<String, Vec<String>>,
     keep: Vec<(String, String)>,
+    same_level: Vec<(String, String)>,
     pub suppressions: Vec<Regex>,
     pub justified: Option<Regex>,
     pub unjustifiable: Option<Regex>,
@@ -103,7 +104,8 @@ impl Lang {
         let unjustifiable = optional(&def.suppressions.unjustifiable, "unjustifiable")?;
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, suppressions, justified, unjustifiable, imports, deferred_under, deferred })
+        let same_level = def.nodes.cognitive_same_level.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
+        Ok(Lang { def, roles, booleans, keep, same_level, suppressions, justified, unjustifiable, imports, deferred_under, deferred })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {
@@ -126,6 +128,24 @@ impl Lang {
         self.keep.iter().any(|(kind, field)| parent.kind() == kind && parent.child_by_field_name(field).is_some_and(|n| n.id() == child.id()))
     }
 
+    /// `child` is a part of `parent` that is read before entering it: not one level deeper.
+    pub fn same_level(&self, parent: tree_sitter::Node<'_>, child: tree_sitter::Node<'_>) -> bool {
+        self.same_level.iter().any(|(kind, field)| {
+            parent.kind() == kind && {
+                let mut cursor = parent.walk();
+                parent.children_by_field_name(field, &mut cursor).any(|n| n.id() == child.id())
+            }
+        })
+    }
+
+    /// The node whose lines are the definition's: the definition, or what wraps it with its decorators.
+    pub fn outer<'t>(&self, node: tree_sitter::Node<'t>) -> tree_sitter::Node<'t> {
+        match node.parent() {
+            Some(parent) if self.def.nodes.wrapper.iter().any(|kind| kind == parent.kind()) => parent,
+            _ => node,
+        }
+    }
+
     pub fn grammar_for(&self, extension: &str) -> &str {
         self.def.grammars.get(extension).map(String::as_str).unwrap_or(&self.def.grammar)
     }
@@ -143,6 +163,8 @@ impl Lang {
             let mut kinds: Vec<&String> = self.roles.keys().collect();
             kinds.extend(self.booleans.keys());
             kinds.extend(self.keep.iter().map(|(parent, _)| parent));
+            kinds.extend(self.same_level.iter().map(|(parent, _)| parent));
+            kinds.extend(self.def.nodes.wrapper.iter());
             kinds.extend(self.def.names.from_parent.keys());
             kinds.extend(self.def.names.callback_of.keys());
             kinds.extend(self.def.params.ignore_kinds.iter());
@@ -154,6 +176,7 @@ impl Lang {
             }
             let mut fields: Vec<&String> = self.def.names.fields.iter().collect();
             fields.extend(self.keep.iter().map(|(_, field)| field));
+            fields.extend(self.same_level.iter().map(|(_, field)| field));
             fields.extend(self.def.names.from_parent.values());
             fields.extend(self.def.names.callback_of.values());
             for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {

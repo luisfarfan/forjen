@@ -20,6 +20,54 @@
       ],
       "type": "object"
     },
+    "Built": {
+      "additionalProperties": false,
+      "description": "What a function builds rather than does. See `LanguageDef::built`.",
+      "properties": {
+        "body": {
+          "description": "Field of the function node holding its body.",
+          "type": "string"
+        },
+        "except": {
+          "default": [],
+          "description": "Properties of the object that are not built here (a spread).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "members": {
+          "description": "Functions that are members of an object: a node kind directly under a parent kind.",
+          "items": {
+            "$ref": "#/$defs/Member"
+          },
+          "type": "array"
+        },
+        "object": {
+          "description": "The object literal kind: every property of one the function returns is built, not done.",
+          "type": "string"
+        },
+        "returns": {
+          "description": "The statement that returns a value.",
+          "type": "string"
+        },
+        "unwrap": {
+          "default": [],
+          "description": "Wrappers to look through when finding the returned object (parentheses, type assertions).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "members",
+        "object",
+        "returns",
+        "body"
+      ],
+      "type": "object"
+    },
     "ImportRules": {
       "additionalProperties": false,
       "description": "How import text maps to files, for cycles and boundaries.",
@@ -87,6 +135,22 @@
       ],
       "type": "object"
     },
+    "Member": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "parent"
+      ],
+      "type": "object"
+    },
     "Names": {
       "additionalProperties": false,
       "description": "How an entity gets its name.",
@@ -119,6 +183,20 @@
           "default": {},
           "description": "For anonymous functions: `parent kind → field` holding the name (`variable_declarator = \"name\"`).",
           "type": "object"
+        },
+        "holders": {
+          "description": "Kinds among `from_parent` that also name a callback anywhere under them, when no function is in\nbetween: `total = computed(() => …)` is `total`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "transparent_calls": {
+          "description": "Calls whose callback is not an entity and holds none: the blocks of a test framework\n(`describe`, `it`), which only group what is inside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -140,6 +218,13 @@
           "description": "Boolean operators: a node kind and, when the kind is generic, the operators that count.",
           "items": {
             "$ref": "#/$defs/Boolean"
+          },
+          "type": "array"
+        },
+        "boolean_through": {
+          "description": "Wrappers a boolean expression is read through: one in parentheses inside another is part of the\nsame condition and adds nothing more to the cognitive complexity.",
+          "items": {
+            "type": "string"
           },
           "type": "array"
         },
@@ -174,6 +259,13 @@
           },
           "type": "array"
         },
+        "cognitive_same_level": {
+          "description": "Parts of a structure that are read before entering it (the condition of an `if`): what they hold\nis not one level deeper.",
+          "items": {
+            "$ref": "#/$defs/Keep"
+          },
+          "type": "array"
+        },
         "comment": {
           "default": [],
           "items": {
@@ -184,6 +276,13 @@
         "decision": {
           "default": [],
           "description": "Each occurrence adds one path (cyclomatic complexity).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decorators": {
+          "description": "Nodes written before a definition that belong to it: the definition starts at the first one.",
           "items": {
             "type": "string"
           },
@@ -224,6 +323,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "wrapper": {
+          "description": "Nodes that wrap a definition with what belongs to it (decorators): the definition's size is the\nwrapper's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -259,6 +365,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "skip_only_in_methods": {
+          "default": false,
+          "description": "The names in `skip` are the receiver of a method: in a function that is not one they count.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -329,6 +440,22 @@
   "additionalProperties": false,
   "description": "`lang/<name>.toml`: everything the structural analyzer knows about a language.",
   "properties": {
+    "blank_string_lines_are_code": {
+      "default": false,
+      "description": "The blank lines inside a string that spans several lines are code, as the rest of the string is.",
+      "type": "boolean"
+    },
+    "built": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Built"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where functions routinely build and return their members (a factory returning an object of\nmethods): what counts as built, so that it is measured on its own and not as the builder's size."
+    },
     "extensions": {
       "items": {
         "type": "string"
@@ -391,9 +518,9 @@
         "from_parent": {}
       }
     },
-    "nested_lines_count_in_parent": {
-      "default": true,
-      "description": "The lines of a named function defined inside another count in the outer one too. Off where\nfunctions routinely build and return their members, each measured on its own.",
+    "nested_cognitive_counts_in_parent": {
+      "default": false,
+      "description": "What a named function defined inside another does adds to the outer one's cognitive complexity,\none level deeper, besides being measured on its own.",
       "type": "boolean"
     },
     "nodes": {
@@ -413,7 +540,8 @@
         "field": "",
         "ignore_kinds": [],
         "single_field": "",
-        "skip": []
+        "skip": [],
+        "skip_only_in_methods": false
       }
     },
     "shape": {

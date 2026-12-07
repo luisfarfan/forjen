@@ -7,7 +7,8 @@ Stated plainly, so that nobody has to discover them.
 - FORJEN has been run on its own repository and, in shadow, on a small number of real repositories. It
   has **no track record across teams**. Limits, messages and defaults will move with use.
 - The Rust limits are initial values. The Python and TypeScript limits come from one codebase's
-  experience.
+  experience; their numbers were compared function by function with a reference implementation
+  ([decision 0002](decisions/0002-metrics-calibrated-against-a-reference.md)).
 - Performance figures in the release notes are from one machine class.
 
 ## Platforms

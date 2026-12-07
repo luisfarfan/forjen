@@ -81,6 +81,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What FORJEN measures in these files: every function and class with its numbers.
+    Measure {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// What a rule protects and how to fix a finding of it. Without a rule: the list.
     Explain { rule: Option<String> },
     /// The guide for a kind of work: start, improve or maintain.
@@ -182,6 +189,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Verify { base, only, static_only, fresh, head, profile, json } => {
             commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, json })
         }
+        Command::Measure { files, json } => commands::measure(&ctx, &files, json),
         Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
         Command::Guide { name } => commands::guide(&ctx, &name),
         Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),

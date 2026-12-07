@@ -65,10 +65,17 @@ pub struct LanguageDef {
     /// Metrics that mean nothing in this language and are never reported.
     #[serde(default)]
     pub not_applicable: Vec<String>,
-    /// The lines of a named function defined inside another count in the outer one too. Off where
-    /// functions routinely build and return their members, each measured on its own.
-    #[serde(default = "yes")]
-    pub nested_lines_count_in_parent: bool,
+    /// Where functions routinely build and return their members (a factory returning an object of
+    /// methods): what counts as built, so that it is measured on its own and not as the builder's size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<Built>,
+    /// The blank lines inside a string that spans several lines are code, as the rest of the string is.
+    #[serde(default)]
+    pub blank_string_lines_are_code: bool,
+    /// What a named function defined inside another does adds to the outer one's cognitive complexity,
+    /// one level deeper, besides being measured on its own.
+    #[serde(default)]
+    pub nested_cognitive_counts_in_parent: bool,
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.
@@ -84,6 +91,10 @@ pub struct Nodes {
     /// Boolean operators: a node kind and, when the kind is generic, the operators that count.
     #[serde(default)]
     pub boolean: Vec<Boolean>,
+    /// Wrappers a boolean expression is read through: one in parentheses inside another is part of the
+    /// same condition and adds nothing more to the cognitive complexity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boolean_through: Vec<String>,
     /// Each occurrence nests what it contains one level deeper.
     #[serde(default)]
     pub nesting: Vec<String>,
@@ -96,6 +107,17 @@ pub struct Nodes {
     /// Adds a flat 1 (cognitive complexity): `else`, `elif`.
     #[serde(default)]
     pub cognitive_flat: Vec<String>,
+    /// Parts of a structure that are read before entering it (the condition of an `if`): what they hold
+    /// is not one level deeper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cognitive_same_level: Vec<Keep>,
+    /// Nodes that wrap a definition with what belongs to it (decorators): the definition's size is the
+    /// wrapper's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrapper: Vec<String>,
+    /// Nodes written before a definition that belong to it: the definition starts at the first one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decorators: Vec<String>,
     #[serde(default)]
     pub comment: Vec<String>,
     /// Statement containers, for the duplication windows.
@@ -137,6 +159,41 @@ pub struct Names {
     /// Anonymous functions without a named parent are part of their enclosing function, not entities.
     #[serde(default)]
     pub anonymous_are_entities: bool,
+    /// Kinds among `from_parent` that also name a callback anywhere under them, when no function is in
+    /// between: `total = computed(() => …)` is `total`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<String>,
+    /// Calls whose callback is not an entity and holds none: the blocks of a test framework
+    /// (`describe`, `it`), which only group what is inside them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transparent_calls: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Member {
+    pub kind: String,
+    pub parent: String,
+}
+
+/// What a function builds rather than does. See `LanguageDef::built`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Built {
+    /// Functions that are members of an object: a node kind directly under a parent kind.
+    pub members: Vec<Member>,
+    /// The object literal kind: every property of one the function returns is built, not done.
+    pub object: String,
+    /// The statement that returns a value.
+    pub returns: String,
+    /// Wrappers to look through when finding the returned object (parentheses, type assertions).
+    #[serde(default)]
+    pub unwrap: Vec<String>,
+    /// Properties of the object that are not built here (a spread).
+    #[serde(default)]
+    pub except: Vec<String>,
+    /// Field of the function node holding its body.
+    pub body: String,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
@@ -151,6 +208,9 @@ pub struct Params {
     /// Parameter names that do not count (`self`, `cls`).
     #[serde(default)]
     pub skip: Vec<String>,
+    /// The names in `skip` are the receiver of a method: in a function that is not one they count.
+    #[serde(default)]
+    pub skip_only_in_methods: bool,
     /// Node kinds inside the list that are not parameters (comments, type parameter lists).
     #[serde(default)]
     pub ignore_kinds: Vec<String>,

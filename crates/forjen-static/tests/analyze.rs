@@ -51,6 +51,160 @@ def helper(a, b, c):
         return None
 "#;
 
+/// The fine points of the metrics. The numbers are the ones the reference implementation of these
+/// definitions gives for the same text (an AST-based analyzer; see PROVENANCE.md).
+const PYTHON_FINE_POINTS: &str = r#"import functools
+
+TABLE = {
+    "a": [n for n in range(3) if n],
+    "b": 2,
+}
+
+if TABLE:
+    for key in TABLE:
+        print(key)
+
+
+class Repo:
+    @functools.lru_cache(
+        maxsize=8,
+    )
+    def load(self, key):
+        try:
+            with open(key) as handle:
+                if handle:
+                    return handle.read()
+        except OSError:
+            return None
+        else:
+            return ""
+        finally:
+            pass
+
+
+def outer(self, items):
+    def inner(item):
+        if item:
+            for part in item:
+                if part:
+                    return part
+        return None
+
+    text = """one
+
+    three"""
+    for item in items if items else []:
+        while item and inner(item):
+            item = None
+    return [x for x in items if x if x > 1], text
+"#;
+
+#[test]
+fn python_fine_points_match_the_reference() {
+    let a = run("src/fine.py", PYTHON_FINE_POINTS);
+    assert_eq!(a.code_lines, 37, "every line of a multi-line string is code");
+    let numbers = |name: &str| {
+        let e = entity(&a, name);
+        (e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params)
+    };
+    // Decorators are part of the definition's size. `try` and `with` are blocks (nesting 3) that do
+    // not break the flow: the `if` inside them costs 1, the handler 1, and the `else` of a `try` nothing.
+    assert_eq!(entity(&a, "Repo").code_lines, 15);
+    assert_eq!(numbers("Repo.load"), (14, 3, 2, 3, 1));
+    // What a nested function does adds to the outer one, a level deeper (6 + 3), and it is measured on
+    // its own too. The loop header's conditional is read before entering the loop. Each `if` of a
+    // comprehension costs 1. `self` is the receiver only in a method.
+    assert_eq!(numbers("outer"), (14, 8, 16, 2, 2));
+    assert_eq!(numbers("outer.inner"), (6, 4, 6, 3, 1));
+    // Module level: the control flow is a function body; the table of constants above it is not.
+    assert_eq!(numbers(MODULE), (3, 3, 3, 2, 0));
+}
+
+/// The same for TypeScript: the numbers of the reference implementation (built on the TypeScript
+/// compiler) for this text.
+const TYPESCRIPT_FINE_POINTS: &str = r#"import { computed, inject } from './kit';
+
+@Component({
+  selector: 'app-cart',
+
+  template: `
+    <p>cart</p>
+
+    <p>total</p>
+  `,
+})
+export class Cart {
+  private readonly api = inject(Api);
+  readonly total = computed(() => (this.items().length ? this.sum() : 0));
+  readonly options = { load: () => this.api.load(), retry: 2 };
+
+  @HostListener('window:keydown', ['$event'])
+  onKey(event: KeyboardEvent): void {
+    try {
+      if (event.key === 'Enter' && (this.ready() || this.forced)) this.submit();
+    } catch (error) {
+      this.cache ??= error;
+    }
+  }
+
+  go = (): void => {
+    const rows = this.items().filter((item) => item.ok && !item.done);
+    for (const row of rows) {
+      if (row.a) this.a(row);
+      else if (row.b) this.b(row);
+      else this.c(row);
+    }
+  };
+}
+
+export const store = signalStore(
+  withMethods((state) => ({
+    add(item: Item): void {
+      if (item) state.push(item);
+    },
+    clear: () => state.set([]),
+  })),
+);
+
+describe('cart', () => {
+  const build = (n: number) => ({
+    count: n,
+    label: n > 1 ? 'many' : 'one',
+  });
+  it('works', () => {
+    if (build(1)) expect(true).toBe(true);
+  });
+});
+"#;
+
+#[test]
+fn typescript_fine_points_match_the_reference() {
+    let a = run("src/fine.ts", TYPESCRIPT_FINE_POINTS);
+    assert_eq!(a.code_lines, 46, "the blank lines of a template string are not code");
+    let numbers = |name: &str| {
+        let e = entity(&a, name);
+        (e.line, e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params)
+    };
+    // A class starts at its decorators. Its methods are its members: `onKey` and `go`, not the
+    // callbacks its fields hold (`total`) nor the functions inside their values (`load`).
+    let cart = entity(&a, "Cart");
+    assert_eq!((cart.line, cart.code_lines, cart.methods), (3, 28, 2));
+    assert_eq!(numbers("Cart.total"), (14, 1, 2, 1, 0, 0));
+    assert_eq!(numbers("Cart.load"), (15, 1, 1, 0, 0, 0));
+    // `try` is a block, not a branch; the condition in parentheses is one condition; `??=` decides.
+    assert_eq!(numbers("Cart.onKey"), (17, 8, 6, 4, 2, 1));
+    // A callback whose result a variable holds is that variable's, here and at any depth.
+    assert_eq!(numbers("Cart.go"), (26, 8, 4, 5, 2, 0));
+    assert_eq!(numbers("Cart.go.rows"), (27, 1, 2, 1, 0, 1));
+    // A factory's own size leaves out the members of the object it returns.
+    assert_eq!(numbers("store"), (37, 2, 1, 0, 0, 1));
+    assert_eq!(numbers("store.add"), (38, 3, 2, 1, 1, 1));
+    assert_eq!(numbers("store.clear"), (41, 1, 1, 0, 0, 0));
+    // Test blocks only group: `describe` and `it` are not entities, what they define is.
+    assert_eq!(numbers("build"), (46, 2, 2, 1, 0, 1));
+    assert_eq!(a.entities.len(), 10);
+}
+
 #[test]
 fn python_entities_and_metrics() {
     let a = run("src/service.py", PYTHON);
@@ -63,8 +217,8 @@ fn python_entities_and_metrics() {
     // 1 + if + elif + and + or + for + if + comprehension for + comprehension if
     assert_eq!(save.cyclomatic, 9);
     assert_eq!(save.nesting, 3, "if > for > if");
-    // if(1) + elif(1) + two operator runs(2) + for(2) + nested if(3) + else(1)
-    assert_eq!(save.cognitive, 10);
+    // if(1) + elif(1) + two operator runs(2) + for(2) + nested if(3) + else(1) + comprehension if(1)
+    assert_eq!(save.cognitive, 11);
     assert_eq!(save.code_lines, 10, "the docstring and the comment are not code");
     let helper = entity(&a, "helper");
     assert_eq!((helper.params, helper.cyclomatic, helper.nesting), (3, 3, 1));

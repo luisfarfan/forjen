@@ -50,6 +50,12 @@ reached through a rebase or a merge is the same certification.
 Lists the commands the profile would run and records your approval for this repository on this
 machine. The approval ends when any command, working directory or canary changes.
 
+## `forjen measure FILE… [--json]`
+
+The numbers behind a finding: every function and class FORJEN sees in the files, with its code lines,
+complexities, nesting and parameters. Nothing is judged. Useful to see why a limit was crossed and to
+compare FORJEN with another tool.
+
 ## `forjen explain [RULE]` · `forjen guide start|improve|maintain`
 
 The remedy for a rule; the guide for a kind of work. Both come from the packs.

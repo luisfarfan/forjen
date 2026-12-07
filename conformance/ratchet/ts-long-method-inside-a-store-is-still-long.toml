@@ -34,4 +34,4 @@ export const CartStore = signalStore(
 [[expect]]
 rule = "function_code_lines"
 path = "src/core/cart.store.ts"
-entity = "big"
+entity = "CartStore.big"
