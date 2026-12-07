@@ -1,0 +1,87 @@
+# FORJEN profile: how this repository is verified. https://github.com/luisfarfan/forjen
+#
+# The [[check]] entries below were found by reading the repository; none has been run yet. Review
+# them. A required check blocks `forjen verify`, and its pass counts only after the command has been
+# seen to catch a planted failure (its canary) or to report work done (its signature).
+#
+# Limits come from the language packs; override one under [limits.<language>.<source|test>].
+# The rules of the base branch govern: a change cannot loosen the rules it is judged by.
+
+schema = 1
+
+[harness]
+mode = "versioned"
+agents = ["claude", "codex"]
+packs = ["core"]
+hooks = true
+
+[[check]]
+id = "test"
+kind = "test"
+run = "cargo test --workspace --locked"
+required = true
+class = "heavy"
+deterministic = true
+source = "pack:rust"
+
+[check.signature]
+pattern = '(\d+) passed'
+min = 1
+
+[check.canary]
+path = "crates/forjen-cli/tests/forjen_canary.rs"
+content = """
+#[test]
+fn forjen_canary() {
+    panic!("forjen canary: this test must fail");
+}
+"""
+expect = "forjen_canary"
+
+[[check]]
+id = "lint"
+kind = "lint"
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+required = true
+class = "heavy"
+deterministic = true
+source = "pack:rust"
+
+[check.canary]
+path = "crates/forjen-cli/tests/forjen_canary.rs"
+content = """
+#[test]
+fn forjen_canary() {
+    let unused: u32 = "not a number";
+}
+"""
+expect = "forjen_canary"
+
+[[check]]
+id = "format"
+kind = "format"
+run = "cargo fmt --all --check"
+required = true
+class = "light"
+deterministic = true
+source = "pack:rust"
+
+[check.canary]
+path = "crates/forjen-cli/tests/forjen_canary.rs"
+content = """
+#[test]
+fn   forjen_canary( ) {     }
+"""
+expect = "forjen_canary"
+
+# Supply chain: licences, advisories and sources. Advisory here because not every machine has
+# cargo-deny; run it before a release.
+[[check]]
+id = "supply-chain"
+kind = "security"
+run = "cargo deny check"
+required = false
+paths = ["Cargo.lock", "deny.toml", "crates/*/Cargo.toml"]
+
+[check.signature]
+pattern = 'advisories ok, bans ok, licenses ok, sources ok'
