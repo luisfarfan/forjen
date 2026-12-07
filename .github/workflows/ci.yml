@@ -1,0 +1,57 @@
+# CI for FORJEN. One job: FORJEN builds, then verifies itself with its own profile (tests, lint,
+# format and the quality ratchet on the pushed change). It publishes nothing.
+#
+# Third-party actions are pinned to full commit SHAs. The Rust toolchain comes from
+# rust-toolchain.toml.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  verify:
+    name: forjen verifies forjen (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the ratchet needs the base of the change
+          persist-credentials: false
+      - name: toolchain (rust-toolchain.toml)
+        run: |
+          for i in 1 2 3 4 5; do rustup toolchain install && break; echo "retry $i"; sleep $((i * 10)); done
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build
+        run: cargo build --locked -p forjen-cli
+      - name: verify
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # The base of the change: the target branch of a pull request, or what main was before the push.
+          base=""
+          if [ -n "$BASE_REF" ]; then
+            base="origin/$BASE_REF"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base="$BEFORE"
+          fi
+          ./target/debug/forjen doctor || true
+          ./target/debug/forjen trust --yes
+          if [ -n "$base" ]; then
+            ./target/debug/forjen verify --fresh --base "$base"
+          else
+            ./target/debug/forjen verify --fresh
+          fi
