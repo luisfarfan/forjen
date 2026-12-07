@@ -1,0 +1,32 @@
+description = "A file over the size limit that is renamed, with a small edit, is the same file: its size is not new."
+
+[base]
+"src/big.py" = '''
+{{repeat 60}}def f{i}(x):
+    a = x + {i}
+    b = a * 2
+    c = b - 1
+    d = c + a
+    e = d * b
+    f = e - c
+    g = f + d
+    return g
+
+{{end}}
+'''
+
+[head]
+"src/renamed.py" = '''
+{{repeat 60}}def f{i}(x):
+    a = x + {i}
+    b = a * 2
+    c = b - 1
+    d = c + a
+    e = d * b
+    f = e - c
+    g = f + d
+    return g
+
+{{end}}
+# one more line of commentary
+'''

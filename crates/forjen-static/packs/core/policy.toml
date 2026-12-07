@@ -1,0 +1,12 @@
+# Paths never measured, whatever the project declares: dependencies, build output and caches.
+exclude = [
+  "**/node_modules/**", "**/.git/**", "**/target/**", "**/dist/**", "**/build/**", "**/out/**",
+  "**/.venv/**", "**/venv/**", "**/__pycache__/**", "**/.mypy_cache/**", "**/.pytest_cache/**",
+  "**/.ruff_cache/**", "**/.tox/**", "**/site-packages/**", "**/vendor/**", "**/third_party/**",
+  "**/.next/**", "**/.astro/**", "**/.angular/**", "**/coverage/**", "**/*.min.js", "**/*.d.ts",
+  "**/.claude/**", "**/.codex/**",
+]
+
+# Duplication: the shortest run of statements that counts as a clone.
+window_min_lines = 6
+window_min_nodes = 40

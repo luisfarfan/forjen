@@ -1,0 +1,29 @@
+description = "Editing a file does not charge the debt of the functions the change did not touch."
+
+[base]
+"src/app.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+
+
+def other():
+    return 1
+'''
+
+[head]
+"src/app.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+
+
+def other():
+    return 2
+'''

@@ -1,0 +1,21 @@
+name = "core"
+version = "0.1.0"
+description = "Language definitions, stack markers, default policy, remediation messages and guides shipped with FORJEN."
+license = "Apache-2.0"
+
+[[provenance]]
+what = "Cyclomatic complexity: decision points plus one"
+source = "T. J. McCabe, A Complexity Measure, IEEE Transactions on Software Engineering, 1976"
+
+[[provenance]]
+what = "Cognitive complexity: increments for breaks in linear flow, weighted by nesting"
+source = "G. A. Campbell, Cognitive Complexity: a new way of measuring understandability, SonarSource, 2017 (method reimplemented, no text or code reused)"
+
+[[provenance]]
+what = "Node kinds of each language definition"
+source = "tree-sitter-python, tree-sitter-typescript and tree-sitter-rust grammars"
+license = "MIT"
+
+[[provenance]]
+what = "Ratchet semantics (base commit as baseline, lineage of moved code, per-part judgement of splits) and their conformance cases"
+source = "Designed for and exercised in the PROXIMA engineering harness; reimplemented here from the behaviour, with the author's permission"

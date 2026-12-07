@@ -1,0 +1,58 @@
+description = "A function over a limit that moves to another file with the same code is not new code; no compensation hides one that grows on the way."
+
+[base]
+"src/a.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+
+
+def stays():
+    return 1
+'''
+"src/c.py" = '''
+def heavy(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+
+
+def stays():
+    return 1
+'''
+
+[head]
+"src/a.py" = '''
+def stays():
+    return 1
+'''
+"src/b.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+"src/c.py" = '''
+def stays():
+    return 1
+'''
+"src/d.py" = '''
+def heavy(x):
+    if x == 0:
+        return 0
+{{repeat 16}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/d.py"
+entity = "heavy"

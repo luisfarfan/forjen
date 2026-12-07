@@ -1,0 +1,27 @@
+description = "A function that met a limit and no longer does is a finding, with its own state."
+
+[base]
+"src/app.py" = '''
+def close(x):
+    if x == 0:
+        return 0
+{{repeat 13}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[head]
+"src/app.py" = '''
+def close(x):
+    if x == 0:
+        return 0
+{{repeat 14}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/app.py"
+entity = "close"
+state = "now-exceeds"

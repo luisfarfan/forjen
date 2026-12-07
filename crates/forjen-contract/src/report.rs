@@ -1,0 +1,147 @@
+//! What the commands report: the diagnosis of `check` and the verdict of `verify`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::evidence::{Certification, CheckResult, Scope};
+use crate::finding::Finding;
+use crate::profile::CheckDecl;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Pass,
+    Fail,
+    /// FORJEN could not judge. Never to be read as a pass.
+    Unable,
+}
+
+impl Verdict {
+    pub fn exit_code(self) -> i32 {
+        match self {
+            Verdict::Pass => crate::exit::PASS,
+            Verdict::Fail => crate::exit::FAIL,
+            Verdict::Unable => crate::exit::UNABLE,
+        }
+    }
+}
+
+/// A change to the policy, classified mechanically by its direction.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PolicyDelta {
+    /// What changed: `limits.python.source.cyclomatic`, `sources.exclude`, `check.test.required`…
+    pub what: String,
+    pub direction: PolicyDirection,
+    pub detail: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyDirection {
+    Tightens,
+    Loosens,
+    Neutral,
+}
+
+/// What `verify` found about quality.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Quality {
+    pub findings: Vec<Finding>,
+    /// Files analyzed per language.
+    pub analyzed: BTreeMap<String, u32>,
+    pub changed_files: u32,
+    /// What this run could not see (unparsable files, languages without structural support).
+    #[serde(default)]
+    pub limitations: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct VerifyReport {
+    pub schema: u32,
+    pub tool: Tool,
+    pub verdict: Verdict,
+    pub exit_code: i32,
+    pub scope: Scope,
+    /// Commit, or `worktree` when uncommitted changes were judged.
+    pub head: String,
+    /// Empty tree hash for a repository without history.
+    pub base: String,
+    pub quality: Quality,
+    pub checks: Vec<CheckResult>,
+    /// Kinds of verification the project does not have (`test`, `lint`…): the result is partial by nature.
+    pub absent: Vec<String>,
+    pub policy: Vec<PolicyDelta>,
+    /// Why the verdict is what it is, one line each, most important first.
+    pub reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certification: Option<Certification>,
+}
+
+/// A place worth improving first: complex code that changes often.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Hotspot {
+    pub path: String,
+    pub entity: String,
+    pub line: u32,
+    /// Commits that touched the file in the observed window.
+    pub changes: u32,
+    pub metric: String,
+    pub value: f64,
+    pub limit: f64,
+}
+
+/// Something over a limit today (debt). Reported by `check`, never blocking by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Debt {
+    pub rule: String,
+    pub count: u32,
+    /// Worst offenders first.
+    pub worst: Vec<Hotspot>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DetectedStack {
+    pub name: String,
+    /// The markers that revealed it.
+    pub evidence: Vec<String>,
+    /// `certified` (structural analysis backed by conformance cases) or `findings-only`.
+    pub support: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct HarnessState {
+    pub installed: bool,
+    pub agents: Vec<String>,
+    /// Instruction files the agents already read here (`AGENTS.md`, `CLAUDE.md`…).
+    pub instruction_files: Vec<String>,
+    /// Suspicious content in instruction files (hidden Unicode), as `path:line: what`.
+    pub warnings: Vec<String>,
+}
+
+/// The read-only diagnosis of a repository.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CheckReport {
+    pub schema: u32,
+    pub tool: Tool,
+    pub root: String,
+    pub git: bool,
+    pub stacks: Vec<DetectedStack>,
+    /// Commands found, each with its source; none has been run.
+    pub proposals: Vec<CheckDecl>,
+    /// Kinds of verification nothing was found for.
+    pub absent: Vec<String>,
+    pub files: BTreeMap<String, u32>,
+    pub code_lines: BTreeMap<String, u32>,
+    pub debt: Vec<Debt>,
+    pub hotspots: Vec<Hotspot>,
+    pub duplication_groups: u32,
+    pub harness: HarnessState,
+    pub limitations: Vec<String>,
+}

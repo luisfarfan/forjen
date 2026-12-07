@@ -1,0 +1,20 @@
+description = "A file may not gain unjustified suppressions; a justified one, naming its code and reason, does not count."
+
+[base]
+"src/app.py" = '''
+import os  # noqa
+x = 1
+y = 2
+'''
+
+[head]
+"src/app.py" = '''
+import os  # noqa
+x = eval("1")  # noqa
+y = eval("2")  # noqa: S307 -- constant input, checked by the caller
+'''
+
+[[expect]]
+rule = "suppression"
+path = "src/app.py"
+state = "grew"

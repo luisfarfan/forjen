@@ -1,0 +1,33 @@
+description = "A new function over a limit is a finding; a new function within the limits is not."
+
+[base]
+"src/app.py" = '''
+def ok():
+    return 1
+'''
+
+[head]
+"src/app.py" = '''
+def ok():
+    return 1
+
+
+def fine(x):
+    if x:
+        return 1
+    return 0
+
+
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/app.py"
+entity = "tangled"
+state = "new"

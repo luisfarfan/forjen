@@ -1,0 +1,142 @@
+//! Runs the conformance corpus: every case is a base tree, a head tree and the findings the ratchet must
+//! report, as data. See `conformance/README.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+
+use forjen_contract::profile::Profile;
+use forjen_static::policy::Policy;
+use forjen_static::quality::judge;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    description: String,
+    /// Where the behaviour was first specified, when the case was extracted from another system.
+    #[serde(default)]
+    #[allow(dead_code, reason = "documentation carried by the case")]
+    origin: String,
+    #[serde(default)]
+    profile: String,
+    #[serde(default = "today")]
+    today: String,
+    /// A case the engine does not satisfy yet, with the reason. It must keep failing: when it starts to
+    /// pass, the marker is stale.
+    #[serde(default)]
+    pending: String,
+    #[serde(default)]
+    base: BTreeMap<String, String>,
+    #[serde(default)]
+    head: BTreeMap<String, String>,
+    #[serde(default)]
+    expect: Vec<Expect>,
+}
+
+fn today() -> String {
+    "2026-06-01".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Expect {
+    rule: String,
+    path: String,
+    #[serde(default)]
+    entity: Option<String>,
+    #[serde(default)]
+    state: Option<String>,
+    /// The finding is reported but does not block (exception in force, advisory rule).
+    #[serde(default)]
+    allowed: bool,
+}
+
+/// `{{repeat N}}text with {i}{{end}}` → the text N times, `{i}` counting from 1.
+fn expand(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{{repeat ") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 9..];
+        let close = after.find("}}").expect("{{repeat N}} is closed");
+        let count: usize = after[..close].trim().parse().expect("{{repeat N}} takes a number");
+        let body_start = &after[close + 2..];
+        let end = body_start.find("{{end}}").expect("{{repeat}} has an {{end}}");
+        for i in 1..=count {
+            out.push_str(&body_start[..end].replace("{i}", &i.to_string()));
+        }
+        rest = &body_start[end + 7..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn run(case: &Case) -> Result<(), String> {
+    let profile = if case.profile.is_empty() { "schema = 1\n".to_string() } else { case.profile.clone() };
+    let policy = Policy::new(Profile::from_toml(&profile)?, &case.today)?;
+    let tree = |files: &BTreeMap<String, String>| files.iter().map(|(p, t)| (p.clone(), expand(t))).collect();
+    let judged = judge(&policy, &tree(&case.base), &tree(&case.head))?;
+    let actual = |allowed: bool| -> BTreeSet<(String, String)> {
+        judged.findings.iter().filter(|f| f.blocks() != allowed).map(|f| (f.rule.clone(), f.path.clone())).collect()
+    };
+    let expected = |allowed: bool| -> BTreeSet<(String, String)> {
+        case.expect.iter().filter(|e| e.allowed == allowed).map(|e| (e.rule.clone(), e.path.clone())).collect()
+    };
+    let shown = || {
+        judged
+            .findings
+            .iter()
+            .map(|f| format!("    {} {} [{}] {:?} value={:?} before={:?} limit={:?}{}", f.rule, f.path, f.entity, f.state, f.value, f.before, f.limit, if f.blocks() { "" } else { " (allowed)" }))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for allowed in [false, true] {
+        if actual(allowed) != expected(allowed) {
+            let what = if allowed { "allowed" } else { "blocking" };
+            return Err(format!("{what} findings: expected {:?}, got {:?}\n{}", expected(allowed), actual(allowed), shown()));
+        }
+    }
+    for e in &case.expect {
+        let hit = judged.findings.iter().any(|f| {
+            f.rule == e.rule
+                && f.path == e.path
+                && e.entity.as_ref().is_none_or(|x| &f.entity == x)
+                && e.state.as_ref().is_none_or(|x| serde_json::to_value(f.state).unwrap().as_str() == Some(x.as_str()))
+        });
+        if !hit {
+            return Err(format!("no finding {} {} entity={:?} state={:?}\n{}", e.rule, e.path, e.entity, e.state, shown()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn ratchet_corpus() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/ratchet");
+    let mut paths: Vec<PathBuf> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
+    paths.sort();
+    assert!(!paths.is_empty(), "the corpus is not empty");
+    let (mut passed, mut pending, mut failures) = (0, Vec::new(), Vec::new());
+    for path in &paths {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let case: Case = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!case.description.trim().is_empty(), "{name}: a case says what it specifies");
+        match (run(&case), case.pending.is_empty()) {
+            (Ok(()), true) => passed += 1,
+            (Err(error), true) => failures.push(format!("{name}: {}\n  {error}", case.description)),
+            (Err(_), false) => pending.push(format!("{name}: {}", case.pending)),
+            (Ok(()), false) => failures.push(format!("{name}: marked pending but it passes; remove the marker")),
+        }
+    }
+    println!("conformance: {passed} passed, {} pending, {} failed of {}", pending.len(), failures.len(), paths.len());
+    for line in &pending {
+        println!("  pending {line}");
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+#[test]
+fn repeat_expands() {
+    assert_eq!(expand("a\n{{repeat 3}}x{i}\n{{end}}b\n"), "a\nx1\nx2\nx3\nb\n");
+}

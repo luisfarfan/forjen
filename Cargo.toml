@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/luisfarfan/forjen"
+rust-version = "1.99"
+authors = ["FORJEN contributors"]
+
+[workspace.dependencies]
+forjen-contract = { path = "crates/forjen-contract", version = "0.1.0" }
+forjen-static = { path = "crates/forjen-static", version = "0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

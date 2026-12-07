@@ -1,0 +1,43 @@
+description = "A function over a limit may be edited while it does not grow; when it grows, it is a finding."
+
+[base]
+"src/shrinks.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 17}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+"src/grows.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[head]
+"src/shrinks.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 16}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+"src/grows.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 16}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/grows.py"
+entity = "tangled"
+state = "grew"

@@ -1,0 +1,47 @@
+description = "An exception in force lets a finding through, visibly; an expired one does not."
+profile = '''
+schema = 1
+
+[[exception]]
+rule = "cyclomatic"
+path = "src/kept.py"
+entity = "tangled"
+reason = "state machine pending its redesign"
+owner = "maintainer"
+expires = "2026-12-31"
+
+[[exception]]
+rule = "cyclomatic"
+path = "src/expired.py"
+entity = "tangled"
+reason = "state machine pending its redesign"
+owner = "maintainer"
+expires = "2026-01-31"
+'''
+
+[head]
+"src/kept.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+"src/expired.py" = '''
+def tangled(x):
+    if x == 0:
+        return 0
+{{repeat 15}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/kept.py"
+allowed = true
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/expired.py"

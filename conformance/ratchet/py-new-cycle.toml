@@ -1,0 +1,47 @@
+description = "An import that closes a cycle is a finding at the import; a deferred import (inside a function, under TYPE_CHECKING) closes none."
+
+[base]
+"src/pkg/__init__.py" = ""
+"src/pkg/a.py" = '''
+from pkg import b
+'''
+"src/pkg/b.py" = '''
+x = 1
+'''
+"src/pkg/c.py" = '''
+from pkg import d
+'''
+"src/pkg/d.py" = '''
+y = 1
+'''
+
+[head]
+"src/pkg/__init__.py" = ""
+"src/pkg/a.py" = '''
+from pkg import b
+'''
+"src/pkg/b.py" = '''
+from pkg import a
+x = 1
+'''
+"src/pkg/c.py" = '''
+from pkg import d
+'''
+"src/pkg/d.py" = '''
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pkg import c
+
+
+def late():
+    from pkg import c
+    return c
+
+y = 1
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "src/pkg/b.py"
+entity = "src/pkg/a.py"
