@@ -1,0 +1,127 @@
+# The profile (`forjen.toml`)
+
+The profile is the policy of a repository: what is measured, with which limits, which commands verify
+it. `forjen init` writes a first version from what it finds. The schema is `forjen schema profile`.
+
+Unknown keys are errors: a typo never silently disables a rule.
+
+```toml
+schema = 1
+
+[project]
+integration_branch = "main"     # optional: default is the remote's default branch
+
+[harness]
+mode = "versioned"              # or "local"
+agents = ["claude", "codex"]
+packs = ["core"]
+hooks = true                    # the agents' SessionStart and Stop hooks
+
+[sources]
+include = []                    # empty: everything of a known language
+exclude = ["legacy/**"]         # never measured (dependencies and build output are always excluded)
+tests = ["**/tests/**"]         # judged with the test limits
+generated = ["**/*_pb2.py"]     # generated code: not measured
+
+[limits.python.source]          # overrides the language pack; kinds: source, test
+cyclomatic = 12
+function_code_lines = 60
+
+[rules.duplication]
+enabled = true
+blocking = true                 # false: reported as advisory
+min_lines = 8
+
+[[check]]
+id = "test"
+kind = "test"                   # build | format | lint | types | test | security | custom
+run = "uv run pytest -q"
+cwd = ""                        # relative to the root; never outside it
+required = true                 # false: reported, never blocks
+class = "heavy"                 # heavy commands take turns on the machine
+paths = ["src/**", "tests/**"]  # what it depends on; empty: everything
+timeout_secs = 1800
+deterministic = true            # false: never reused from the cache
+env = ["DATABASE_URL"]          # variables whose value is part of what a pass proves
+
+[check.signature]               # proof of work in the output
+pattern = '(\d+) passed'
+min = 1
+
+[check.canary]                  # a planted failure the command must catch
+path = "tests/test_forjen_canary.py"
+content = "def test_forjen_canary():\n    assert False\n"
+expect = "test_forjen_canary"
+
+[check.quarantine]              # a known-flaky check, in the open
+reason = "fails on shared runners, tracked in #123"
+owner = "maintainer"
+expires = "2026-03-01"
+
+[[findings]]                    # new findings of a linter, ratcheted
+tool = "ruff"
+run = "ruff check --output-format sarif -o {report} ."
+format = "sarif"                # sarif | eslint-json | cargo-json
+base = "lines"                  # lines: new if on lines the change wrote. run: also measured on the base
+blocking = true
+
+[[protected]]                   # a setting outside the profile that may not be loosened
+path = "pyproject.toml"
+regex = 'fail_under\s*=\s*(\d+)'
+direction = "min"               # min | max | present | step | no-additions | no-removals
+why = "coverage floor"
+
+[boundaries.aliases]
+"@core/" = "src/core/"
+
+[[boundaries.component]]
+name = "domain"
+paths = ["src/domain/**"]
+
+[[boundaries.forbidden]]
+from = "domain"
+to = "infra*"                   # `*` matches any run of characters
+why = "the domain does not know about adapters"
+
+[[exception]]                   # one known case, dated
+rule = "cyclomatic"
+path = "src/legacy/importer.py" # one file, never a pattern
+entity = "Importer.run"         # required for rules about a function or class
+max = 31                        # the ceiling: beyond it the exception does not apply
+reason = "state machine pending its planned redesign"   # at least six words
+owner = "maintainer"
+expires = "2026-06-30"
+
+[[policy_change]]               # the audit trail of a loosening
+date = "2026-01-15"
+owner = "maintainer"
+reason = "generated clients moved out of the measured tree"
+```
+
+## Which profile applies
+
+`forjen verify` applies the profile of the **base** commit. The profile in the change is used only when
+the base has none. If both exist and differ, each difference is classified:
+
+| Direction | Examples | Effect |
+| --- | --- | --- |
+| tightens | a lower limit, a new check, a new protected setting | accepted |
+| neutral | a command reworded with its proof intact, harness changes | accepted; the command must be approved and proven again |
+| loosens | a higher limit, a new exclusion or exception, a check made optional or removed, `accept_exit_code` added | a `policy-loosening` finding, unless the change touches no measured code **and** adds a `[[policy_change]]` entry |
+
+Deleting the profile is a loosening.
+
+## Checks: when a pass counts
+
+| The check has… | A zero exit code means |
+| --- | --- |
+| a `signature` | passed, if the output shows at least `min` units of work |
+| a `canary` | passed, once the same command has failed on the planted file in a disposable copy |
+| `accept_exit_code = "<reason>"` | passed, by a recorded decision |
+| none of them | `insufficient`: the run proved nothing, and a required check makes the verdict `unable` |
+
+## Limits
+
+Defaults per language are in the language pack (`forjen pack show core`). Metrics: `file_code_lines`,
+`data_file_code_lines`, `class_code_lines`, `class_methods`, `function_code_lines`, `cyclomatic`,
+`cognitive`, `nesting`, `params`. The Rust limits are initial values, not yet calibrated on field data.

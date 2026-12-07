@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com)
+and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
+behaviour; the `schema` number of each document is the compatibility contract.
+
+## [0.1.0] - unreleased
+
+First internal version.
+
+### Added
+
+- Static analysis over tree-sitter with languages as data: Python, TypeScript/JavaScript, Rust.
+- The ratchet: `new`, `now-exceeds`, `grew`; lineage through renames, moves and splits; duplication;
+  suppressions; import cycles and declared boundaries; scope-escape detection; dated exceptions.
+- Policy governed by the base commit, with classified deltas and audited loosening.
+- Protected settings and ratcheting of external linter reports (SARIF, ESLint JSON, Cargo JSON).
+- Discovery of a project's commands for Python, Node, Rust and Go projects, including monorepos.
+- `forjen verify`: evidence keyed by content, effectiveness by signature or canary, three-way verdict,
+  certification of exact trees.
+- Consent per machine before any repository command runs.
+- The harness for Claude Code and Codex: plan, ownership by hash, atomic writes, journal, rollback,
+  update, uninstall; versioned and local modes; worktrees.
+- Resource admission for heavy commands: per-machine queue in SQLite, memory floor, recovery from dead
+  owners, duplicate-run detection.
+- Guides (start, improve, maintain), remedies per rule, local packs.
+- Versioned JSON Schemas for every document.
+- 83 conformance cases, end-to-end and adversarial test suites.

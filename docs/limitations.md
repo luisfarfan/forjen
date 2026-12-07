@@ -1,0 +1,63 @@
+# Limitations and known gaps (0.1.0)
+
+Stated plainly, so that nobody has to discover them.
+
+## Not proven in the field
+
+- FORJEN has been run on its own repository and, in shadow, on a small number of real repositories. It
+  has **no track record across teams**. Limits, messages and defaults will move with use.
+- The Rust limits are initial values. The Python and TypeScript limits come from one codebase's
+  experience.
+- Performance figures in the release notes are from one machine class.
+
+## Platforms
+
+- macOS and Linux. **Windows is not supported**: process groups, the shell used for commands and the
+  disposable copy assume POSIX. The code compiles the platform-specific parts conditionally, but nothing
+  is tested there.
+- The disposable copy uses `cp -c` (APFS clones) on macOS and `cp --reflink=auto` on Linux. On a file
+  system without copy-on-write, proving a command's effectiveness copies the working tree in full, once
+  per change of the command, its tool or a lockfile.
+
+## Analysis
+
+- Structural analysis exists for Python, TypeScript/JavaScript and Rust. Other languages get command
+  discovery, effectiveness and linter-finding ratchets only.
+- Import resolution is syntactic: dynamic imports, runtime path manipulation and bundler aliases beyond
+  `[boundaries.aliases]` are not followed. Cycle detection is off for Rust (modules routinely reference
+  each other inside a crate).
+- Duplication compares normalized statement windows. It finds copied logic, not similar ideas.
+- Files over 2 MiB, generated files and files that fail to parse within the limits are left out and
+  listed under "Not seen".
+- **Coverage is not ingested.** Change coverage is deliberately absent until it can be made reliable
+  across tools; use a `[[protected]]` entry on the coverage floor the project already enforces.
+- No secret scanning of its own. Ratchet the findings of a scanner through `[[findings]]`.
+
+## Verification
+
+- A canary proves that a command notices *one* planted failure. It does not prove coverage.
+- Canary templates ship for pytest, ruff, mypy, cargo test, clippy, rustfmt and the common JavaScript
+  tools. For any other command you declare the canary or the signature yourself.
+- The disposable copy has no `.git`. A command that needs git history cannot be proven with a canary;
+  give it a signature.
+- `base = "run"` for linter findings measures the base in a copy of the working tree set back to the
+  base's files; if dependencies changed between both, it falls back to judging by changed lines and says
+  so.
+- Evidence is local to a clone. There is no shared or remote evidence store.
+
+## Harness
+
+- Agents: Claude Code and Codex. Their file formats were checked against the vendors' documentation in
+  December 2026 and will drift; `forjen update` is how fixes arrive.
+- In local mode the agent files are per working tree: each new worktree needs `forjen init --yes`.
+- Hooks are help, not enforcement. See [threat-model.md](threat-model.md).
+
+## Admission
+
+- Capacity is a count of heavy commands plus a free-memory floor. It does not measure what each command
+  actually uses, and it knows nothing about work started outside FORJEN.
+- One queue per user per machine. No fairness between repositories beyond first come, first served.
+
+## Distribution
+
+- Pre-release: no package-manager formulas, no signed binaries. Release assets carry SHA-256 checksums.
