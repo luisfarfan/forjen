@@ -1,0 +1,48 @@
+description = "An exception for a metric must state the highest value it allows: one without a maximum is a broken policy and allows nothing."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_exceptions"
+invalid_profile = true
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+
+[[exception]]
+rule = "class_methods"
+path = "app/svc.py"
+entity = "Service"
+reason = "the split is planned for next sprint"
+owner = "maintainer"
+expires = "2026-08-01"
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/svc.py" = '''
+class Service:
+{{repeat 7}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+

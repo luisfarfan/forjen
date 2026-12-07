@@ -26,6 +26,9 @@ struct Case {
     /// pass, the marker is stale.
     #[serde(default)]
     pending: String,
+    /// The case specifies that the profile is rejected as a whole: a broken policy allows nothing.
+    #[serde(default)]
+    invalid_profile: bool,
     #[serde(default)]
     base: BTreeMap<String, String>,
     #[serde(default)]
@@ -74,7 +77,14 @@ fn expand(text: &str) -> String {
 
 fn run(case: &Case) -> Result<(), String> {
     let profile = if case.profile.is_empty() { "schema = 1\n".to_string() } else { case.profile.clone() };
-    let policy = Policy::new(Profile::from_toml(&profile)?, &case.today)?;
+    let parsed = Profile::from_toml(&profile);
+    if case.invalid_profile {
+        return match parsed {
+            Err(_) => Ok(()),
+            Ok(_) => Err("the profile was accepted; the case specifies that it is rejected".into()),
+        };
+    }
+    let policy = Policy::new(parsed?, &case.today)?;
     let tree = |files: &BTreeMap<String, String>| files.iter().map(|(p, t)| (p.clone(), expand(t))).collect();
     let judged = judge(&policy, &tree(&case.base), &tree(&case.head))?;
     let actual = |allowed: bool| -> BTreeSet<(String, String)> {

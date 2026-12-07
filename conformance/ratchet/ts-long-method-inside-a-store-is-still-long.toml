@@ -1,0 +1,37 @@
+description = "A method that is too long is a finding even when it sits inside an object passed to a call."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+profile = '''
+schema = 1
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/core/cart.store.ts" = '''
+export const CartStore = signalStore(
+  withMethods(() => ({
+    op0(a: number): number {
+      return a + 1;
+    },
+    big(a: number): number {
+{{repeat 90}}      a = a + {i} * 2;
+{{end}}      return a;
+    },
+  })),
+);
+'''
+
+[[expect]]
+rule = "function_code_lines"
+path = "src/core/cart.store.ts"
+entity = "big"

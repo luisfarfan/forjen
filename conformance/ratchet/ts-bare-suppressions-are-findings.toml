@@ -1,0 +1,22 @@
+description = "A file may not gain unjustified suppressions: a bare lint disable and a bare type-check ignore are findings, while a justified one beside them is not counted."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+// eslint-disable-next-line
+export const A = 1;
+// @ts-ignore
+export const Z: number = 'x';
+// eslint-disable-next-line no-console -- the CLI prints
+console.log(A);
+'''
+
+[[expect]]
+rule = "suppression"
+path = "src/core/a.ts"
+state = "grew"

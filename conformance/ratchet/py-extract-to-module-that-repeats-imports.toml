@@ -1,0 +1,62 @@
+description = "Extracting functions into a new module that repeats the original's imports is accepted: the shared header does not make the new file a growth of the old one."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_split_false_positives"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/big.py" = '''
+{{repeat 4}}import mod{i}
+{{end}}{{repeat 4}}USE{i} = mod{i}
+{{end}}{{repeat 7}}
+def step_{i}(value):
+    value = value * {i} + 2
+    value = value - len("a{i}")
+    value = value + 3
+    return value
+{{end}}'''
+
+[head]
+"app/big.py" = '''
+{{repeat 4}}import mod{i}
+{{end}}{{repeat 4}}USE{i} = mod{i}
+{{end}}{{repeat 5}}
+def step_{i}(value):
+    value = value * {i} + 2
+    value = value - len("a{i}")
+    value = value + 3
+    return value
+{{end}}'''
+"app/parts.py" = '''
+{{repeat 4}}import mod{i}
+{{end}}{{repeat 4}}USE{i} = mod{i}
+{{end}}
+def step_6(value):
+    value = value * 6 + 2
+    value = value - len("a6")
+    value = value + 3
+    return value
+
+def step_7(value):
+    value = value * 7 + 2
+    value = value - len("a7")
+    value = value + 3
+    return value
+'''

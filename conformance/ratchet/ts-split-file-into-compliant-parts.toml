@@ -1,0 +1,56 @@
+description = "Splitting a file over its size limit into files that each meet it is accepted: moved code keeps its history."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_displacement"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+file_code_lines = 30
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/big.ts" = '''
+{{repeat 8}}export function f{i}(x: number): number {
+  const a = x + {i};
+  const b = a * 2;
+  return b;
+}
+
+{{end}}'''
+
+[head]
+"src/big.ts" = '''
+{{repeat 4}}export function f{i}(x: number): number {
+  const a = x + {i};
+  const b = a * 2;
+  return b;
+}
+
+{{end}}'''
+"src/part.ts" = '''
+export function f5(x: number): number {
+  const a = x + 5;
+  const b = a * 2;
+  return b;
+}
+
+export function f6(x: number): number {
+  const a = x + 6;
+  const b = a * 2;
+  return b;
+}
+
+export function f7(x: number): number {
+  const a = x + 7;
+  const b = a * 2;
+  return b;
+}
+
+export function f8(x: number): number {
+  const a = x + 8;
+  const b = a * 2;
+  return b;
+}
+'''

@@ -1,0 +1,47 @@
+description = "A new file over the line limit is a finding; a new file within it is not."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_new_oversized_file"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/__init__.py" = ""
+
+[head]
+"app/big.py" = '''
+{{repeat 8}}def step_{i}(value):
+    value = value * {i} + 2
+    value = value - len("a{i}")
+    value = value + 3
+    return value
+
+{{end}}'''
+"app/small.py" = '''
+def fine(value):
+    value = value * 2
+    value = value - 1
+    value = value + 3
+    return value
+'''
+
+[[expect]]
+rule = "file_code_lines"
+path = "app/big.py"
+state = "new"

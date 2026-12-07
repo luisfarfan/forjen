@@ -1,0 +1,54 @@
+description = "A new class that shares only boilerplate (a constructor) with a class over its limits is not a part split off from it."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_split_false_positives"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/orders.py" = '''
+class Orders:
+    def __init__(self, session):
+        self.session = session
+
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/orders.py" = '''
+class Orders:
+    def __init__(self, session):
+        self.session = session
+
+{{repeat 5}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}    def op_6(self, amount):
+        return amount - 6
+'''
+"app/refunds.py" = '''
+class Refunds:
+    def __init__(self, session):
+        self.session = session
+
+    def refund(self, amount):
+        return -amount
+'''

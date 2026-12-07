@@ -1,0 +1,34 @@
+description = "A template literal earlier in a file does not hide the functions after it: a new long function in such a file is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+function_code_lines = 8
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/core/glob.ts" = '''
+const root = 'x';
+export const g = `${root}/*`;
+export function long(a: number): void {
+{{repeat 9}}  hit({i});
+{{end}}}
+'''
+
+[[expect]]
+rule = "function_code_lines"
+path = "src/core/glob.ts"
+entity = "long"

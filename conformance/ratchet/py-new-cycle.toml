@@ -1,4 +1,5 @@
 description = "An import that closes a cycle is a finding at the import; a deferred import (inside a function, under TYPE_CHECKING) closes none."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_cycles"
 
 [base]
 "src/pkg/__init__.py" = ""

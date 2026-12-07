@@ -1,0 +1,42 @@
+description = "A function that met the size limit and grows past it is a finding of its own state."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_function_growth"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/calc.py" = '''
+def total(value):
+{{repeat 4}}    value = value * {i} + len("t{i}")
+{{end}}    return value
+'''
+
+[head]
+"app/calc.py" = '''
+def total(value):
+{{repeat 8}}    value = value * {i} + len("t{i}")
+{{end}}    return value
+'''
+
+[[expect]]
+rule = "function_code_lines"
+path = "app/calc.py"
+entity = "total"
+state = "now-exceeds"

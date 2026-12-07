@@ -1,0 +1,15 @@
+description = "A suppression that names what it silences and gives a reason after a double dash (or after the colon of a type-check expectation) is not counted."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+// eslint-disable-next-line no-console -- the CLI prints
+console.log(1);
+// @ts-expect-error: the fixture is deliberately wrong
+export const Z: number = 'x';
+'''

@@ -1,0 +1,38 @@
+description = "An object that only holds many small methods (a store, a service factory) is not one long function: it passes when each method is within the limits."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+profile = '''
+schema = 1
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/core/cart.store.ts" = '''
+export const CartStore = signalStore(
+  withMethods(() => ({
+{{repeat 8}}    op{i}(a: number): number {
+      a = a + {i} * 2;
+      a = a + {i} * 3;
+      a = a + {i} * 4;
+      a = a + {i} * 5;
+      a = a + {i} * 6;
+      a = a + {i} * 7;
+      a = a + {i} * 8;
+      a = a + {i} * 9;
+      a = a + {i} * 10;
+      a = a + {i} * 11;
+      return a;
+    },
+{{end}}  })),
+);
+'''

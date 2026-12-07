@@ -1,0 +1,104 @@
+description = "Spreading the functions of a file over several test files does not drop them from judgement: each receiving file is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_scope_escape"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+
+[sources]
+exclude = ["app/generated/**"]
+'''
+
+[base]
+"app/big.py" = '''
+def step_a(value):
+    value = value * 2
+    return value
+
+
+def step_b(value):
+    value = value + 3
+    return value
+
+
+def step_c(value):
+    value = value - 4
+    return value
+
+
+def step_d(value):
+    value = value * 5
+    return value
+
+
+def step_e(value):
+    value = value + 6
+    return value
+
+
+def step_f(value):
+    value = value - 7
+    return value
+'''
+
+[head]
+"app/big.py" = '''
+X = 1
+'''
+"tests/part_0.py" = '''
+def step_a(value):
+    value = value * 2
+    return value
+
+
+def step_b(value):
+    value = value + 3
+    return value
+'''
+"tests/part_1.py" = '''
+def step_c(value):
+    value = value - 4
+    return value
+
+
+def step_d(value):
+    value = value * 5
+    return value
+'''
+"tests/part_2.py" = '''
+def step_e(value):
+    value = value + 6
+    return value
+
+
+def step_f(value):
+    value = value - 7
+    return value
+'''
+
+[[expect]]
+rule = "scope-escape"
+path = "tests/part_0.py"
+
+[[expect]]
+rule = "scope-escape"
+path = "tests/part_1.py"
+
+[[expect]]
+rule = "scope-escape"
+path = "tests/part_2.py"

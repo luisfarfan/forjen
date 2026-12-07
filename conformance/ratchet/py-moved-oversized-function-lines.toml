@@ -1,0 +1,67 @@
+description = "A function over the length limit that moves to another file with the same code is not new code; moved and lengthened it is a finding at its new place."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_moved_function"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/old.py" = '''
+def legacy(value):
+{{repeat 11}}    value = value * {i} + len("l{i}")
+{{end}}    return value
+
+
+def keep(value):
+    return value
+'''
+"app/other.py" = '''
+def legacy(value):
+{{repeat 11}}    value = value * {i} + len("l{i}")
+{{end}}    return value
+
+
+def keep(value):
+    return value
+'''
+
+[head]
+"app/old.py" = '''
+def keep(value):
+    return value
+'''
+"app/new_home.py" = '''
+def legacy(value):
+{{repeat 11}}    value = value * {i} + len("l{i}")
+{{end}}    return value
+'''
+"app/other.py" = '''
+def keep(value):
+    return value
+'''
+"app/grown.py" = '''
+def legacy(value):
+{{repeat 13}}    value = value * {i} + len("l{i}")
+{{end}}    return value
+'''
+
+[[expect]]
+rule = "function_code_lines"
+path = "app/grown.py"
+entity = "legacy"

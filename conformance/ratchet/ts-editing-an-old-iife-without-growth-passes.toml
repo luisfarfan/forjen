@@ -1,0 +1,28 @@
+description = "Editing the body of an old immediately-invoked function over a limit, without making it more complex, is not a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+function_code_lines = 8
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/boot.ts" = '''
+(() => {
+{{repeat 4}}  if (a === {i}) { hit({i}); }
+{{end}}  hit(40);
+})();
+'''
+
+[head]
+"src/core/boot.ts" = '''
+(() => {
+{{repeat 4}}  if (a === {i}) { hit({i}); }
+{{end}}  hit(41);
+})();
+'''

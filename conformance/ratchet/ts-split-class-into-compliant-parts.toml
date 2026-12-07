@@ -1,0 +1,43 @@
+description = "Splitting a class over its limit into parts that each meet it is accepted: the debt is paid, not moved."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_displacement"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+class_methods = 4
+class_code_lines = 12
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/svc.ts" = '''
+export class Service {
+{{repeat 6}}  op{i}(amount: number): number {
+    return amount + {i};
+  }
+{{end}}}
+'''
+
+[head]
+"src/svc.ts" = '''
+export class Service {
+{{repeat 3}}  op{i}(amount: number): number {
+    return amount + {i};
+  }
+{{end}}}
+'''
+"src/helper.ts" = '''
+export class Helper {
+  op4(amount: number): number {
+    return amount + 4;
+  }
+  op5(amount: number): number {
+    return amount + 5;
+  }
+  op6(amount: number): number {
+    return amount + 6;
+  }
+}
+'''

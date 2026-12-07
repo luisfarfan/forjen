@@ -1,0 +1,19 @@
+description = "A file-wide analyzer switch is a suppression and is never justified, even with a reason after it."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_module_logic"
+
+
+[base]
+"app/m.py" = '''
+X = 1
+'''
+
+[head]
+"app/m.py" = '''
+# ruff: noqa
+# mypy: ignore-errors -- legacy module from the old api
+X = 1
+'''
+
+[[expect]]
+rule = "suppression"
+path = "app/m.py"

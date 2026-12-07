@@ -1,0 +1,42 @@
+description = "Changing the body of a method in a class over its limits, without making the class bigger, is not a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_god_class"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 5}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}    def op_6(self, amount):
+        return amount + 6
+'''
+
+[head]
+"app/svc.py" = '''
+class Service:
+{{repeat 5}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}    def op_6(self, amount):
+        return amount - 6
+'''

@@ -1,4 +1,5 @@
 description = "A function that met a limit and no longer does is a finding, with its own state."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_function_growth"
 
 [base]
 "src/app.py" = '''

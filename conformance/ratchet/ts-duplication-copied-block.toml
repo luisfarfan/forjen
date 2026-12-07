@@ -1,0 +1,57 @@
+description = "A block of statements copied into a new place is a finding even when its names are changed; unrelated small code is not."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_duplication"
+profile = '''
+schema = 1
+
+[rules.duplication]
+min_lines = 6
+'''
+
+[base]
+"src/one.ts" = '''
+export function price(order: Order): number {
+  const subtotal = order.lines.reduce((sum, line) => sum + line.qty * line.unit, 0);
+  const discount = subtotal * (order.discount ?? 0);
+  const taxed = (subtotal - discount) * (1 + (order.tax ?? 0.18));
+  const rounded = Math.round(taxed * 100) / 100;
+  if (rounded < 0) {
+    throw new Error('negative total');
+  }
+  return rounded;
+}
+'''
+
+[head]
+"src/one.ts" = '''
+export function price(order: Order): number {
+  const subtotal = order.lines.reduce((sum, line) => sum + line.qty * line.unit, 0);
+  const discount = subtotal * (order.discount ?? 0);
+  const taxed = (subtotal - discount) * (1 + (order.tax ?? 0.18));
+  const rounded = Math.round(taxed * 100) / 100;
+  if (rounded < 0) {
+    throw new Error('negative total');
+  }
+  return rounded;
+}
+'''
+"src/two.ts" = '''
+export function quote(cart: Cart): number {
+  const subtotal = cart.lines.reduce((sum, line) => sum + line.qty * line.unit, 0);
+  const discount = subtotal * (cart.discount ?? 0);
+  const taxed = (subtotal - discount) * (1 + (cart.tax ?? 0.18));
+  const rounded = Math.round(taxed * 100) / 100;
+  if (rounded < 0) {
+    throw new Error('negative total');
+  }
+  return rounded;
+}
+'''
+"src/three.ts" = '''
+export function total(cart: Cart): number {
+  return Math.round(cart.lines.length * 100) / 100;
+}
+'''
+
+[[expect]]
+rule = "duplication"
+path = "src/two.ts"

@@ -1,0 +1,20 @@
+description = "A directive that excludes code from coverage counts as a suppression."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/core/cov.ts" = '''
+/* istanbul ignore next */
+export const C = 1;
+'''
+
+[[expect]]
+rule = "suppression"
+path = "src/core/cov.ts"

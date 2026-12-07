@@ -1,0 +1,42 @@
+description = "A new function over a limit is a finding; a new function within the limits is not."
+profile = '''
+schema = 1
+
+[limits.rust.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/app.rs" = '''
+pub fn ok() -> i32 {
+    1
+}
+'''
+
+[head]
+"src/app.rs" = '''
+pub fn ok() -> i32 {
+    1
+}
+
+pub fn fine(x: i32) -> i32 {
+    if x > 0 { 1 } else { 0 }
+}
+
+pub fn tangled(x: i32) -> i32 {
+    match x {
+        0 => 0,
+{{repeat 5}}        {i} => {i},
+{{end}}        _ => -1,
+    }
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/app.rs"
+entity = "tangled"
+state = "new"

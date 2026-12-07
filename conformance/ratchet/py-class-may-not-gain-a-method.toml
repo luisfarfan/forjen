@@ -1,0 +1,50 @@
+description = "A class already over its size limits may be edited but may not gain a method: both its method count and its length are findings."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_god_class"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/svc.py" = '''
+class Service:
+{{repeat 7}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[[expect]]
+rule = "class_methods"
+path = "app/svc.py"
+entity = "Service"
+state = "grew"
+
+[[expect]]
+rule = "class_code_lines"
+path = "app/svc.py"
+entity = "Service"
+state = "grew"

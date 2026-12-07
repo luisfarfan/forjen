@@ -1,0 +1,50 @@
+description = "A component that is forbidden to import another module's infrastructure is a finding when it does, even when its sibling composition roots may."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_core_composition_roots"
+profile = '''
+schema = 1
+
+[[boundaries.component]]
+name = "orders-infrastructure"
+paths = ["app/orders/infrastructure/**"]
+
+[[boundaries.component]]
+name = "core-di"
+paths = ["app/core/di/**"]
+
+[[boundaries.component]]
+name = "core-jobs"
+paths = ["app/core/jobs/**"]
+
+[[boundaries.component]]
+name = "core-http"
+paths = ["app/core/http/**"]
+
+[[boundaries.forbidden]]
+from = "core-http"
+to = "orders-infrastructure"
+why = "only the composition roots reach into a module infrastructure"
+'''
+
+[base]
+"app/orders/infrastructure/repo.py" = '''
+ROWS = []
+'''
+"app/orders/application/use.py" = '''
+X = 1
+'''
+
+[head]
+"app/orders/infrastructure/repo.py" = '''
+ROWS = []
+'''
+"app/orders/application/use.py" = '''
+X = 1
+'''
+"app/core/http/middleware.py" = '''
+from app.orders.infrastructure import repo
+R = repo
+'''
+
+[[expect]]
+rule = "layer"
+path = "app/core/http/middleware.py"

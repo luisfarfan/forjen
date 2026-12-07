@@ -1,0 +1,48 @@
+description = "Copying a class over its limits to an excluded path and leaving a re-export stub behind does not drop its debt: the copy is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_scope_escape"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+
+[sources]
+exclude = ["app/generated/**"]
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/generated/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+"app/svc.py" = '''
+from app.generated.svc import Service
+'''
+
+[[expect]]
+rule = "scope-escape"
+path = "app/generated/svc.py"

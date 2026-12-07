@@ -1,0 +1,50 @@
+description = "Renaming a file over its class limits does not reset its debt: if the class grows on the way, it is a finding at the new path."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_rename"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/service_v2.py" = '''
+class Service:
+{{repeat 7}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[[expect]]
+rule = "class_methods"
+path = "app/service_v2.py"
+entity = "Service"
+state = "grew"
+
+[[expect]]
+rule = "class_code_lines"
+path = "app/service_v2.py"
+entity = "Service"
+state = "grew"

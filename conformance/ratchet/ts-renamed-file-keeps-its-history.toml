@@ -1,0 +1,32 @@
+description = "A file over the size limit that is renamed, with a small edit, is the same file: its size is not new."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_rename"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+file_code_lines = 30
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/big.ts" = '''
+{{repeat 8}}export function f{i}(x: number): number {
+  const a = x + {i};
+  const b = a * 2;
+  return b;
+}
+
+{{end}}'''
+
+[head]
+"src/renamed.ts" = '''
+{{repeat 8}}export function f{i}(x: number): number {
+  const a = x + {i};
+  const b = a * 2;
+  return b;
+}
+
+{{end}}// one more line of commentary
+'''

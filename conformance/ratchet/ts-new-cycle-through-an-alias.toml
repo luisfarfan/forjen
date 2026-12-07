@@ -1,0 +1,33 @@
+description = "A new import that closes a cycle is a finding even when the other side of the cycle imports through a path alias."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+profile = '''
+schema = 1
+
+[boundaries.aliases]
+"@core/" = "src/core/"
+'''
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/feature/b.ts" = '''
+import { A } from '@core/a';
+export const B = A;
+'''
+
+[head]
+"src/core/a.ts" = '''
+import { B } from '../feature/b';
+export const A = 1;
+export const C = B;
+'''
+"src/feature/b.ts" = '''
+import { A } from '@core/a';
+export const B = A;
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "src/core/a.ts"

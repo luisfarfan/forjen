@@ -1,0 +1,46 @@
+description = "An import that makes two components depend on each other is a finding, even when no chain of files closes a cycle."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_cycles"
+profile = '''
+schema = 1
+
+[[boundaries.component]]
+name = "alpha"
+paths = ["app/a/**"]
+
+[[boundaries.component]]
+name = "beta"
+paths = ["app/b/**"]
+'''
+
+[base]
+"app/a/__init__.py" = ""
+"app/b/__init__.py" = ""
+"app/a/x.py" = '''
+from app.b import y
+USE = y
+'''
+"app/b/y.py" = '''
+VALUE = 1
+'''
+
+[head]
+"app/a/__init__.py" = ""
+"app/b/__init__.py" = ""
+"app/a/x.py" = '''
+from app.b import y
+USE = y
+'''
+"app/b/y.py" = '''
+VALUE = 1
+'''
+"app/a/q.py" = '''
+QUOTA = 2
+'''
+"app/b/z.py" = '''
+from app.a import q
+Z = q
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "app/b/z.py"

@@ -1,0 +1,70 @@
+description = "A function over a limit that moves to another file with the same code is not new code; no compensation hides one that grows on the way."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_moved_function"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/a.ts" = '''
+export function tangled(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+
+export function stays(): number {
+  return 1;
+}
+'''
+"src/c.ts" = '''
+export function heavy(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+
+export function stays(): number {
+  return 1;
+}
+'''
+
+[head]
+"src/a.ts" = '''
+export function stays(): number {
+  return 1;
+}
+'''
+"src/b.ts" = '''
+export function tangled(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+"src/c.ts" = '''
+export function stays(): number {
+  return 1;
+}
+'''
+"src/d.ts" = '''
+export function heavy(x: number): number {
+{{repeat 7}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/d.ts"
+entity = "heavy"

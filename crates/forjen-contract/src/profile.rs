@@ -27,6 +27,9 @@ pub struct Profile {
     pub rules: BTreeMap<String, Rule>,
     #[serde(default, rename = "check", skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckDecl>,
+    /// Linters whose findings are ratcheted: only the new ones block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<FindingsSource>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub protected: Vec<Protected>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,9 +72,7 @@ impl Profile {
             }
         }
         for exc in &self.exceptions {
-            if exc.reason.trim().is_empty() || exc.owner.trim().is_empty() || exc.expires.trim().is_empty() {
-                return Err(format!("exception for {:?} on {:?} needs reason, owner and expires", exc.rule, exc.path));
-            }
+            exc.validate()?;
         }
         Ok(())
     }
@@ -262,6 +263,46 @@ pub struct Quarantine {
     pub expires: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingsFormat {
+    #[default]
+    Sarif,
+    EslintJson,
+    CargoJson,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FindingsBase {
+    /// A finding is new when it sits on a line the change wrote. No second run; a finding the change
+    /// causes on a line it did not write is not attributed.
+    #[default]
+    Lines,
+    /// The tool also runs on the base, in a disposable checkout: exact, and it needs the tool to work
+    /// there without the working tree's installed dependencies.
+    Run,
+}
+
+/// A linter that reports findings in a known format.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FindingsSource {
+    /// Name used in rule ids (`ruff:F401`) and in exceptions.
+    pub tool: String,
+    /// Command that prints the report on standard output. Its exit status is ignored: linters exit
+    /// non-zero when they find something.
+    pub run: String,
+    #[serde(default)]
+    pub format: FindingsFormat,
+    #[serde(default)]
+    pub base: FindingsBase,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cwd: String,
+    #[serde(default = "yes")]
+    pub blocking: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Direction {
@@ -299,6 +340,9 @@ pub struct Boundaries {
     /// Import roots per language (`python = ["src"]`): where absolute module paths start.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub roots: BTreeMap<String, Vec<String>>,
+    /// Import prefixes that stand for a directory (`"@core/" = "src/core/"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
     #[serde(default, rename = "component", skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<Component>,
     #[serde(default, rename = "forbidden", skip_serializing_if = "Vec::is_empty")]
@@ -315,8 +359,12 @@ pub struct Component {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Forbidden {
+    /// Component names; `*` matches any run of characters (`*-domain`).
     pub from: String,
     pub to: String,
+    /// Components that match `from` and are still allowed (composition roots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
 }
@@ -338,6 +386,44 @@ pub struct Exception {
     /// The exception stops applying if the value goes above this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
+}
+
+/// Rules whose findings are about one function or class.
+const ENTITY_RULES: [&str; 7] = ["function_code_lines", "class_code_lines", "class_methods", "cyclomatic", "cognitive", "nesting", "params"];
+/// Rules whose findings carry a number an exception must cap.
+const MEASURED_RULES: [&str; 3] = ["file_code_lines", "data_file_code_lines", "suppression"];
+/// Fewer words than this do not explain why a rule should not apply.
+const REASON_WORDS: usize = 6;
+
+impl Exception {
+    /// An exception is the way around every rule, so it is narrow by construction: one file, one entity
+    /// where the rule is about entities, a ceiling where the rule measures something, an owner, an end
+    /// and a reason that says something.
+    fn validate(&self) -> Result<(), String> {
+        let name = format!("exception for {:?} on {:?}", self.rule, self.path);
+        if self.owner.trim().is_empty() || self.expires.trim().is_empty() {
+            return Err(format!("{name} needs an owner and an expiry date"));
+        }
+        let date = self.expires.as_bytes();
+        let iso = date.len() == 10 && date.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
+        if !iso {
+            return Err(format!("{name}: expires must be a date like 2026-12-31"));
+        }
+        if self.reason.split_whitespace().count() < REASON_WORDS {
+            return Err(format!("{name} needs a reason of at least {REASON_WORDS} words"));
+        }
+        if self.path.contains(['*', '?', '[', '{']) {
+            return Err(format!("{name} must name one file, not a pattern"));
+        }
+        let entity_rule = ENTITY_RULES.contains(&self.rule.as_str());
+        if entity_rule && self.entity.trim().is_empty() {
+            return Err(format!("{name} must name the function or class it is for"));
+        }
+        if (entity_rule || MEASURED_RULES.contains(&self.rule.as_str())) && self.max.is_none() {
+            return Err(format!("{name} must state the highest value it allows (max)"));
+        }
+        Ok(())
+    }
 }
 
 /// The audit trail of a loosened policy: a loosening without an entry is rejected.
@@ -399,7 +485,20 @@ expect = "test_forjen_canary"
 
     #[test]
     fn exceptions_need_owner_reason_and_end() {
-        let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"a.py\"\nreason = \"\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
-        assert!(Profile::from_toml(text).is_err());
+        let good = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"a.py\"\nentity = \"run\"\nmax = 30\nreason = \"state machine pending its planned redesign\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
+        Profile::from_toml(good).unwrap();
+        for (from, to) in [
+            ("state machine pending its planned redesign", "later"),
+            ("path = \"a.py\"", "path = \"src/*.py\""),
+            ("entity = \"run\"\n", ""),
+            ("max = 30\n", ""),
+            ("owner = \"me\"", "owner = \"\""),
+            ("2030-01-01", "soon"),
+        ] {
+            assert!(good.contains(from));
+            assert!(Profile::from_toml(&good.replace(from, to)).is_err(), "{to:?} must be rejected");
+        }
+        let relation = "schema = 1\n[[exception]]\nrule = \"new-cycle\"\npath = \"a.py\"\nreason = \"the two modules merge in the next release\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
+        Profile::from_toml(relation).unwrap();
     }
 }

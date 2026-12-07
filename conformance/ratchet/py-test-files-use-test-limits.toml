@@ -1,0 +1,35 @@
+description = "Test code is judged with the looser test limits: a new test file the size of an oversized source file is not a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_new_oversized_file"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/__init__.py" = ""
+
+[head]
+"tests/test_big.py" = '''
+{{repeat 8}}def step_{i}(value):
+    value = value * {i} + 2
+    value = value - len("a{i}")
+    value = value + 3
+    return value
+
+{{end}}'''

@@ -1,0 +1,33 @@
+description = "An import added inside a cycle the base already had is not a new cycle."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_cycles"
+
+[base]
+"app/c/__init__.py" = ""
+"app/c/x.py" = '''
+from app.c import y
+A = y
+'''
+"app/c/y.py" = '''
+from app.c import w
+B = w
+'''
+"app/c/w.py" = '''
+from app.c import x
+C = x
+'''
+
+[head]
+"app/c/__init__.py" = ""
+"app/c/x.py" = '''
+from app.c import y
+from app.c import w
+A = (y, w)
+'''
+"app/c/y.py" = '''
+from app.c import w
+B = w
+'''
+"app/c/w.py" = '''
+from app.c import x
+C = x
+'''

@@ -1,0 +1,68 @@
+description = "A function over a limit moved to another file and edited on the way is new code and answers for its size; moved verbatim it would not."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_moved_function_keeps_its_complexity"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/rules.py" = '''
+def triage(x):
+    if x == 0:
+        return 0
+{{repeat 6}}    elif x == {i}:
+        return {i}
+{{end}}    return -1
+
+
+def keep():
+    return 1
+'''
+
+[head]
+"app/rules.py" = '''
+def keep():
+    return 1
+'''
+"app/moved.py" = '''
+def triage(x):
+    if x == 0:
+        return 0
+{{repeat 6}}    elif x == {i}:
+        return {i}
+{{end}}    return -2
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "app/moved.py"
+entity = "triage"
+state = "new"
+
+[[expect]]
+rule = "cognitive"
+path = "app/moved.py"
+entity = "triage"
+state = "new"
+
+[[expect]]
+rule = "function_code_lines"
+path = "app/moved.py"
+entity = "triage"
+state = "new"

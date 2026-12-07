@@ -1,0 +1,52 @@
+description = "A function over a limit may be edited while it does not grow; when it grows, it is a finding."
+profile = '''
+schema = 1
+
+[limits.rust.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/shrinks.rs" = '''
+pub fn tangled(x: i32) -> i32 {
+    match x {
+{{repeat 6}}        {i} => {i},
+{{end}}        _ => -1,
+    }
+}
+'''
+"src/grows.rs" = '''
+pub fn tangled(x: i32) -> i32 {
+    match x {
+{{repeat 5}}        {i} => {i},
+{{end}}        _ => -1,
+    }
+}
+'''
+
+[head]
+"src/shrinks.rs" = '''
+pub fn tangled(x: i32) -> i32 {
+    match x {
+{{repeat 5}}        {i} => {i},
+{{end}}        _ => -1,
+    }
+}
+'''
+"src/grows.rs" = '''
+pub fn tangled(x: i32) -> i32 {
+    match x {
+{{repeat 6}}        {i} => {i},
+{{end}}        _ => -1,
+    }
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/grows.rs"
+entity = "tangled"
+state = "grew"

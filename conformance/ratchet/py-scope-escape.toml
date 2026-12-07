@@ -1,4 +1,5 @@
 description = "Measured code may not leave for a place where it is no longer judged: a path the profile excludes, or a file newly marked as generated."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_scope_escape"
 profile = '''
 schema = 1
 

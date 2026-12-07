@@ -1,0 +1,41 @@
+# No language definition yet: Go projects get their commands discovered and their linters' findings
+# ratcheted, without structural analysis.
+name = "go"
+markers = ["go.mod"]
+lockfiles = ["go.sum"]
+
+[[runner]]
+exec = ""
+
+[[command]]
+id = "test"
+kind = "test"
+run = "go test ./..."
+class = "heavy"
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "go vet ./..."
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "golangci-lint run"
+when_any = [".golangci.yml", ".golangci.yaml", ".golangci.toml"]
+
+[[tool]]
+name = "go-test"
+match = '\bgo\s+test\b'
+signature = '(?m)^ok\s'
+version = "go version"
+
+[[tool]]
+name = "go-vet"
+match = '\bgo\s+vet\b'
+version = "go version"
+
+[[tool]]
+name = "golangci-lint"
+match = '\bgolangci-lint\b'
+version = "golangci-lint --version"

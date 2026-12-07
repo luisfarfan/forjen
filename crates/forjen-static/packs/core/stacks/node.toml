@@ -1,0 +1,119 @@
+name = "node"
+languages = ["typescript"]
+markers = ["package.json"]
+lockfiles = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb", "npm-shrinkwrap.json"]
+
+[[runner]]
+when = "pnpm-lock.yaml"
+exec = "pnpm exec "
+scripts = "pnpm run "
+
+[[runner]]
+when = "yarn.lock"
+exec = "yarn "
+scripts = "yarn run "
+
+[[runner]]
+when = "bun.lock"
+exec = "bunx "
+scripts = "bun run "
+
+[[runner]]
+when = "bun.lockb"
+exec = "bunx "
+scripts = "bun run "
+
+[[runner]]
+exec = "npx --no-install "
+scripts = "npm run "
+
+[[command]]
+id = "types"
+kind = "types"
+run = "{exec}tsc --noEmit"
+when_any = ["tsconfig.json"]
+class = "heavy"
+
+[[command]]
+id = "test"
+kind = "test"
+run = "{exec}vitest run"
+when_any = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"]
+class = "heavy"
+
+[[command]]
+id = "test"
+kind = "test"
+run = "{exec}jest"
+when_any = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "package.json~\"jest\":"]
+class = "heavy"
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "{exec}eslint ."
+when_any = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yml"]
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "{exec}biome check ."
+when_any = ["biome.json", "biome.jsonc"]
+
+[[tool]]
+name = "vitest"
+match = '\bvitest\b'
+signature = 'Tests\s+(?:\d+ \w+ \| )*?(\d+) passed'
+version = "vitest --version"
+
+[tool.canary]
+file = "forjen-canary.test.js"
+dirs = ["src", "tests", "test", "."]
+content = "test('forjen canary: this test must fail', () => {\n  throw new Error('forjen canary');\n});\n"
+expect = "forjen-canary"
+
+[[tool]]
+name = "jest"
+match = '\b(?:jest|ng\s+test)\b'
+signature = 'Tests:\s+(?:\d+ \w+, )*?(\d+) passed'
+version = "jest --version"
+
+[tool.canary]
+file = "forjen-canary.test.js"
+dirs = ["src", "tests", "test", "__tests__", "."]
+content = "test('forjen canary: this test must fail', () => {\n  throw new Error('forjen canary');\n});\n"
+expect = "forjen-canary"
+
+[[tool]]
+name = "tsc"
+match = '\b(?:tsc|vue-tsc|astro\s+check)\b'
+version = "tsc --version"
+
+[tool.canary]
+file = "forjen-canary.ts"
+dirs = ["src", "."]
+content = "export const forjenCanary: number = 'not a number';\n"
+expect = "forjen-canary"
+
+[[tool]]
+name = "eslint"
+match = '\b(?:eslint|ng\s+lint|next\s+lint)\b'
+version = "eslint --version"
+
+[tool.canary]
+file = "forjen-canary.js"
+dirs = ["src", "."]
+content = "const = ;\n"
+expect = "forjen-canary"
+
+[[tool]]
+name = "biome"
+match = '\bbiome\s+(?:check|lint|ci)\b'
+signature = 'Checked (\d+) files?'
+version = "biome --version"
+
+[tool.canary]
+file = "forjen-canary.js"
+dirs = ["src", "."]
+content = "const = ;\n"
+expect = "forjen-canary"

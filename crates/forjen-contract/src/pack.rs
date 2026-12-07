@@ -65,6 +65,10 @@ pub struct LanguageDef {
     /// Metrics that mean nothing in this language and are never reported.
     #[serde(default)]
     pub not_applicable: Vec<String>,
+    /// The lines of a named function defined inside another count in the outer one too. Off where
+    /// functions routinely build and return their members, each measured on its own.
+    #[serde(default = "yes")]
+    pub nested_lines_count_in_parent: bool,
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.
@@ -125,6 +129,11 @@ pub struct Names {
     /// For anonymous functions: `parent kind → field` holding the name (`variable_declarator = "name"`).
     #[serde(default)]
     pub from_parent: BTreeMap<String, String>,
+    /// For anonymous functions passed to a call outside any function: `call kind → field` holding the
+    /// callee. Route handlers and test bodies registered at module level are entities named after the
+    /// call that takes them (`app.get callback`).
+    #[serde(default)]
+    pub callback_of: BTreeMap<String, String>,
     /// Anonymous functions without a named parent are part of their enclosing function, not entities.
     #[serde(default)]
     pub anonymous_are_entities: bool,
@@ -176,6 +185,9 @@ pub struct Suppressions {
     /// Expressions that find a suppression inside a comment or one of `kinds`.
     #[serde(default)]
     pub patterns: Vec<String>,
+    /// A suppression that matches this is never justified, whatever it says (file-wide switches).
+    #[serde(default)]
+    pub unjustifiable: String,
     /// A suppression is justified when the comment also matches this (names its codes and gives a reason).
     #[serde(default)]
     pub justified: String,
@@ -214,15 +226,41 @@ fn yes() -> bool {
     true
 }
 
-/// `stacks/<name>.toml`: how to recognize a stack and which commands it usually verifies itself with.
+/// `stacks/<name>.toml`: how to recognize a stack, which commands it usually verifies itself with and how
+/// to tell that those commands did their work.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StackDef {
     pub name: String,
+    /// Language definitions this stack is analyzed with. Empty: findings only.
+    #[serde(default)]
+    pub languages: Vec<String>,
     /// Files whose presence means the stack is there.
     pub markers: Vec<String>,
+    /// Files that pin the dependencies: when they change, what was proven about a command is stale.
+    #[serde(default)]
+    pub lockfiles: Vec<String>,
+    #[serde(default, rename = "runner")]
+    pub runners: Vec<Runner>,
     #[serde(default, rename = "command")]
     pub commands: Vec<CommandTemplate>,
+    #[serde(default, rename = "tool")]
+    pub tools: Vec<ToolDef>,
+}
+
+/// How commands are launched in a project that uses a given package manager.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Runner {
+    /// File that reveals the package manager (`pnpm-lock.yaml`). Empty: the fallback.
+    #[serde(default)]
+    pub when: String,
+    /// Prefix that runs a tool of the project (`pnpm exec `, `uv run `). Replaces `{exec}` in templates.
+    #[serde(default)]
+    pub exec: String,
+    /// Prefix that runs a declared script (`pnpm run `).
+    #[serde(default)]
+    pub scripts: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -237,8 +275,22 @@ pub struct CommandTemplate {
     pub when_any: Vec<String>,
     #[serde(default)]
     pub class: ExecClass,
+}
+
+/// What is known about a tool: how to recognize it in a command and how to tell it worked.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ToolDef {
+    pub name: String,
+    /// Expression that recognizes the tool in a command line or a script body.
+    #[serde(rename = "match")]
+    pub pattern: String,
+    /// Expression whose capture is a count of work done (tests run, files checked).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub signature: String,
+    /// Command that prints the tool's version, part of the evidence key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary: Option<CanaryTemplate>,
 }
@@ -248,7 +300,7 @@ pub struct CommandTemplate {
 pub struct CanaryTemplate {
     /// File name of the sentinel.
     pub file: String,
-    /// Directories tried in order; the first that exists holds the sentinel.
+    /// Directories tried in order; the first that exists holds the sentinel. `.` is the project root.
     pub dirs: Vec<String>,
     pub content: String,
     pub expect: String,

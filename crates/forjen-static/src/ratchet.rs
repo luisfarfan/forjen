@@ -259,7 +259,7 @@ pub fn logic_share(analysis: &Analysis) -> f64 {
     let mut reach = 0;
     for entity in functions {
         if entity.line > reach {
-            covered += entity.code_lines; // outermost functions only: nested ones are inside their parent
+            covered += entity.span_lines.max(entity.code_lines); // outermost only, with what they hold
             reach = entity.end;
         }
     }

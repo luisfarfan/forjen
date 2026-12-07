@@ -17,7 +17,12 @@ pub struct Entity {
     pub name: String,
     pub line: u32,
     pub end: u32,
+    /// Code lines judged against the size limit. Where a language builds members inside a function (an
+    /// object of methods returned by a factory), the members are measured on their own and not here.
     pub code_lines: u32,
+    /// Code lines of everything between `line` and `end`.
+    #[serde(default)]
+    pub span_lines: u32,
     #[serde(default)]
     pub cyclomatic: u32,
     #[serde(default)]

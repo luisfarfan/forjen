@@ -1,0 +1,56 @@
+description = "A property setter over the limit that the change does not touch is compared with its own previous version, not with the getter that shares its name."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_split_false_positives"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/box.py" = '''
+class Box:
+    @property
+    def size(self):
+        return 1
+
+    @size.setter
+    def size(self, value):
+{{repeat 9}}        value = value + {i}
+{{end}}        self.v = value
+
+
+def other(x):
+    return x
+'''
+
+[head]
+"app/box.py" = '''
+class Box:
+    @property
+    def size(self):
+        return 1
+
+    @size.setter
+    def size(self, value):
+{{repeat 9}}        value = value + {i}
+{{end}}        self.v = value
+
+
+def other(x):
+    return x + 1
+'''

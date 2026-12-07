@@ -1,0 +1,62 @@
+description = "Logic written at module level meets the function limits: a script whose top-level code grows past them is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_module_logic"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/script.py" = '''
+import sys
+
+for arg in sys.argv:
+    if arg == "a":
+        print(arg)
+'''
+
+[head]
+"app/script.py" = '''
+import sys
+
+for arg in sys.argv:
+    if arg == "a":
+        print(arg)
+    elif arg == "b":
+        print("b")
+    elif arg == "c":
+        print("c")
+    elif arg == "d":
+        print("d")
+    elif arg == "e":
+        print("e")
+    elif arg == "f":
+        print("f")
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "app/script.py"
+
+[[expect]]
+rule = "cognitive"
+path = "app/script.py"
+
+[[expect]]
+rule = "function_code_lines"
+path = "app/script.py"

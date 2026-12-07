@@ -1,0 +1,61 @@
+description = "A new import from a component to one it is forbidden to depend on is a finding at the import; the same import in an old, untouched file is not charged."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_layers"
+profile = '''
+schema = 1
+
+[[boundaries.component]]
+name = "domain"
+paths = ["src/domain/**"]
+
+[[boundaries.component]]
+name = "infrastructure"
+paths = ["src/infrastructure/**"]
+
+[[boundaries.component]]
+name = "application"
+paths = ["src/application/**"]
+
+[[boundaries.forbidden]]
+from = "domain"
+to = "infrastructure"
+why = "domain stays pure"
+'''
+
+[base]
+"src/domain/model.ts" = '''
+export const TOTAL = 1;
+'''
+"src/infrastructure/repo.ts" = '''
+export const ROWS: number[] = [];
+'''
+"src/domain/old.ts" = '''
+import { ROWS } from '../infrastructure/repo';
+export const OLD = ROWS;
+'''
+"src/application/use.ts" = '''
+import { TOTAL } from '../domain/model';
+export const M = TOTAL;
+'''
+
+[head]
+"src/domain/model.ts" = '''
+import { ROWS } from '../infrastructure/repo';
+export const TOTAL = ROWS.length;
+'''
+"src/infrastructure/repo.ts" = '''
+export const ROWS: number[] = [];
+'''
+"src/domain/old.ts" = '''
+import { ROWS } from '../infrastructure/repo';
+export const OLD = ROWS;
+'''
+"src/application/use.ts" = '''
+import { TOTAL } from '../domain/model';
+export const M = TOTAL;
+export const N = 2;
+'''
+
+[[expect]]
+rule = "layer"
+path = "src/domain/model.ts"
+entity = "src/infrastructure/repo.ts"

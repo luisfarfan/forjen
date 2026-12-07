@@ -1,0 +1,44 @@
+description = "A decorated class already over its size limits may be edited but may not gain a method."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+class_methods = 4
+class_code_lines = 12
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/feature/panel.ts" = '''
+@Component({ selector: 'x' })
+export class Panel {
+{{repeat 6}}  op{i}(amount: number): number {
+    return amount + {i};
+  }
+{{end}}}
+'''
+
+[head]
+"src/feature/panel.ts" = '''
+@Component({ selector: 'x' })
+export class Panel {
+{{repeat 7}}  op{i}(amount: number): number {
+    return amount + {i};
+  }
+{{end}}}
+'''
+
+[[expect]]
+rule = "class_methods"
+path = "src/feature/panel.ts"
+entity = "Panel"
+state = "grew"
+
+[[expect]]
+rule = "class_code_lines"
+path = "src/feature/panel.ts"
+entity = "Panel"
+state = "grew"

@@ -1,0 +1,73 @@
+description = "A new import from a component to one it is forbidden to depend on is a finding at the import."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_layers"
+profile = '''
+schema = 1
+
+[[boundaries.component]]
+name = "orders-domain"
+paths = ["app/orders/domain/**"]
+
+[[boundaries.component]]
+name = "orders-application"
+paths = ["app/orders/application/**"]
+
+[[boundaries.component]]
+name = "orders-infrastructure"
+paths = ["app/orders/infrastructure/**"]
+
+[[boundaries.component]]
+name = "orders-api"
+paths = ["app/orders/api/**"]
+
+[[boundaries.component]]
+name = "billing-application"
+paths = ["app/billing/application/**"]
+
+[[boundaries.forbidden]]
+from = "orders-domain"
+to = "orders-infrastructure"
+why = "domain stays pure"
+
+[[boundaries.forbidden]]
+from = "billing-application"
+to = "orders-infrastructure"
+why = "modules meet at ports"
+'''
+
+[base]
+"app/orders/domain/model.py" = '''
+TOTAL = 1
+'''
+"app/orders/infrastructure/repo.py" = '''
+ROWS = []
+'''
+"app/orders/application/use.py" = '''
+from app.orders.domain import model
+M = model
+'''
+"app/billing/application/svc.py" = '''
+from app.orders.infrastructure import repo
+R = repo
+'''
+
+[head]
+"app/orders/domain/model.py" = '''
+from app.orders.infrastructure import repo
+TOTAL = repo
+'''
+"app/orders/infrastructure/repo.py" = '''
+ROWS = []
+'''
+"app/orders/application/use.py" = '''
+from app.orders.domain import model
+M = model
+'''
+"app/billing/application/svc.py" = '''
+from app.orders.infrastructure import repo
+R = repo
+'''
+
+[[expect]]
+rule = "layer"
+path = "app/orders/domain/model.py"
+entity = "app/orders/infrastructure/repo.py"

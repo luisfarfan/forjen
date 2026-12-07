@@ -1,0 +1,20 @@
+description = "A suppression that names what it silences and says why after a double dash is not counted."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
+
+[base]
+"app/m.py" = '''
+import json
+
+
+def load(raw):
+    return json.loads(raw)
+'''
+
+[head]
+"app/m.py" = '''
+import json
+
+
+def load(raw):
+    return json.loads(raw)  # noqa: S301 -- the payload is our own fixed table
+'''

@@ -1,0 +1,47 @@
+description = "A new function over a limit is a finding; a new function within the limits is not."
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/app.ts" = '''
+export function ok(): number {
+  return 1;
+}
+'''
+
+[head]
+"src/app.ts" = '''
+export function ok(): number {
+  return 1;
+}
+
+export function fine(x: number): number {
+  if (x) {
+    return 1;
+  }
+  return 0;
+}
+
+export function tangled(x: number): number {
+  if (x === 0) {
+    return 0;
+  }
+{{repeat 5}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/app.ts"
+entity = "tangled"
+state = "new"

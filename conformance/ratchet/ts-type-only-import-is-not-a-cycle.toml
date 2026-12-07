@@ -1,0 +1,24 @@
+description = "A type-only import is erased at runtime and closes no cycle."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+[base]
+"src/a.ts" = '''
+export const A = 1;
+'''
+"src/b.ts" = '''
+import { A } from './a';
+export const B = A;
+export type Shape = { a: number };
+'''
+
+[head]
+"src/a.ts" = '''
+import type { Shape } from './b';
+export const A = 1;
+export const S: Shape | null = null;
+'''
+"src/b.ts" = '''
+import { A } from './a';
+export const B = A;
+export type Shape = { a: number };
+'''

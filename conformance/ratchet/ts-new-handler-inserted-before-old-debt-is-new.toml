@@ -1,0 +1,48 @@
+description = "A new complex callback inserted before older ones is new code and meets the limits; the older ones, which only shifted down, are not charged."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/routes.ts" = '''
+app.get("/a", (a: number) => {
+{{repeat 6}}  if (a === {i}) { hit("/a{i}"); }
+{{end}}});
+app.get("/b", (a: number) => {
+{{repeat 6}}  if (a === {i}) { hit("/b{i}"); }
+{{end}}});
+'''
+
+[head]
+"src/core/routes.ts" = '''
+app.get("/n", (a: number) => {
+{{repeat 9}}  if (a === {i}) { hit("/n{i}"); }
+{{end}}});
+app.get("/a", (a: number) => {
+{{repeat 6}}  if (a === {i}) { hit("/a{i}"); }
+{{end}}});
+app.get("/b", (a: number) => {
+{{repeat 6}}  if (a === {i}) { hit("/b{i}"); }
+{{end}}});
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/core/routes.ts"
+
+[[expect]]
+rule = "function_code_lines"
+path = "src/core/routes.ts"
+
+[[expect]]
+rule = "cognitive"
+path = "src/core/routes.ts"

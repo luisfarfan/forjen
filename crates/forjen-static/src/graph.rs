@@ -39,7 +39,10 @@ impl Graph {
             let declared = boundaries.roots.get(&lang.def.name);
             let roots = declared.unwrap_or(&lang.def.imports.roots);
             for import in &analysis.imports {
-                for target in resolve(lang, roots, path, import, snapshot) {
+                let aliased = boundaries.aliases.iter().find_map(|(alias, target)| {
+                    import.module.strip_prefix(alias.as_str()).map(|rest| Import { module: format!("/{target}{rest}"), ..import.clone() })
+                });
+                for target in resolve(lang, roots, path, aliased.as_ref().unwrap_or(import), snapshot) {
                     if &target != path {
                         let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.deferred };
                         let slot = graph.edges.entry((path.clone(), target)).or_insert(edge);
@@ -77,7 +80,7 @@ impl Graph {
     /// The forbidden dependency an edge breaks, if any.
     pub fn violation<'a>(&self, src: &str, dst: &str, rules: &'a [Forbidden]) -> Option<&'a Forbidden> {
         let (from, to) = (self.component.get(src)?, self.component.get(dst)?);
-        rules.iter().find(|rule| &rule.from == from && &rule.to == to)
+        rules.iter().find(|rule| wildcard(&rule.from, from) && wildcard(&rule.to, to) && !rule.except.iter().any(|e| wildcard(e, from)))
     }
 }
 
@@ -101,6 +104,22 @@ fn resolve(lang: &Lang, roots: &[String], importer: &str, import: &Import, files
         return named;
     }
     candidates.iter().find_map(|c| find(c)).into_iter().collect()
+}
+
+/// `*` in a pattern matches any run of characters.
+fn wildcard(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(mut rest) = name.strip_prefix(first) else { return false };
+    let mut last_was_star = false;
+    for part in parts {
+        last_was_star = part.is_empty();
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
+        }
+    }
+    rest.is_empty() || last_was_star || !pattern.contains('*') && rest.is_empty()
 }
 
 fn dir(path: &str) -> &str {
@@ -145,7 +164,9 @@ fn dotted(roots: &[String], importer: &str, module: &str) -> Vec<String> {
 
 fn pathlike(roots: &[String], importer: &str, module: &str) -> Vec<String> {
     let mut bases: Vec<String> = Vec::new();
-    if module.starts_with('.') {
+    if let Some(absolute) = module.strip_prefix('/') {
+        bases.extend(normalize(absolute)); // an alias, already mapped to a repository path
+    } else if module.starts_with('.') {
         bases.extend(normalize(&join(dir(importer), module)));
     } else {
         bases.extend(roots.iter().map(|root| join(root, module)));
@@ -293,7 +314,15 @@ mod tests {
     }
 
     #[test]
+    fn wildcards_match_component_names() {
+        assert!(wildcard("domain", "domain") && !wildcard("domain", "domain-x") && !wildcard("domain", "x"));
+        assert!(wildcard("*", "anything") && wildcard("*-domain", "billing-domain") && !wildcard("*-domain", "billing-infra"));
+        assert!(wildcard("billing-*", "billing-domain") && wildcard("a*c", "abc") && !wildcard("a*c", "abd"));
+    }
+
+    #[test]
     fn resolves_module_paths() {
+        assert_eq!(pathlike(&[], "src/feature/b.ts", "/src/core/a"), ["src/core/a"]);
         assert_eq!(dotted(&["".into(), "src".into()], "src/app/main.py", "app.core.db"), ["app/core/db", "src/app/core/db"]);
         assert_eq!(dotted(&[], "src/app/api/routes.py", "..core"), ["src/app/core"]);
         assert_eq!(dotted(&[], "src/app/api/routes.py", "."), ["src/app/api"]);

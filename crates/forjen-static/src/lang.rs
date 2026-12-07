@@ -47,6 +47,7 @@ pub struct Lang {
     keep: Vec<(String, String)>,
     pub suppressions: Vec<Regex>,
     pub justified: Option<Regex>,
+    pub unjustifiable: Option<Regex>,
     pub imports: Vec<Regex>,
     pub deferred_under: Option<Regex>,
     pub deferred: Option<Regex>,
@@ -99,9 +100,10 @@ impl Lang {
         let optional = |text: &String, what: &str| if text.is_empty() { Ok(None) } else { rx(text, what).map(Some) };
         let deferred_under = optional(&def.imports.deferred_under, "deferred_under")?;
         let deferred = optional(&def.imports.deferred, "deferred")?;
+        let unjustifiable = optional(&def.suppressions.unjustifiable, "unjustifiable")?;
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, suppressions, justified, imports, deferred_under, deferred })
+        Ok(Lang { def, roles, booleans, keep, suppressions, justified, unjustifiable, imports, deferred_under, deferred })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {
@@ -144,6 +146,7 @@ impl Lang {
             kinds.extend(self.booleans.keys());
             kinds.extend(self.keep.iter().map(|(parent, _)| parent));
             kinds.extend(self.def.names.from_parent.keys());
+            kinds.extend(self.def.names.callback_of.keys());
             kinds.extend(self.def.params.ignore_kinds.iter());
             kinds.sort();
             for kind in kinds {
@@ -154,6 +157,7 @@ impl Lang {
             let mut fields: Vec<&String> = self.def.names.fields.iter().collect();
             fields.extend(self.keep.iter().map(|(_, field)| field));
             fields.extend(self.def.names.from_parent.values());
+            fields.extend(self.def.names.callback_of.values());
             for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {
                 if !field.is_empty() && language.field_id_for_name(field).is_none() {
                     return Err(format!("language {}: grammar {name} has no field {field:?}", self.def.name));

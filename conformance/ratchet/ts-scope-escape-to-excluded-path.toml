@@ -1,0 +1,38 @@
+description = "Moving a function over a limit to a path the profile excludes, growing it on the way, does not drop its debt: the new path is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_scope_escape"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 4
+
+[sources]
+exclude = ["src/generated/**"]
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/svc.ts" = '''
+export function tangled(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[head]
+"src/generated/svc.ts" = '''
+export function tangled(x: number): number {
+{{repeat 7}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[[expect]]
+rule = "scope-escape"
+path = "src/generated/svc.ts"

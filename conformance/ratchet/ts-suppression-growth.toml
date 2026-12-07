@@ -1,0 +1,22 @@
+description = "A file that already has an unjustified suppression may not gain another one."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
+
+[base]
+"src/core/a.ts" = '''
+// eslint-disable-next-line
+export const A = 1;
+export const B = 2;
+'''
+
+[head]
+"src/core/a.ts" = '''
+// eslint-disable-next-line
+export const A = 1;
+// eslint-disable-next-line
+export const B = 2;
+'''
+
+[[expect]]
+rule = "suppression"
+path = "src/core/a.ts"
+state = "grew"

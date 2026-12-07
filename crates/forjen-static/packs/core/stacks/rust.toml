@@ -1,0 +1,70 @@
+name = "rust"
+languages = ["rust"]
+markers = ["Cargo.toml"]
+lockfiles = ["Cargo.lock", "rust-toolchain.toml", "rust-toolchain"]
+
+[[runner]]
+exec = ""
+
+[[command]]
+id = "test"
+kind = "test"
+run = "cargo test --workspace --locked"
+class = "heavy"
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
+class = "heavy"
+
+[[command]]
+id = "format"
+kind = "format"
+run = "cargo fmt --all --check"
+
+[[command]]
+id = "security"
+kind = "security"
+run = "cargo deny check"
+when_any = ["deny.toml"]
+
+[[tool]]
+name = "cargo-test"
+match = '\bcargo\s+(?:test|nextest)\b'
+signature = '(\d+) passed'
+version = "cargo --version"
+
+[tool.canary]
+file = "forjen_canary.rs"
+dirs = ["tests", "crates/*/tests"]
+content = "#[test]\nfn forjen_canary() {\n    panic!(\"forjen canary: this test must fail\");\n}\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "clippy"
+match = '\bcargo\s+clippy\b'
+version = "cargo clippy --version"
+
+[tool.canary]
+file = "forjen_canary.rs"
+dirs = ["tests", "crates/*/tests"]
+content = "#[test]\nfn forjen_canary() {\n    let unused: u32 = \"not a number\";\n}\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "rustfmt"
+match = '\bcargo\s+fmt\b'
+version = "cargo fmt --version"
+
+[tool.canary]
+file = "forjen_canary.rs"
+dirs = ["tests", "crates/*/tests"]
+content = "#[test]\nfn   forjen_canary( ) {     }\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "cargo-deny"
+match = '\bcargo\s+deny\b'
+signature = '(?:advisories|bans|licenses|sources) ok'
+version = "cargo deny --version"

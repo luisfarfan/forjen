@@ -1,0 +1,104 @@
+name = "python"
+languages = ["python"]
+markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]
+lockfiles = ["uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock", "requirements.txt", "requirements-dev.txt"]
+
+[[runner]]
+when = "uv.lock"
+exec = "uv run "
+
+[[runner]]
+when = "poetry.lock"
+exec = "poetry run "
+
+[[runner]]
+when = "pdm.lock"
+exec = "pdm run "
+
+[[runner]]
+exec = ""
+
+[[command]]
+id = "test"
+kind = "test"
+run = "{exec}pytest -q"
+when_any = ["pytest.ini", "conftest.py", "tests/conftest.py", "pyproject.toml~[tool.pytest", "setup.cfg~[tool:pytest]", "tox.ini~[pytest]", "pyproject.toml~pytest"]
+class = "heavy"
+
+[[command]]
+id = "lint"
+kind = "lint"
+run = "{exec}ruff check ."
+when_any = ["ruff.toml", ".ruff.toml", "pyproject.toml~[tool.ruff"]
+
+[[command]]
+id = "format"
+kind = "format"
+run = "{exec}ruff format --check ."
+when_any = ["pyproject.toml~[tool.ruff.format", "ruff.toml~[format]"]
+
+[[command]]
+id = "types"
+kind = "types"
+run = "{exec}mypy ."
+when_any = ["mypy.ini", "pyproject.toml~[tool.mypy", "setup.cfg~[mypy]"]
+
+[[command]]
+id = "types"
+kind = "types"
+run = "{exec}pyright"
+when_any = ["pyrightconfig.json", "pyproject.toml~[tool.pyright"]
+
+[[tool]]
+name = "pytest"
+match = '\bpytest\b'
+signature = '(\d+) passed'
+version = "pytest --version"
+
+[tool.canary]
+file = "test_forjen_canary.py"
+dirs = ["tests", "test", "."]
+content = "def test_forjen_canary():\n    assert False, \"forjen canary: this test must fail\"\n"
+expect = "test_forjen_canary"
+
+[[tool]]
+name = "ruff"
+match = '\bruff\s+check\b'
+signature = 'All checks passed'
+version = "ruff --version"
+
+[tool.canary]
+file = "forjen_canary.py"
+dirs = ["src", "."]
+content = "def forjen_canary(:\n    return\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "ruff-format"
+match = '\bruff\s+format\b'
+signature = '(\d+) files? already formatted'
+version = "ruff --version"
+
+[tool.canary]
+file = "forjen_canary.py"
+dirs = ["src", "."]
+content = "x   =   [1,2,\n  3]\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "mypy"
+match = '\bmypy\b'
+signature = 'no issues found in (\d+) source files?'
+version = "mypy --version"
+
+[tool.canary]
+file = "forjen_canary.py"
+dirs = ["src", "."]
+content = "forjen_canary: int = \"not a number\"\n"
+expect = "forjen_canary"
+
+[[tool]]
+name = "pyright"
+match = '\bpyright\b'
+signature = '(\d+) errors?'
+version = "pyright --version"

@@ -1,0 +1,13 @@
+description = "A comment that merely talks about a directive is not a suppression."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+// Never add an eslint-disable or a @ts-ignore here.
+export const A = 1;
+'''

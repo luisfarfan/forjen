@@ -1,0 +1,50 @@
+description = "A block of statements copied into a new place is a finding even when its names are changed; unrelated small code is not."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_duplication"
+profile = '''
+schema = 1
+
+[rules.duplication]
+min_lines = 6
+'''
+
+[base]
+"app/one.py" = '''
+def price(order):
+    subtotal = sum(line["qty"] * line["unit"] for line in order["lines"])
+    discount = subtotal * order.get("discount", 0)
+    taxed = (subtotal - discount) * (1 + order.get("tax", 0.18))
+    rounded = round(taxed, 2)
+    if rounded < 0:
+        raise ValueError("negative total")
+    return rounded
+'''
+
+[head]
+"app/one.py" = '''
+def price(order):
+    subtotal = sum(line["qty"] * line["unit"] for line in order["lines"])
+    discount = subtotal * order.get("discount", 0)
+    taxed = (subtotal - discount) * (1 + order.get("tax", 0.18))
+    rounded = round(taxed, 2)
+    if rounded < 0:
+        raise ValueError("negative total")
+    return rounded
+'''
+"app/two.py" = '''
+def quote(cart):
+    subtotal = sum(line["qty"] * line["unit"] for line in cart["lines"])
+    discount = subtotal * cart.get("discount", 0)
+    taxed = (subtotal - discount) * (1 + cart.get("tax", 0.18))
+    rounded = round(taxed, 2)
+    if rounded < 0:
+        raise ValueError("negative total")
+    return rounded
+'''
+"app/three.py" = '''
+def total(cart):
+    return round(sum(cart["lines"]), 2)
+'''
+
+[[expect]]
+rule = "duplication"
+path = "app/two.py"

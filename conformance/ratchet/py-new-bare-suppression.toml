@@ -1,0 +1,25 @@
+description = "Adding a suppression that names no code and gives no reason is a finding."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
+
+[base]
+"app/m.py" = '''
+import json
+
+
+def load(raw):
+    return json.loads(raw)
+'''
+
+[head]
+"app/m.py" = '''
+import json
+
+
+def load(raw):
+    return json.loads(raw)  # noqa
+'''
+
+[[expect]]
+rule = "suppression"
+path = "app/m.py"
+state = "grew"

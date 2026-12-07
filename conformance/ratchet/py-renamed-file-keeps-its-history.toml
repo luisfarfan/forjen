@@ -1,4 +1,5 @@
 description = "A file over the size limit that is renamed, with a small edit, is the same file: its size is not new."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_rename"
 
 [base]
 "src/big.py" = '''

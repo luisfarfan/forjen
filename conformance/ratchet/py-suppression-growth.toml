@@ -1,4 +1,5 @@
 description = "A file may not gain unjustified suppressions; a justified one, naming its code and reason, does not count."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
 
 [base]
 "src/app.py" = '''

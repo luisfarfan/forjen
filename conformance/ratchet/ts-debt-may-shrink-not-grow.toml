@@ -1,0 +1,52 @@
+description = "A function over a limit may be edited while it does not grow; when it grows, it is a finding."
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/shrinks.ts" = '''
+export function tangled(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+"src/grows.ts" = '''
+export function tangled(x: number): number {
+{{repeat 5}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[head]
+"src/shrinks.ts" = '''
+export function tangled(x: number): number {
+{{repeat 5}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+"src/grows.ts" = '''
+export function tangled(x: number): number {
+{{repeat 6}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/grows.ts"
+entity = "tangled"
+state = "grew"

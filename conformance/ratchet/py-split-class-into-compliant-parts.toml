@@ -1,0 +1,49 @@
+description = "Splitting a class over its limit into parts that each meet it is accepted: the debt is paid, not moved."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_displacement"
+profile = '''
+schema = 1
+
+[limits.python.source]
+file_code_lines = 30
+class_code_lines = 12
+class_methods = 4
+function_code_lines = 8
+cyclomatic = 4
+cognitive = 5
+nesting = 2
+params = 4
+
+[limits.python.test]
+file_code_lines = 300
+function_code_lines = 60
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/svc.py" = '''
+class Service:
+{{repeat 6}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+
+[head]
+"app/svc.py" = '''
+class Service:
+{{repeat 3}}    def op_{i}(self, amount):
+        return amount + {i}
+
+{{end}}'''
+"app/helper.py" = '''
+class Helper:
+    def op_4(self, amount):
+        return amount + 4
+
+    def op_5(self, amount):
+        return amount + 5
+
+    def op_6(self, amount):
+        return amount + 6
+'''

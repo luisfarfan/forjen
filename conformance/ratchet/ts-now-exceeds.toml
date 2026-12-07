@@ -1,0 +1,37 @@
+description = "A function that met a limit and no longer does is a finding, with its own state."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_function_growth"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/app.ts" = '''
+export function close(x: number): number {
+{{repeat 3}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[head]
+"src/app.ts" = '''
+export function close(x: number): number {
+{{repeat 4}}  if (x === {i}) {
+    return {i};
+  }
+{{end}}  return -1;
+}
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/app.ts"
+entity = "close"
+state = "now-exceeds"

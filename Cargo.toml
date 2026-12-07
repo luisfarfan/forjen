@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli"]
+members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli", "crates/forjen-admission"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ authors = ["FORJEN contributors"]
 [workspace.dependencies]
 forjen-contract = { path = "crates/forjen-contract", version = "0.1.0" }
 forjen-static = { path = "crates/forjen-static", version = "0.1.0" }
+forjen-admission = { path = "crates/forjen-admission", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

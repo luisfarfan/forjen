@@ -248,7 +248,8 @@ impl<'a> Walker<'a> {
     fn suppression(&mut self, node: Node<'_>) {
         let text = self.text(node);
         if self.lang.suppressions.iter().any(|rx| rx.is_match(text)) {
-            let justified = self.lang.justified.as_ref().is_some_and(|rx| rx.is_match(text));
+            let justified = self.lang.justified.as_ref().is_some_and(|rx| rx.is_match(text))
+                && !self.lang.unjustifiable.as_ref().is_some_and(|rx| rx.is_match(text));
             let shown: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
             self.suppressions.push(Suppression { line: node.start_position().row as u32 + 1, justified, text: shown });
         }
@@ -270,15 +271,20 @@ impl<'a> Walker<'a> {
         let mut inside = in_function;
         let mut own_scope: Option<String> = None;
         let mut class_index: Option<usize> = None;
+        let mut function_index: Option<usize> = None;
         if roles & role::FUNCTION != 0 {
             inside = true;
-            if let Some((name, name_id)) = self.entity_name(node) {
+            if let Some((name, name_id)) = self.entity_name(node, in_function) {
                 let qualified = qualify(scope, &name);
+                function_index = Some(self.entities.len());
                 self.function(node, &qualified, name_id);
-                own_scope = Some(qualified);
+                // A callback named after the call that takes it is not a namespace for what it holds.
+                if name_id.is_some() || !name.ends_with(" callback") {
+                    own_scope = Some(qualified);
+                }
             }
         } else if roles & role::CLASS != 0 {
-            if let Some((name, name_id)) = self.entity_name(node) {
+            if let Some((name, name_id)) = self.entity_name(node, in_function) {
                 let qualified = qualify(scope, &name);
                 class_index = Some(self.entities.len());
                 let (start, end) = Self::rows(node);
@@ -288,6 +294,7 @@ impl<'a> Walker<'a> {
                     line: start as u32 + 1,
                     end: end as u32 + 1,
                     code_lines: self.span(node),
+                    span_lines: self.span(node),
                     cyclomatic: 0,
                     cognitive: 0,
                     nesting: 0,
@@ -307,6 +314,16 @@ impl<'a> Walker<'a> {
         for child in node.children(&mut cursor) {
             self.collect(child, scope, inside, deferred);
         }
+        if let Some(index) = function_index.filter(|_| !self.lang.def.nested_lines_count_in_parent) {
+            let (mut nested, mut reach) = (0, 0);
+            for entity in &self.entities[index + 1..] {
+                if entity.line > reach {
+                    nested += entity.span_lines; // outermost nested entities only
+                    reach = entity.end;
+                }
+            }
+            self.entities[index].code_lines = self.entities[index].code_lines.saturating_sub(nested);
+        }
         if let Some(index) = class_index {
             let prefix = format!("{}.", self.entities[index].name);
             let mut members: Vec<String> = self.entities[index + 1..]
@@ -322,7 +339,7 @@ impl<'a> Walker<'a> {
     }
 
     /// The name of a function or class and, when the name is part of the node, the id of its name node.
-    fn entity_name(&self, node: Node<'_>) -> Option<(String, Option<usize>)> {
+    fn entity_name(&self, node: Node<'_>, in_function: bool) -> Option<(String, Option<usize>)> {
         let names = &self.lang.def.names;
         for field in &names.fields {
             if let Some(name) = node.child_by_field_name(field) {
@@ -338,12 +355,19 @@ impl<'a> Walker<'a> {
                 }
             }
         }
+        if !in_function {
+            // A callback registered at module level: named after the call that takes it.
+            let call = node.parent().into_iter().chain(node.parent().and_then(|p| p.parent())).find(|n| names.callback_of.contains_key(n.kind()));
+            if let Some(callee) = call.and_then(|c| c.child_by_field_name(&names.callback_of[c.kind()])) {
+                return Some((format!("{} callback", clean(self.text(callee))), None));
+            }
+        }
         names.anonymous_are_entities.then(|| (format!("<anonymous:{}>", node.start_position().row + 1), None))
     }
 
     fn function(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>) {
         let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
-        self.visit(node, 0, 0, &mut measure);
+        self.visit(node, 0, 0, true, &mut measure);
         let (start, end) = Self::rows(node);
         let entity = Entity {
             kind: EntityKind::Function,
@@ -351,6 +375,7 @@ impl<'a> Walker<'a> {
             line: start as u32 + 1,
             end: end as u32 + 1,
             code_lines: self.span(node),
+            span_lines: self.span(node),
             cyclomatic: measure.cyclomatic,
             cognitive: measure.cognitive,
             nesting: measure.nesting,
@@ -364,7 +389,7 @@ impl<'a> Walker<'a> {
 
     /// Complexity of the nodes that belong to one function: nested named functions and classes are
     /// entities of their own; anonymous functions belong to the function that holds them.
-    fn visit(&self, node: Node<'_>, level: u32, depth: u32, m: &mut Measure) {
+    fn visit(&self, node: Node<'_>, level: u32, depth: u32, in_function: bool, m: &mut Measure) {
         let chain = self.lang.is(node.kind(), role::CHAIN_PARENT);
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
@@ -373,8 +398,8 @@ impl<'a> Walker<'a> {
                 continue;
             }
             if roles & role::FUNCTION != 0 {
-                if self.entity_name(child).is_none() {
-                    self.visit(child, level + 1, depth, m);
+                if self.entity_name(child, in_function).is_none() {
+                    self.visit(child, level + 1, depth, true, m);
                 }
                 continue;
             }
@@ -397,7 +422,7 @@ impl<'a> Walker<'a> {
             }
             let deeper = u32::from(roles & role::NESTING != 0 && !chained);
             m.nesting = m.nesting.max(depth + deeper);
-            self.visit(child, level + deeper, depth + deeper, m);
+            self.visit(child, level + deeper, depth + deeper, in_function, m);
         }
     }
 
@@ -468,7 +493,7 @@ impl<'a> Walker<'a> {
     /// Control flow outside any function or class: a script's body is judged as one function.
     fn module_entity(&mut self, root: Node<'_>) {
         let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
-        self.visit(root, 0, 0, &mut measure);
+        self.visit(root, 0, 0, false, &mut measure);
         if measure.cyclomatic <= 1 {
             return;
         }
@@ -488,6 +513,7 @@ impl<'a> Walker<'a> {
             line: first.start_position().row as u32 + 1,
             end: Self::rows(*last).1 as u32 + 1,
             code_lines: statements.iter().map(|s| self.span(*s)).sum(),
+            span_lines: statements.iter().map(|s| self.span(*s)).sum(),
             cyclomatic: measure.cyclomatic,
             cognitive: measure.cognitive,
             nesting: measure.nesting,

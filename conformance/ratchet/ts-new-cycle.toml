@@ -1,0 +1,26 @@
+description = "An import that closes a cycle is a finding at the import."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_cycles"
+
+[base]
+"src/a.ts" = '''
+import { B } from './b';
+export const A = B + 1;
+'''
+"src/b.ts" = '''
+export const B = 1;
+'''
+
+[head]
+"src/a.ts" = '''
+import { B } from './b';
+export const A = B + 1;
+'''
+"src/b.ts" = '''
+import { A } from './a';
+export const B = typeof A === 'number' ? 1 : 2;
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "src/b.ts"
+entity = "src/a.ts"

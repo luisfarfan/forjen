@@ -1,0 +1,31 @@
+description = "A callback passed to a call at module level is a function like any other and meets the limits."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_typescript"
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+function_code_lines = 8
+cyclomatic = 4
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+
+[head]
+"src/core/a.ts" = '''
+export const A = 1;
+'''
+"src/core/boot.ts" = '''
+register((a: number) => {
+{{repeat 5}}  if (a === {i}) { hit({i}); }
+{{end}}});
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/core/boot.ts"
