@@ -27,10 +27,14 @@ pub struct Judged {
 pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String> {
     let change = diff::compare(base, head);
     let limits = policy.analysis_limits();
-    let head_files: Vec<(String, String)> = head.iter().map(|(p, t)| (p.clone(), t.clone())).collect();
+    let touched = change.touched();
+    // Outside the measured code only what the change touched is read: code that escaped the scope.
+    let head_files: Vec<(String, String)> =
+        head.iter().filter(|(p, _)| policy.measured(p) || touched.contains(*p)).map(|(p, t)| (p.clone(), t.clone())).collect();
     let head_all = analyze_many(&policy.languages, &head_files, &limits);
     let differing = change.differing();
-    let base_files: Vec<(String, String)> = base.iter().filter(|(p, _)| differing.contains(*p)).map(|(p, t)| (p.clone(), t.clone())).collect();
+    let base_files: Vec<(String, String)> =
+        base.iter().filter(|(p, _)| differing.contains(*p) && policy.measured(p)).map(|(p, t)| (p.clone(), t.clone())).collect();
     let mut base_all = analyze_many(&policy.languages, &base_files, &limits);
     for (path, analysis) in &head_all {
         if base.contains_key(path) && !differing.contains(path) {
@@ -56,7 +60,6 @@ pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String
     };
     let head_measured = measured(&head_all, true);
     let base_measured = measured(&base_all, false);
-    let touched = change.touched();
     let outside: Snapshot =
         head_all.iter().filter(|(p, _)| touched.contains(*p) && !head_measured.contains_key(*p)).map(|(p, a)| (p.clone(), a.clone())).collect();
     let mut findings = ratchet::evaluate(policy, &base_measured, &head_measured, &change)?;
