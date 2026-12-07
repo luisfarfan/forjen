@@ -20,7 +20,11 @@ pub enum Allowed {
     /// The rule reports without blocking (`blocking = false`).
     Advisory { reason: String },
     /// A declared exception with an owner and an end covers it.
-    Exception { reason: String, owner: String, expires: String },
+    Exception {
+        reason: String,
+        owner: String,
+        expires: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

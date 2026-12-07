@@ -36,7 +36,11 @@ pub struct Profile {
     pub boundaries: Option<Boundaries>,
     #[serde(default, rename = "exception", skip_serializing_if = "Vec::is_empty")]
     pub exceptions: Vec<Exception>,
-    #[serde(default, rename = "policy_change", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        rename = "policy_change",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub policy_changes: Vec<PolicyChange>,
 }
 
@@ -45,7 +49,11 @@ impl Profile {
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let profile: Profile = toml::from_str(text).map_err(|e| e.to_string())?;
         if profile.schema > crate::SCHEMA {
-            return Err(format!("profile schema {} is newer than this FORJEN ({})", profile.schema, crate::SCHEMA));
+            return Err(format!(
+                "profile schema {} is newer than this FORJEN ({})",
+                profile.schema,
+                crate::SCHEMA
+            ));
         }
         if profile.schema == 0 {
             return Err("profile schema must be 1 or greater".into());
@@ -61,7 +69,12 @@ impl Profile {
     fn validate(&self) -> Result<(), String> {
         let mut seen = std::collections::BTreeSet::new();
         for check in &self.checks {
-            if check.id.is_empty() || !check.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            if check.id.is_empty()
+                || !check
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
                 return Err(format!("check id {:?} must be [A-Za-z0-9_-]+", check.id));
             }
             if !seen.insert(&check.id) {
@@ -112,11 +125,19 @@ pub struct Harness {
     pub agents: Vec<String>,
     #[serde(default = "default_packs")]
     pub packs: Vec<String>,
+    /// Install the agents' hooks (a reminder when a session starts, a quality check when a turn ends).
+    #[serde(default = "yes")]
+    pub hooks: bool,
 }
 
 impl Default for Harness {
     fn default() -> Self {
-        Harness { mode: Mode::default(), agents: default_agents(), packs: default_packs() }
+        Harness {
+            mode: Mode::default(),
+            agents: default_agents(),
+            packs: default_packs(),
+            hooks: true,
+        }
     }
 }
 
@@ -162,7 +183,13 @@ pub struct Rule {
 
 impl Default for Rule {
     fn default() -> Self {
-        Rule { enabled: true, blocking: true, min_lines: None, tests: None, why: String::new() }
+        Rule {
+            enabled: true,
+            blocking: true,
+            min_lines: None,
+            tests: None,
+            why: String::new(),
+        }
     }
 }
 
@@ -222,6 +249,10 @@ pub struct CheckDecl {
     pub canary: Option<Canary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quarantine: Option<Quarantine>,
+    /// A person accepts that this command is judged by its exit code alone, and says why. Without it,
+    /// and without a signature or a canary, a pass proves nothing and counts as insufficient evidence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub accept_exit_code: String,
     /// Where the proposal came from (`pack:python`, `script:package.json#test`, `ci:.github/workflows/ci.yml`,
     /// `agent:<url>`). Informative.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -389,7 +420,15 @@ pub struct Exception {
 }
 
 /// Rules whose findings are about one function or class.
-const ENTITY_RULES: [&str; 7] = ["function_code_lines", "class_code_lines", "class_methods", "cyclomatic", "cognitive", "nesting", "params"];
+const ENTITY_RULES: [&str; 7] = [
+    "function_code_lines",
+    "class_code_lines",
+    "class_methods",
+    "cyclomatic",
+    "cognitive",
+    "nesting",
+    "params",
+];
 /// Rules whose findings carry a number an exception must cap.
 const MEASURED_RULES: [&str; 3] = ["file_code_lines", "data_file_code_lines", "suppression"];
 /// Fewer words than this do not explain why a rule should not apply.
@@ -405,12 +444,21 @@ impl Exception {
             return Err(format!("{name} needs an owner and an expiry date"));
         }
         let date = self.expires.as_bytes();
-        let iso = date.len() == 10 && date.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
+        let iso = date.len() == 10
+            && date.iter().enumerate().all(|(i, b)| {
+                if i == 4 || i == 7 {
+                    *b == b'-'
+                } else {
+                    b.is_ascii_digit()
+                }
+            });
         if !iso {
             return Err(format!("{name}: expires must be a date like 2026-12-31"));
         }
         if self.reason.split_whitespace().count() < REASON_WORDS {
-            return Err(format!("{name} needs a reason of at least {REASON_WORDS} words"));
+            return Err(format!(
+                "{name} needs a reason of at least {REASON_WORDS} words"
+            ));
         }
         if self.path.contains(['*', '?', '[', '{']) {
             return Err(format!("{name} must name one file, not a pattern"));
@@ -420,7 +468,9 @@ impl Exception {
             return Err(format!("{name} must name the function or class it is for"));
         }
         if (entity_rule || MEASURED_RULES.contains(&self.rule.as_str())) && self.max.is_none() {
-            return Err(format!("{name} must state the highest value it allows (max)"));
+            return Err(format!(
+                "{name} must state the highest value it allows (max)"
+            ));
         }
         Ok(())
     }
@@ -477,9 +527,13 @@ expect = "test_forjen_canary"
 "#;
         let p = Profile::from_toml(text).unwrap();
         assert!(p.checks[0].required);
-        assert_eq!(p.checks[0].canary.as_ref().unwrap().expect, "test_forjen_canary");
+        assert_eq!(
+            p.checks[0].canary.as_ref().unwrap().expect,
+            "test_forjen_canary"
+        );
         assert_eq!(Profile::from_toml(&p.to_toml()).unwrap(), p);
-        let twice = format!("{text}\n[[check]]\nid = \"test\"\nkind = \"lint\"\nrun = \"ruff check\"\n");
+        let twice =
+            format!("{text}\n[[check]]\nid = \"test\"\nkind = \"lint\"\nrun = \"ruff check\"\n");
         assert!(Profile::from_toml(&twice).unwrap_err().contains("twice"));
     }
 
@@ -496,7 +550,10 @@ expect = "test_forjen_canary"
             ("2030-01-01", "soon"),
         ] {
             assert!(good.contains(from));
-            assert!(Profile::from_toml(&good.replace(from, to)).is_err(), "{to:?} must be rejected");
+            assert!(
+                Profile::from_toml(&good.replace(from, to)).is_err(),
+                "{to:?} must be rejected"
+            );
         }
         let relation = "schema = 1\n[[exception]]\nrule = \"new-cycle\"\npath = \"a.py\"\nreason = \"the two modules merge in the next release\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
         Profile::from_toml(relation).unwrap();

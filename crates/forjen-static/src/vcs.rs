@@ -40,11 +40,19 @@ pub enum Base {
 fn command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
-    for setting in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.quotePath=false", "diff.external=", "core.pager=cat"] {
+    for setting in [
+        "core.fsmonitor=false",
+        "core.hooksPath=/dev/null",
+        "core.quotePath=false",
+        "diff.external=",
+        "core.pager=cat",
+    ] {
         cmd.arg("-c").arg(setting);
     }
     cmd.arg("--no-pager");
-    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C");
     cmd.stdin(Stdio::null());
     cmd
 }
@@ -52,12 +60,19 @@ fn command(root: &Path) -> Command {
 impl Repo {
     /// The repository that holds `dir`. `Ok(None)` when it is not in one; `Err` when git cannot run.
     pub fn discover(dir: &Path) -> Result<Option<Repo>, String> {
-        let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().map_err(|e| format!("git is not available: {e}"))?;
+        let output = command(dir)
+            .args(["rev-parse", "--show-toplevel"])
+            .output()
+            .map_err(|e| format!("git is not available: {e}"))?;
         if !output.status.success() {
             return Ok(None);
         }
-        let root = String::from_utf8_lossy(&output.stdout).trim_end_matches(['\n', '\r']).to_string();
-        Ok(Some(Repo { root: PathBuf::from(root) }))
+        let root = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(['\n', '\r'])
+            .to_string();
+        Ok(Some(Repo {
+            root: PathBuf::from(root),
+        }))
     }
 
     pub fn root(&self) -> &Path {
@@ -76,7 +91,8 @@ impl Repo {
 
     /// The directory shared by every worktree of the repository: where local state lives.
     pub fn common_dir(&self) -> Option<PathBuf> {
-        self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(PathBuf::from)
+        self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .map(PathBuf::from)
     }
 
     pub fn head(&self) -> Option<String> {
@@ -87,20 +103,33 @@ impl Repo {
         if rev.starts_with('-') {
             return None;
         }
-        self.line(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
+        self.line(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ])
     }
 
     pub fn tree_of(&self, commit: &str) -> Option<String> {
-        self.line(&["rev-parse", "--verify", "--quiet", &format!("{commit}^{{tree}}")])
+        self.line(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{commit}^{{tree}}"),
+        ])
     }
 
     pub fn is_shallow(&self) -> bool {
-        self.line(&["rev-parse", "--is-shallow-repository"]).as_deref() == Some("true")
+        self.line(&["rev-parse", "--is-shallow-repository"])
+            .as_deref()
+            == Some("true")
     }
 
     /// Uncommitted changes or untracked files.
     pub fn is_dirty(&self) -> bool {
-        self.run(&["status", "--porcelain", "--untracked-files=normal"]).is_none_or(|out| !out.is_empty())
+        self.run(&["status", "--porcelain", "--untracked-files=normal"])
+            .is_none_or(|out| !out.is_empty())
     }
 
     pub fn current_branch(&self) -> Option<String> {
@@ -112,7 +141,12 @@ impl Repo {
     pub fn integration_ref(&self, declared: &str) -> Option<String> {
         let mut candidates: Vec<String> = Vec::new();
         if declared.is_empty() {
-            if let Some(default) = self.line(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) {
+            if let Some(default) = self.line(&[
+                "symbolic-ref",
+                "--quiet",
+                "--short",
+                "refs/remotes/origin/HEAD",
+            ]) {
                 candidates.push(default);
             }
             for name in ["main", "master"] {
@@ -139,16 +173,25 @@ impl Repo {
     ///   not guess a base.
     pub fn base(&self, explicit: Option<&str>, declared_branch: &str) -> Result<Base, String> {
         if let Some(rev) = explicit {
-            return self.resolve(rev).map(Base::Commit).ok_or_else(|| format!("base {rev:?} is not a commit in this repository"));
+            return self
+                .resolve(rev)
+                .map(Base::Commit)
+                .ok_or_else(|| format!("base {rev:?} is not a commit in this repository"));
         }
-        let Some(head) = self.head() else { return Ok(Base::Nothing) };
+        let Some(head) = self.head() else {
+            return Ok(Base::Nothing);
+        };
         let Some(integration) = self.integration_ref(declared_branch) else {
             return Err("cannot find the integration branch: set project.integration_branch in forjen.toml or pass --base".into());
         };
         match self.merge_base(&head, &integration) {
             Some(base) => Ok(Base::Commit(base)),
-            None if self.is_shallow() => Err(format!("shallow clone: the history shared with {integration} is missing (git fetch --unshallow, or pass --base)")),
-            None => Err(format!("HEAD shares no history with {integration}: pass --base")),
+            None if self.is_shallow() => Err(format!(
+                "shallow clone: the history shared with {integration} is missing (git fetch --unshallow, or pass --base)"
+            )),
+            None => Err(format!(
+                "HEAD shares no history with {integration}: pass --base"
+            )),
         }
     }
 
@@ -156,7 +199,9 @@ impl Repo {
     pub fn paths(&self, rev: &Rev) -> Result<Vec<String>, String> {
         let mut out: Vec<String> = match rev {
             Rev::Commit(id) => {
-                let raw = self.run(&["ls-tree", "-r", "-z", "--full-tree", id]).ok_or_else(|| format!("cannot list {id}"))?;
+                let raw = self
+                    .run(&["ls-tree", "-r", "-z", "--full-tree", id])
+                    .ok_or_else(|| format!("cannot list {id}"))?;
                 raw.split(|b| *b == 0)
                     .filter_map(|entry| {
                         let entry = std::str::from_utf8(entry).ok()?;
@@ -169,12 +214,22 @@ impl Repo {
             }
             Rev::Worktree => {
                 let raw = self
-                    .run(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+                    .run(&[
+                        "ls-files",
+                        "-z",
+                        "--cached",
+                        "--others",
+                        "--exclude-standard",
+                    ])
                     .ok_or("cannot list the working tree")?;
                 raw.split(|b| *b == 0)
                     .filter_map(|p| std::str::from_utf8(p).ok())
                     .filter(|p| !p.is_empty())
-                    .filter(|p| safe::resolve(&self.root, p).is_ok_and(|full| std::fs::symlink_metadata(full).is_ok_and(|m| m.file_type().is_file())))
+                    .filter(|p| {
+                        safe::resolve(&self.root, p).is_ok_and(|full| {
+                            std::fs::symlink_metadata(full).is_ok_and(|m| m.file_type().is_file())
+                        })
+                    })
                     .map(str::to_string)
                     .collect()
             }
@@ -190,13 +245,20 @@ impl Repo {
         match rev {
             Rev::Worktree => Ok(paths
                 .iter()
-                .filter_map(|p| safe::read_text(&self.root, p, safe::MAX_FILE_BYTES).map(|text| (p.clone(), text)))
+                .filter_map(|p| {
+                    safe::read_text(&self.root, p, safe::MAX_FILE_BYTES)
+                        .map(|text| (p.clone(), text))
+                })
                 .collect()),
             Rev::Commit(id) => self.read_blobs(id, paths),
         }
     }
 
-    fn read_blobs(&self, commit: &str, paths: &[String]) -> Result<BTreeMap<String, String>, String> {
+    fn read_blobs(
+        &self,
+        commit: &str,
+        paths: &[String],
+    ) -> Result<BTreeMap<String, String>, String> {
         let wanted: Vec<&String> = paths.iter().filter(|p| !p.contains('\n')).collect();
         let mut child = command(&self.root)
             .args(["cat-file", "--batch"])
@@ -222,7 +284,9 @@ impl Repo {
                 }
                 continue;
             }
-            let size: u64 = fields[2].parse().map_err(|_| "git cat-file: unexpected header".to_string())?;
+            let size: u64 = fields[2]
+                .parse()
+                .map_err(|_| "git cat-file: unexpected header".to_string())?;
             if size > safe::MAX_FILE_BYTES {
                 skip(&mut reader, size + 1)?;
                 continue;
@@ -239,12 +303,80 @@ impl Repo {
         Ok(out)
     }
 
+    /// Path → an id of its content, for every file of a revision. Two revisions hold the same file when
+    /// the ids are equal. For the working tree, files that differ from the index are hashed from disk.
+    pub fn content_ids(&self, rev: &Rev) -> Result<BTreeMap<String, String>, String> {
+        let entries = |raw: Vec<u8>, id_field: usize| -> BTreeMap<String, String> {
+            raw.split(|b| *b == 0)
+                .filter_map(|entry| {
+                    let entry = std::str::from_utf8(entry).ok()?;
+                    let (meta, path) = entry.split_once('\t')?;
+                    Some((path.to_string(), meta.split(' ').nth(id_field)?.to_string()))
+                })
+                .collect()
+        };
+        match rev {
+            Rev::Commit(id) => Ok(entries(
+                self.run(&["ls-tree", "-r", "-z", "--full-tree", id])
+                    .ok_or_else(|| format!("cannot list {id}"))?,
+                2,
+            )),
+            Rev::Worktree => {
+                let mut out = entries(
+                    self.run(&["ls-files", "-s", "-z"])
+                        .ok_or("cannot list the index")?,
+                    1,
+                );
+                let status = self
+                    .run(&[
+                        "status",
+                        "--porcelain=v1",
+                        "-z",
+                        "--untracked-files=all",
+                        "--no-renames",
+                    ])
+                    .ok_or("cannot read the status of the working tree")?;
+                for entry in status
+                    .split(|b| *b == 0)
+                    .filter_map(|e| std::str::from_utf8(e).ok())
+                    .filter(|e| e.len() > 3)
+                {
+                    let path = &entry[3..];
+                    let on_disk = safe::resolve(&self.root, path).ok().filter(|full| {
+                        std::fs::symlink_metadata(full).is_ok_and(|m| m.file_type().is_file())
+                    });
+                    match on_disk.and_then(|full| std::fs::read(full).ok()) {
+                        Some(bytes) => out.insert(
+                            path.to_string(),
+                            format!("w:{}", crate::packs::sha256_hex(&bytes)),
+                        ),
+                        None => out.remove(path),
+                    };
+                }
+                Ok(out)
+            }
+        }
+    }
+
     /// How many of the last `commits` commits touched each file: where the code changes most.
     pub fn churn(&self, commits: u32) -> BTreeMap<String, u32> {
         let mut out = BTreeMap::new();
         let limit = format!("-n{commits}");
-        let Some(raw) = self.run(&["log", &limit, "--no-merges", "--name-only", "--format=", "-z"]) else { return out };
-        for path in raw.split(|b| *b == 0 || *b == b'\n').filter_map(|p| std::str::from_utf8(p).ok()).filter(|p| !p.is_empty()) {
+        let Some(raw) = self.run(&[
+            "log",
+            &limit,
+            "--no-merges",
+            "--name-only",
+            "--format=",
+            "-z",
+        ]) else {
+            return out;
+        };
+        for path in raw
+            .split(|b| *b == 0 || *b == b'\n')
+            .filter_map(|p| std::str::from_utf8(p).ok())
+            .filter(|p| !p.is_empty())
+        {
             *out.entry(path.to_string()).or_default() += 1;
         }
         out
@@ -252,7 +384,9 @@ impl Repo {
 }
 
 fn skip(reader: &mut impl Read, bytes: u64) -> Result<(), String> {
-    std::io::copy(&mut reader.take(bytes), &mut std::io::sink()).map(|_| ()).map_err(|e| e.to_string())
+    std::io::copy(&mut reader.take(bytes), &mut std::io::sink())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -264,13 +398,26 @@ mod tests {
         let ok = Command::new("git")
             .arg("-C")
             .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
             .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
-        assert!(ok.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+        assert!(
+            ok.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
     }
 
     #[test]
@@ -279,14 +426,22 @@ mod tests {
         assert!(Repo::discover(dir.path()).unwrap().is_none());
         git(dir.path(), &["init", "-q"]);
         let repo = Repo::discover(dir.path()).unwrap().unwrap();
-        assert_eq!(repo.base(None, "").unwrap(), Base::Nothing, "no commits: everything is new");
+        assert_eq!(
+            repo.base(None, "").unwrap(),
+            Base::Nothing,
+            "no commits: everything is new"
+        );
         fs::create_dir(dir.path().join("src")).unwrap();
         fs::write(dir.path().join("src/a.py"), "x = 1\n").unwrap();
         fs::write(dir.path().join(".gitignore"), "ignored/\n").unwrap();
         git(dir.path(), &["add", "-A"]);
         git(dir.path(), &["commit", "-q", "-m", "one"]);
         let first = repo.head().unwrap();
-        assert_eq!(repo.base(None, "").unwrap(), Base::Commit(first.clone()), "on the integration branch the base is its tip");
+        assert_eq!(
+            repo.base(None, "").unwrap(),
+            Base::Commit(first.clone()),
+            "on the integration branch the base is its tip"
+        );
         git(dir.path(), &["checkout", "-q", "-b", "topic"]);
         fs::write(dir.path().join("src/a.py"), "x = 2\n").unwrap();
         git(dir.path(), &["commit", "-q", "-am", "two"]);
@@ -295,14 +450,36 @@ mod tests {
         fs::write(dir.path().join("ignored/c.py"), "z = 1\n").unwrap();
         assert_eq!(repo.base(None, "").unwrap(), Base::Commit(first.clone()));
         assert!(repo.base(Some("nope"), "").is_err());
-        assert!(repo.base(None, "release").is_err(), "a declared branch that does not exist is not guessed");
+        assert!(
+            repo.base(None, "release").is_err(),
+            "a declared branch that does not exist is not guessed"
+        );
         let commit = Rev::Commit(first);
         assert_eq!(repo.paths(&commit).unwrap(), [".gitignore", "src/a.py"]);
-        assert_eq!(repo.paths(&Rev::Worktree).unwrap(), [".gitignore", "src/a.py", "src/b.py"]);
+        assert_eq!(
+            repo.paths(&Rev::Worktree).unwrap(),
+            [".gitignore", "src/a.py", "src/b.py"]
+        );
         let wanted = vec!["src/a.py".to_string(), "src/missing.py".to_string()];
         assert_eq!(repo.read(&commit, &wanted).unwrap()["src/a.py"], "x = 1\n");
-        assert_eq!(repo.read(&Rev::Worktree, &wanted).unwrap()["src/a.py"], "x = 2\n");
+        assert_eq!(
+            repo.read(&Rev::Worktree, &wanted).unwrap()["src/a.py"],
+            "x = 2\n"
+        );
         assert_eq!(repo.read(&commit, &wanted).unwrap().len(), 1);
+        let ids = repo.content_ids(&Rev::Worktree).unwrap();
+        let committed = repo
+            .content_ids(&Rev::Commit(repo.head().unwrap()))
+            .unwrap();
+        assert_eq!(
+            ids["src/a.py"], committed["src/a.py"],
+            "unchanged files keep the id git gave them"
+        );
+        assert!(ids["src/b.py"].starts_with("w:") && !committed.contains_key("src/b.py"));
+        assert_ne!(
+            committed["src/a.py"],
+            repo.content_ids(&commit).unwrap()["src/a.py"]
+        );
         assert!(repo.is_dirty());
         assert_eq!(repo.churn(10)["src/a.py"], 2);
         assert_eq!(repo.current_branch().as_deref(), Some("topic"));

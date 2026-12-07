@@ -6,15 +6,31 @@ use forjen_static::lang::Languages;
 
 fn run(path: &str, text: &str) -> Analysis {
     let langs = Languages::core();
-    let analysis = analyze(langs.for_path(path).unwrap(), path, text, &Limits::default());
+    let analysis = analyze(
+        langs.for_path(path).unwrap(),
+        path,
+        text,
+        &Limits::default(),
+    );
     assert_eq!(analysis.error, None);
     analysis
 }
 
 fn entity<'a>(analysis: &'a Analysis, name: &str) -> &'a Entity {
-    analysis.entities.iter().find(|e| e.name == name).unwrap_or_else(|| {
-        panic!("no entity {name}; have {:?}", analysis.entities.iter().map(|e| &e.name).collect::<Vec<_>>())
-    })
+    analysis
+        .entities
+        .iter()
+        .find(|e| e.name == name)
+        .unwrap_or_else(|| {
+            panic!(
+                "no entity {name}; have {:?}",
+                analysis
+                    .entities
+                    .iter()
+                    .map(|e| &e.name)
+                    .collect::<Vec<_>>()
+            )
+        })
 }
 
 const PYTHON: &str = r#""""Module documentation is not code."""
@@ -57,37 +73,64 @@ fn python_entities_and_metrics() {
     assert_eq!(class.methods, 2);
     assert_eq!(class.member_hashes.len(), 2);
     let save = entity(&a, "Service.save");
-    assert_eq!(save.params, 2, "self does not count; the bare * is not a parameter");
+    assert_eq!(
+        save.params, 2,
+        "self does not count; the bare * is not a parameter"
+    );
     // 1 + if + elif + and + or + for + if + comprehension for + comprehension if
     assert_eq!(save.cyclomatic, 9);
     assert_eq!(save.nesting, 3, "if > for > if");
     // if(1) + elif(1) + two operator runs(2) + for(2) + nested if(3) + else(1)
     assert_eq!(save.cognitive, 10);
-    assert_eq!(save.code_lines, 10, "the docstring and the comment are not code");
+    assert_eq!(
+        save.code_lines, 10,
+        "the docstring and the comment are not code"
+    );
     let helper = entity(&a, "helper");
-    assert_eq!((helper.params, helper.cyclomatic, helper.nesting), (3, 3, 1));
+    assert_eq!(
+        (helper.params, helper.cyclomatic, helper.nesting),
+        (3, 3, 1)
+    );
     assert_eq!(a.suppressions.len(), 1);
     assert!(!a.suppressions[0].justified);
     let modules: Vec<_> = a.imports.iter().map(|i| i.module.as_str()).collect();
     assert_eq!(modules, ["os", "pkg.sub"]);
     assert_eq!(a.imports[1].names, ["thing", "other"]);
-    assert!(a.entities.iter().all(|e| e.name != MODULE), "no control flow at module level");
+    assert!(
+        a.entities.iter().all(|e| e.name != MODULE),
+        "no control flow at module level"
+    );
 }
 
 #[test]
 fn moved_and_renamed_code_keeps_its_hash() {
-    let a = run("a.py", "def first(x):\n    if x:\n        return x + 1\n    return 0\n");
-    let b = run("b.py", "class Box:\n    def second(x):\n        # moved, renamed, re-indented\n        if x:\n            return x + 1\n\n        return 0\n");
+    let a = run(
+        "a.py",
+        "def first(x):\n    if x:\n        return x + 1\n    return 0\n",
+    );
+    let b = run(
+        "b.py",
+        "class Box:\n    def second(x):\n        # moved, renamed, re-indented\n        if x:\n            return x + 1\n\n        return 0\n",
+    );
     assert_eq!(entity(&a, "first").hash, entity(&b, "Box.second").hash);
-    let c = run("c.py", "def first(x):\n    if x:\n        return x + 2\n    return 0\n");
+    let c = run(
+        "c.py",
+        "def first(x):\n    if x:\n        return x + 2\n    return 0\n",
+    );
     assert_ne!(entity(&a, "first").hash, entity(&c, "first").hash);
 }
 
 #[test]
 fn a_script_body_is_an_entity() {
-    let a = run("tool.py", "import sys\n\nfor arg in sys.argv:\n    if arg == '-v':\n        print(arg)\n\n\ndef main():\n    pass\n");
+    let a = run(
+        "tool.py",
+        "import sys\n\nfor arg in sys.argv:\n    if arg == '-v':\n        print(arg)\n\n\ndef main():\n    pass\n",
+    );
     let module = entity(&a, MODULE);
-    assert_eq!((module.cyclomatic, module.nesting, module.code_lines), (3, 2, 3));
+    assert_eq!(
+        (module.cyclomatic, module.nesting, module.code_lines),
+        (3, 2, 3)
+    );
 }
 
 const TYPESCRIPT: &str = r#"import { a } from './a';
@@ -134,7 +177,10 @@ fn typescript_entities_and_metrics() {
     assert_eq!(pick.params, 2);
     // 1 + if + else-if + || + ternary
     assert_eq!(pick.cyclomatic, 5);
-    assert_eq!(pick.nesting, 1, "an else-if continues the chain, it does not nest");
+    assert_eq!(
+        pick.nesting, 1,
+        "an else-if continues the chain, it does not nest"
+    );
     // if(1) + else-if(1) + ||(1) + ternary inside a callback inside the chain(1+2) + else(1)
     assert_eq!(pick.cognitive, 7);
     let add = entity(&a, "Cart.add");
@@ -142,7 +188,11 @@ fn typescript_entities_and_metrics() {
     assert_eq!(add.nesting, 3, "switch > for > while");
     // 1 + case + for + while + &&
     assert_eq!(add.cyclomatic, 5);
-    assert_eq!(entity(&a, "Cart").methods, 2, "a field holding an arrow function is a method");
+    assert_eq!(
+        entity(&a, "Cart").methods,
+        2,
+        "a field holding an arrow function is a method"
+    );
     entity(&a, "Cart.total");
     entity(&a, "plain");
     let modules: Vec<_> = a.imports.iter().map(|i| i.module.as_str()).collect();
@@ -153,9 +203,15 @@ fn typescript_entities_and_metrics() {
 
 #[test]
 fn jsx_and_plain_javascript_parse() {
-    let a = run("ui/App.jsx", "export function App({ items }) {\n  return <ul>{items.map((i) => <li key={i}>{i}</li>)}</ul>;\n}\n");
+    let a = run(
+        "ui/App.jsx",
+        "export function App({ items }) {\n  return <ul>{items.map((i) => <li key={i}>{i}</li>)}</ul>;\n}\n",
+    );
     assert_eq!(entity(&a, "App").cyclomatic, 1);
-    let b = run("scripts/run.mjs", "const go = async (x) => { if (x) { await x(); } };\n");
+    let b = run(
+        "scripts/run.mjs",
+        "const go = async (x) => { if (x) { await x(); } };\n",
+    );
     assert_eq!(entity(&b, "go").cyclomatic, 2);
 }
 
@@ -204,11 +260,21 @@ fn rust_entities_and_metrics() {
     assert_eq!(find.cyclomatic, 6);
     assert_eq!(find.nesting, 2, "match > if");
     entity(&a, "Store.fmt");
-    assert_eq!(a.entities.iter().filter(|e| e.name == "Store" && e.kind == EntityKind::Class).count(), 2);
+    assert_eq!(
+        a.entities
+            .iter()
+            .filter(|e| e.name == "Store" && e.kind == EntityKind::Class)
+            .count(),
+        2
+    );
     let free = entity(&a, "free");
     assert_eq!((free.cyclomatic, free.nesting), (4, 2));
     let modules: Vec<_> = a.imports.iter().map(|i| i.module.as_str()).collect();
-    assert_eq!(modules, ["crate::model::Item"], "only imports inside the crate are edges");
+    assert_eq!(
+        modules,
+        ["crate::model::Item"],
+        "only imports inside the crate are edges"
+    );
     let justified: Vec<bool> = a.suppressions.iter().map(|s| s.justified).collect();
     assert_eq!(justified, [false, true]);
 }
@@ -227,12 +293,22 @@ fn clones_match_through_renamed_locals_and_changed_literals() {
     let hashes = |x: &Analysis| x.windows.iter().map(|w| w.hash.clone()).collect::<Vec<_>>();
     assert_eq!(hashes(&a), hashes(&b));
     let c = run("c.py", &repeated("row", "10").replace("compute(", "other("));
-    assert_ne!(hashes(&a), hashes(&c), "a different called function is different code");
+    assert_ne!(
+        hashes(&a),
+        hashes(&c),
+        "a different called function is different code"
+    );
 }
 
 #[test]
 fn generated_files_are_recognized_by_their_header() {
-    assert!(run("api.py", "# Code generated by protoc. DO NOT EDIT.\nx = 1\n").generated);
+    assert!(
+        run(
+            "api.py",
+            "# Code generated by protoc. DO NOT EDIT.\nx = 1\n"
+        )
+        .generated
+    );
     assert!(!run("api.py", "x = 'DO NOT EDIT'\n").generated);
 }
 
@@ -241,12 +317,25 @@ fn hostile_input_is_bounded() {
     let langs = Languages::core();
     let lang = langs.for_path("a.py").unwrap();
     let big = "x = 1\n".repeat(600_000);
-    assert!(analyze(lang, "a.py", &big, &Limits::default()).error.unwrap().contains("larger"));
+    assert!(
+        analyze(lang, "a.py", &big, &Limits::default())
+            .error
+            .unwrap()
+            .contains("larger")
+    );
     let deep = format!("x = {}1{}\n", "(".repeat(5000), ")".repeat(5000));
     let out = analyze_many(&langs, &[("deep.py".into(), deep)], &Limits::default());
     assert!(out["deep.py"].error.as_ref().unwrap().contains("deeper"));
     let broken = run("b.py", "def f(:\n   retur 3 +\nclass (\n");
-    assert!(broken.code_lines > 0, "a file that does not parse cleanly is still measured");
-    let binary = analyze(lang, "c.py", "\u{0}\u{1}\u{2}\u{fffd}\u{fffd}", &Limits::default());
+    assert!(
+        broken.code_lines > 0,
+        "a file that does not parse cleanly is still measured"
+    );
+    let binary = analyze(
+        lang,
+        "c.py",
+        "\u{0}\u{1}\u{2}\u{fffd}\u{fffd}",
+        &Limits::default(),
+    );
     assert_eq!(binary.error, None);
 }

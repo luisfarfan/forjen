@@ -41,7 +41,10 @@ pub struct Policy {
 pub fn globs(patterns: &[String]) -> Result<GlobSet, String> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let glob = GlobBuilder::new(pattern).literal_separator(true).build().map_err(|e| format!("glob {pattern:?}: {e}"))?;
+        let glob = GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+            .map_err(|e| format!("glob {pattern:?}: {e}"))?;
         builder.add(glob);
     }
     builder.build().map_err(|e| e.to_string())
@@ -50,7 +53,9 @@ pub fn globs(patterns: &[String]) -> Result<GlobSet, String> {
 impl Policy {
     pub fn new(profile: Profile, today: &str) -> Result<Policy, String> {
         let core = packs::core();
-        let defaults = core.policy_defaults()?.ok_or("the core pack has no policy.toml")?;
+        let defaults = core
+            .policy_defaults()?
+            .ok_or("the core pack has no policy.toml")?;
         let languages = Languages::compile(core.languages()?)?;
         let sources = &profile.sources;
         let mut language_tests = HashMap::new();
@@ -58,10 +63,18 @@ impl Policy {
             language_tests.insert(lang.def.name.clone(), globs(&lang.def.tests)?);
         }
         Ok(Policy {
-            include: if sources.include.is_empty() { None } else { Some(globs(&sources.include)?) },
+            include: if sources.include.is_empty() {
+                None
+            } else {
+                Some(globs(&sources.include)?)
+            },
             exclude: globs(&sources.exclude)?,
             always_excluded: globs(&defaults.exclude)?,
-            tests: if sources.tests.is_empty() { None } else { Some(globs(&sources.tests)?) },
+            tests: if sources.tests.is_empty() {
+                None
+            } else {
+                Some(globs(&sources.tests)?)
+            },
             generated: globs(&sources.generated)?,
             language_tests,
             today: today.into(),
@@ -73,7 +86,14 @@ impl Policy {
 
     /// The policy of a repository that declares nothing.
     pub fn default_for(today: &str) -> Policy {
-        Policy::new(Profile { schema: forjen_contract::SCHEMA, ..Profile::default() }, today).expect("the default policy is valid")
+        Policy::new(
+            Profile {
+                schema: forjen_contract::SCHEMA,
+                ..Profile::default()
+            },
+            today,
+        )
+        .expect("the default policy is valid")
     }
 
     pub fn language(&self, path: &str) -> Option<&Lang> {
@@ -101,7 +121,10 @@ impl Policy {
     pub fn kind(&self, path: &str) -> Kind {
         let is_test = match &self.tests {
             Some(set) => set.is_match(path),
-            None => self.language(path).and_then(|l| self.language_tests.get(&l.def.name)).is_some_and(|set| set.is_match(path)),
+            None => self
+                .language(path)
+                .and_then(|l| self.language_tests.get(&l.def.name))
+                .is_some_and(|set| set.is_match(path)),
         };
         if is_test { Kind::Test } else { Kind::Source }
     }
@@ -111,8 +134,20 @@ impl Policy {
         if def.def.not_applicable.iter().any(|m| m == metric) {
             return None;
         }
-        let declared = self.profile.limits.get(lang).and_then(|l| l.get(kind.as_str())).and_then(|l| l.get(metric));
-        declared.or_else(|| def.def.limits.get(kind.as_str()).and_then(|l| l.get(metric))).copied()
+        let declared = self
+            .profile
+            .limits
+            .get(lang)
+            .and_then(|l| l.get(kind.as_str()))
+            .and_then(|l| l.get(metric));
+        declared
+            .or_else(|| {
+                def.def
+                    .limits
+                    .get(kind.as_str())
+                    .and_then(|l| l.get(metric))
+            })
+            .copied()
     }
 
     pub fn rule(&self, name: &str) -> Rule {
@@ -121,14 +156,19 @@ impl Policy {
 
     /// The exception in force for a finding, if any: same rule, matching path and entity, not expired,
     /// and the value within its ceiling.
-    pub fn exception(&self, rule: &str, path: &str, entity: &str, value: Option<f64>) -> Option<&Exception> {
-        self.profile.exceptions.iter().find_map(|exception| {
-            let applies = exception.rule == rule
+    pub fn exception(
+        &self,
+        rule: &str,
+        path: &str,
+        entity: &str,
+        value: Option<f64>,
+    ) -> Option<&Exception> {
+        self.profile.exceptions.iter().find(|exception| {
+            exception.rule == rule
                 && exception.path == path
                 && (exception.entity.is_empty() || exception.entity == entity)
                 && exception.expires.as_str() >= self.today.as_str()
-                && exception.max.is_none_or(|max| value.unwrap_or(0.0) <= max);
-            applies.then_some(exception)
+                && exception.max.is_none_or(|max| value.unwrap_or(0.0) <= max)
         })
     }
 
@@ -165,7 +205,9 @@ mod tests {
 
     #[test]
     fn a_profile_overrides_scope_and_limits() {
-        let p = policy("schema = 1\n[sources]\ninclude = [\"src/**\"]\nexclude = [\"src/legacy/**\"]\ngenerated = [\"src/gen/**\"]\n[limits.python.source]\ncyclomatic = 10\n");
+        let p = policy(
+            "schema = 1\n[sources]\ninclude = [\"src/**\"]\nexclude = [\"src/legacy/**\"]\ngenerated = [\"src/gen/**\"]\n[limits.python.source]\ncyclomatic = 10\n",
+        );
         assert!(p.measured("src/a.py"));
         assert!(!p.measured("tools/a.py"));
         assert!(!p.measured("src/legacy/a.py"));
@@ -178,11 +220,27 @@ mod tests {
     fn exceptions_expire_and_have_a_ceiling() {
         let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"src/a.py\"\nentity = \"run\"\nreason = \"state machine pending its planned redesign\"\nowner = \"o\"\nexpires = \"2026-06-01\"\nmax = 30\n";
         let p = policy(text);
-        assert!(p.exception("cyclomatic", "src/a.py", "run", Some(25.0)).is_some());
-        assert!(p.exception("cyclomatic", "src/a.py", "run", Some(31.0)).is_none());
-        assert!(p.exception("cyclomatic", "src/a.py", "other", Some(25.0)).is_none());
-        assert!(p.exception("cognitive", "src/a.py", "run", Some(25.0)).is_none());
+        assert!(
+            p.exception("cyclomatic", "src/a.py", "run", Some(25.0))
+                .is_some()
+        );
+        assert!(
+            p.exception("cyclomatic", "src/a.py", "run", Some(31.0))
+                .is_none()
+        );
+        assert!(
+            p.exception("cyclomatic", "src/a.py", "other", Some(25.0))
+                .is_none()
+        );
+        assert!(
+            p.exception("cognitive", "src/a.py", "run", Some(25.0))
+                .is_none()
+        );
         let later = Policy::new(Profile::from_toml(text).unwrap(), "2026-06-02").unwrap();
-        assert!(later.exception("cyclomatic", "src/a.py", "run", Some(25.0)).is_none());
+        assert!(
+            later
+                .exception("cyclomatic", "src/a.py", "run", Some(25.0))
+                .is_none()
+        );
     }
 }

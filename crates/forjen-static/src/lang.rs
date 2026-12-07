@@ -84,7 +84,12 @@ impl Lang {
         let rx = |text: &String, what: &str| {
             Regex::new(text).map_err(|e| format!("language {}: {what} {text:?}: {e}", def.name))
         };
-        let suppressions = def.suppressions.patterns.iter().map(|p| rx(p, "suppression")).collect::<Result<_, _>>()?;
+        let suppressions = def
+            .suppressions
+            .patterns
+            .iter()
+            .map(|p| rx(p, "suppression"))
+            .collect::<Result<_, _>>()?;
         let justified = match def.suppressions.justified.as_str() {
             "" => None,
             text => Some(rx(&text.to_string(), "justified")?),
@@ -92,18 +97,51 @@ impl Lang {
         let mut imports = Vec::new();
         for pattern in &def.imports.patterns {
             let compiled = rx(&format!("(?m){pattern}"), "import")?;
-            if !compiled.capture_names().flatten().any(|name| name == "module") {
-                return Err(format!("language {}: import pattern {pattern:?} has no `module` capture", def.name));
+            if !compiled
+                .capture_names()
+                .flatten()
+                .any(|name| name == "module")
+            {
+                return Err(format!(
+                    "language {}: import pattern {pattern:?} has no `module` capture",
+                    def.name
+                ));
             }
             imports.push(compiled);
         }
-        let optional = |text: &String, what: &str| if text.is_empty() { Ok(None) } else { rx(text, what).map(Some) };
+        let optional = |text: &String, what: &str| {
+            if text.is_empty() {
+                Ok(None)
+            } else {
+                rx(text, what).map(Some)
+            }
+        };
         let deferred_under = optional(&def.imports.deferred_under, "deferred_under")?;
         let deferred = optional(&def.imports.deferred, "deferred")?;
         let unjustifiable = optional(&def.suppressions.unjustifiable, "unjustifiable")?;
-        let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
-        let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, suppressions, justified, unjustifiable, imports, deferred_under, deferred })
+        let booleans = n
+            .boolean
+            .iter()
+            .map(|b| (b.kind.clone(), b.operators.clone()))
+            .collect();
+        let keep = def
+            .shape
+            .keep
+            .iter()
+            .map(|k| (k.parent.clone(), k.field.clone()))
+            .collect();
+        Ok(Lang {
+            def,
+            roles,
+            booleans,
+            keep,
+            suppressions,
+            justified,
+            unjustifiable,
+            imports,
+            deferred_under,
+            deferred,
+        })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {
@@ -117,19 +155,29 @@ impl Lang {
     /// The operator of a boolean node (`and`, `&&`), or None when the node is not a boolean operator.
     pub fn boolean_operator<'t>(&self, node: tree_sitter::Node<'t>) -> Option<&'t str> {
         let operators = self.booleans.get(node.kind())?;
-        let op = node.child_by_field_name("operator").map(|o| o.kind()).unwrap_or("");
+        let op = node
+            .child_by_field_name("operator")
+            .map(|o| o.kind())
+            .unwrap_or("");
         (operators.is_empty() || operators.iter().any(|o| o == op)).then_some(op)
     }
 
     /// The identifier at `field` of a `parent` node keeps its text in the duplication shape.
     pub fn keeps(&self, parent: tree_sitter::Node<'_>, child: tree_sitter::Node<'_>) -> bool {
         self.keep.iter().any(|(kind, field)| {
-            parent.kind() == kind && parent.child_by_field_name(field).is_some_and(|n| n.id() == child.id())
+            parent.kind() == kind
+                && parent
+                    .child_by_field_name(field)
+                    .is_some_and(|n| n.id() == child.id())
         })
     }
 
     pub fn grammar_for(&self, extension: &str) -> &str {
-        self.def.grammars.get(extension).map(String::as_str).unwrap_or(&self.def.grammar)
+        self.def
+            .grammars
+            .get(extension)
+            .map(String::as_str)
+            .unwrap_or(&self.def.grammar)
     }
 
     /// Every node kind the definition names must exist in each grammar it is used with: a typo in a
@@ -140,8 +188,12 @@ impl Lang {
         grammars.sort();
         grammars.dedup();
         for name in grammars {
-            let language = grammar(name).ok_or_else(|| format!("language {}: unknown grammar {name:?}", self.def.name))?;
-            let known = |kind: &str| language.id_for_node_kind(kind, true) != 0 || language.id_for_node_kind(kind, false) != 0;
+            let language = grammar(name)
+                .ok_or_else(|| format!("language {}: unknown grammar {name:?}", self.def.name))?;
+            let known = |kind: &str| {
+                language.id_for_node_kind(kind, true) != 0
+                    || language.id_for_node_kind(kind, false) != 0
+            };
             let mut kinds: Vec<&String> = self.roles.keys().collect();
             kinds.extend(self.booleans.keys());
             kinds.extend(self.keep.iter().map(|(parent, _)| parent));
@@ -151,16 +203,25 @@ impl Lang {
             kinds.sort();
             for kind in kinds {
                 if !known(kind) {
-                    return Err(format!("language {}: grammar {name} has no node kind {kind:?}", self.def.name));
+                    return Err(format!(
+                        "language {}: grammar {name} has no node kind {kind:?}",
+                        self.def.name
+                    ));
                 }
             }
             let mut fields: Vec<&String> = self.def.names.fields.iter().collect();
             fields.extend(self.keep.iter().map(|(_, field)| field));
             fields.extend(self.def.names.from_parent.values());
             fields.extend(self.def.names.callback_of.values());
-            for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {
+            for field in fields
+                .into_iter()
+                .chain([&self.def.params.field, &self.def.params.single_field])
+            {
                 if !field.is_empty() && language.field_id_for_name(field).is_none() {
-                    return Err(format!("language {}: grammar {name} has no field {field:?}", self.def.name));
+                    return Err(format!(
+                        "language {}: grammar {name} has no field {field:?}",
+                        self.def.name
+                    ));
                 }
             }
         }
@@ -184,12 +245,17 @@ impl Languages {
             }
             langs.push(Lang::compile(def)?);
         }
-        Ok(Languages { langs, by_extension })
+        Ok(Languages {
+            langs,
+            by_extension,
+        })
     }
 
     /// The languages of the core pack.
     pub fn core() -> Languages {
-        let defs = crate::packs::core().languages().expect("core language definitions parse");
+        let defs = crate::packs::core()
+            .languages()
+            .expect("core language definitions parse");
         Languages::compile(defs).expect("core language definitions compile")
     }
 

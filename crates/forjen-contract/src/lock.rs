@@ -20,13 +20,23 @@ pub struct Lock {
 
 impl Lock {
     pub fn new(forjen: &str, mode: Mode) -> Self {
-        Lock { schema: crate::SCHEMA, forjen: forjen.into(), mode, packs: Vec::new(), files: Vec::new() }
+        Lock {
+            schema: crate::SCHEMA,
+            forjen: forjen.into(),
+            mode,
+            packs: Vec::new(),
+            files: Vec::new(),
+        }
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
         let lock: Lock = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if lock.schema > crate::SCHEMA {
-            return Err(format!("lock schema {} is newer than this FORJEN ({})", lock.schema, crate::SCHEMA));
+            return Err(format!(
+                "lock schema {} is newer than this FORJEN ({})",
+                lock.schema,
+                crate::SCHEMA
+            ));
         }
         Ok(lock)
     }
@@ -75,4 +85,7 @@ pub struct Managed {
     pub sha256: String,
     /// Where the content comes from: `pack/item`.
     pub source: String,
+    /// Which entry of the document, for kinds that own one of several (the hook's event).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }

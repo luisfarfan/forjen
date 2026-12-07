@@ -1,0 +1,125 @@
+# What to do about each finding. Read by `forjen explain <rule>` and printed with every blocking finding:
+# the message a developer or an agent acts on. Each entry says what the rule protects, then the moves
+# that fix the cause, then what does not count as a fix.
+
+function_code_lines = """
+A function this long does several things, and a reader has to hold all of them at once.
+Fix: name the steps. Each block that has a comment above it, or that you would describe with "and then",
+is a function waiting for its name. Extract the ones that compute something into functions that take
+values and return values; keep the orchestration in the original.
+Not a fix: splitting at an arbitrary line into `part1`/`part2`, or moving the body into a nested closure.
+"""
+
+cyclomatic = """
+Too many independent paths: every `if`, loop, `case`, `catch` and boolean operator adds one, and each
+path needs its own test.
+Fix: return early for the cases that end the function (guard clauses); replace a chain of `if x == …`
+with a lookup table or a dispatch map; give a compound condition a name (`is_refundable(order)`); move
+each branch's body into its own function so the original only decides.
+Not a fix: hiding the branches in a lambda or a comprehension, or merging them into one long boolean.
+"""
+
+cognitive = """
+The function is hard to follow: branches inside branches inside loops cost more than the same number
+side by side.
+Fix: flatten first. Invert the condition and return or `continue` early; extract the body of the inner
+loop; separate "decide" from "do" so that no branch both computes a condition and acts on another.
+Not a fix: the same nesting moved one level down into a helper that only this function calls.
+"""
+
+nesting = """
+Code this deep is read with a finger on the screen.
+Fix: guard clauses for the outer conditions (`if not ready: return`), `continue` for the items a loop
+skips, and a function for the innermost block, named after what it does to one item.
+"""
+
+params = """
+A long parameter list usually hides a concept: several of those values always travel together.
+Fix: group the values that are passed together everywhere into one type (a dataclass, an interface, a
+struct) and pass that; if a flag selects between two behaviours, write two functions.
+Not a fix: a `**kwargs` / `options: any` bag that hides the same list from the reader and the type checker.
+"""
+
+class_code_lines = """
+A class this large has more than one reason to change.
+Fix: look for the groups of methods that use the same fields and not the others: each group is a
+collaborator. Extract it as its own class and give the original a reference to it. Pure calculations
+that use no field belong in functions.
+"""
+
+class_methods = """
+Many methods on one class means many responsibilities behind one name.
+Fix: sort the methods by the fields they touch and by who calls them. Move each cluster to the type
+that owns its data; keep in this class only what coordinates them.
+Not a fix: moving methods to a mixin or a base class: the surface stays the same size.
+"""
+
+file_code_lines = """
+A file this long holds several modules.
+Fix: split along the seams that already exist: a type with its helpers, a group of functions with one
+caller, one feature. Move, do not rewrite: a moved function keeps its history and its debt, so the split
+itself adds no finding.
+"""
+
+data_file_code_lines = """
+A file that is mostly data (tables, fixtures, constants) has its own, higher limit, and this one is
+over it.
+Fix: move the data out of code (JSON, TOML, CSV next to it, loaded at start-up) or split it by the key
+that readers look things up by.
+"""
+
+duplication = """
+The same logic now lives in more places than before; a fix to one copy will miss the others.
+Fix: extract what is the same into one function and pass what differs as arguments. If the copies
+differ in one step, pass that step as a function. If two copies are similar by accident and will evolve
+apart, say so in the review instead of merging them: the rule is about knowledge, not about text.
+Not a fix: renaming variables or reordering lines; the comparison ignores names and layout.
+"""
+
+suppression = """
+A new directive silences a tool (`noqa`, `type: ignore`, `eslint-disable`, `@ts-ignore`, `#[allow]`)
+without saying why. The tool was right about something.
+Fix: correct what it reports. If the tool is wrong here, keep the directive, name the exact rule it
+silences and write the reason on the same line. File-wide switches are never accepted: silence one line.
+"""
+
+new-cycle = """
+This change makes two modules depend on each other, so neither can be understood, tested or reused
+without the other.
+Fix: find what both sides really need and move it to a third module they both import; or invert one
+direction: the lower-level module declares an interface (a protocol, a callback) and the higher-level
+one implements it. An import placed inside a function is not a fix: the cycle is still there.
+"""
+
+layer = """
+This import crosses a boundary the project declared (`[boundaries]` in forjen.toml): the inner part
+must not know about the outer one.
+Fix: depend on an abstraction the inner part owns and let the outer part provide the implementation,
+or move the code to the side of the boundary where its dependencies already are.
+"""
+
+scope-escape = """
+Code left the measured area without getting smaller: it was moved to an excluded or test path, or
+marked as generated. The limits would stop applying to it.
+Fix: keep the code where it is measured, and fix what it was moved to avoid. If the code really is
+generated, declare the generator's output path under `[sources] generated` in its own change.
+"""
+
+policy-loosening = """
+The change loosens the rules it is judged by (a higher limit, a new exclusion, a check made optional).
+Rules change in their own change: one that touches no measured code and records who decided and why:
+
+    [[policy_change]]
+    date = "YYYY-MM-DD"
+    owner = "who decided"
+    reason = "why the rule no longer fits"
+
+For one known case use a dated `[[exception]]` instead of moving the limit for everyone.
+"""
+
+protected-setting = """
+A setting the project protects moved in the unsafe direction (a coverage floor went down, a strict
+flag was removed, an ignore list grew).
+Fix: restore the value and fix what made you want to change it. To change it on purpose, update the
+`[[protected]]` entry in a change of its own.
+"""

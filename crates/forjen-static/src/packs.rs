@@ -33,21 +33,33 @@ impl Pack {
         let prefix = format!("{name}/");
         let files: BTreeMap<String, String> = embedded::FILES
             .iter()
-            .filter_map(|(path, text)| path.strip_prefix(&prefix).map(|rel| (rel.to_string(), text.to_string())))
+            .filter_map(|(path, text)| {
+                path.strip_prefix(&prefix)
+                    .map(|rel| (rel.to_string(), text.to_string()))
+            })
             .collect();
-        (!files.is_empty()).then(|| Pack { name: name.into(), origin: "embedded".into(), files })
+        (!files.is_empty()).then(|| Pack {
+            name: name.into(),
+            origin: "embedded".into(),
+            files,
+        })
     }
 
     pub fn embedded_names() -> Vec<String> {
-        let mut names: Vec<String> =
-            embedded::FILES.iter().filter_map(|(p, _)| p.split('/').next().map(str::to_string)).collect();
+        let mut names: Vec<String> = embedded::FILES
+            .iter()
+            .filter_map(|(p, _)| p.split('/').next().map(str::to_string))
+            .collect();
         names.sort();
         names.dedup();
         names
     }
 
     pub fn manifest(&self) -> Result<PackManifest, String> {
-        let text = self.files.get("pack.toml").ok_or_else(|| format!("pack {}: no pack.toml", self.name))?;
+        let text = self
+            .files
+            .get("pack.toml")
+            .ok_or_else(|| format!("pack {}: no pack.toml", self.name))?;
         toml::from_str(text).map_err(|e| format!("pack {}: pack.toml: {e}", self.name))
     }
 
@@ -68,7 +80,9 @@ impl Pack {
         self.files
             .iter()
             .filter(|(path, _)| path.starts_with(&prefix) && path.ends_with(".toml"))
-            .map(|(path, text)| toml::from_str(text).map_err(|e| format!("pack {}: {path}: {e}", self.name)))
+            .map(|(path, text)| {
+                toml::from_str(text).map_err(|e| format!("pack {}: {path}: {e}", self.name))
+            })
             .collect()
     }
 
@@ -82,14 +96,17 @@ impl Pack {
 
     pub fn remediation(&self) -> Result<Remediation, String> {
         match self.files.get("remediation.toml") {
-            Some(text) => toml::from_str(text).map_err(|e| format!("pack {}: remediation.toml: {e}", self.name)),
+            Some(text) => toml::from_str(text)
+                .map_err(|e| format!("pack {}: remediation.toml: {e}", self.name)),
             None => Ok(Remediation::new()),
         }
     }
 
     pub fn policy_defaults(&self) -> Result<Option<PolicyDefaults>, String> {
         match self.files.get("policy.toml") {
-            Some(text) => toml::from_str(text).map(Some).map_err(|e| format!("pack {}: policy.toml: {e}", self.name)),
+            Some(text) => toml::from_str(text)
+                .map(Some)
+                .map_err(|e| format!("pack {}: policy.toml: {e}", self.name)),
             None => Ok(None),
         }
     }

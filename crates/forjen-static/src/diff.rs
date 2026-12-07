@@ -34,19 +34,36 @@ pub fn compare(base: &Tree, head: &Tree) -> Change {
         change.renames.insert(new, old);
     }
     let renamed_from: BTreeSet<&String> = change.renames.values().collect();
-    change.deleted = gone.into_iter().filter(|p| !renamed_from.contains(p)).cloned().collect();
-    change.added = fresh.into_iter().filter(|p| !change.renames.contains_key(*p)).cloned().collect();
+    change.deleted = gone
+        .into_iter()
+        .filter(|p| !renamed_from.contains(p))
+        .cloned()
+        .collect();
+    change.added = fresh
+        .into_iter()
+        .filter(|p| !change.renames.contains_key(*p))
+        .cloned()
+        .collect();
     for path in &change.modified {
-        change.lines.insert(path.clone(), edited_lines(&base[path], &head[path]));
+        change
+            .lines
+            .insert(path.clone(), edited_lines(&base[path], &head[path]));
     }
     for (new, old) in &change.renames {
-        change.lines.insert(new.clone(), edited_lines(&base[old], &head[new]));
+        change
+            .lines
+            .insert(new.clone(), edited_lines(&base[old], &head[new]));
     }
     change
 }
 
 /// Head path → base path. Identical files first, then the most similar pairs.
-fn renames(base: &Tree, head: &Tree, gone: &[&String], fresh: &[&String]) -> BTreeMap<String, String> {
+fn renames(
+    base: &Tree,
+    head: &Tree,
+    gone: &[&String],
+    fresh: &[&String],
+) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut taken: BTreeSet<&String> = BTreeSet::new();
     let mut by_content: HashMap<&str, Vec<&String>> = HashMap::new();
@@ -54,17 +71,30 @@ fn renames(base: &Tree, head: &Tree, gone: &[&String], fresh: &[&String]) -> BTr
         by_content.entry(base[*old].as_str()).or_default().push(old);
     }
     for new in fresh {
-        let same = by_content.get(head[*new].as_str()).and_then(|olds| olds.iter().find(|o| !taken.contains(**o)));
+        let same = by_content
+            .get(head[*new].as_str())
+            .and_then(|olds| olds.iter().find(|o| !taken.contains(**o)));
         if let Some(old) = same {
             taken.insert(old);
             out.insert((*new).clone(), (*old).clone());
         }
     }
-    let left_new: Vec<&String> = fresh.iter().copied().filter(|n| !out.contains_key(*n)).collect();
-    let left_old: Vec<&String> = gone.iter().copied().filter(|o| !taken.contains(*o)).collect();
+    let left_new: Vec<&String> = fresh
+        .iter()
+        .copied()
+        .filter(|n| !out.contains_key(*n))
+        .collect();
+    let left_old: Vec<&String> = gone
+        .iter()
+        .copied()
+        .filter(|o| !taken.contains(*o))
+        .collect();
     let narrow = left_new.len() * left_old.len() > RENAME_PAIR_LIMIT;
-    let lines: HashMap<&String, HashMap<&str, u32>> =
-        left_old.iter().map(|p| (*p, line_counts(&base[*p]))).chain(left_new.iter().map(|p| (*p, line_counts(&head[*p])))).collect();
+    let lines: HashMap<&String, HashMap<&str, u32>> = left_old
+        .iter()
+        .map(|p| (*p, line_counts(&base[*p])))
+        .chain(left_new.iter().map(|p| (*p, line_counts(&head[*p]))))
+        .collect();
     let mut scored: Vec<(f64, &String, &String)> = Vec::new();
     for new in &left_new {
         for old in &left_old {
@@ -105,14 +135,19 @@ fn similarity(a: &HashMap<&str, u32>, b: &HashMap<&str, u32>) -> f64 {
     if total == 0 {
         return 0.0;
     }
-    let shared: u32 = a.iter().map(|(line, count)| (*count).min(b.get(line).copied().unwrap_or(0))).sum();
+    let shared: u32 = a
+        .iter()
+        .map(|(line, count)| (*count).min(b.get(line).copied().unwrap_or(0)))
+        .sum();
     f64::from(2 * shared) / f64::from(total)
 }
 
 /// The head lines (from 1) a change wrote. A pure deletion marks the line that follows it, so the code
 /// around what was removed counts as edited.
 pub fn edited_lines(base: &str, head: &str) -> BTreeSet<u32> {
-    let diff = TextDiff::configure().timeout(Duration::from_secs(5)).diff_lines(base, head);
+    let diff = TextDiff::configure()
+        .timeout(Duration::from_secs(5))
+        .diff_lines(base, head);
     let last = head.lines().count().max(1) as u32;
     let mut out = BTreeSet::new();
     for op in diff.ops() {
@@ -122,7 +157,9 @@ pub fn edited_lines(base: &str, head: &str) -> BTreeSet<u32> {
             DiffTag::Delete => {
                 out.insert((new.start as u32 + 1).min(last));
             }
-            DiffTag::Insert | DiffTag::Replace => out.extend((new.start as u32 + 1)..=(new.end as u32)),
+            DiffTag::Insert | DiffTag::Replace => {
+                out.extend((new.start as u32 + 1)..=(new.end as u32))
+            }
         }
     }
     out
@@ -133,21 +170,40 @@ mod tests {
     use super::*;
 
     fn tree(files: &[(&str, &str)]) -> Tree {
-        files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()
+        files
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect()
     }
 
     #[test]
     fn classifies_files() {
-        let base = tree(&[("keep.py", "a\n"), ("edit.py", "a\nb\nc\n"), ("drop.py", "x = 1\ny = 2\n"), ("old/name.py", "one\ntwo\nthree\nfour\n")]);
-        let head = tree(&[("keep.py", "a\n"), ("edit.py", "a\nB\nc\nd\n"), ("new.py", "fresh\n"), ("new/name.py", "one\ntwo\nthree\nFOUR\n")]);
+        let base = tree(&[
+            ("keep.py", "a\n"),
+            ("edit.py", "a\nb\nc\n"),
+            ("drop.py", "x = 1\ny = 2\n"),
+            ("old/name.py", "one\ntwo\nthree\nfour\n"),
+        ]);
+        let head = tree(&[
+            ("keep.py", "a\n"),
+            ("edit.py", "a\nB\nc\nd\n"),
+            ("new.py", "fresh\n"),
+            ("new/name.py", "one\ntwo\nthree\nFOUR\n"),
+        ]);
         let change = compare(&base, &head);
         assert_eq!(change.modified, BTreeSet::from(["edit.py".to_string()]));
         assert_eq!(change.added, BTreeSet::from(["new.py".to_string()]));
         assert_eq!(change.deleted, BTreeSet::from(["drop.py".to_string()]));
-        assert_eq!(change.renames, BTreeMap::from([("new/name.py".to_string(), "old/name.py".to_string())]));
+        assert_eq!(
+            change.renames,
+            BTreeMap::from([("new/name.py".to_string(), "old/name.py".to_string())])
+        );
         assert_eq!(change.lines["edit.py"], BTreeSet::from([2, 4]));
         assert_eq!(change.lines["new/name.py"], BTreeSet::from([4]));
-        assert!(change.edits("new.py", 1, 1), "an added file is edited as a whole");
+        assert!(
+            change.edits("new.py", 1, 1),
+            "an added file is edited as a whole"
+        );
         assert!(!change.edits("edit.py", 3, 3));
     }
 
@@ -168,7 +224,10 @@ mod tests {
 
     #[test]
     fn unrelated_files_are_not_renames() {
-        let change = compare(&tree(&[("a.py", "1\n2\n3\n4\n")]), &tree(&[("b.py", "1\nx\ny\nz\nw\n")]));
+        let change = compare(
+            &tree(&[("a.py", "1\n2\n3\n4\n")]),
+            &tree(&[("b.py", "1\nx\ny\nz\nw\n")]),
+        );
         assert!(change.renames.is_empty());
     }
 }

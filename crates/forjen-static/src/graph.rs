@@ -29,22 +29,42 @@ impl Graph {
     pub fn build(snapshot: &Snapshot, policy: &Policy) -> Result<Graph, String> {
         let mut graph = Graph::default();
         let boundaries = policy.profile.boundaries.clone().unwrap_or_default();
-        let components: Vec<(String, GlobSet)> =
-            boundaries.components.iter().map(|c| globs(&c.paths).map(|set| (c.name.clone(), set))).collect::<Result<_, _>>()?;
+        let components: Vec<(String, GlobSet)> = boundaries
+            .components
+            .iter()
+            .map(|c| globs(&c.paths).map(|set| (c.name.clone(), set)))
+            .collect::<Result<_, _>>()?;
         for (path, analysis) in snapshot {
             if let Some((name, _)) = components.iter().find(|(_, set)| set.is_match(path)) {
                 graph.component.insert(path.clone(), name.clone());
             }
-            let Some(lang) = policy.language(path) else { continue };
+            let Some(lang) = policy.language(path) else {
+                continue;
+            };
             let declared = boundaries.roots.get(&lang.def.name);
             let roots = declared.unwrap_or(&lang.def.imports.roots);
             for import in &analysis.imports {
                 let aliased = boundaries.aliases.iter().find_map(|(alias, target)| {
-                    import.module.strip_prefix(alias.as_str()).map(|rest| Import { module: format!("/{target}{rest}"), ..import.clone() })
+                    import
+                        .module
+                        .strip_prefix(alias.as_str())
+                        .map(|rest| Import {
+                            module: format!("/{target}{rest}"),
+                            ..import.clone()
+                        })
                 });
-                for target in resolve(lang, roots, path, aliased.as_ref().unwrap_or(import), snapshot) {
+                for target in resolve(
+                    lang,
+                    roots,
+                    path,
+                    aliased.as_ref().unwrap_or(import),
+                    snapshot,
+                ) {
                     if &target != path {
-                        let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.deferred };
+                        let edge = Edge {
+                            line: import.line,
+                            loads: lang.def.imports.cycles && !import.deferred,
+                        };
                         let slot = graph.edges.entry((path.clone(), target)).or_insert(edge);
                         slot.loads |= edge.loads;
                     }
@@ -69,29 +89,54 @@ impl Graph {
     pub fn component_edges(&self) -> BTreeMap<(String, String), (String, String, u32)> {
         let mut out = BTreeMap::new();
         for ((src, dst), edge) in &self.edges {
-            let (Some(a), Some(b)) = (self.component.get(src), self.component.get(dst)) else { continue };
+            let (Some(a), Some(b)) = (self.component.get(src), self.component.get(dst)) else {
+                continue;
+            };
             if a != b && edge.loads {
-                out.entry((a.clone(), b.clone())).or_insert((src.clone(), dst.clone(), edge.line));
+                out.entry((a.clone(), b.clone()))
+                    .or_insert((src.clone(), dst.clone(), edge.line));
             }
         }
         out
     }
 
     /// The forbidden dependency an edge breaks, if any.
-    pub fn violation<'a>(&self, src: &str, dst: &str, rules: &'a [Forbidden]) -> Option<&'a Forbidden> {
+    pub fn violation<'a>(
+        &self,
+        src: &str,
+        dst: &str,
+        rules: &'a [Forbidden],
+    ) -> Option<&'a Forbidden> {
         let (from, to) = (self.component.get(src)?, self.component.get(dst)?);
-        rules.iter().find(|rule| wildcard(&rule.from, from) && wildcard(&rule.to, to) && !rule.except.iter().any(|e| wildcard(e, from)))
+        rules.iter().find(|rule| {
+            wildcard(&rule.from, from)
+                && wildcard(&rule.to, to)
+                && !rule.except.iter().any(|e| wildcard(e, from))
+        })
     }
 }
 
-fn resolve(lang: &Lang, roots: &[String], importer: &str, import: &Import, files: &Snapshot) -> Vec<String> {
+fn resolve(
+    lang: &Lang,
+    roots: &[String],
+    importer: &str,
+    import: &Import,
+    files: &Snapshot,
+) -> Vec<String> {
     let candidates = match lang.def.imports.style.as_str() {
         "dotted" => dotted(roots, importer, &import.module),
         "path" => pathlike(roots, importer, &import.module),
         "rust" => rust(importer, &import.module),
         _ => Vec::new(),
     };
-    let find = |stem: &str| lang.def.imports.suffixes.iter().map(|suffix| format!("{stem}{suffix}")).find(|p| files.contains_key(p));
+    let find = |stem: &str| {
+        lang.def
+            .imports
+            .suffixes
+            .iter()
+            .map(|suffix| format!("{stem}{suffix}"))
+            .find(|p| files.contains_key(p))
+    };
     let mut named = Vec::new();
     for candidate in &candidates {
         for name in &import.names {
@@ -103,14 +148,20 @@ fn resolve(lang: &Lang, roots: &[String], importer: &str, import: &Import, files
     if !named.is_empty() {
         return named;
     }
-    candidates.iter().find_map(|c| find(c)).into_iter().collect()
+    candidates
+        .iter()
+        .find_map(|c| find(c))
+        .into_iter()
+        .collect()
 }
 
 /// `*` in a pattern matches any run of characters.
 fn wildcard(pattern: &str, name: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or("");
-    let Some(mut rest) = name.strip_prefix(first) else { return false };
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
     let mut last_was_star = false;
     for part in parts {
         last_was_star = part.is_empty();
@@ -206,14 +257,28 @@ fn rust(importer: &str, module: &str) -> Vec<String> {
         segments.remove(0);
     }
     // The last segments may name an item inside a module: try the longest module path first.
-    (1..=segments.len()).rev().map(|n| join(&base, &segments[..n].join("/"))).collect()
+    (1..=segments.len())
+        .rev()
+        .map(|n| join(&base, &segments[..n].join("/")))
+        .collect()
 }
 
 /// Strongly connected components with more than one node (Tarjan, without recursion).
 pub fn cycles(adj: &Adjacency) -> Vec<Vec<String>> {
-    let nodes: Vec<&String> = adj.keys().chain(adj.values().flatten()).collect::<BTreeSet<_>>().into_iter().collect();
+    let nodes: Vec<&String> = adj
+        .keys()
+        .chain(adj.values().flatten())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let ids: HashMap<&String, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
-    let next: Vec<Vec<usize>> = nodes.iter().map(|n| adj.get(*n).map_or(Vec::new(), |t| t.iter().map(|x| ids[x]).collect())).collect();
+    let next: Vec<Vec<usize>> = nodes
+        .iter()
+        .map(|n| {
+            adj.get(*n)
+                .map_or(Vec::new(), |t| t.iter().map(|x| ids[x]).collect())
+        })
+        .collect();
     let n = nodes.len();
     let (mut index, mut low, mut on) = (vec![usize::MAX; n], vec![0usize; n], vec![false; n]);
     let (mut stack, mut counter, mut out) = (Vec::new(), 0usize, Vec::new());
@@ -265,12 +330,17 @@ pub fn cycles(adj: &Adjacency) -> Vec<Vec<String>> {
 
 /// Node → index of its cycle, for nodes that are in one.
 pub fn cycle_index(adj: &Adjacency) -> BTreeMap<String, usize> {
-    cycles(adj).into_iter().enumerate().flat_map(|(i, nodes)| nodes.into_iter().map(move |n| (n, i))).collect()
+    cycles(adj)
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, nodes)| nodes.into_iter().map(move |n| (n, i)))
+        .collect()
 }
 
 /// The shortest path from `start` to `goal`, both included.
 pub fn reaches(adj: &Adjacency, start: &str, goal: &str) -> Option<Vec<String>> {
-    let mut previous: BTreeMap<String, Option<String>> = BTreeMap::from([(start.to_string(), None)]);
+    let mut previous: BTreeMap<String, Option<String>> =
+        BTreeMap::from([(start.to_string(), None)]);
     let mut queue = VecDeque::from([start.to_string()]);
     while let Some(node) = queue.pop_front() {
         if node == goal {
@@ -308,29 +378,65 @@ mod tests {
     #[test]
     fn finds_cycles_and_paths() {
         let graph = adj(&[("a", "b"), ("b", "c"), ("c", "a"), ("c", "d"), ("e", "e")]);
-        assert_eq!(cycles(&graph), vec![vec!["a".to_string(), "b".into(), "c".into()]]);
+        assert_eq!(
+            cycles(&graph),
+            vec![vec!["a".to_string(), "b".into(), "c".into()]]
+        );
         assert_eq!(reaches(&graph, "b", "a").unwrap(), ["b", "c", "a"]);
         assert!(reaches(&graph, "d", "a").is_none());
     }
 
     #[test]
     fn wildcards_match_component_names() {
-        assert!(wildcard("domain", "domain") && !wildcard("domain", "domain-x") && !wildcard("domain", "x"));
-        assert!(wildcard("*", "anything") && wildcard("*-domain", "billing-domain") && !wildcard("*-domain", "billing-infra"));
-        assert!(wildcard("billing-*", "billing-domain") && wildcard("a*c", "abc") && !wildcard("a*c", "abd"));
+        assert!(
+            wildcard("domain", "domain")
+                && !wildcard("domain", "domain-x")
+                && !wildcard("domain", "x")
+        );
+        assert!(
+            wildcard("*", "anything")
+                && wildcard("*-domain", "billing-domain")
+                && !wildcard("*-domain", "billing-infra")
+        );
+        assert!(
+            wildcard("billing-*", "billing-domain")
+                && wildcard("a*c", "abc")
+                && !wildcard("a*c", "abd")
+        );
     }
 
     #[test]
     fn resolves_module_paths() {
-        assert_eq!(pathlike(&[], "src/feature/b.ts", "/src/core/a"), ["src/core/a"]);
-        assert_eq!(dotted(&["".into(), "src".into()], "src/app/main.py", "app.core.db"), ["app/core/db", "src/app/core/db"]);
-        assert_eq!(dotted(&[], "src/app/api/routes.py", "..core"), ["src/app/core"]);
+        assert_eq!(
+            pathlike(&[], "src/feature/b.ts", "/src/core/a"),
+            ["src/core/a"]
+        );
+        assert_eq!(
+            dotted(&["".into(), "src".into()], "src/app/main.py", "app.core.db"),
+            ["app/core/db", "src/app/core/db"]
+        );
+        assert_eq!(
+            dotted(&[], "src/app/api/routes.py", "..core"),
+            ["src/app/core"]
+        );
         assert_eq!(dotted(&[], "src/app/api/routes.py", "."), ["src/app/api"]);
-        assert_eq!(pathlike(&[], "web/src/a/b.ts", "../c/d.js"), ["web/src/c/d.js", "web/src/c/d"]);
+        assert_eq!(
+            pathlike(&[], "web/src/a/b.ts", "../c/d.js"),
+            ["web/src/c/d.js", "web/src/c/d"]
+        );
         assert!(pathlike(&[], "a.ts", "../../outside").is_empty());
         assert!(pathlike(&[], "a.ts", "react").is_empty());
-        assert_eq!(rust("crates/x/src/a/b.rs", "crate::model::Item"), ["crates/x/src/model/Item", "crates/x/src/model"]);
-        assert_eq!(rust("crates/x/src/a/b.rs", "super::c"), ["crates/x/src/a/c"]);
-        assert_eq!(rust("crates/x/src/a/mod.rs", "self::c"), ["crates/x/src/a/c"]);
+        assert_eq!(
+            rust("crates/x/src/a/b.rs", "crate::model::Item"),
+            ["crates/x/src/model/Item", "crates/x/src/model"]
+        );
+        assert_eq!(
+            rust("crates/x/src/a/b.rs", "super::c"),
+            ["crates/x/src/a/c"]
+        );
+        assert_eq!(
+            rust("crates/x/src/a/mod.rs", "self::c"),
+            ["crates/x/src/a/c"]
+        );
     }
 }
