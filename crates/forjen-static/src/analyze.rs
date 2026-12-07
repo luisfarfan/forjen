@@ -170,6 +170,16 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
+    /// The members a class declares without a body.
+    fn signatures(&self, class: Node<'_>) -> u32 {
+        let kinds = &self.lang.def.nodes.signatures;
+        let Some(body) = class.child_by_field_name("body").filter(|_| !kinds.is_empty()) else {
+            return 0;
+        };
+        let mut cursor = body.walk();
+        body.children(&mut cursor).filter(|member| kinds.iter().any(|kind| kind == member.kind())).count() as u32
+    }
+
     fn reader(&self) -> Reader<'_> {
         Reader { lang: self.lang, src: self.src, code: &self.code }
     }
@@ -291,8 +301,8 @@ impl<'a> Walker<'a> {
                 name: qualified.clone(),
                 line: start as u32 + 1,
                 end: end as u32 + 1,
-                code_lines: self.reader().span(self.lang.outer(node)),
-                span_lines: self.reader().span(self.lang.outer(node)),
+                code_lines: self.reader().size(self.lang.outer(node)),
+                span_lines: self.reader().size(self.lang.outer(node)),
                 cyclomatic: 0,
                 cognitive: 0,
                 nesting: 0,
@@ -323,7 +333,7 @@ impl<'a> Walker<'a> {
                 .map(|e| e.hash.clone())
                 .collect();
             members.sort();
-            self.entities[index].methods = members.len() as u32;
+            self.entities[index].methods = members.len() as u32 + self.signatures(node);
             self.entities[index].member_hashes = members;
         }
     }
@@ -338,7 +348,7 @@ impl<'a> Walker<'a> {
             line: start as u32 + 1,
             end: end as u32 + 1,
             code_lines: self.reader().own_lines(node),
-            span_lines: self.reader().span(self.lang.outer(node)),
+            span_lines: self.reader().size(self.lang.outer(node)),
             cyclomatic: measure.cyclomatic,
             cognitive: measure.cognitive,
             nesting: measure.nesting,

@@ -317,6 +317,13 @@
           },
           "type": "array"
         },
+        "signatures": {
+          "description": "Members of a class declared without a body (abstract methods, overloads): they count as methods.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "string": {
           "default": [],
           "items": {

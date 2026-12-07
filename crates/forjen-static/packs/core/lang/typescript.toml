@@ -26,6 +26,7 @@ cognitive = ["if_statement", "for_statement", "for_in_statement", "while_stateme
 cognitive_flat = ["else_clause"]
 cognitive_same_level = [{ parent = "if_statement", field = "condition" }]
 decorators = ["decorator"]
+signatures = ["abstract_method_signature", "method_signature"]
 comment = ["comment"]
 block = ["statement_block"]
 import = ["import_statement", "export_statement"]

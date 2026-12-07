@@ -35,6 +35,7 @@ and methods per class. `forjen measure` prints FORJEN's side.
 | TypeScript: a factory's size included what it returns | `[built]`: members and the properties of returned objects are measured on their own |
 | TypeScript: a condition in parentheses inside another counted twice; `??=` did not count | `boolean_through`; logical assignments are boolean operators |
 | TypeScript: a class's methods included the callbacks of its fields | Only members are methods |
+| TypeScript: abstract methods and overloads were not methods | `signatures` |
 | The keyword `class` was read as a class node | Roles apply to named nodes only |
 
 Every one of these is data in the language definition or a general rule of the analyzer; none is a
@@ -50,7 +51,7 @@ branch on a language name.
 | D (web app) | TypeScript | 2,337 | 2 |
 | E (web app) | TypeScript | 2,212 | 3 |
 
-Classes (9,677 compared) agree in size everywhere; method counts differ in 8.
+Classes (9,677 compared) agree in size and in method count everywhere.
 
 The 39 in B are one cause, kept on purpose: the reference counts the comprehensions and conditionals
 written in a function's *decorators* (test parametrization) in its cyclomatic complexity, and not in
@@ -63,6 +64,12 @@ TypeScript and JavaScript files as an entity (`<module>`), which the reference d
 
 The fine points are pinned by two tests with the reference's numbers
 (`python_fine_points_match_the_reference`, `typescript_fine_points_match_the_reference`).
+
+## What the comparison cost, and found on the way
+
+Reading the parent of a node costs tree-sitter a walk from the root. The first version of "own
+lines" asked for it at every node, which made one 11,000-line file take 3.2 s; the parent now travels
+with the walk (0.4 s). Found by replaying real commits, not by a test.
 
 ## Limits of this evidence
 

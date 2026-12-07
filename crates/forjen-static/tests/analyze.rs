@@ -157,6 +157,11 @@ export class Cart {
   };
 }
 
+export abstract class Port {
+  abstract print(id: string): Promise<void>;
+  abstract open(): void;
+}
+
 export const store = signalStore(
   withMethods((state) => ({
     add(item: Item): void {
@@ -180,7 +185,7 @@ describe('cart', () => {
 #[test]
 fn typescript_fine_points_match_the_reference() {
     let a = run("src/fine.ts", TYPESCRIPT_FINE_POINTS);
-    assert_eq!(a.code_lines, 46, "the blank lines of a template string are not code");
+    assert_eq!(a.code_lines, 50, "the blank lines of a template string are not code");
     let numbers = |name: &str| {
         let e = entity(&a, name);
         (e.line, e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params)
@@ -196,13 +201,16 @@ fn typescript_fine_points_match_the_reference() {
     // A callback whose result a variable holds is that variable's, here and at any depth.
     assert_eq!(numbers("Cart.go"), (26, 8, 4, 5, 2, 0));
     assert_eq!(numbers("Cart.go.rows"), (27, 1, 2, 1, 0, 1));
+    // Members declared without a body are methods of the class and nothing to measure.
+    let port = entity(&a, "Port");
+    assert_eq!((port.line, port.code_lines, port.methods), (36, 4, 2));
     // A factory's own size leaves out the members of the object it returns.
-    assert_eq!(numbers("store"), (37, 2, 1, 0, 0, 1));
-    assert_eq!(numbers("store.add"), (38, 3, 2, 1, 1, 1));
-    assert_eq!(numbers("store.clear"), (41, 1, 1, 0, 0, 0));
+    assert_eq!(numbers("store"), (42, 2, 1, 0, 0, 1));
+    assert_eq!(numbers("store.add"), (43, 3, 2, 1, 1, 1));
+    assert_eq!(numbers("store.clear"), (46, 1, 1, 0, 0, 0));
     // Test blocks only group: `describe` and `it` are not entities, what they define is.
-    assert_eq!(numbers("build"), (46, 2, 2, 1, 0, 1));
-    assert_eq!(a.entities.len(), 10);
+    assert_eq!(numbers("build"), (51, 2, 2, 1, 0, 1));
+    assert_eq!(a.entities.len(), 11);
 }
 
 #[test]

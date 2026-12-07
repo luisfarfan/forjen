@@ -48,7 +48,17 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn span(&self, node: Node<'_>) -> u32 {
+        let (start, end) = Self::rows(node);
+        self.lines(start, end)
+    }
+
+    /// The code lines of a definition, with what is written before it and belongs to it.
+    pub(crate) fn size(&self, node: Node<'_>) -> u32 {
         let (start, end) = self.extent(node);
+        self.lines(start, end)
+    }
+
+    fn lines(&self, start: usize, end: usize) -> u32 {
         self.code.get(start..=end.min(self.code.len() - 1)).map_or(0, |rows| rows.iter().filter(|c| **c).count() as u32)
     }
 
@@ -56,8 +66,11 @@ impl<'a> Reader<'a> {
     pub(crate) fn extent(&self, node: Node<'_>) -> (usize, usize) {
         let (mut start, end) = Self::rows(node);
         let decorators = &self.lang.def.nodes.decorators;
+        if decorators.is_empty() {
+            return (start, end);
+        }
         let mut previous = node.prev_sibling();
-        while let Some(sibling) = previous.filter(|_| !decorators.is_empty()) {
+        while let Some(sibling) = previous {
             if decorators.iter().any(|kind| kind == sibling.kind()) {
                 start = sibling.start_position().row;
             } else if sibling.is_named() {
@@ -73,20 +86,19 @@ impl<'a> Reader<'a> {
     pub(crate) fn own_lines(&self, node: Node<'_>) -> u32 {
         let outer = self.lang.outer(node);
         let Some(built) = &self.lang.def.built else {
-            return self.span(outer);
+            return self.size(outer);
         };
         let returned = self.returned_objects(node, built);
         let (start, end) = self.extent(outer);
         let mut skip = vec![false; end + 1];
-        let mut stack: Vec<Node<'_>> = Vec::new();
+        // The parent travels with the node: asking the tree for it costs a walk from the root.
+        let mut stack: Vec<(Node<'_>, Node<'_>)> = Vec::new();
         let mut cursor = node.walk();
-        stack.extend(node.children(&mut cursor));
-        while let Some(child) = stack.pop() {
-            let parent = child.parent();
-            let member = self.roles(child) & role::CLASS != 0
-                || built.members.iter().any(|m| m.kind == child.kind() && parent.is_some_and(|p| p.kind() == m.parent));
+        stack.extend(node.children(&mut cursor).map(|child| (node, child)));
+        while let Some((parent, child)) = stack.pop() {
+            let member = self.roles(child) & role::CLASS != 0 || built.members.iter().any(|m| m.kind == child.kind() && parent.kind() == m.parent);
             let property = child.is_named()
-                && parent.is_some_and(|p| returned.contains(&p.id()))
+                && returned.contains(&parent.id())
                 && !built.except.iter().any(|kind| kind == child.kind())
                 && self.roles(child) & role::COMMENT == 0;
             if member || property {
@@ -96,7 +108,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let mut cursor = child.walk();
-            stack.extend(child.children(&mut cursor));
+            stack.extend(child.children(&mut cursor).map(|inner| (child, inner)));
         }
         (start..=end.min(self.code.len() - 1)).filter(|row| self.code[*row] && !skip[*row]).count() as u32
     }

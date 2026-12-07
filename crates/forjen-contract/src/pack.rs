@@ -118,6 +118,9 @@ pub struct Nodes {
     /// Nodes written before a definition that belong to it: the definition starts at the first one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
+    /// Members of a class declared without a body (abstract methods, overloads): they count as methods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signatures: Vec<String>,
     #[serde(default)]
     pub comment: Vec<String>,
     /// Statement containers, for the duplication windows.

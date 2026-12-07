@@ -165,6 +165,9 @@ impl Lang {
             kinds.extend(self.keep.iter().map(|(parent, _)| parent));
             kinds.extend(self.same_level.iter().map(|(parent, _)| parent));
             kinds.extend(self.def.nodes.wrapper.iter());
+            kinds.extend(self.def.nodes.decorators.iter());
+            kinds.extend(self.def.nodes.signatures.iter());
+            kinds.extend(self.def.nodes.boolean_through.iter());
             kinds.extend(self.def.names.from_parent.keys());
             kinds.extend(self.def.names.callback_of.keys());
             kinds.extend(self.def.params.ignore_kinds.iter());
