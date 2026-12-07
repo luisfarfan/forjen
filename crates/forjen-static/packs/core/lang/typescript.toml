@@ -26,6 +26,7 @@ cognitive = ["if_statement", "for_statement", "for_in_statement", "while_stateme
 cognitive_flat = ["else_clause"]
 cognitive_same_level = [{ parent = "if_statement", field = "condition" }]
 decorators = ["decorator"]
+import_call = ["call_expression"]
 signatures = ["abstract_method_signature", "method_signature"]
 comment = ["comment"]
 block = ["statement_block"]
@@ -65,7 +66,10 @@ justified = '(?:eslint-disable(?:-next-line|-line)\s+[@\w/, -]+?\s--\s+\S|@ts-ex
 [imports]
 patterns = ['''\bfrom\s+["'](?P<module>[^"']+)["']''', '''^\s*import\s+["'](?P<module>[^"']+)["']''']
 style = "path"
-deferred = '^\s*(?:import|export)\s+type\b'
+# `import type …`, and an import whose every name is a type: neither exists at run time.
+type_only = '''^\s*(?:(?:import|export)\s+type\b|import\s*\{\s*(?:type\s+[\w$]+(?:\s+as\s+[\w$]+)?\s*,?\s*)+\}\s*from\b)'''
+# A lazy `import("x")` and a `require("x")` are dependencies too.
+calls = ['''^import\s*\(\s*["'`](?P<module>[^"'`$]+)["'`]''', '''^require\s*\(\s*["'`](?P<module>[^"'`$]+)["'`]\s*\)''']
 suffixes = ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js", "/index.mjs"]
 
 [limits.source]

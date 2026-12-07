@@ -37,6 +37,7 @@ pub mod role {
     pub const IDENTIFIER: u16 = 1 << 12;
     pub const LITERAL: u16 = 1 << 13;
     pub const SUPPRESSION_HOLDER: u16 = 1 << 14;
+    pub const IMPORT_CALL: u16 = 1 << 15;
 }
 
 /// A language definition compiled for the analyzer.
@@ -50,15 +51,16 @@ pub struct Lang {
     pub justified: Option<Regex>,
     pub unjustifiable: Option<Regex>,
     pub imports: Vec<Regex>,
-    pub deferred_under: Option<Regex>,
-    pub deferred: Option<Regex>,
+    pub import_calls: Vec<Regex>,
+    pub type_only_under: Option<Regex>,
+    pub type_only: Option<Regex>,
 }
 
 impl Lang {
     pub fn compile(def: LanguageDef) -> Result<Lang, String> {
         let mut roles: HashMap<String, u16> = HashMap::new();
         let n = &def.nodes;
-        let lists: [(&Vec<String>, u16); 14] = [
+        let lists: [(&Vec<String>, u16); 15] = [
             (&n.function, role::FUNCTION),
             (&n.class, role::CLASS),
             (&n.decision, role::DECISION),
@@ -69,6 +71,7 @@ impl Lang {
             (&n.comment, role::COMMENT),
             (&n.block, role::BLOCK),
             (&n.import, role::IMPORT),
+            (&n.import_call, role::IMPORT_CALL),
             (&n.docstring_statement, role::DOCSTRING_STATEMENT),
             (&n.string, role::STRING),
             (&def.shape.identifier, role::IDENTIFIER),
@@ -99,13 +102,14 @@ impl Lang {
         let optional = |text: &String, what: &str| {
             if text.is_empty() { Ok(None) } else { rx(text, what).map(Some) }
         };
-        let deferred_under = optional(&def.imports.deferred_under, "deferred_under")?;
-        let deferred = optional(&def.imports.deferred, "deferred")?;
+        let type_only_under = optional(&def.imports.type_only_under, "type_only_under")?;
+        let type_only = optional(&def.imports.type_only, "type_only")?;
+        let import_calls = def.imports.calls.iter().map(|text| rx(text, "imports.calls")).collect::<Result<Vec<_>, _>>()?;
         let unjustifiable = optional(&def.suppressions.unjustifiable, "unjustifiable")?;
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
         let same_level = def.nodes.cognitive_same_level.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, same_level, suppressions, justified, unjustifiable, imports, deferred_under, deferred })
+        Ok(Lang { def, roles, booleans, keep, same_level, suppressions, justified, unjustifiable, imports, import_calls, type_only_under, type_only })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {

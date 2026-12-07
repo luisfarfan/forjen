@@ -1,4 +1,4 @@
-description = "An import that closes a cycle is a finding at the import; a deferred import (inside a function, under TYPE_CHECKING) closes none."
+description = "An import that closes a cycle is a finding at the import; an import that only exists for the type checker (under TYPE_CHECKING) closes none."
 origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_cycles"
 
 [base]
@@ -33,11 +33,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pkg import c
-
-
-def late():
-    from pkg import c
-    return c
 
 y = 1
 '''

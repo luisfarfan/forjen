@@ -1,0 +1,35 @@
+description = "A lazy import() is a dependency: a service that preloads the component that injects it closes a cycle."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+
+[base]
+"src/palette.component.ts" = '''
+import { PaletteService } from './palette.service';
+export class PaletteComponent {
+  constructor(readonly service: PaletteService) {}
+}
+'''
+"src/palette.service.ts" = '''
+export class PaletteService {
+  open(): void {}
+}
+'''
+
+[head]
+"src/palette.component.ts" = '''
+import { PaletteService } from './palette.service';
+export class PaletteComponent {
+  constructor(readonly service: PaletteService) {}
+}
+'''
+"src/palette.service.ts" = '''
+export class PaletteService {
+  open(): void {
+    void import('./palette.component');
+  }
+}
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "src/palette.service.ts"
+entity = "src/palette.component.ts"

@@ -118,6 +118,9 @@ pub struct Nodes {
     /// Nodes written before a definition that belong to it: the definition starts at the first one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
+    /// Calls that may load a module: see `imports.calls`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_call: Vec<String>,
     /// Members of a class declared without a body (abstract methods, overloads): they count as methods.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signatures: Vec<String>,
@@ -273,12 +276,17 @@ pub struct ImportRules {
     /// Directories where absolute module paths start, when the project declares none.
     #[serde(default)]
     pub roots: Vec<String>,
-    /// An import under a statement whose first line matches this is deferred (`if TYPE_CHECKING:`).
+    /// An import under a statement whose first line matches this only exists for the type checker
+    /// (`if TYPE_CHECKING:`).
     #[serde(default)]
-    pub deferred_under: String,
-    /// An import whose own text matches this is deferred (`import type`).
+    pub type_only_under: String,
+    /// An import whose own text matches this only exists for the type checker (`import type`).
     #[serde(default)]
-    pub deferred: String,
+    pub type_only: String,
+    /// Calls that load a module (`import("x")`, `require("x")`), tried at the start of the text of the
+    /// nodes listed in `nodes.import_call`. The group `module` is what they load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
     /// New import cycles between files of this language are findings. Off where cycles inside a
     /// compilation unit are ordinary.
     #[serde(default = "yes")]

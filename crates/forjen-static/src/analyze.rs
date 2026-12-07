@@ -262,17 +262,20 @@ impl<'a> Walker<'a> {
 
     // --- entities --------------------------------------------------------------------------------------
 
-    fn collect(&mut self, node: Node<'_>, scope: &str, in_function: bool, deferred: bool) {
+    fn collect(&mut self, node: Node<'_>, scope: &str, in_function: bool, type_only: bool) {
         let roles = self.reader().roles(node);
         if roles & role::COMMENT != 0 {
             return;
         }
         if roles & role::IMPORT != 0 {
-            self.import(node, deferred || in_function);
+            self.import(node, type_only);
         }
-        let deferred = deferred
+        if roles & role::IMPORT_CALL != 0 {
+            self.import_call(node);
+        }
+        let type_only = type_only
             || (roles & role::NESTING != 0
-                && self.lang.deferred_under.as_ref().is_some_and(|rx| rx.is_match(self.text(node).lines().next().unwrap_or(""))));
+                && self.lang.type_only_under.as_ref().is_some_and(|rx| rx.is_match(self.text(node).lines().next().unwrap_or(""))));
         let mut inside = in_function;
         let mut own_scope: Option<String> = None;
         let mut class_index: Option<usize> = None;
@@ -319,7 +322,7 @@ impl<'a> Walker<'a> {
         let scope = own_scope.as_deref().unwrap_or(scope);
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
-            self.collect(child, scope, inside, deferred);
+            self.collect(child, scope, inside, type_only);
         }
         if let Some(index) = class_index {
             let prefix = format!("{}.", self.entities[index].name);
@@ -422,9 +425,19 @@ impl<'a> Walker<'a> {
 
     // --- imports ---------------------------------------------------------------------------------------
 
-    fn import(&mut self, node: Node<'_>, deferred: bool) {
+    /// A call that loads a module when it runs: a dependency like any other import.
+    fn import_call(&mut self, node: Node<'_>) {
         let text = self.text(node);
-        let deferred = deferred || self.lang.deferred.as_ref().is_some_and(|rx| rx.is_match(text));
+        let module =
+            self.lang.import_calls.iter().find_map(|rx| rx.captures(text)).and_then(|caps| caps.name("module").map(|m| m.as_str().to_string()));
+        if let Some(module) = module.filter(|module| !module.is_empty()) {
+            self.imports.push(Import { module, names: Vec::new(), line: node.start_position().row as u32 + 1, type_only: false });
+        }
+    }
+
+    fn import(&mut self, node: Node<'_>, type_only: bool) {
+        let text = self.text(node);
+        let type_only = type_only || self.lang.type_only.as_ref().is_some_and(|rx| rx.is_match(text));
         let line = node.start_position().row as u32 + 1;
         for rx in &self.lang.imports {
             let mut matched = false;
@@ -435,7 +448,7 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 let names = caps.name("names").map(|m| m.as_str().split(',').filter_map(imported_name).collect()).unwrap_or_default();
-                self.imports.push(Import { module, names, line, deferred });
+                self.imports.push(Import { module, names, line, type_only });
             }
             if matched {
                 break;

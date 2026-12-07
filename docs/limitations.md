@@ -24,8 +24,8 @@ Stated plainly, so that nobody has to discover them.
 
 - Structural analysis exists for Python, TypeScript/JavaScript and Rust. Other languages get command
   discovery, effectiveness and linter-finding ratchets only.
-- Import resolution is syntactic: dynamic imports, runtime path manipulation and bundler aliases beyond
-  `[boundaries.aliases]` are not followed. Cycle detection is off for Rust (modules routinely reference
+- Import resolution is syntactic: an `import()` or `require()` of a literal path is followed; computed
+  paths, runtime path manipulation and bundler aliases beyond `[boundaries.aliases]` are not. Cycle detection is off for Rust (modules routinely reference
   each other inside a crate).
 - Duplication compares normalized statement windows. It finds copied logic, not similar ideas.
 - Files over 2 MiB, generated files and files that fail to parse within the limits are left out and

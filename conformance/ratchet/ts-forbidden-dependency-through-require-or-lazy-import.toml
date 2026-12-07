@@ -1,0 +1,49 @@
+description = "A boundary is not crossed more quietly through require() or a lazy import(): both are dependencies."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+profile = '''
+schema = 1
+
+[[boundaries.component]]
+name = "domain"
+paths = ["src/domain/**"]
+
+[[boundaries.component]]
+name = "infra"
+paths = ["src/infra/**"]
+
+[[boundaries.forbidden]]
+from = "domain"
+to = "infra"
+why = "the domain does not know about adapters"
+'''
+
+[base]
+"src/domain/order.ts" = '''
+export const total = (n: number) => n * 2;
+'''
+"src/domain/price.ts" = '''
+export const price = (n: number) => n + 1;
+'''
+"src/infra/db.ts" = '''
+export const db = { save: (n: number) => n };
+'''
+
+[head]
+"src/domain/order.ts" = '''
+export const total = async (n: number) => (await import('../infra/db')).db.save(n * 2);
+'''
+"src/domain/price.ts" = '''
+const { db } = require('../infra/db');
+export const price = (n: number) => db.save(n + 1);
+'''
+"src/infra/db.ts" = '''
+export const db = { save: (n: number) => n };
+'''
+
+[[expect]]
+rule = "layer"
+path = "src/domain/order.ts"
+
+[[expect]]
+rule = "layer"
+path = "src/domain/price.ts"

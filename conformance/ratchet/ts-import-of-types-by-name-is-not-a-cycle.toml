@@ -1,0 +1,24 @@
+description = "An import whose every name is a type does not exist at run time and closes no cycle."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+
+[base]
+"src/a.ts" = '''
+import { B } from './b';
+export interface Shape { side: number }
+export const A = B + 1;
+'''
+"src/b.ts" = '''
+export const B = 1;
+'''
+
+[head]
+"src/a.ts" = '''
+import { B } from './b';
+export interface Shape { side: number }
+export const A = B + 1;
+'''
+"src/b.ts" = '''
+import { type Shape, type Shape as Square } from './a';
+export const B = 1;
+export const unit: Shape | Square = { side: 1 };
+'''

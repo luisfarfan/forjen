@@ -1,0 +1,29 @@
+description = "Moving an import inside a function hides a cycle from the interpreter, not from the design: it still closes one."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+
+[base]
+"src/pkg/__init__.py" = ""
+"src/pkg/c.py" = '''
+from pkg import d
+'''
+"src/pkg/d.py" = '''
+y = 1
+'''
+
+[head]
+"src/pkg/__init__.py" = ""
+"src/pkg/c.py" = '''
+from pkg import d
+'''
+"src/pkg/d.py" = '''
+def late():
+    from pkg import c
+    return c
+
+y = 1
+'''
+
+[[expect]]
+rule = "new-cycle"
+path = "src/pkg/d.py"
+entity = "src/pkg/c.py"

@@ -13,7 +13,7 @@ use crate::policy::{Policy, globs};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
     pub line: u32,
-    /// The edge can close a cycle: it is resolved when the module loads, in a language where that matters.
+    /// The edge can close a cycle: the import exists at run time, in a language where cycles matter.
     pub loads: bool,
 }
 
@@ -46,7 +46,7 @@ impl Graph {
                 });
                 for target in resolve(lang, roots, path, aliased.as_ref().unwrap_or(import), snapshot) {
                     if &target != path {
-                        let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.deferred };
+                        let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.type_only };
                         let slot = graph.edges.entry((path.clone(), target)).or_insert(edge);
                         slot.loads |= edge.loads;
                     }

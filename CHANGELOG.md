@@ -25,10 +25,13 @@ First internal version.
   owners, duplicate-run detection.
 - Guides (start, improve, maintain), remedies per rule, local packs.
 - Versioned JSON Schemas for every document.
-- 83 conformance cases, end-to-end and adversarial test suites.
-- `forjen measure`, and metrics calibrated function by function against a reference implementation.
+- 110 conformance cases, end-to-end and adversarial test suites.
+- `forjen measure`, and metrics calibrated function by function against a reference implementation
+  over about 103,000 functions of real code.
 - `forjen verify --head REV --profile FILE`: judging a past commit without checking it out.
 - Local packs wired into discovery, remedies, guides, the lock and the doctor.
 - Protected settings judge every captured value, ignore comments, understand pipeline and hook steps,
-  read numbers with digit separators and gain the `absent` direction; settings that loosen a tool may
-  not appear in any configuration file. 23 conformance cases (106 in total).
+  read numbers with digit separators and have an `absent` direction; settings that loosen a tool may
+  not appear in any configuration file.
+- Import cycles and boundaries see every run-time import: one inside a function, a lazy `import()`, a
+  `require()`. Only imports that exist for the type checker alone close no cycle.

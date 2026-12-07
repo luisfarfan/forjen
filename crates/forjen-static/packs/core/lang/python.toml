@@ -55,7 +55,7 @@ patterns = ['^\s*from\s+(?P<module>\.*[\w.]*)\s+import\s+\(?(?P<names>[^)]*)', '
 style = "dotted"
 suffixes = [".py", "/__init__.py"]
 roots = ["", "src"]
-deferred_under = '^if\s+(?:typing\.)?TYPE_CHECKING\b'
+type_only_under = '^if\s+(?:typing\.)?TYPE_CHECKING\b'
 
 [limits.source]
 file_code_lines = 500

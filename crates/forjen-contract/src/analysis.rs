@@ -75,9 +75,10 @@ pub struct Import {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub names: Vec<String>,
     pub line: u32,
-    /// Not resolved when the module loads (inside a function, type-only): it cannot close an import cycle.
+    /// Gone at run time (`import type`, under `TYPE_CHECKING`): it cannot close an import cycle. An
+    /// import that only runs later (inside a function, a lazy `import()`) is still a dependency.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub deferred: bool,
+    pub type_only: bool,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]

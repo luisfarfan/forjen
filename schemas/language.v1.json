@@ -72,20 +72,17 @@
       "additionalProperties": false,
       "description": "How import text maps to files, for cycles and boundaries.",
       "properties": {
+        "calls": {
+          "description": "Calls that load a module (`import(\"x\")`, `require(\"x\")`), tried at the start of the text of the\nnodes listed in `nodes.import_call`. The group `module` is what they load.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cycles": {
           "default": true,
           "description": "New import cycles between files of this language are findings. Off where cycles inside a\ncompilation unit are ordinary.",
           "type": "boolean"
-        },
-        "deferred": {
-          "default": "",
-          "description": "An import whose own text matches this is deferred (`import type`).",
-          "type": "string"
-        },
-        "deferred_under": {
-          "default": "",
-          "description": "An import under a statement whose first line matches this is deferred (`if TYPE_CHECKING:`).",
-          "type": "string"
         },
         "patterns": {
           "default": [],
@@ -115,6 +112,16 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "type_only": {
+          "default": "",
+          "description": "An import whose own text matches this only exists for the type checker (`import type`).",
+          "type": "string"
+        },
+        "type_only_under": {
+          "default": "",
+          "description": "An import under a statement whose first line matches this only exists for the type checker\n(`if TYPE_CHECKING:`).",
+          "type": "string"
         }
       },
       "type": "object"
@@ -309,6 +316,13 @@
           },
           "type": "array"
         },
+        "import_call": {
+          "description": "Calls that may load a module: see `imports.calls`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "nesting": {
           "default": [],
           "description": "Each occurrence nests what it contains one level deeper.",
@@ -493,12 +507,12 @@
       "$ref": "#/$defs/ImportRules",
       "default": {
         "cycles": false,
-        "deferred": "",
-        "deferred_under": "",
         "patterns": [],
         "roots": [],
         "style": "",
-        "suffixes": []
+        "suffixes": [],
+        "type_only": "",
+        "type_only_under": ""
       }
     },
     "limits": {
