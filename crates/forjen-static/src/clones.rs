@@ -23,10 +23,7 @@ pub fn index(analyses: &Snapshot, counted: &BTreeSet<String>) -> BTreeMap<String
         };
         for window in &analysis.windows {
             let places = out.entry(window.hash.clone()).or_default();
-            if !places
-                .iter()
-                .any(|p| &p.0 == path && p.1 <= window.end && window.start <= p.2)
-            {
+            if !places.iter().any(|p| &p.0 == path && p.1 <= window.end && window.start <= p.2) {
                 places.push((path.clone(), window.start, window.end));
             }
         }
@@ -42,10 +39,7 @@ pub fn groups(idx: &BTreeMap<String, Vec<Location>>) -> Vec<(Location, Location)
         ordered.sort();
         let first = ordered[0].clone();
         for other in &ordered[1..] {
-            pairs
-                .entry((first.0.clone(), other.0.clone()))
-                .or_default()
-                .push((first.clone(), other.clone()));
+            pairs.entry((first.0.clone(), other.0.clone())).or_default().push((first.clone(), other.clone()));
         }
     }
     let mut merged: Vec<(Location, Location)> = Vec::new();
@@ -77,13 +71,7 @@ pub struct Clone {
 }
 
 /// Clones a change adds: a window on edited lines whose hash now has more places than at the base.
-pub fn new_clones(
-    head: &Snapshot,
-    base: &Snapshot,
-    change: &Change,
-    counted: &BTreeSet<String>,
-    base_counted: &BTreeSet<String>,
-) -> Vec<Clone> {
+pub fn new_clones(head: &Snapshot, base: &Snapshot, change: &Change, counted: &BTreeSet<String>, base_counted: &BTreeSet<String>) -> Vec<Clone> {
     let head_idx = index(head, counted);
     let base_idx = index(base, base_counted);
     let mut found: BTreeMap<(String, String), Clone> = BTreeMap::new();
@@ -102,10 +90,7 @@ pub fn new_clones(
             if places.len() < 2 || places.len() <= base_idx.get(&window.hash).map_or(0, Vec::len) {
                 continue;
             }
-            let mut others: Vec<&Location> = places
-                .iter()
-                .filter(|p| !(p.0 == path && p.1 == window.start))
-                .collect();
+            let mut others: Vec<&Location> = places.iter().filter(|p| !(p.0 == path && p.1 == window.start)).collect();
             others.sort_by_key(|p| (p.0 == path, (*p).clone()));
             let Some(other) = others.first() else {
                 continue;
@@ -122,14 +107,7 @@ pub fn new_clones(
             }
             found.insert(
                 key,
-                Clone {
-                    path: path.clone(),
-                    line: window.start,
-                    end: window.end,
-                    other: other.0.clone(),
-                    other_line: other.1,
-                    other_end: other.2,
-                },
+                Clone { path: path.clone(), line: window.start, end: window.end, other: other.0.clone(), other_line: other.1, other_end: other.2 },
             );
         }
     }

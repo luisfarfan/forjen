@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum EntityKind {
     Function,
@@ -10,7 +10,7 @@ pub enum EntityKind {
 }
 
 /// A function or a class (or whatever a language definition maps to them).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Entity {
     pub kind: EntityKind,
     /// Qualified name inside the file: `Service.save`, `outer.inner`.
@@ -60,14 +60,14 @@ impl Entity {
 }
 
 /// A normalized run of statements, the unit of the duplication check.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     pub hash: String,
     pub start: u32,
     pub end: u32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct Import {
     /// The module text as written (`pkg.mod`, `./local`, `crate::x`).
     pub module: String,
@@ -80,7 +80,7 @@ pub struct Import {
     pub deferred: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 pub struct Suppression {
     pub line: u32,
     /// A suppression that names what it silences and why.
@@ -88,7 +88,7 @@ pub struct Suppression {
     pub text: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
     pub path: String,
     pub lang: String,

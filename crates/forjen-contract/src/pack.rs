@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::profile::{CheckKind, ExecClass, LangLimits};
 
 /// `pack.toml`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PackManifest {
     pub name: String,
@@ -22,7 +22,7 @@ pub struct PackManifest {
     pub provenance: Vec<Provenance>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Provenance {
     pub what: String,
@@ -32,7 +32,7 @@ pub struct Provenance {
 }
 
 /// `lang/<name>.toml`: everything the structural analyzer knows about a language.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LanguageDef {
     pub name: String,
@@ -72,7 +72,7 @@ pub struct LanguageDef {
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Nodes {
     pub function: Vec<String>,
@@ -110,7 +110,7 @@ pub struct Nodes {
     pub string: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Boolean {
     pub kind: String,
@@ -120,7 +120,7 @@ pub struct Boolean {
 }
 
 /// How an entity gets its name.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Names {
     /// Fields of the entity node tried in order (`name`, then `type` for a Rust `impl`).
@@ -139,7 +139,7 @@ pub struct Names {
     pub anonymous_are_entities: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Params {
     /// Field of the function node holding the parameter list.
@@ -157,7 +157,7 @@ pub struct Params {
 }
 
 /// Normalization for the duplication check: renamed locals and changed literals still match.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shape {
     #[serde(default)]
@@ -169,14 +169,14 @@ pub struct Shape {
     pub keep: Vec<Keep>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Keep {
     pub parent: String,
     pub field: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Suppressions {
     /// Node kinds, besides comments, that may hold a suppression (attributes).
@@ -194,7 +194,7 @@ pub struct Suppressions {
 }
 
 /// How import text maps to files, for cycles and boundaries.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ImportRules {
     /// Expressions with a `module` capture (and optionally `names`) applied to the text of each import
@@ -228,7 +228,7 @@ fn yes() -> bool {
 
 /// `stacks/<name>.toml`: how to recognize a stack, which commands it usually verifies itself with and how
 /// to tell that those commands did their work.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StackDef {
     pub name: String,
@@ -246,10 +246,14 @@ pub struct StackDef {
     pub commands: Vec<CommandTemplate>,
     #[serde(default, rename = "tool")]
     pub tools: Vec<ToolDef>,
+    /// Kinds of verification the stack's other commands already give (a compiled language's build
+    /// checks its types): their absence is not a gap.
+    #[serde(default)]
+    pub implied: Vec<crate::profile::CheckKind>,
 }
 
 /// How commands are launched in a project that uses a given package manager.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Runner {
     /// File that reveals the package manager (`pnpm-lock.yaml`). Empty: the fallback.
@@ -263,7 +267,7 @@ pub struct Runner {
     pub scripts: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CommandTemplate {
     pub id: String,
@@ -278,7 +282,7 @@ pub struct CommandTemplate {
 }
 
 /// What is known about a tool: how to recognize it in a command and how to tell it worked.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ToolDef {
     pub name: String,
@@ -295,7 +299,7 @@ pub struct ToolDef {
     pub canary: Option<CanaryTemplate>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CanaryTemplate {
     /// File name of the sentinel.

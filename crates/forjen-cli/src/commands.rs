@@ -39,12 +39,7 @@ struct AdmissionConfig {
 
 impl Default for AdmissionConfig {
     fn default() -> Self {
-        AdmissionConfig {
-            enabled: true,
-            heavy_slots: None,
-            min_free_mb: None,
-            max_wait_secs: None,
-        }
+        AdmissionConfig { enabled: true, heavy_slots: None, min_free_mb: None, max_wait_secs: None }
     }
 }
 
@@ -78,7 +73,56 @@ fn gate(home: &Path) -> Result<Option<Gate>, String> {
     }
 }
 
-pub fn diagnose(ctx: &Ctx) -> Result<CheckReport, String> {
+/// The names of the packs a repository uses: its profile's, plus any asked for on the command line.
+pub fn packs_in_use(ctx: &Ctx, extra: &[String]) -> Vec<String> {
+    let mut names = ctx.profile().ok().flatten().map(|p| p.harness.packs).unwrap_or_default();
+    names.extend(extra.iter().cloned());
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The stacks of the core pack and of the local packs named. Core comes last: a local pack that knows
+/// a project better is asked first.
+pub fn stacks_for(names: &[String]) -> Result<Vec<forjen_contract::pack::StackDef>, String> {
+    let mut stacks = Vec::new();
+    for name in names.iter().filter(|n| n.as_str() != "core") {
+        let files = local_pack(name)?;
+        validate_pack(&files)?;
+        for (path, text) in files.iter().filter(|(path, _)| path.starts_with("stacks/")) {
+            stacks.push(toml::from_str(text).map_err(|e| format!("pack {name}: {path}: {e}"))?);
+        }
+    }
+    stacks.extend(packs::core().stacks()?);
+    Ok(stacks)
+}
+
+/// A file of the packs in use, the local ones first.
+fn pack_texts(names: &[String], path: &str) -> Vec<String> {
+    let mut found: Vec<String> = names.iter().filter(|n| n.as_str() != "core").filter_map(|n| local_pack(n).ok()?.remove(path)).collect();
+    found.extend(packs::core().files.get(path).cloned());
+    found
+}
+
+/// What a lock records about the local packs in use.
+pub fn locked_packs(names: &[String]) -> Result<Vec<forjen_contract::lock::LockedPack>, String> {
+    let mut out = Vec::new();
+    for name in names.iter().filter(|n| n.as_str() != "core") {
+        let files = local_pack(name)?;
+        let manifest = validate_pack(&files)?;
+        let content: String = files.iter().map(|(path, text)| format!("{path}\0{}\0", packs::sha256_hex(text.as_bytes()))).collect();
+        out.push(forjen_contract::lock::LockedPack {
+            name: manifest.name,
+            version: manifest.version,
+            sha256: packs::sha256_hex(content.as_bytes()),
+            origin: "local".into(),
+        });
+    }
+    Ok(out)
+}
+
+pub fn diagnose(ctx: &Ctx, extra_packs: &[String]) -> Result<CheckReport, String> {
+    let stacks = stacks_for(&packs_in_use(ctx, extra_packs))?;
     let policy = match ctx.profile()? {
         Some(profile) => Policy::new(profile, &context::today())?,
         None => Policy::default_for(&context::today()),
@@ -87,21 +131,9 @@ pub fn diagnose(ctx: &Ctx) -> Result<CheckReport, String> {
         Some(repo) => repo.paths(&Rev::Worktree)?,
         None => safe::walk(&ctx.root, &|path| !policy.outside_dependencies(path)),
     };
-    let wanted: Vec<&String> = paths
-        .iter()
-        .filter(|p| policy.language(p).is_some() && policy.measured(p))
-        .collect();
-    let files = wanted
-        .into_iter()
-        .filter_map(|p| {
-            safe::read_text(&ctx.root, p, safe::MAX_FILE_BYTES).map(|text| (p.clone(), text))
-        })
-        .collect();
-    let churn = ctx
-        .repo
-        .as_ref()
-        .map(|repo| repo.churn(300))
-        .unwrap_or_default();
+    let wanted: Vec<&String> = paths.iter().filter(|p| policy.language(p).is_some() && policy.measured(p)).collect();
+    let files = wanted.into_iter().filter_map(|p| safe::read_text(&ctx.root, p, safe::MAX_FILE_BYTES).map(|text| (p.clone(), text))).collect();
+    let churn = ctx.repo.as_ref().map(|repo| repo.churn(300)).unwrap_or_default();
     let read = |path: &str| safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES);
     diagnose::diagnose(&diagnose::Input {
         policy: &policy,
@@ -112,24 +144,27 @@ pub fn diagnose(ctx: &Ctx) -> Result<CheckReport, String> {
         root: ctx.root.to_string_lossy().into_owned(),
         git: ctx.repo.is_some(),
         version: VERSION,
+        stacks: &stacks,
     })
 }
 
 pub fn check(ctx: &Ctx, json: bool) -> Result<i32, String> {
-    let report = diagnose(ctx)?;
+    let report = diagnose(ctx, &[])?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-        );
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
         print!("{}", render::check(&report));
     }
     Ok(exit::PASS)
 }
 
-pub fn remediation() -> Remediation {
-    packs::core().remediation().unwrap_or_default()
+/// The remedy for each rule: the core's, with what the local packs in use add or replace.
+pub fn remediation(ctx: &Ctx) -> Remediation {
+    let mut all = Remediation::new();
+    for text in pack_texts(&packs_in_use(ctx, &[]), "remediation.toml").into_iter().rev() {
+        all.extend(toml::from_str::<Remediation>(&text).unwrap_or_default());
+    }
+    all
 }
 
 pub struct VerifyArgs {
@@ -137,68 +172,43 @@ pub struct VerifyArgs {
     pub only: Vec<String>,
     pub static_only: bool,
     pub fresh: bool,
+    pub head: Option<String>,
+    pub profile: Option<std::path::PathBuf>,
     pub json: bool,
 }
 
 pub fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<i32, String> {
     let home = context::home();
     let gate = gate(&home)?;
-    let opts = Options {
-        base: args.base,
-        only: args.only,
-        static_only: args.static_only,
-        fresh: args.fresh,
-    };
+    let opts = Options { base: args.base, only: args.only, static_only: args.static_only, fresh: args.fresh, head: args.head, profile: args.profile };
     let settle = |repo: &str, key: &str| {
         if let Some(gate) = &gate
             && gate.wait_for_duplicate(repo, key)
         {
-            eprintln!(
-                "forjen: the same check was already running for this content; reusing its result if it passed"
-            );
+            eprintln!("forjen: the same check was already running for this content; reusing its result if it passed");
         }
     };
     let report = match &gate {
-        Some(gate) => Verifier {
-            ctx,
-            exec: &Admitted { inner: Local, gate },
-            home: home.clone(),
-            opts,
-            settle: Some(&settle),
-        }
-        .verify(),
-        None => Verifier {
-            ctx,
-            exec: &Local,
-            home: home.clone(),
-            opts,
-            settle: None,
-        }
-        .verify(),
+        Some(gate) => Verifier { ctx, exec: &Admitted { inner: Local, gate }, home: home.clone(), opts, settle: Some(&settle) }.verify(),
+        None => Verifier { ctx, exec: &Local, home: home.clone(), opts, settle: None }.verify(),
     };
     if args.json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-        );
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
-        print!("{}", render::verify(&report, &remediation()));
+        print!("{}", render::verify(&report, &remediation(ctx)));
     }
     Ok(report.exit_code)
 }
 
-pub fn explain(rule: Option<&str>) -> Result<i32, String> {
-    let all = remediation();
+pub fn explain(ctx: &Ctx, rule: Option<&str>) -> Result<i32, String> {
+    let all = remediation(ctx);
     match rule {
         Some(rule) => match all.get(rule) {
             Some(text) => {
                 println!("{rule}\n\n{}", text.trim());
                 Ok(exit::PASS)
             }
-            None => Err(format!(
-                "no rule named {rule:?}. Known: {}",
-                all.keys().cloned().collect::<Vec<_>>().join(", ")
-            )),
+            None => Err(format!("no rule named {rule:?}. Known: {}", all.keys().cloned().collect::<Vec<_>>().join(", "))),
         },
         None => {
             for (rule, text) in &all {
@@ -209,17 +219,16 @@ pub fn explain(rule: Option<&str>) -> Result<i32, String> {
     }
 }
 
-pub fn guide(name: &str) -> Result<i32, String> {
-    let pack = packs::core();
-    match pack.files.get(&format!("guides/{name}.md")) {
+pub fn guide(ctx: &Ctx, name: &str) -> Result<i32, String> {
+    if safe::relative(name).is_err() || name.contains('/') {
+        return Err(format!("{name:?} is not the name of a guide"));
+    }
+    match pack_texts(&packs_in_use(ctx, &[]), &format!("guides/{name}.md")).first() {
         Some(text) => {
             print!("{text}");
             Ok(exit::PASS)
         }
-        None => Err(format!(
-            "no guide named {name:?}. Known: {}",
-            harness::GUIDES.join(", ")
-        )),
+        None => Err(format!("no guide named {name:?}. Known: {}", harness::GUIDES.join(", "))),
     }
 }
 
@@ -227,14 +236,7 @@ pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
     let home = context::home();
     let repo = ctx.repo_id();
     if revoke {
-        println!(
-            "{}",
-            if trust::revoke(&home, &repo)? {
-                "Approval withdrawn."
-            } else {
-                "There was no approval to withdraw."
-            }
-        );
+        println!("{}", if trust::revoke(&home, &repo)? { "Approval withdrawn." } else { "There was no approval to withdraw." });
         return Ok(exit::PASS);
     }
     let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
@@ -246,10 +248,7 @@ pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
     if trust::is_trusted(&home, &repo, &profile) {
         println!("These commands are already approved on this machine:");
     } else {
-        println!(
-            "`forjen verify` will run these commands of {} on this machine, with your permissions:",
-            ctx.root.display()
-        );
+        println!("`forjen verify` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
     }
     for command in &commands {
         println!("  {command}");
@@ -263,9 +262,7 @@ pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
         print!("Approve them? The approval ends when any of them changes. [y/N] ");
         let _ = std::io::stdout().flush();
         let mut answer = String::new();
-        std::io::stdin()
-            .read_line(&mut answer)
-            .map_err(|e| e.to_string())?;
+        std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
         matches!(answer.trim(), "y" | "Y" | "yes")
     } else {
         return Err("not approved: run `forjen trust` in a terminal, or `forjen trust --yes` once you have read them".into());
@@ -283,19 +280,12 @@ pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
 pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String> {
     let repo = ctx.repo.as_ref().ok_or("not a git repository")?;
     let rev = rev.unwrap_or("HEAD");
-    let commit = repo
-        .resolve(rev)
-        .ok_or_else(|| format!("unknown revision {rev:?}"))?;
-    let tree = repo
-        .tree_of(&commit)
-        .ok_or("cannot read the tree of that commit")?;
+    let commit = repo.resolve(rev).ok_or_else(|| format!("unknown revision {rev:?}"))?;
+    let tree = repo.tree_of(&commit).ok_or("cannot read the tree of that commit")?;
     match evidence::Store::new(&ctx.repo_state()).certification(&tree) {
         Some(found) => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?
-                );
+                println!("{}", serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?);
             } else {
                 println!(
                     "certified: tree {tree} on {} (as commit {}, against base {}) by forjen {}",
@@ -308,43 +298,24 @@ pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String
             if json {
                 println!("null");
             } else {
-                println!(
-                    "not certified: no full passing `forjen verify` is recorded for tree {tree}"
-                );
+                println!("not certified: no full passing `forjen verify` is recorded for tree {tree}");
             }
             Ok(exit::FAIL)
         }
     }
 }
 
-pub fn run(
-    ctx: &Ctx,
-    command: &[String],
-    light: bool,
-    label: Option<String>,
-) -> Result<i32, String> {
+pub fn run(ctx: &Ctx, command: &[String], light: bool, label: Option<String>) -> Result<i32, String> {
     if command.is_empty() {
         return Err("nothing to run: forjen run -- <command>".into());
     }
-    let line = if command.len() == 1 {
-        command[0].clone()
-    } else {
-        command
-            .iter()
-            .map(|a| quote(a))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let line = if command.len() == 1 { command[0].clone() } else { command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ") };
     let spec = ExecSpec {
         label: label.unwrap_or_else(|| command[0].clone()),
         run: line,
         cwd: std::env::current_dir().map_err(|e| e.to_string())?,
         timeout: Duration::from_secs(24 * 3600),
-        class: if light {
-            ExecClass::Light
-        } else {
-            ExecClass::Heavy
-        },
+        class: if light { ExecClass::Light } else { ExecClass::Heavy },
         env: Vec::new(),
         repo: ctx.repo_id(),
         key: String::new(),
@@ -352,18 +323,11 @@ pub fn run(
     };
     let home = context::home();
     let outcome = match gate(&home)? {
-        Some(gate) => Admitted {
-            inner: Local,
-            gate: &gate,
-        }
-        .run(&spec),
+        Some(gate) => Admitted { inner: Local, gate: &gate }.run(&spec),
         None => Local.run(&spec),
     };
     if outcome.waited > Duration::from_secs(2) {
-        eprintln!(
-            "forjen: waited {}s for room on this machine",
-            outcome.waited.as_secs()
-        );
+        eprintln!("forjen: waited {}s for room on this machine", outcome.waited.as_secs());
     }
     match outcome.status {
         ExecStatus::Exited(code) => Ok(code),
@@ -373,11 +337,7 @@ pub fn run(
 }
 
 fn quote(arg: &str) -> String {
-    if !arg.is_empty()
-        && arg
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@%+".contains(&b))
-    {
+    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@%+".contains(&b)) {
         arg.to_string()
     } else {
         format!("'{}'", arg.replace('\'', "'\\''"))
@@ -385,170 +345,113 @@ fn quote(arg: &str) -> String {
 }
 
 fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+/// What `doctor` has looked at, and how many of those need attention.
+struct Doctor<'a> {
+    ctx: &'a Ctx,
+    problems: u32,
+}
+
+impl Doctor<'_> {
+    fn say(&mut self, ok: bool, what: impl Into<String>) {
+        if !ok {
+            self.problems += 1;
+        }
+        println!("  {} {}", if ok { "ok" } else { "!!" }, what.into());
+    }
+
+    fn repository(&mut self) {
+        let Some(repo) = &self.ctx.repo else {
+            self.say(true, format!("{} is not a git repository: `check` works, `verify` needs history", self.ctx.root.display()));
+            return;
+        };
+        self.say(!repo.is_shallow(), "full history (not a shallow clone)");
+        let profile = self.ctx.profile();
+        let declared = profile.as_ref().ok().and_then(|p| p.as_ref()).map_or(String::new(), |p| p.project.integration_branch.clone());
+        match repo.integration_ref(&declared) {
+            Some(found) => self.say(true, format!("integration branch: {found}")),
+            None => self.say(repo.head().is_none(), "no integration branch found (set [project] integration_branch, or pass --base)"),
+        }
+        match profile {
+            Err(why) => self.say(false, format!("profile: {why}")),
+            Ok(None) => self.say(true, "no profile yet: `forjen init`"),
+            Ok(Some(profile)) => {
+                self.profile(&profile);
+                self.harness(&profile);
+            }
+        }
+    }
+
+    fn profile(&mut self, profile: &Profile) {
+        self.say(true, format!("profile: {} check(s), mode {:?}", profile.checks.len(), profile.harness.mode).to_lowercase());
+        let needs = !profile.checks.is_empty() || !profile.findings.is_empty();
+        let approved = !needs || trust::is_trusted(&context::home(), &self.ctx.repo_id(), profile);
+        self.say(approved, "commands approved on this machine (`forjen trust`)");
+        for check in &profile.checks {
+            let program = check.run.split_whitespace().find(|word| !word.contains('=')).unwrap_or("");
+            self.say(program.is_empty() || on_path(program) || program.contains('/'), format!("{}: `{program}` on PATH", check.id));
+        }
+    }
+
+    fn harness(&mut self, profile: &Profile) {
+        let lock = match self.ctx.lock() {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return self.say(true, "harness not installed here: `forjen init`"),
+            Err(why) => return self.say(false, why),
+        };
+        let current = lock.forjen == VERSION;
+        self.say(current, format!("harness files written by forjen {}{}", lock.forjen, if current { "" } else { ": `forjen update`" }));
+        let core = packs::core().sha256();
+        self.say(lock.packs.iter().all(|p| p.name != "core" || p.sha256 == core), "installed pack matches this binary");
+        let local = locked_packs(&profile.harness.packs).unwrap_or_default();
+        for pack in lock.packs.iter().filter(|p| p.name != "core") {
+            let same = local.iter().any(|now| now.name == pack.name && now.sha256 == pack.sha256);
+            self.say(same, format!("local pack {} is the one recorded in the lock", pack.name));
+        }
+    }
+
+    fn machine(&mut self) {
+        let home = context::home();
+        self.say(std::fs::create_dir_all(&home).is_ok(), format!("state directory {}", home.display()));
+        let config = match admission(&home) {
+            Err(why) => return self.say(false, why),
+            Ok(None) => return self.say(true, "resource admission is off (config.toml)"),
+            Ok(Some(config)) => config,
+        };
+        let memory = probe::total_memory_mb().map_or("unknown memory".to_string(), |mb| format!("{:.0} GiB", mb as f64 / 1024.0));
+        let free = probe::free_memory_mb().map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
+        let load = probe::load().map_or("unknown".to_string(), |l| format!("{l:.1}"));
+        self.say(true, format!("machine: {} cores, {memory}; available now {free}, load {load}", probe::cores()));
+        self.say(true, format!("admission: {} heavy command(s) at a time, each needs {} MiB available", config.heavy_slots, config.min_free_mb));
+        match Gate::open(&home, config).and_then(|gate| gate.active()) {
+            Err(why) => self.say(false, format!("admission state: {why}")),
+            Ok(active) => {
+                self.say(true, format!("{} heavy command(s) running or waiting now", active.len()));
+                for lease in active {
+                    println!("       {} {} for {}s (pid {}, {})", lease.state, lease.label, lease.age_secs, lease.pid, lease.repo);
+                }
+            }
+        }
+    }
 }
 
 pub fn doctor(ctx: &Ctx) -> Result<i32, String> {
-    let mut problems = 0;
-    let mut say = |ok: bool, what: String| {
-        if !ok {
-            problems += 1;
-        }
-        println!("  {} {what}", if ok { "ok" } else { "!!" });
-    };
-    println!(
-        "forjen {VERSION} ({} {})",
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
-    say(on_path("git"), "git on PATH".into());
-    match &ctx.repo {
-        None => say(
-            true,
-            format!(
-                "{} is not a git repository: `check` works, `verify` needs history",
-                ctx.root.display()
-            ),
-        ),
-        Some(repo) => {
-            say(
-                !repo.is_shallow(),
-                "full history (not a shallow clone)".into(),
-            );
-            let profile = ctx.profile();
-            let declared = profile
-                .as_ref()
-                .ok()
-                .and_then(|p| p.as_ref())
-                .map_or(String::new(), |p| p.project.integration_branch.clone());
-            match repo.integration_ref(&declared) {
-                Some(found) => say(true, format!("integration branch: {found}")),
-                None => say(repo.head().is_none(), "no integration branch found (set [project] integration_branch, or pass --base)".into()),
-            }
-            match &profile {
-                Err(why) => say(false, format!("profile: {why}")),
-                Ok(None) => say(true, "no profile yet: `forjen init`".into()),
-                Ok(Some(profile)) => {
-                    say(
-                        true,
-                        format!(
-                            "profile: {} check(s), mode {:?}",
-                            profile.checks.len(),
-                            profile.harness.mode
-                        )
-                        .to_lowercase(),
-                    );
-                    let needs = !profile.checks.is_empty() || !profile.findings.is_empty();
-                    say(
-                        !needs || trust::is_trusted(&context::home(), &ctx.repo_id(), profile),
-                        "commands approved on this machine (`forjen trust`)".into(),
-                    );
-                    for check in &profile.checks {
-                        let program = check
-                            .run
-                            .split_whitespace()
-                            .find(|word| !word.contains('='))
-                            .unwrap_or("");
-                        say(
-                            program.is_empty() || on_path(program) || program.contains('/'),
-                            format!("{}: `{program}` on PATH", check.id),
-                        );
-                    }
-                    match ctx.lock() {
-                        Ok(Some(lock)) => {
-                            say(
-                                lock.forjen == VERSION,
-                                format!(
-                                    "harness files written by forjen {}{}",
-                                    lock.forjen,
-                                    if lock.forjen == VERSION {
-                                        ""
-                                    } else {
-                                        ": `forjen update`"
-                                    }
-                                ),
-                            );
-                            let core = packs::core();
-                            say(
-                                lock.packs
-                                    .iter()
-                                    .all(|p| p.name != "core" || p.sha256 == core.sha256()),
-                                "installed pack matches this binary".into(),
-                            );
-                        }
-                        Ok(None) => say(true, "harness not installed here: `forjen init`".into()),
-                        Err(why) => say(false, why),
-                    }
-                }
-            }
-        }
-    }
-    let home = context::home();
-    say(
-        std::fs::create_dir_all(&home).is_ok(),
-        format!("state directory {}", home.display()),
-    );
-    match admission(&home) {
-        Err(why) => say(false, why),
-        Ok(None) => say(true, "resource admission is off (config.toml)".into()),
-        Ok(Some(config)) => {
-            let memory = probe::total_memory_mb().map_or("unknown memory".to_string(), |mb| {
-                format!("{:.0} GiB", mb as f64 / 1024.0)
-            });
-            let free =
-                probe::free_memory_mb().map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
-            let load = probe::load().map_or("unknown".to_string(), |l| format!("{l:.1}"));
-            say(
-                true,
-                format!(
-                    "machine: {} cores, {memory}; available now {free}, load {load}",
-                    probe::cores()
-                ),
-            );
-            say(
-                true,
-                format!(
-                    "admission: {} heavy command(s) at a time, each needs {} MiB available",
-                    config.heavy_slots, config.min_free_mb
-                ),
-            );
-            match Gate::open(&home, config).and_then(|gate| gate.active()) {
-                Ok(active) => {
-                    say(
-                        true,
-                        format!("{} heavy command(s) running or waiting now", active.len()),
-                    );
-                    for lease in active {
-                        println!(
-                            "       {} {} for {}s (pid {}, {})",
-                            lease.state, lease.label, lease.age_secs, lease.pid, lease.repo
-                        );
-                    }
-                }
-                Err(why) => say(false, format!("admission state: {why}")),
-            }
-        }
-    }
-    Ok(if problems == 0 {
-        exit::PASS
-    } else {
-        exit::FAIL
-    })
+    let mut doctor = Doctor { ctx, problems: 0 };
+    println!("forjen {VERSION} ({} {})", std::env::consts::OS, std::env::consts::ARCH);
+    doctor.say(on_path("git"), "git on PATH");
+    doctor.repository();
+    doctor.machine();
+    Ok(if doctor.problems == 0 { exit::PASS } else { exit::FAIL })
 }
 
 /// What an agent's hook does. A hook never breaks the agent: whatever goes wrong, it stays silent.
 pub fn hook(agent: &str, event: &str) -> i32 {
     let mut input = String::new();
-    let _ = std::io::stdin()
-        .take(1024 * 1024)
-        .read_to_string(&mut input);
+    let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
     let payload: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
-    let dir = payload
-        .get("cwd")
-        .and_then(|v| v.as_str())
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok());
+    let dir = payload.get("cwd").and_then(|v| v.as_str()).map(PathBuf::from).or_else(|| std::env::current_dir().ok());
     let Some(ctx) = dir.and_then(|dir| Ctx::locate(&dir).ok()) else {
         return exit::PASS;
     };
@@ -563,39 +466,17 @@ pub fn hook(agent: &str, event: &str) -> i32 {
             if let Ok(Some(lock)) = ctx.lock()
                 && lock.forjen != VERSION
             {
-                println!(
-                    "The FORJEN files here were written by version {}: `forjen update` brings them up to date.",
-                    lock.forjen
-                );
+                println!("The FORJEN files here were written by version {}: `forjen update` brings them up to date.", lock.forjen);
             }
         }
         "stop" => {
             // Once the agent is already continuing because of this hook, let it finish.
-            if payload
-                .get("stop_hook_active")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
+            if payload.get("stop_hook_active").and_then(|v| v.as_bool()).unwrap_or(false) {
                 return exit::PASS;
             }
-            let opts = Options {
-                static_only: true,
-                ..Options::default()
-            };
-            let report = Verifier {
-                ctx: &ctx,
-                exec: &Local,
-                home: context::home(),
-                opts,
-                settle: None,
-            }
-            .verify();
-            let blocking: Vec<_> = report
-                .quality
-                .findings
-                .iter()
-                .filter(|f| f.blocks())
-                .collect();
+            let opts = Options { static_only: true, ..Options::default() };
+            let report = Verifier { ctx: &ctx, exec: &Local, home: context::home(), opts, settle: None }.verify();
+            let blocking: Vec<_> = report.quality.findings.iter().filter(|f| f.blocks()).collect();
             if report.verdict == Verdict::Fail && !blocking.is_empty() {
                 let mut reason = format!(
                     "FORJEN: this change introduced {} finding(s). Fix what they name before finishing (do not silence them):\n",
@@ -604,22 +485,37 @@ pub fn hook(agent: &str, event: &str) -> i32 {
                 for finding in blocking.iter().take(20) {
                     reason.push_str(&format!("- {}\n", render::finding_line(finding)));
                 }
-                let all = remediation();
-                let rules: std::collections::BTreeSet<&str> =
-                    blocking.iter().map(|f| f.rule.as_str()).collect();
+                let all = remediation(&ctx);
+                let rules: std::collections::BTreeSet<&str> = blocking.iter().map(|f| f.rule.as_str()).collect();
                 for rule in rules.into_iter().filter(|r| all.contains_key(*r)).take(4) {
                     reason.push_str(&format!("\n{rule}:\n{}\n", all[rule].trim()));
                 }
                 reason.push_str("\nThen run `forjen verify`.");
-                println!(
-                    "{}",
-                    serde_json::json!({"decision": "block", "reason": reason})
-                );
+                println!("{}", serde_json::json!({"decision": "block", "reason": reason}));
             }
         }
         _ => {}
     }
     exit::PASS
+}
+
+pub fn schema(name: Option<&str>) -> Result<i32, String> {
+    let all = forjen_contract::schemas();
+    match name {
+        None => {
+            for (name, _) in &all {
+                println!("{name}");
+            }
+            Ok(exit::PASS)
+        }
+        Some(name) => match all.iter().find(|(known, _)| *known == name) {
+            Some((_, text)) => {
+                print!("{text}");
+                Ok(exit::PASS)
+            }
+            None => Err(format!("no schema named {name:?}. Known: {}", all.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))),
+        },
+    }
 }
 
 // --- packs ----------------------------------------------------------------------------------------------------
@@ -635,42 +531,22 @@ fn local_pack(name: &str) -> Result<BTreeMap<String, String>, String> {
     if files.is_empty() {
         return Err(format!("no pack named {name:?} on this machine"));
     }
-    Ok(files
-        .into_iter()
-        .filter_map(|path| {
-            safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))
-        })
-        .collect())
+    Ok(files.into_iter().filter_map(|path| safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))).collect())
 }
 
 pub fn pack_list() -> Result<i32, String> {
     let core = packs::core();
     let manifest = core.manifest()?;
-    println!(
-        "{:<16}{:<10}{:<10}{}",
-        manifest.name, manifest.version, "embedded", manifest.description
-    );
-    for entry in std::fs::read_dir(packs_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
+    println!("{:<16}{:<10}{:<10}{}", manifest.name, manifest.version, "embedded", manifest.description);
+    for entry in std::fs::read_dir(packs_dir()).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Ok(files) = local_pack(&name) else {
             continue;
         };
-        let manifest: Option<forjen_contract::pack::PackManifest> = files
-            .get("pack.toml")
-            .and_then(|text| toml::from_str(text).ok());
+        let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
         match manifest {
-            Some(m) => println!(
-                "{:<16}{:<10}{:<10}{}",
-                m.name, m.version, "local", m.description
-            ),
-            None => println!(
-                "{name:<16}{:<10}{:<10}invalid: no readable pack.toml",
-                "?", "local"
-            ),
+            Some(m) => println!("{:<16}{:<10}{:<10}{}", m.name, m.version, "local", m.description),
+            None => println!("{name:<16}{:<10}{:<10}invalid: no readable pack.toml", "?", "local"),
         }
     }
     Ok(exit::PASS)
@@ -680,10 +556,7 @@ pub fn pack_show(name: &str) -> Result<i32, String> {
     let (files, origin) = if name == "core" {
         (packs::core().files, "embedded in this binary".to_string())
     } else {
-        (
-            local_pack(name)?,
-            packs_dir().join(name).display().to_string(),
-        )
+        (local_pack(name)?, packs_dir().join(name).display().to_string())
     };
     println!("{name} ({origin})");
     if let Some(manifest) = files.get("pack.toml") {
@@ -691,11 +564,7 @@ pub fn pack_show(name: &str) -> Result<i32, String> {
     }
     println!("\nFiles:");
     for (path, text) in &files {
-        println!(
-            "  {path} ({} bytes, sha256 {})",
-            text.len(),
-            &packs::sha256_hex(text.as_bytes())[..12]
-        );
+        println!("  {path} ({} bytes, sha256 {})", text.len(), &packs::sha256_hex(text.as_bytes())[..12]);
     }
     Ok(exit::PASS)
 }
@@ -708,30 +577,18 @@ fn pack_file_allowed(path: &str) -> bool {
         || (path.starts_with("guides/") && path.ends_with(".md"))
 }
 
-fn validate_pack(
-    files: &BTreeMap<String, String>,
-) -> Result<forjen_contract::pack::PackManifest, String> {
+fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
     let manifest: forjen_contract::pack::PackManifest =
-        toml::from_str(files.get("pack.toml").ok_or("the pack has no pack.toml")?)
-            .map_err(|e| format!("pack.toml: {e}"))?;
-    if manifest.name == "core"
-        || safe::relative(&manifest.name).is_err()
-        || manifest.name.contains('/')
-    {
-        return Err(format!(
-            "{:?} cannot be the name of a local pack",
-            manifest.name
-        ));
+        toml::from_str(files.get("pack.toml").ok_or("the pack has no pack.toml")?).map_err(|e| format!("pack.toml: {e}"))?;
+    if manifest.name == "core" || safe::relative(&manifest.name).is_err() || manifest.name.contains('/') {
+        return Err(format!("{:?} cannot be the name of a local pack", manifest.name));
     }
     for (path, text) in files {
         if !pack_file_allowed(path) {
-            return Err(format!(
-                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml and guides/*.md"
-            ));
+            return Err(format!("{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml and guides/*.md"));
         }
         if path.starts_with("stacks/") {
-            toml::from_str::<forjen_contract::pack::StackDef>(text)
-                .map_err(|e| format!("{path}: {e}"))?;
+            toml::from_str::<forjen_contract::pack::StackDef>(text).map_err(|e| format!("{path}: {e}"))?;
         }
         if path == "remediation.toml" {
             toml::from_str::<Remediation>(text).map_err(|e| format!("{path}: {e}"))?;
@@ -754,20 +611,13 @@ fn install_pack(files: &BTreeMap<String, String>) -> Result<String, String> {
 
 /// Copies a pack from a directory into this machine's packs, after checking that it is only data.
 pub fn pack_add(dir: &Path) -> Result<i32, String> {
-    let dir = dir
-        .canonicalize()
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
     let files: BTreeMap<String, String> = safe::walk(&dir, &|_| false)
         .into_iter()
-        .filter_map(|path| {
-            safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))
-        })
+        .filter_map(|path| safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text)))
         .collect();
     let name = install_pack(&files)?;
-    println!(
-        "Added pack {name} ({} file(s)). List it under [harness] packs in a profile to use it.",
-        files.len()
-    );
+    println!("Added pack {name} ({} file(s)). List it under [harness] packs in a profile to use it.", files.len());
     Ok(exit::PASS)
 }
 
@@ -775,62 +625,37 @@ pub fn pack_add(dir: &Path) -> Result<i32, String> {
 /// same kind starts from them. Only the commands and their proofs are saved: no limits, no exceptions,
 /// no paths, no environment.
 pub fn pack_save(ctx: &Ctx, name: &str) -> Result<i32, String> {
-    let profile: Profile = ctx
-        .profile()?
-        .ok_or("no profile here: there is nothing to save")?;
-    let report = diagnose(ctx)?;
-    let markers: Vec<String> = report
-        .stacks
-        .iter()
-        .flat_map(|s| s.evidence.iter())
-        .filter(|p| !p.contains('/'))
-        .cloned()
-        .collect();
+    let profile: Profile = ctx.profile()?.ok_or("no profile here: there is nothing to save")?;
+    let report = diagnose(ctx, &[])?;
+    let markers: Vec<String> = report.stacks.iter().flat_map(|s| s.evidence.iter()).filter(|p| !p.contains('/')).cloned().collect();
     if markers.is_empty() || profile.checks.is_empty() {
         return Err("nothing to save: the pack needs at least one declared check and one recognizable file at the root (a manifest)".into());
     }
     let mut stack = format!("name = {name:?}\nmarkers = {markers:?}\n");
     for check in profile.checks.iter().filter(|c| c.cwd.is_empty()) {
-        let kind = serde_json::to_value(check.kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
-        let class = if check.class == ExecClass::Heavy {
-            "heavy"
-        } else {
-            "light"
-        };
-        stack.push_str(&format!(
-            "\n[[command]]\nid = {:?}\nkind = {kind:?}\nrun = {:?}\nclass = {class:?}\n",
-            check.id, check.run
-        ));
+        let kind = serde_json::to_value(check.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let class = if check.class == ExecClass::Heavy { "heavy" } else { "light" };
+        stack.push_str(&format!("\n[[command]]\nid = {:?}\nkind = {kind:?}\nrun = {:?}\nclass = {class:?}\n", check.id, check.run));
         if check.signature.is_some() || check.canary.is_some() {
-            stack.push_str(&format!(
-                "\n[[tool]]\nname = {:?}\nmatch = {:?}\n",
-                check.id,
-                format!("^{}$", regex::escape(&check.run))
-            ));
+            stack.push_str(&format!("\n[[tool]]\nname = {:?}\nmatch = {:?}\n", check.id, format!("^{}$", regex::escape(&check.run))));
             if let Some(signature) = &check.signature {
                 stack.push_str(&format!("signature = {:?}\n", signature.pattern));
             }
             if let Some(canary) = &check.canary {
                 let (dir, file) = canary.path.rsplit_once('/').unwrap_or((".", &canary.path));
-                stack.push_str(&format!("\n[tool.canary]\nfile = {file:?}\ndirs = [{dir:?}]\ncontent = {:?}\nexpect = {:?}\n", canary.content, canary.expect));
+                stack.push_str(&format!(
+                    "\n[tool.canary]\nfile = {file:?}\ndirs = [{dir:?}]\ncontent = {:?}\nexpect = {:?}\n",
+                    canary.content, canary.expect
+                ));
             }
         }
     }
     let manifest = format!(
-        "name = {name:?}\nversion = \"0.1.0\"\ndescription = \"Commands saved from a project on this machine\"\nlicense = \"private\"\nprovenance = [\"saved with forjen pack save on {}\"]\n",
+        "name = {name:?}\nversion = \"0.1.0\"\ndescription = \"Commands saved from a project on this machine\"\nlicense = \"LicenseRef-private\"\n\n[[provenance]]\nwhat = \"Declared commands and their proofs\"\nsource = \"forjen pack save, {}\"\n",
         context::today()
     );
-    let files = BTreeMap::from([
-        ("pack.toml".to_string(), manifest),
-        (format!("stacks/{name}.toml"), stack),
-    ]);
+    let files = BTreeMap::from([("pack.toml".to_string(), manifest), (format!("stacks/{name}.toml"), stack)]);
     let name = install_pack(&files)?;
-    println!(
-        "Saved pack {name} in {}. It stays on this machine.",
-        packs_dir().join(&name).display()
-    );
+    println!("Saved pack {name} in {}. It stays on this machine.", packs_dir().join(&name).display());
     Ok(exit::PASS)
 }

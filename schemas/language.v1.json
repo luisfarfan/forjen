@@ -1,0 +1,453 @@
+{
+  "$defs": {
+    "Boolean": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "operators": {
+          "default": [],
+          "description": "Empty: every node of this kind is a boolean operator.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ImportRules": {
+      "additionalProperties": false,
+      "description": "How import text maps to files, for cycles and boundaries.",
+      "properties": {
+        "cycles": {
+          "default": true,
+          "description": "New import cycles between files of this language are findings. Off where cycles inside a\ncompilation unit are ordinary.",
+          "type": "boolean"
+        },
+        "deferred": {
+          "default": "",
+          "description": "An import whose own text matches this is deferred (`import type`).",
+          "type": "string"
+        },
+        "deferred_under": {
+          "default": "",
+          "description": "An import under a statement whose first line matches this is deferred (`if TYPE_CHECKING:`).",
+          "type": "string"
+        },
+        "patterns": {
+          "default": [],
+          "description": "Expressions with a `module` capture (and optionally `names`) applied to the text of each import\nnode. The first that matches is used, for every match it has in the node.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roots": {
+          "default": [],
+          "description": "Directories where absolute module paths start, when the project declares none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "style": {
+          "default": "",
+          "description": "`dotted` (`a.b.c` → `a/b/c`), `path` (`./a/b`) or `rust` (`crate::a::b`).",
+          "type": "string"
+        },
+        "suffixes": {
+          "default": [],
+          "description": "Suffixes tried to turn a module path into a file (`.py`, `/__init__.py`, `.ts`, `/index.ts`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Keep": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent",
+        "field"
+      ],
+      "type": "object"
+    },
+    "Names": {
+      "additionalProperties": false,
+      "description": "How an entity gets its name.",
+      "properties": {
+        "anonymous_are_entities": {
+          "default": false,
+          "description": "Anonymous functions without a named parent are part of their enclosing function, not entities.",
+          "type": "boolean"
+        },
+        "callback_of": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "For anonymous functions passed to a call outside any function: `call kind → field` holding the\ncallee. Route handlers and test bodies registered at module level are entities named after the\ncall that takes them (`app.get callback`).",
+          "type": "object"
+        },
+        "fields": {
+          "default": [],
+          "description": "Fields of the entity node tried in order (`name`, then `type` for a Rust `impl`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from_parent": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "For anonymous functions: `parent kind → field` holding the name (`variable_declarator = \"name\"`).",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "Nodes": {
+      "additionalProperties": false,
+      "description": "Which syntax nodes play each role. Kinds are the grammar's node kinds.",
+      "properties": {
+        "block": {
+          "default": [],
+          "description": "Statement containers, for the duplication windows.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "boolean": {
+          "default": [],
+          "description": "Boolean operators: a node kind and, when the kind is generic, the operators that count.",
+          "items": {
+            "$ref": "#/$defs/Boolean"
+          },
+          "type": "array"
+        },
+        "chain_parents": {
+          "default": [],
+          "description": "A nesting node directly under one of these continues a chain (`else if`) and adds no level.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "class": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cognitive": {
+          "default": [],
+          "description": "Adds 1 plus the current depth (cognitive complexity).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cognitive_flat": {
+          "default": [],
+          "description": "Adds a flat 1 (cognitive complexity): `else`, `elif`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "comment": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "default": [],
+          "description": "Each occurrence adds one path (cyclomatic complexity).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "docstring_statement": {
+          "default": [],
+          "description": "A statement that is only a string, first in a body, is documentation and not code.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "function": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "import": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nesting": {
+          "default": [],
+          "description": "Each occurrence nests what it contains one level deeper.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "string": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "function"
+      ],
+      "type": "object"
+    },
+    "Params": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "default": "",
+          "description": "Field of the function node holding the parameter list.",
+          "type": "string"
+        },
+        "ignore_kinds": {
+          "default": [],
+          "description": "Node kinds inside the list that are not parameters (comments, type parameter lists).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "single_field": {
+          "default": "",
+          "description": "Field holding a single parameter written without a list (`x => x + 1`).",
+          "type": "string"
+        },
+        "skip": {
+          "default": [],
+          "description": "Parameter names that do not count (`self`, `cls`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Shape": {
+      "additionalProperties": false,
+      "description": "Normalization for the duplication check: renamed locals and changed literals still match.",
+      "properties": {
+        "identifier": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "keep": {
+          "default": [],
+          "description": "Identifiers that keep their text: the callee of a call, the name of an attribute.",
+          "items": {
+            "$ref": "#/$defs/Keep"
+          },
+          "type": "array"
+        },
+        "literal": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Suppressions": {
+      "additionalProperties": false,
+      "properties": {
+        "justified": {
+          "default": "",
+          "description": "A suppression is justified when the comment also matches this (names its codes and gives a reason).",
+          "type": "string"
+        },
+        "kinds": {
+          "default": [],
+          "description": "Node kinds, besides comments, that may hold a suppression (attributes).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "patterns": {
+          "default": [],
+          "description": "Expressions that find a suppression inside a comment or one of `kinds`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unjustifiable": {
+          "default": "",
+          "description": "A suppression that matches this is never justified, whatever it says (file-wide switches).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`lang/<name>.toml`: everything the structural analyzer knows about a language.",
+  "properties": {
+    "extensions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "generated_markers": {
+      "default": [],
+      "description": "Text in the first lines of a file that marks it as generated.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "grammar": {
+      "description": "Grammar registered in the binary under this name.",
+      "type": "string"
+    },
+    "grammars": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Extensions parsed with another registered grammar (`tsx = \"tsx\"`).",
+      "type": "object"
+    },
+    "imports": {
+      "$ref": "#/$defs/ImportRules",
+      "default": {
+        "cycles": false,
+        "deferred": "",
+        "deferred_under": "",
+        "patterns": [],
+        "roots": [],
+        "style": "",
+        "suffixes": []
+      }
+    },
+    "limits": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "default": {},
+      "description": "Default limits: `limits.<source|test>.<metric>`.",
+      "type": "object"
+    },
+    "name": {
+      "type": "string"
+    },
+    "names": {
+      "$ref": "#/$defs/Names",
+      "default": {
+        "anonymous_are_entities": false,
+        "callback_of": {},
+        "fields": [],
+        "from_parent": {}
+      }
+    },
+    "nested_lines_count_in_parent": {
+      "default": true,
+      "description": "The lines of a named function defined inside another count in the outer one too. Off where\nfunctions routinely build and return their members, each measured on its own.",
+      "type": "boolean"
+    },
+    "nodes": {
+      "$ref": "#/$defs/Nodes"
+    },
+    "not_applicable": {
+      "default": [],
+      "description": "Metrics that mean nothing in this language and are never reported.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "params": {
+      "$ref": "#/$defs/Params",
+      "default": {
+        "field": "",
+        "ignore_kinds": [],
+        "single_field": "",
+        "skip": []
+      }
+    },
+    "shape": {
+      "$ref": "#/$defs/Shape",
+      "default": {
+        "identifier": [],
+        "keep": [],
+        "literal": []
+      }
+    },
+    "suppressions": {
+      "$ref": "#/$defs/Suppressions",
+      "default": {
+        "justified": "",
+        "kinds": [],
+        "patterns": [],
+        "unjustifiable": ""
+      }
+    },
+    "tests": {
+      "default": [],
+      "description": "Globs of test code.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "grammar",
+    "extensions",
+    "nodes"
+  ],
+  "title": "LanguageDef",
+  "type": "object"
+}

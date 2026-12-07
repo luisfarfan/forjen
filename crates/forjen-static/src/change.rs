@@ -20,20 +20,11 @@ impl Change {
         if self.added.contains(head_path) {
             return None;
         }
-        Some(
-            self.renames
-                .get(head_path)
-                .map_or(head_path, String::as_str),
-        )
+        Some(self.renames.get(head_path).map_or(head_path, String::as_str))
     }
 
     pub fn touched(&self) -> BTreeSet<String> {
-        self.added
-            .iter()
-            .chain(&self.modified)
-            .chain(self.renames.keys())
-            .cloned()
-            .collect()
+        self.added.iter().chain(&self.modified).chain(self.renames.keys()).cloned().collect()
     }
 
     /// Every path whose content differs, on either side.
@@ -53,9 +44,6 @@ impl Change {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.renames.is_empty()
-            && self.added.is_empty()
-            && self.deleted.is_empty()
-            && self.modified.is_empty()
+        self.renames.is_empty() && self.added.is_empty() && self.deleted.is_empty() && self.modified.is_empty()
     }
 }

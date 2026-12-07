@@ -48,6 +48,9 @@ enum Command {
         /// Agents to install for (claude, codex). Default: both.
         #[arg(long, value_delimiter = ',')]
         agents: Option<Vec<String>>,
+        /// Also use this local pack to recognize the project (repeatable).
+        #[arg(long = "pack", value_name = "NAME")]
+        packs: Vec<String>,
         /// Show the plan and change nothing.
         #[arg(long)]
         dry_run: bool,
@@ -69,6 +72,12 @@ enum Command {
         /// Run every check again instead of reusing earlier passes.
         #[arg(long)]
         fresh: bool,
+        /// Judge this commit instead of what is checked out (with --static).
+        #[arg(long, value_name = "REV")]
+        head: Option<String>,
+        /// Use this profile where the repository has none.
+        #[arg(long, value_name = "FILE")]
+        profile: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -125,6 +134,9 @@ enum Command {
         #[command(subcommand)]
         command: PackCommand,
     },
+    /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
+    /// name: the list.
+    Schema { name: Option<String> },
     /// Called by the agents' hooks.
     #[command(hide = true)]
     Hook { agent: String, event: String },
@@ -151,11 +163,7 @@ fn main() {
     if let Command::Hook { agent, event } = &cli.command {
         std::process::exit(commands::hook(agent, event));
     }
-    let dir = cli
-        .dir
-        .clone()
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let dir = cli.dir.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
     let code = match dispatch(cli, &dir) {
         Ok(code) => code,
         Err(why) => {
@@ -168,82 +176,47 @@ fn main() {
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
-    let done = |result: Result<(), String>| result.map(|()| exit::PASS);
     match cli.command {
         Command::Check { json } => commands::check(&ctx, json),
-        Command::Init {
-            mode,
-            agents,
-            dry_run,
-            yes,
-        } => {
+        command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
+        Command::Verify { base, only, static_only, fresh, head, profile, json } => {
+            commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, json })
+        }
+        Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
+        Command::Guide { name } => commands::guide(&ctx, &name),
+        Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),
+        Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
+        Command::Run { light, label, command } => commands::run(&ctx, &command, light, label),
+        Command::Doctor => commands::doctor(&ctx),
+        Command::Schema { name } => commands::schema(name.as_deref()),
+        Command::Pack { command } => pack_command(&ctx, command),
+        Command::Hook { .. } => Ok(exit::PASS),
+    }
+}
+
+/// The life cycle of what FORJEN writes in a repository.
+fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    let result = match command {
+        Command::Init { mode, agents, packs, dry_run, yes } => {
             let mode = mode.map(|m| match m {
                 ModeArg::Versioned => Mode::Versioned,
                 ModeArg::Local => Mode::Local,
             });
-            let report = commands::diagnose(&ctx)?;
-            done(
-                harness::Apply {
-                    ctx: &ctx,
-                    dry_run,
-                    yes,
-                }
-                .init(&report, mode, agents),
-            )
+            let report = commands::diagnose(ctx, &packs)?;
+            harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
         }
-        Command::Verify {
-            base,
-            only,
-            static_only,
-            fresh,
-            json,
-        } => commands::verify(
-            &ctx,
-            commands::VerifyArgs {
-                base,
-                only,
-                static_only,
-                fresh,
-                json,
-            },
-        ),
-        Command::Explain { rule } => commands::explain(rule.as_deref()),
-        Command::Guide { name } => commands::guide(&name),
-        Command::Update { dry_run, yes } => done(
-            harness::Apply {
-                ctx: &ctx,
-                dry_run,
-                yes,
-            }
-            .update(),
-        ),
-        Command::Rollback => done(harness::rollback(&ctx)),
-        Command::Uninstall {
-            purge,
-            dry_run,
-            yes,
-        } => done(
-            harness::Apply {
-                ctx: &ctx,
-                dry_run,
-                yes,
-            }
-            .uninstall(purge),
-        ),
-        Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),
-        Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
-        Command::Run {
-            light,
-            label,
-            command,
-        } => commands::run(&ctx, &command, light, label),
-        Command::Doctor => commands::doctor(&ctx),
-        Command::Pack { command } => match command {
-            PackCommand::List => commands::pack_list(),
-            PackCommand::Show { name } => commands::pack_show(&name),
-            PackCommand::Save { name } => commands::pack_save(&ctx, &name),
-            PackCommand::Add { dir } => commands::pack_add(&dir),
-        },
-        Command::Hook { .. } => Ok(exit::PASS),
+        Command::Update { dry_run, yes } => harness::Apply { ctx, dry_run, yes }.update(),
+        Command::Uninstall { purge, dry_run, yes } => harness::Apply { ctx, dry_run, yes }.uninstall(purge),
+        _ => harness::rollback(ctx),
+    };
+    result.map(|()| exit::PASS)
+}
+
+fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String> {
+    match command {
+        PackCommand::List => commands::pack_list(),
+        PackCommand::Show { name } => commands::pack_show(&name),
+        PackCommand::Save { name } => commands::pack_save(ctx, &name),
+        PackCommand::Add { dir } => commands::pack_add(&dir),
     }
 }

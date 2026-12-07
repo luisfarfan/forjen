@@ -18,37 +18,20 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn locate(dir: &Path) -> Result<Ctx, String> {
-        let dir = dir
-            .canonicalize()
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
         match Repo::discover(&dir) {
             Ok(Some(repo)) => {
-                let root = repo
-                    .root()
-                    .canonicalize()
-                    .unwrap_or_else(|_| repo.root().to_path_buf());
-                Ok(Ctx {
-                    repo: Some(repo),
-                    root,
-                })
+                let root = repo.root().canonicalize().unwrap_or_else(|_| repo.root().to_path_buf());
+                Ok(Ctx { repo: Some(repo), root })
             }
-            Ok(None) | Err(_) => Ok(Ctx {
-                repo: None,
-                root: dir,
-            }),
+            Ok(None) | Err(_) => Ok(Ctx { repo: None, root: dir }),
         }
     }
 
     /// The profile on disk: the repository's own, or the local one this machine keeps for it.
     pub fn profile(&self) -> Result<Option<Profile>, String> {
-        match forjen_static::safe::read_text(
-            &self.root,
-            PROFILE_FILE,
-            forjen_static::safe::MAX_FILE_BYTES,
-        ) {
-            Some(text) => Profile::from_toml(&text)
-                .map(Some)
-                .map_err(|e| format!("{PROFILE_FILE}: {e}")),
+        match forjen_static::safe::read_text(&self.root, PROFILE_FILE, forjen_static::safe::MAX_FILE_BYTES) {
+            Some(text) => Profile::from_toml(&text).map(Some).map_err(|e| format!("{PROFILE_FILE}: {e}")),
             None => self.local_profile(),
         }
     }
@@ -62,22 +45,14 @@ impl Ctx {
     pub fn local_profile(&self) -> Result<Option<Profile>, String> {
         let path = self.local_profile_path();
         match std::fs::read_to_string(&path) {
-            Ok(text) => Profile::from_toml(&text)
-                .map(Some)
-                .map_err(|e| format!("{}: {e}", path.display())),
+            Ok(text) => Profile::from_toml(&text).map(Some).map_err(|e| format!("{}: {e}", path.display())),
             Err(_) => Ok(None),
         }
     }
 
     pub fn lock(&self) -> Result<Option<forjen_contract::lock::Lock>, String> {
-        match forjen_static::safe::read_text(
-            &self.root,
-            LOCK_FILE,
-            forjen_static::safe::MAX_FILE_BYTES,
-        ) {
-            Some(text) => forjen_contract::lock::Lock::from_json(&text)
-                .map(Some)
-                .map_err(|e| format!("{LOCK_FILE}: {e}")),
+        match forjen_static::safe::read_text(&self.root, LOCK_FILE, forjen_static::safe::MAX_FILE_BYTES) {
+            Some(text) => forjen_contract::lock::Lock::from_json(&text).map(Some).map_err(|e| format!("{LOCK_FILE}: {e}")),
             None => Ok(None),
         }
     }
@@ -97,12 +72,7 @@ impl Ctx {
     }
 
     pub fn repo_id(&self) -> String {
-        self.repo
-            .as_ref()
-            .and_then(Repo::common_dir)
-            .unwrap_or_else(|| self.root.clone())
-            .to_string_lossy()
-            .into_owned()
+        self.repo.as_ref().and_then(Repo::common_dir).unwrap_or_else(|| self.root.clone()).to_string_lossy().into_owned()
     }
 }
 
@@ -114,17 +84,12 @@ pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_STATE_HOME") {
         return PathBuf::from(dir).join("forjen");
     }
-    let user = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let user = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     user.join(".local").join("state").join("forjen")
 }
 
 fn epoch() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Civil date of a count of days since 1970-01-01 (proleptic Gregorian calendar).
@@ -153,12 +118,7 @@ pub fn now() -> String {
     let seconds = epoch();
     let (year, month, day) = civil((seconds / 86_400) as i64);
     let rest = seconds % 86_400;
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 #[cfg(test)]

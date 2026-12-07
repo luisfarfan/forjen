@@ -25,3 +25,57 @@ pub mod exit {
     /// FORJEN could not judge: missing tool, missing base, insufficient evidence, incompatible schema.
     pub const UNABLE: i32 = 126;
 }
+
+/// The JSON Schema of each document FORJEN reads or writes, by name.
+pub fn schemas() -> Vec<(&'static str, String)> {
+    /// Keys in one order whatever features the build gave `serde_json`: the text is compared byte by byte.
+    fn sorted(value: serde_json::Value) -> serde_json::Value {
+        match value {
+            serde_json::Value::Object(map) => {
+                let ordered: std::collections::BTreeMap<String, serde_json::Value> = map.into_iter().map(|(k, v)| (k, sorted(v))).collect();
+                serde_json::Value::Object(ordered.into_iter().collect())
+            }
+            serde_json::Value::Array(items) => serde_json::Value::Array(items.into_iter().map(sorted).collect()),
+            other => other,
+        }
+    }
+    fn text<T: schemars::JsonSchema>() -> String {
+        let schema = serde_json::to_value(schemars::schema_for!(T)).expect("a schema always serializes");
+        let mut text = serde_json::to_string_pretty(&sorted(schema)).expect("a schema always serializes");
+        text.push('\n');
+        text
+    }
+    vec![
+        ("profile", text::<profile::Profile>()),
+        ("lock", text::<lock::Lock>()),
+        ("verify-report", text::<report::VerifyReport>()),
+        ("check-report", text::<report::CheckReport>()),
+        ("certification", text::<evidence::Certification>()),
+        ("language", text::<pack::LanguageDef>()),
+        ("stack", text::<pack::StackDef>()),
+        ("pack", text::<pack::PackManifest>()),
+    ]
+}
+
+#[cfg(test)]
+mod schema_tests {
+    /// The schemas in `schemas/` are what this version reads and writes. Regenerate with
+    /// `FORJEN_WRITE_SCHEMAS=1 cargo test -p forjen-contract schemas_are_current`.
+    #[test]
+    fn schemas_are_current() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+        for (name, text) in super::schemas() {
+            let file = dir.join(format!("{name}.v{}.json", super::SCHEMA));
+            if std::env::var_os("FORJEN_WRITE_SCHEMAS").is_some() {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&file, &text).unwrap();
+            }
+            let committed = std::fs::read_to_string(&file).unwrap_or_default();
+            assert!(
+                committed == text,
+                "{} is stale: a contract changed. Regenerate it, and raise SCHEMA if old documents no longer parse.",
+                file.display()
+            );
+        }
+    }
+}

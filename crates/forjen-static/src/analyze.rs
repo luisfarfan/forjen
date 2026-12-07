@@ -29,45 +29,23 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits {
-            max_bytes: 2 * 1024 * 1024,
-            max_depth: 1500,
-            timeout: Duration::from_secs(5),
-            window_min_lines: 6,
-            window_min_nodes: 40,
-        }
+        Limits { max_bytes: 2 * 1024 * 1024, max_depth: 1500, timeout: Duration::from_secs(5), window_min_lines: 6, window_min_nodes: 40 }
     }
 }
 
 /// Analyzes one file. Problems are reported in `Analysis::error`, never as a panic.
 pub fn analyze(lang: &Lang, path: &str, text: &str, limits: &Limits) -> Analysis {
-    let mut out = Analysis {
-        path: path.into(),
-        lang: lang.def.name.clone(),
-        ..Analysis::default()
-    };
+    let mut out = Analysis { path: path.into(), lang: lang.def.name.clone(), ..Analysis::default() };
     match parse_and_walk(lang, path, text, limits, &mut out) {
         Ok(()) => out,
-        Err(error) => Analysis {
-            path: path.into(),
-            lang: lang.def.name.clone(),
-            error: Some(error),
-            ..Analysis::default()
-        },
+        Err(error) => Analysis { path: path.into(), lang: lang.def.name.clone(), error: Some(error), ..Analysis::default() },
     }
 }
 
 /// Analyzes many files in parallel. Files of unknown languages are skipped.
-pub fn analyze_many(
-    langs: &Languages,
-    files: &[(String, String)],
-    limits: &Limits,
-) -> BTreeMap<String, Analysis> {
+pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limits) -> BTreeMap<String, Analysis> {
     let next = AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism()
-        .map_or(2, usize::from)
-        .min(8)
-        .min(files.len().max(1));
+    let workers = std::thread::available_parallelism().map_or(2, usize::from).min(8).min(files.len().max(1));
     let mut out = BTreeMap::new();
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
@@ -100,43 +78,25 @@ pub fn analyze_many(
     out
 }
 
-fn parse_and_walk(
-    lang: &Lang,
-    path: &str,
-    text: &str,
-    limits: &Limits,
-    out: &mut Analysis,
-) -> Result<(), String> {
+fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mut Analysis) -> Result<(), String> {
     if text.len() > limits.max_bytes {
         return Err(format!("larger than {} bytes", limits.max_bytes));
     }
     let name = lang.grammar_for(extension(path).unwrap_or(""));
     let language = grammar(name).ok_or_else(|| format!("no grammar {name:?} in this build"))?;
     let mut parser = Parser::new();
-    parser
-        .set_language(&language)
-        .map_err(|e| format!("grammar {name}: {e}"))?;
+    parser.set_language(&language).map_err(|e| format!("grammar {name}: {e}"))?;
     let bytes = text.as_bytes();
     let deadline = Instant::now() + limits.timeout;
     let mut progress = |_: &tree_sitter::ParseState| {
-        if Instant::now() > deadline {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        }
+        if Instant::now() > deadline { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     };
     let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-    let mut read =
-        |offset: usize, _: tree_sitter::Point| -> &[u8] { bytes.get(offset..).unwrap_or(&[]) };
-    let tree = parser
-        .parse_with_options(&mut read, None, Some(options))
-        .ok_or_else(|| format!("did not parse within {:?}", limits.timeout))?;
+    let mut read = |offset: usize, _: tree_sitter::Point| -> &[u8] { bytes.get(offset..).unwrap_or(&[]) };
+    let tree = parser.parse_with_options(&mut read, None, Some(options)).ok_or_else(|| format!("did not parse within {:?}", limits.timeout))?;
     let root = tree.root_node();
     if depth(root) > limits.max_depth {
-        return Err(format!(
-            "syntax tree deeper than {} levels",
-            limits.max_depth
-        ));
+        return Err(format!("syntax tree deeper than {} levels", limits.max_depth));
     }
     let rows = text.lines().count() + 1;
     let mut walker = Walker {
@@ -212,19 +172,13 @@ impl<'a> Walker<'a> {
 
     fn rows(node: Node<'_>) -> (usize, usize) {
         let (start, end) = (node.start_position(), node.end_position());
-        let last = if end.column == 0 && end.row > start.row {
-            end.row - 1
-        } else {
-            end.row
-        };
+        let last = if end.column == 0 && end.row > start.row { end.row - 1 } else { end.row };
         (start.row, last)
     }
 
     fn span(&self, node: Node<'_>) -> u32 {
         let (start, end) = Self::rows(node);
-        self.code
-            .get(start..=end.min(self.code.len() - 1))
-            .map_or(0, |rows| rows.iter().filter(|c| **c).count() as u32)
+        self.code.get(start..=end.min(self.code.len() - 1)).map_or(0, |rows| rows.iter().filter(|c| **c).count() as u32)
     }
 
     // --- code lines, comments -------------------------------------------------------------------------
@@ -280,13 +234,7 @@ impl<'a> Walker<'a> {
     fn comment(&mut self, node: Node<'_>) {
         if node.start_position().row < 10 {
             let text = self.text(node);
-            if self
-                .lang
-                .def
-                .generated_markers
-                .iter()
-                .any(|marker| text.contains(marker.as_str()))
-            {
+            if self.lang.def.generated_markers.iter().any(|marker| text.contains(marker.as_str())) {
                 self.generated = true;
             }
         }
@@ -296,28 +244,10 @@ impl<'a> Walker<'a> {
     fn suppression(&mut self, node: Node<'_>) {
         let text = self.text(node);
         if self.lang.suppressions.iter().any(|rx| rx.is_match(text)) {
-            let justified = self
-                .lang
-                .justified
-                .as_ref()
-                .is_some_and(|rx| rx.is_match(text))
-                && !self
-                    .lang
-                    .unjustifiable
-                    .as_ref()
-                    .is_some_and(|rx| rx.is_match(text));
-            let shown: String = text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(120)
-                .collect();
-            self.suppressions.push(Suppression {
-                line: node.start_position().row as u32 + 1,
-                justified,
-                text: shown,
-            });
+            let justified = self.lang.justified.as_ref().is_some_and(|rx| rx.is_match(text))
+                && !self.lang.unjustifiable.as_ref().is_some_and(|rx| rx.is_match(text));
+            let shown: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+            self.suppressions.push(Suppression { line: node.start_position().row as u32 + 1, justified, text: shown });
         }
     }
 
@@ -331,12 +261,9 @@ impl<'a> Walker<'a> {
         if roles & role::IMPORT != 0 {
             self.import(node, deferred || in_function);
         }
-        let deferred =
-            deferred
-                || (roles & role::NESTING != 0
-                    && self.lang.deferred_under.as_ref().is_some_and(|rx| {
-                        rx.is_match(self.text(node).lines().next().unwrap_or(""))
-                    }));
+        let deferred = deferred
+            || (roles & role::NESTING != 0
+                && self.lang.deferred_under.as_ref().is_some_and(|rx| rx.is_match(self.text(node).lines().next().unwrap_or(""))));
         let mut inside = in_function;
         let mut own_scope: Option<String> = None;
         let mut class_index: Option<usize> = None;
@@ -383,8 +310,7 @@ impl<'a> Walker<'a> {
         for child in node.children(&mut cursor) {
             self.collect(child, scope, inside, deferred);
         }
-        if let Some(index) = function_index.filter(|_| !self.lang.def.nested_lines_count_in_parent)
-        {
+        if let Some(index) = function_index.filter(|_| !self.lang.def.nested_lines_count_in_parent) {
             let (mut nested, mut reach) = (0, 0);
             for entity in &self.entities[index + 1..] {
                 if entity.line > reach {
@@ -392,19 +318,14 @@ impl<'a> Walker<'a> {
                     reach = entity.end;
                 }
             }
-            self.entities[index].code_lines =
-                self.entities[index].code_lines.saturating_sub(nested);
+            self.entities[index].code_lines = self.entities[index].code_lines.saturating_sub(nested);
         }
         if let Some(index) = class_index {
             let prefix = format!("{}.", self.entities[index].name);
             let mut members: Vec<String> = self.entities[index + 1..]
                 .iter()
                 .filter(|e| e.kind == EntityKind::Function)
-                .filter(|e| {
-                    e.name
-                        .strip_prefix(&prefix)
-                        .is_some_and(|rest| !rest.contains('.'))
-                })
+                .filter(|e| e.name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('.')))
                 .map(|e| e.hash.clone())
                 .collect();
             members.sort();
@@ -430,31 +351,16 @@ impl<'a> Walker<'a> {
         }
         if !in_function {
             // A callback registered at module level: named after the call that takes it.
-            let call = node
-                .parent()
-                .into_iter()
-                .chain(node.parent().and_then(|p| p.parent()))
-                .find(|n| names.callback_of.contains_key(n.kind()));
-            if let Some(callee) =
-                call.and_then(|c| c.child_by_field_name(&names.callback_of[c.kind()]))
-            {
+            let call = node.parent().into_iter().chain(node.parent().and_then(|p| p.parent())).find(|n| names.callback_of.contains_key(n.kind()));
+            if let Some(callee) = call.and_then(|c| c.child_by_field_name(&names.callback_of[c.kind()])) {
                 return Some((format!("{} callback", clean(self.text(callee))), None));
             }
         }
-        names.anonymous_are_entities.then(|| {
-            (
-                format!("<anonymous:{}>", node.start_position().row + 1),
-                None,
-            )
-        })
+        names.anonymous_are_entities.then(|| (format!("<anonymous:{}>", node.start_position().row + 1), None))
     }
 
     fn function(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>) {
-        let mut measure = Measure {
-            cyclomatic: 1,
-            cognitive: 0,
-            nesting: 0,
-        };
+        let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
         self.visit(node, 0, 0, true, &mut measure);
         let (start, end) = Self::rows(node);
         let entity = Entity {
@@ -520,8 +426,7 @@ impl<'a> Walker<'a> {
             return false;
         }
         let mut cursor = node.walk();
-        node.children(&mut cursor)
-            .any(|c| self.lang.is(c.kind(), role::COGNITIVE))
+        node.children(&mut cursor).any(|c| self.lang.is(c.kind(), role::COGNITIVE))
     }
 
     fn params(&self, node: Node<'_>) -> u32 {
@@ -536,10 +441,7 @@ impl<'a> Walker<'a> {
                 .filter(|p| !params.skip.iter().any(|s| s == self.first_identifier(*p)))
                 .count() as u32;
         }
-        u32::from(
-            !params.single_field.is_empty()
-                && node.child_by_field_name(&params.single_field).is_some(),
-        )
+        u32::from(!params.single_field.is_empty() && node.child_by_field_name(&params.single_field).is_some())
     }
 
     fn first_identifier(&self, node: Node<'_>) -> &'a str {
@@ -584,11 +486,7 @@ impl<'a> Walker<'a> {
 
     /// Control flow outside any function or class: a script's body is judged as one function.
     fn module_entity(&mut self, root: Node<'_>) {
-        let mut measure = Measure {
-            cyclomatic: 1,
-            cognitive: 0,
-            nesting: 0,
-        };
+        let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
         self.visit(root, 0, 0, false, &mut measure);
         if measure.cyclomatic <= 1 {
             return;
@@ -599,10 +497,7 @@ impl<'a> Walker<'a> {
             .filter(|c| self.lang.roles(c.kind()) & (role::COMMENT | role::IMPORT) == 0)
             .filter(|c| {
                 let (start, end) = Self::rows(*c);
-                !self
-                    .entities
-                    .iter()
-                    .any(|e| e.line as usize > start && e.end as usize <= end + 1)
+                !self.entities.iter().any(|e| e.line as usize > start && e.end as usize <= end + 1)
             })
             .collect();
         let (Some(first), Some(last)) = (statements.first(), statements.last()) else {
@@ -630,12 +525,7 @@ impl<'a> Walker<'a> {
 
     fn import(&mut self, node: Node<'_>, deferred: bool) {
         let text = self.text(node);
-        let deferred = deferred
-            || self
-                .lang
-                .deferred
-                .as_ref()
-                .is_some_and(|rx| rx.is_match(text));
+        let deferred = deferred || self.lang.deferred.as_ref().is_some_and(|rx| rx.is_match(text));
         let line = node.start_position().row as u32 + 1;
         for rx in &self.lang.imports {
             let mut matched = false;
@@ -645,16 +535,8 @@ impl<'a> Walker<'a> {
                 if module.is_empty() {
                     continue;
                 }
-                let names = caps
-                    .name("names")
-                    .map(|m| m.as_str().split(',').filter_map(imported_name).collect())
-                    .unwrap_or_default();
-                self.imports.push(Import {
-                    module,
-                    names,
-                    line,
-                    deferred,
-                });
+                let names = caps.name("names").map(|m| m.as_str().split(',').filter_map(imported_name).collect()).unwrap_or_default();
+                self.imports.push(Import { module, names, line, deferred });
             }
             if matched {
                 break;
@@ -667,18 +549,12 @@ impl<'a> Walker<'a> {
     /// The shortest runs of consecutive statements of one block that reach the minimum size.
     fn block_windows(&mut self, block: Node<'_>) {
         let mut cursor = block.walk();
-        let statements: Vec<Node<'_>> = block
-            .named_children(&mut cursor)
-            .filter(|c| !self.lang.is(c.kind(), role::COMMENT))
-            .collect();
+        let statements: Vec<Node<'_>> = block.named_children(&mut cursor).filter(|c| !self.lang.is(c.kind(), role::COMMENT)).collect();
         if statements.len() < 2 {
             return;
         }
         let sizes: Vec<u32> = statements.iter().map(|s| self.span(*s)).collect();
-        let shapes: Vec<(u64, u32)> = statements
-            .iter()
-            .map(|s| self.shape(*s, Some(block)))
-            .collect();
+        let shapes: Vec<(u64, u32)> = statements.iter().map(|s| self.shape(*s, Some(block))).collect();
         for i in 0..statements.len() {
             let (mut lines, mut weight) = (0u32, 0u32);
             for j in i..statements.len() {
@@ -719,11 +595,7 @@ impl<'a> Walker<'a> {
             }
         } else if node.child_count() == 0 {
             let kind = fnv(FNV_START, node.kind().as_bytes());
-            if node.is_named() {
-                (fnv(kind, self.text(node).as_bytes()), 1)
-            } else {
-                (kind, 0)
-            }
+            if node.is_named() { (fnv(kind, self.text(node).as_bytes()), 1) } else { (kind, 0) }
         } else {
             let mut hash = fnv(FNV_START, node.kind().as_bytes());
             let mut weight = u32::from(node.is_named());
@@ -756,11 +628,7 @@ fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
 }
 
 fn qualify(scope: &str, name: &str) -> String {
-    if scope.is_empty() {
-        name.to_string()
-    } else {
-        format!("{scope}.{name}")
-    }
+    if scope.is_empty() { name.to_string() } else { format!("{scope}.{name}") }
 }
 
 /// A name on one line, without dots (they separate scopes) and of a bounded length.
@@ -771,7 +639,5 @@ fn clean(text: &str) -> String {
 
 fn imported_name(raw: &str) -> Option<String> {
     let name = raw.split_whitespace().next()?;
-    name.chars()
-        .all(|c| c.is_alphanumeric() || c == '_')
-        .then(|| name.to_string())
+    name.chars().all(|c| c.is_alphanumeric() || c == '_').then(|| name.to_string())
 }

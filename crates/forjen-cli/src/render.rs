@@ -9,19 +9,11 @@ use forjen_contract::pack::Remediation;
 use forjen_contract::report::{CheckReport, PolicyDirection, Verdict, VerifyReport};
 
 fn number(value: f64) -> String {
-    if value.fract() == 0.0 {
-        format!("{value:.0}")
-    } else {
-        format!("{value:.2}")
-    }
+    if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value:.2}") }
 }
 
 fn short(rev: &str) -> &str {
-    if rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()) {
-        &rev[..9]
-    } else {
-        rev
-    }
+    if rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()) { &rev[..9] } else { rev }
 }
 
 pub fn finding_line(f: &Finding) -> String {
@@ -65,10 +57,7 @@ fn check_line(c: &CheckResult) -> String {
         CheckStatus::Skipped => "-   ",
         _ => "??  ",
     };
-    let status = serde_json::to_value(c.status)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default();
+    let status = serde_json::to_value(c.status).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let mut line = format!("  {mark} {:<18} {status}", c.id);
     if c.reused {
         line.push_str(" (proven earlier on this same content)");
@@ -96,15 +85,11 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
         Verdict::Unable => "UNABLE TO JUDGE (this is not a pass)",
     };
     let _ = writeln!(out, "forjen verify: {verdict}");
-    let scope = if report.scope == Scope::Full {
-        "full"
-    } else {
-        "partial"
-    };
+    let scope = if report.scope == Scope::Full { "full" } else { "partial" };
     if !report.head.is_empty() {
         let _ = writeln!(
             out,
-            "  {} against base {} · {} file(s) changed · {scope} run",
+            "  {} against base {} · {} code file(s) changed · {scope} run",
             short(&report.head),
             short(&report.base),
             report.quality.changed_files
@@ -113,8 +98,7 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
     for reason in &report.reasons {
         let _ = writeln!(out, "  - {reason}");
     }
-    let (blocking, allowed): (Vec<&Finding>, Vec<&Finding>) =
-        report.quality.findings.iter().partition(|f| f.blocks());
+    let (blocking, allowed): (Vec<&Finding>, Vec<&Finding>) = report.quality.findings.iter().partition(|f| f.blocks());
     if !blocking.is_empty() {
         let _ = writeln!(out, "\nFindings this change introduced:");
         for finding in &blocking {
@@ -126,11 +110,7 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
         for finding in &allowed {
             let why = match &finding.allowed {
                 Some(Allowed::Advisory { reason }) => format!("advisory: {reason}"),
-                Some(Allowed::Exception {
-                    reason,
-                    owner,
-                    expires,
-                }) => format!("exception until {expires} by {owner}: {reason}"),
+                Some(Allowed::Exception { reason, owner, expires }) => format!("exception until {expires} by {owner}: {reason}"),
                 None => String::new(),
             };
             let _ = writeln!(out, "  ~ {} [{why}]", finding_line(finding));
@@ -147,11 +127,7 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
             }
         }
     }
-    let loosened: Vec<_> = report
-        .policy
-        .iter()
-        .filter(|d| d.direction == PolicyDirection::Loosens)
-        .collect();
+    let loosened: Vec<_> = report.policy.iter().filter(|d| d.direction == PolicyDirection::Loosens).collect();
     if !loosened.is_empty() {
         let _ = writeln!(out, "\nThe policy is loosened by this change:");
         for delta in loosened {
@@ -162,10 +138,7 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
         let _ = writeln!(out, "\nNot seen: {note}");
     }
     let rules: BTreeSet<&str> = blocking.iter().map(|f| f.rule.as_str()).collect();
-    let known: Vec<&str> = rules
-        .into_iter()
-        .filter(|r| remediation.contains_key(*r))
-        .collect();
+    let known: Vec<&str> = rules.into_iter().filter(|r| remediation.contains_key(*r)).collect();
     if !known.is_empty() {
         let _ = writeln!(out, "\nHow to fix:");
         for rule in known {
@@ -174,12 +147,7 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
         }
     }
     if let Some(certification) = &report.certification {
-        let _ = writeln!(
-            out,
-            "\nCertified: tree {} (commit {}).",
-            short(&certification.tree),
-            short(&certification.commit)
-        );
+        let _ = writeln!(out, "\nCertified: tree {} (commit {}).", short(&certification.tree), short(&certification.commit));
     }
     out
 }
@@ -187,93 +155,40 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
 pub fn check(report: &CheckReport) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "forjen check: {}", report.root);
-    let _ = writeln!(
-        out,
-        "  read-only: nothing of this repository was executed\n"
-    );
+    let _ = writeln!(out, "  read-only: nothing of this repository was executed\n");
     if report.stacks.is_empty() {
         let _ = writeln!(out, "Stacks      none recognized");
     }
     for (i, stack) in report.stacks.iter().enumerate() {
-        let support = if stack.support == "certified" {
-            "structural analysis"
-        } else {
-            "commands and linter findings only"
-        };
+        let support = if stack.support == "certified" { "structural analysis" } else { "commands and linter findings only" };
         let _ = writeln!(
             out,
             "{:<12}{} ({}) · {support}",
             if i == 0 { "Stacks" } else { "" },
             stack.name,
-            stack
-                .evidence
-                .iter()
-                .take(3)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
+            stack.evidence.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
         );
     }
     let code: Vec<String> = report
         .files
         .iter()
-        .map(|(lang, files)| {
-            format!(
-                "{lang}: {files} files, {} lines",
-                report.code_lines.get(lang).copied().unwrap_or(0)
-            )
-        })
+        .map(|(lang, files)| format!("{lang}: {files} files, {} lines", report.code_lines.get(lang).copied().unwrap_or(0)))
         .collect();
-    let _ = writeln!(
-        out,
-        "{:<12}{}",
-        "Code",
-        if code.is_empty() {
-            "nothing measurable found".to_string()
-        } else {
-            code.join(" · ")
-        }
-    );
+    let _ = writeln!(out, "{:<12}{}", "Code", if code.is_empty() { "nothing measurable found".to_string() } else { code.join(" · ") });
     for (i, proposal) in report.proposals.iter().enumerate() {
-        let kind = serde_json::to_value(proposal.kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
-        let place = if proposal.cwd.is_empty() {
-            String::new()
-        } else {
-            format!(" (in {})", proposal.cwd)
-        };
-        let _ = writeln!(
-            out,
-            "{:<12}{kind:<7} {}{place}  [{}]",
-            if i == 0 { "Commands" } else { "" },
-            proposal.run,
-            proposal.source
-        );
+        let kind = serde_json::to_value(proposal.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let place = if proposal.cwd.is_empty() { String::new() } else { format!(" (in {})", proposal.cwd) };
+        let _ = writeln!(out, "{:<12}{kind:<7} {}{place}  [{}]", if i == 0 { "Commands" } else { "" }, proposal.run, proposal.source);
     }
     if !report.absent.is_empty() {
-        let _ = writeln!(
-            out,
-            "{:<12}no command found for: {}",
-            "Missing",
-            report.absent.join(", ")
-        );
+        let _ = writeln!(out, "{:<12}no command found for: {}", "Missing", report.absent.join(", "));
     }
     if report.debt.is_empty() {
         let _ = writeln!(out, "{:<12}nothing over the limits", "Debt");
     } else {
-        let summary: Vec<String> = report
-            .debt
-            .iter()
-            .map(|d| format!("{} {}", d.rule, d.count))
-            .collect();
+        let summary: Vec<String> = report.debt.iter().map(|d| format!("{} {}", d.rule, d.count)).collect();
         let _ = writeln!(out, "{:<12}{}", "Debt", summary.join(" · "));
-        let _ = writeln!(
-            out,
-            "{:<12}(existing code over its limits: it does not block; making it worse does)",
-            ""
-        );
+        let _ = writeln!(out, "{:<12}(existing code over its limits: it does not block; making it worse does)", "");
     }
     for (i, spot) in report.hotspots.iter().enumerate() {
         let _ = writeln!(
@@ -290,11 +205,7 @@ pub fn check(report: &CheckReport) -> String {
         );
     }
     if report.duplication_groups > 0 {
-        let _ = writeln!(
-            out,
-            "{:<12}{} group(s) of repeated logic",
-            "Duplication", report.duplication_groups
-        );
+        let _ = writeln!(out, "{:<12}{} group(s) of repeated logic", "Duplication", report.duplication_groups);
     }
     let harness = if report.harness.installed {
         "installed".to_string()
@@ -303,12 +214,7 @@ pub fn check(report: &CheckReport) -> String {
     };
     let _ = writeln!(out, "{:<12}{harness}", "Harness");
     if !report.harness.instruction_files.is_empty() {
-        let _ = writeln!(
-            out,
-            "{:<12}{}",
-            "Agent files",
-            report.harness.instruction_files.join(", ")
-        );
+        let _ = writeln!(out, "{:<12}{}", "Agent files", report.harness.instruction_files.join(", "));
     }
     for warning in &report.harness.warnings {
         let _ = writeln!(out, "{:<12}{warning}", "Warning");

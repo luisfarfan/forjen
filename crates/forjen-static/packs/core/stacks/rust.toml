@@ -2,6 +2,8 @@ name = "rust"
 languages = ["rust"]
 markers = ["Cargo.toml"]
 lockfiles = ["Cargo.lock", "rust-toolchain.toml", "rust-toolchain"]
+# The compiler checks the types: building or testing is the type check.
+implied = ["types"]
 
 [[runner]]
 exec = ""

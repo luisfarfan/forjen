@@ -27,15 +27,10 @@ pub struct Judged {
 pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String> {
     let change = diff::compare(base, head);
     let limits = policy.analysis_limits();
-    let head_files: Vec<(String, String)> =
-        head.iter().map(|(p, t)| (p.clone(), t.clone())).collect();
+    let head_files: Vec<(String, String)> = head.iter().map(|(p, t)| (p.clone(), t.clone())).collect();
     let head_all = analyze_many(&policy.languages, &head_files, &limits);
     let differing = change.differing();
-    let base_files: Vec<(String, String)> = base
-        .iter()
-        .filter(|(p, _)| differing.contains(*p))
-        .map(|(p, t)| (p.clone(), t.clone()))
-        .collect();
+    let base_files: Vec<(String, String)> = base.iter().filter(|(p, _)| differing.contains(*p)).map(|(p, t)| (p.clone(), t.clone())).collect();
     let mut base_all = analyze_many(&policy.languages, &base_files, &limits);
     for (path, analysis) in &head_all {
         if base.contains_key(path) && !differing.contains(path) {
@@ -62,32 +57,14 @@ pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String
     let head_measured = measured(&head_all, true);
     let base_measured = measured(&base_all, false);
     let touched = change.touched();
-    let outside: Snapshot = head_all
-        .iter()
-        .filter(|(p, _)| touched.contains(*p) && !head_measured.contains_key(*p))
-        .map(|(p, a)| (p.clone(), a.clone()))
-        .collect();
+    let outside: Snapshot =
+        head_all.iter().filter(|(p, _)| touched.contains(*p) && !head_measured.contains_key(*p)).map(|(p, a)| (p.clone(), a.clone())).collect();
     let mut findings = ratchet::evaluate(policy, &base_measured, &head_measured, &change)?;
-    findings.extend(ratchet::scope_escapes(
-        policy,
-        &change,
-        &base_measured,
-        &head_measured,
-        &outside,
-    ));
-    findings.sort_by(|a, b| {
-        (&a.path, a.line, &a.rule, &a.entity).cmp(&(&b.path, b.line, &b.rule, &b.entity))
-    });
+    findings.extend(ratchet::scope_escapes(policy, &change, &base_measured, &head_measured, &outside));
+    findings.sort_by(|a, b| (&a.path, a.line, &a.rule, &a.entity).cmp(&(&b.path, b.line, &b.rule, &b.entity)));
     let mut analyzed = BTreeMap::new();
     for analysis in head_measured.values() {
         *analyzed.entry(analysis.lang.clone()).or_default() += 1;
     }
-    Ok(Judged {
-        findings,
-        change,
-        analyzed,
-        limitations,
-        base: base_measured,
-        head: head_measured,
-    })
+    Ok(Judged { findings, change, analyzed, limitations, base: base_measured, head: head_measured })
 }

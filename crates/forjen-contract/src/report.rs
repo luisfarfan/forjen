@@ -8,13 +8,13 @@ use crate::evidence::{Certification, CheckResult, Scope};
 use crate::finding::Finding;
 use crate::profile::CheckDecl;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Tool {
     pub name: String,
     pub version: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Verdict {
     Pass,
@@ -34,7 +34,7 @@ impl Verdict {
 }
 
 /// A change to the policy, classified mechanically by its direction.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct PolicyDelta {
     /// What changed: `limits.python.source.cyclomatic`, `sources.exclude`, `check.test.required`…
     pub what: String,
@@ -42,7 +42,7 @@ pub struct PolicyDelta {
     pub detail: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum PolicyDirection {
     Tightens,
@@ -51,7 +51,7 @@ pub enum PolicyDirection {
 }
 
 /// What `verify` found about quality.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 pub struct Quality {
     pub findings: Vec<Finding>,
     /// Files analyzed per language.
@@ -62,7 +62,7 @@ pub struct Quality {
     pub limitations: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct VerifyReport {
     pub schema: u32,
     pub tool: Tool,
@@ -85,7 +85,7 @@ pub struct VerifyReport {
 }
 
 /// A place worth improving first: complex code that changes often.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Hotspot {
     pub path: String,
     pub entity: String,
@@ -98,7 +98,7 @@ pub struct Hotspot {
 }
 
 /// Something over a limit today (debt). Reported by `check`, never blocking by itself.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Debt {
     pub rule: String,
     pub count: u32,
@@ -106,7 +106,7 @@ pub struct Debt {
     pub worst: Vec<Hotspot>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct DetectedStack {
     pub name: String,
     /// The markers that revealed it.
@@ -115,7 +115,7 @@ pub struct DetectedStack {
     pub support: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct HarnessState {
     pub installed: bool,
     pub agents: Vec<String>,
@@ -126,7 +126,7 @@ pub struct HarnessState {
 }
 
 /// The read-only diagnosis of a repository.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct CheckReport {
     pub schema: u32,
     pub tool: Tool,

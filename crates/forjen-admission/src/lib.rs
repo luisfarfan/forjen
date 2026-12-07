@@ -66,19 +66,14 @@ pub struct Gate {
 }
 
 fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 impl Gate {
     /// Opens (and creates) the machine's admission state in `dir`.
     pub fn open(dir: &Path, config: Config) -> Result<Gate, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let gate = Gate {
-            db: dir.join("admission.db"),
-            config,
-        };
+        let gate = Gate { db: dir.join("admission.db"), config };
         let conn = gate.connect()?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS lease (
@@ -98,10 +93,8 @@ impl Gate {
 
     fn connect(&self) -> Result<Connection, String> {
         let conn = Connection::open(&self.db).map_err(|e| format!("{}: {e}", self.db.display()))?;
-        conn.busy_timeout(Duration::from_secs(10))
-            .map_err(|e| e.to_string())?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| e.to_string())?;
+        conn.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        conn.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
         Ok(conn)
     }
 
@@ -109,18 +102,13 @@ impl Gate {
     fn purge(&self, conn: &Connection) -> Result<(), String> {
         let silent = now() - self.config.stale.as_secs() as i64;
         let rows: Vec<(i64, u32, i64)> = {
-            let mut statement = conn
-                .prepare("SELECT id, pid, heartbeat FROM lease")
-                .map_err(|e| e.to_string())?;
-            let rows = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-                .map_err(|e| e.to_string())?;
+            let mut statement = conn.prepare("SELECT id, pid, heartbeat FROM lease").map_err(|e| e.to_string())?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| e.to_string())?;
             rows.filter_map(Result::ok).collect()
         };
         for (id, pid, heartbeat) in rows {
             if heartbeat < silent || !probe::alive(pid) {
-                conn.execute("DELETE FROM lease WHERE id = ?1", params![id])
-                    .map_err(|e| e.to_string())?;
+                conn.execute("DELETE FROM lease WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
             }
         }
         Ok(())
@@ -129,9 +117,7 @@ impl Gate {
     pub fn active(&self) -> Result<Vec<LeaseInfo>, String> {
         let conn = self.connect()?;
         self.purge(&conn)?;
-        let mut statement = conn
-            .prepare("SELECT id, pid, state, repo, label, key, created FROM lease ORDER BY id")
-            .map_err(|e| e.to_string())?;
+        let mut statement = conn.prepare("SELECT id, pid, state, repo, label, key, created FROM lease ORDER BY id").map_err(|e| e.to_string())?;
         let rows = statement
             .query_map([], |row| {
                 Ok(LeaseInfo {
@@ -151,10 +137,7 @@ impl Gate {
     /// Another process is running (or waiting to run) the very same thing for the same repository.
     pub fn duplicate(&self, repo: &str, key: &str) -> Result<Option<LeaseInfo>, String> {
         let me = std::process::id();
-        Ok(self
-            .active()?
-            .into_iter()
-            .find(|l| !key.is_empty() && l.repo == repo && l.key == key && l.pid != me))
+        Ok(self.active()?.into_iter().find(|l| !key.is_empty() && l.repo == repo && l.key == key && l.pid != me))
     }
 
     /// Waits while an identical run is in progress. True when there was one: its result may now be in
@@ -193,11 +176,7 @@ impl Gate {
             }
             if start.elapsed() >= self.config.max_wait {
                 self.release(id);
-                return Err(format!(
-                    "no room on this machine after {}s (heavy slots: {})",
-                    start.elapsed().as_secs(),
-                    self.config.heavy_slots
-                ));
+                return Err(format!("no room on this machine after {}s (heavy slots: {})", start.elapsed().as_secs(), self.config.heavy_slots));
             }
             std::thread::sleep(self.config.poll);
         }
@@ -205,40 +184,16 @@ impl Gate {
 
     fn try_start(&self, id: i64, waited: Duration) -> Result<bool, String> {
         let mut conn = self.connect()?;
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| e.to_string())?;
-        tx.execute(
-            "UPDATE lease SET heartbeat = ?1 WHERE id = ?2",
-            params![now(), id],
-        )
-        .map_err(|e| e.to_string())?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        tx.execute("UPDATE lease SET heartbeat = ?1 WHERE id = ?2", params![now(), id]).map_err(|e| e.to_string())?;
         self.purge(&tx)?;
-        let running: u32 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM lease WHERE state = 'running'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let first: Option<i64> = tx
-            .query_row(
-                "SELECT MIN(id) FROM lease WHERE state = 'waiting'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+        let running: u32 = tx.query_row("SELECT COUNT(*) FROM lease WHERE state = 'running'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let first: Option<i64> = tx.query_row("SELECT MIN(id) FROM lease WHERE state = 'waiting'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
         let memory_ok = probe::free_memory_mb().is_none_or(|free| free >= self.config.min_free_mb);
         let pressure_is_external = running == 0 && waited >= self.config.pressure_grace;
-        let admitted = first == Some(id)
-            && running < self.config.heavy_slots
-            && (memory_ok || pressure_is_external);
+        let admitted = first == Some(id) && running < self.config.heavy_slots && (memory_ok || pressure_is_external);
         if admitted {
-            tx.execute(
-                "UPDATE lease SET state = 'running' WHERE id = ?1",
-                params![id],
-            )
-            .map_err(|e| e.to_string())?;
+            tx.execute("UPDATE lease SET state = 'running' WHERE id = ?1", params![id]).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(admitted)
@@ -246,10 +201,7 @@ impl Gate {
 
     fn beat(&self, id: i64) {
         if let Ok(conn) = self.connect() {
-            let _ = conn.execute(
-                "UPDATE lease SET heartbeat = ?1 WHERE id = ?2",
-                params![now(), id],
-            );
+            let _ = conn.execute("UPDATE lease SET heartbeat = ?1 WHERE id = ?2", params![now(), id]);
         }
     }
 
@@ -349,12 +301,7 @@ mod tests {
             self.order.lock().unwrap().push(spec.label.clone());
             std::thread::sleep(Duration::from_millis(60));
             self.running.fetch_sub(1, Ordering::SeqCst);
-            ExecOutcome {
-                status: ExecStatus::Exited(0),
-                output: String::new(),
-                duration: Duration::from_millis(60),
-                waited: Duration::ZERO,
-            }
+            ExecOutcome { status: ExecStatus::Exited(0), output: String::new(), duration: Duration::from_millis(60), waited: Duration::ZERO }
         }
     }
 
@@ -364,14 +311,7 @@ mod tests {
         let (running, peak, order) = (AtomicU32::new(0), AtomicU32::new(0), Mutex::new(Vec::new()));
         std::thread::scope(|scope| {
             for i in 0..commands {
-                let admitted = Admitted {
-                    inner: Probe {
-                        running: &running,
-                        peak: &peak,
-                        order: &order,
-                    },
-                    gate: &gate,
-                };
+                let admitted = Admitted { inner: Probe { running: &running, peak: &peak, order: &order }, gate: &gate };
                 scope.spawn(move || {
                     let outcome = admitted.run(&spec(&format!("c{i}"), class));
                     assert_eq!(outcome.status, ExecStatus::Exited(0));
@@ -379,10 +319,7 @@ mod tests {
             }
         });
         assert_eq!(order.lock().unwrap().len(), commands, "every command ran");
-        assert!(
-            gate.active().unwrap().is_empty(),
-            "every slot was given back"
-        );
+        assert!(gate.active().unwrap().is_empty(), "every slot was given back");
         peak.load(Ordering::SeqCst)
     }
 
@@ -403,14 +340,19 @@ mod tests {
         let gate = Gate::open(dir.path(), config(1)).unwrap();
         let conn = gate.connect().unwrap();
         // A row left by a process that no longer exists, and one that has been silent for too long.
-        conn.execute("INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (4194000, 'running', '/r', 'dead', 'k', ?1, ?1)", params![now()]).unwrap();
-        conn.execute("INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (?1, 'running', '/r', 'silent', 'k', 0, 0)", params![std::process::id()]).unwrap();
+        conn.execute(
+            "INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (4194000, 'running', '/r', 'dead', 'k', ?1, ?1)",
+            params![now()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (?1, 'running', '/r', 'silent', 'k', 0, 0)",
+            params![std::process::id()],
+        )
+        .unwrap();
         let (id, _) = gate.acquire(&spec("alive", ExecClass::Heavy)).unwrap();
         let active = gate.active().unwrap();
-        assert_eq!(
-            active.iter().map(|l| l.label.as_str()).collect::<Vec<_>>(),
-            ["alive"]
-        );
+        assert_eq!(active.iter().map(|l| l.label.as_str()).collect::<Vec<_>>(), ["alive"]);
         gate.release(id);
     }
 
@@ -422,26 +364,11 @@ mod tests {
         let gate = Gate::open(dir.path(), cfg).unwrap();
         let (held, _) = gate.acquire(&spec("holder", ExecClass::Heavy)).unwrap();
         let (running, peak, order) = (AtomicU32::new(0), AtomicU32::new(0), Mutex::new(Vec::new()));
-        let admitted = Admitted {
-            inner: Probe {
-                running: &running,
-                peak: &peak,
-                order: &order,
-            },
-            gate: &gate,
-        };
+        let admitted = Admitted { inner: Probe { running: &running, peak: &peak, order: &order }, gate: &gate };
         let outcome = admitted.run(&spec("late", ExecClass::Heavy));
-        assert!(
-            matches!(outcome.status, ExecStatus::NotRun(_)),
-            "{:?}",
-            outcome.status
-        );
+        assert!(matches!(outcome.status, ExecStatus::NotRun(_)), "{:?}", outcome.status);
         assert!(order.lock().unwrap().is_empty(), "it never ran");
-        assert_eq!(
-            gate.active().unwrap().len(),
-            1,
-            "the waiter left the queue; the holder is untouched"
-        );
+        assert_eq!(gate.active().unwrap().len(), 1, "the waiter left the queue; the holder is untouched");
         gate.release(held);
     }
 
@@ -452,7 +379,11 @@ mod tests {
         let conn = gate.connect().unwrap();
         // Our parent process stands in for another live process doing the same work.
         let other = std::os::unix::process::parent_id();
-        conn.execute("INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (?1, 'running', '/repo', 'x', 'same', ?2, ?2)", params![other, now()]).unwrap();
+        conn.execute(
+            "INSERT INTO lease (pid, state, repo, label, key, created, heartbeat) VALUES (?1, 'running', '/repo', 'x', 'same', ?2, ?2)",
+            params![other, now()],
+        )
+        .unwrap();
         assert!(gate.duplicate("/repo", "same").unwrap().is_some());
         assert!(gate.duplicate("/repo", "other").unwrap().is_none());
         assert!(gate.duplicate("/elsewhere", "same").unwrap().is_none());

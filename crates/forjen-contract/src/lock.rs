@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::profile::Mode;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Lock {
     pub schema: u32,
@@ -20,23 +20,13 @@ pub struct Lock {
 
 impl Lock {
     pub fn new(forjen: &str, mode: Mode) -> Self {
-        Lock {
-            schema: crate::SCHEMA,
-            forjen: forjen.into(),
-            mode,
-            packs: Vec::new(),
-            files: Vec::new(),
-        }
+        Lock { schema: crate::SCHEMA, forjen: forjen.into(), mode, packs: Vec::new(), files: Vec::new() }
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
         let lock: Lock = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if lock.schema > crate::SCHEMA {
-            return Err(format!(
-                "lock schema {} is newer than this FORJEN ({})",
-                lock.schema,
-                crate::SCHEMA
-            ));
+            return Err(format!("lock schema {} is newer than this FORJEN ({})", lock.schema, crate::SCHEMA));
         }
         Ok(lock)
     }
@@ -52,7 +42,7 @@ impl Lock {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LockedPack {
     pub name: String,
@@ -63,7 +53,7 @@ pub struct LockedPack {
     pub origin: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ManagedKind {
     /// FORJEN owns the whole file.
@@ -74,7 +64,7 @@ pub enum ManagedKind {
     JsonEntry,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Managed {
     /// Repository-relative path, with `/`.

@@ -16,8 +16,7 @@ use forjen_static::safe;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub const BLOCK_BEGIN: &str =
-    "<!-- forjen:begin — managed by FORJEN; edits here are kept and reported, not overwritten -->";
+pub const BLOCK_BEGIN: &str = "<!-- forjen:begin — managed by FORJEN; edits here are kept and reported, not overwritten -->";
 pub const BLOCK_END: &str = "<!-- forjen:end -->";
 const BLOCK_BEGIN_PREFIX: &str = "<!-- forjen:begin";
 /// Every hook FORJEN installs runs this.
@@ -67,35 +66,19 @@ pub struct Plan {
 
 impl Plan {
     pub fn changes(&self) -> usize {
-        self.steps
-            .iter()
-            .filter(|s| {
-                matches!(
-                    s.action,
-                    Action::Create | Action::Update | Action::Remove | Action::Adopt
-                )
-            })
-            .count()
+        self.steps.iter().filter(|s| matches!(s.action, Action::Create | Action::Update | Action::Remove | Action::Adopt)).count()
     }
 
     pub fn kept(&self) -> Vec<&Step> {
-        self.steps
-            .iter()
-            .filter(|s| matches!(s.action, Action::Keep(_)))
-            .collect()
+        self.steps.iter().filter(|s| matches!(s.action, Action::Keep(_))).collect()
     }
 }
 
 /// Writes a file through a temporary sibling and a rename: readers see the old content or the new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let dir = path
-        .parent()
-        .ok_or_else(|| format!("{}: no parent directory", path.display()))?;
+    let dir = path.parent().ok_or_else(|| format!("{}: no parent directory", path.display()))?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = dir.join(format!(".{name}.forjen-{}", std::process::id()));
     fs::write(&temp, bytes).map_err(|e| format!("{}: {e}", temp.display()))?;
     fs::rename(&temp, path).map_err(|e| {
@@ -109,9 +92,7 @@ fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
     match fs::symlink_metadata(&full) {
         Err(_) => Ok(None),
         Ok(meta) if !meta.file_type().is_file() => Err(format!("{path}: not a regular file")),
-        Ok(_) => fs::read_to_string(&full)
-            .map(Some)
-            .map_err(|e| format!("{path}: {e}")),
+        Ok(_) => fs::read_to_string(&full).map(Some).map_err(|e| format!("{path}: {e}")),
     }
 }
 
@@ -128,11 +109,7 @@ fn split_block(text: &str) -> Result<Option<(&str, &str, &str)>, String> {
     let Some(close) = text[open_end..].find(BLOCK_END).map(|i| open_end + i) else {
         return Err("the managed block is not closed".into());
     };
-    Ok(Some((
-        &text[..start],
-        &text[open_end..close],
-        &text[close + BLOCK_END.len()..],
-    )))
+    Ok(Some((&text[..start], &text[open_end..close], &text[close + BLOCK_END.len()..])))
 }
 
 fn with_block(before: &str, body: &str, after: &str) -> String {
@@ -152,11 +129,7 @@ fn with_block(before: &str, body: &str, after: &str) -> String {
 }
 
 fn normalize_body(body: &str) -> String {
-    if body.ends_with('\n') {
-        body.to_string()
-    } else {
-        format!("{body}\n")
-    }
+    if body.ends_with('\n') { body.to_string() } else { format!("{body}\n") }
 }
 
 // --- hook entries ---------------------------------------------------------------------------------------------
@@ -180,15 +153,7 @@ fn find_hook(doc: &Value, event: &str) -> Option<(usize, usize, Hook)> {
             let command = hook.get("command").and_then(Value::as_str).unwrap_or("");
             if command.starts_with(HOOK_PREFIX) {
                 let timeout = hook.get("timeout").and_then(Value::as_u64).unwrap_or(0);
-                return Some((
-                    g,
-                    h,
-                    Hook {
-                        event: event.into(),
-                        command: command.into(),
-                        timeout,
-                    },
-                ));
+                return Some((g, h, Hook { event: event.into(), command: command.into(), timeout }));
             }
         }
     }
@@ -204,19 +169,9 @@ fn pretty(doc: &Value) -> String {
 fn set_hook(doc: &mut Value, hook: &Hook) -> Result<(), String> {
     let entry = json!({"type": "command", "command": hook.command, "timeout": hook.timeout});
     let existing = find_hook(doc, &hook.event);
-    let root = doc
-        .as_object_mut()
-        .ok_or("the settings file is not a JSON object")?;
-    let hooks = root
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("`hooks` is not an object")?;
-    let groups = hooks
-        .entry(hook.event.clone())
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .ok_or("the event's hooks are not a list")?;
+    let root = doc.as_object_mut().ok_or("the settings file is not a JSON object")?;
+    let hooks = root.entry("hooks").or_insert_with(|| json!({})).as_object_mut().ok_or("`hooks` is not an object")?;
+    let groups = hooks.entry(hook.event.clone()).or_insert_with(|| json!([])).as_array_mut().ok_or("the event's hooks are not a list")?;
     match existing {
         Some((g, h, _)) => groups[g]["hooks"][h] = entry,
         None => groups.push(json!({"hooks": [entry]})),
@@ -265,29 +220,11 @@ pub struct Planner<'a> {
 
 impl Planner<'_> {
     fn owned(&self, item: &Item) -> Option<&Managed> {
-        self.lock.and_then(|l| {
-            l.files
-                .iter()
-                .find(|m| m.path == item.path && m.kind == item.kind && m.key == item.key)
-        })
+        self.lock.and_then(|l| l.files.iter().find(|m| m.path == item.path && m.kind == item.kind && m.key == item.key))
     }
 
-    fn step(
-        &self,
-        item: &Item,
-        action: Action,
-        after: Option<String>,
-        owned: Option<String>,
-    ) -> Step {
-        Step {
-            path: item.path.clone(),
-            kind: item.kind,
-            action,
-            source: item.source.clone(),
-            key: item.key.clone(),
-            after,
-            owned,
-        }
+    fn step(&self, item: &Item, action: Action, after: Option<String>, owned: Option<String>) -> Step {
+        Step { path: item.path.clone(), kind: item.kind, action, source: item.source.clone(), key: item.key.clone(), after, owned }
     }
 
     fn keep(&self, item: &Item, why: impl Into<String>, still_owned: Option<String>) -> Step {
@@ -299,10 +236,7 @@ impl Planner<'_> {
         self.pending.borrow_mut().clear();
         let mut steps: Vec<Step> = desired.iter().map(|item| self.want(item)).collect();
         for managed in self.lock.map_or(&[][..], |l| l.files.as_slice()) {
-            if !desired
-                .iter()
-                .any(|d| d.path == managed.path && d.kind == managed.kind && d.key == managed.key)
-            {
+            if !desired.iter().any(|d| d.path == managed.path && d.kind == managed.kind && d.key == managed.key) {
                 let step = self.drop(managed);
                 self.remember(&step);
                 steps.push(step);
@@ -320,8 +254,7 @@ impl Planner<'_> {
             Ok(current) => current,
             Err(why) => return self.keep(item, why, None),
         };
-        let local_tracked =
-            self.mode == Mode::Local && current.is_some() && (self.tracked)(&item.path);
+        let local_tracked = self.mode == Mode::Local && current.is_some() && (self.tracked)(&item.path);
         let step = match item.kind {
             ManagedKind::File => self.want_file(item, current, local_tracked),
             ManagedKind::Block => self.want_block(item, current, local_tracked),
@@ -333,13 +266,8 @@ impl Planner<'_> {
 
     /// Later steps on the same file start from what earlier ones leave.
     fn remember(&self, step: &Step) {
-        if matches!(
-            step.action,
-            Action::Create | Action::Update | Action::Remove
-        ) {
-            self.pending
-                .borrow_mut()
-                .insert(step.path.clone(), step.after.clone());
+        if matches!(step.action, Action::Create | Action::Update | Action::Remove) {
+            self.pending.borrow_mut().insert(step.path.clone(), step.after.clone());
         }
     }
 
@@ -347,43 +275,26 @@ impl Planner<'_> {
         let wanted = sha256_hex(item.content.as_bytes());
         let owned = self.owned(item);
         let Some(current) = current else {
-            return self.step(
-                item,
-                Action::Create,
-                Some(item.content.clone()),
-                Some(wanted),
-            );
+            return self.step(item, Action::Create, Some(item.content.clone()), Some(wanted));
         };
         let now = sha256_hex(current.as_bytes());
         match owned {
-            _ if now == wanted => self.step(
-                item,
-                if owned.is_some() {
-                    Action::Unchanged
-                } else {
-                    Action::Adopt
-                },
-                None,
-                Some(wanted),
-            ),
-            Some(_) if local_tracked => self.keep(
-                item,
-                "tracked file: local mode does not change files under version control",
-                None,
-            ),
-            Some(managed) if managed.sha256 == now => self.step(
-                item,
-                Action::Update,
-                Some(item.content.clone()),
-                Some(wanted),
-            ),
-            Some(managed) => self.keep(
-                item,
-                "edited since FORJEN wrote it",
-                Some(managed.sha256.clone()),
-            ),
+            _ if now == wanted => self.step(item, if owned.is_some() { Action::Unchanged } else { Action::Adopt }, None, Some(wanted)),
+            Some(_) if local_tracked => self.keep(item, "tracked file: local mode does not change files under version control", None),
+            Some(managed) if managed.sha256 == now => self.step(item, Action::Update, Some(item.content.clone()), Some(wanted)),
+            Some(managed) => self.keep(item, "edited since FORJEN wrote it", Some(managed.sha256.clone())),
             None => self.keep(item, "exists and is not managed by FORJEN", None),
         }
+    }
+
+    /// The cases where there is nothing to write: the content is already what is wanted, or the file is
+    /// one that local mode does not change.
+    fn settled(&self, item: &Item, owned: Option<&Managed>, now: Option<&String>, wanted: &str, local_tracked: bool) -> Option<Step> {
+        if now.map(String::as_str) == Some(wanted) {
+            let action = if owned.is_some() { Action::Unchanged } else { Action::Adopt };
+            return Some(self.step(item, action, None, Some(wanted.to_string())));
+        }
+        local_tracked.then(|| self.keep(item, "tracked file: local mode does not change files under version control", None))
     }
 
     fn want_block(&self, item: &Item, current: Option<String>, local_tracked: bool) -> Step {
@@ -391,62 +302,23 @@ impl Planner<'_> {
         let wanted = sha256_hex(body.as_bytes());
         let owned = self.owned(item);
         let Some(current) = current else {
-            return self.step(
-                item,
-                Action::Create,
-                Some(with_block("", &body, "")),
-                Some(wanted),
-            );
+            return self.step(item, Action::Create, Some(with_block("", &body, "")), Some(wanted));
         };
         let parts = match split_block(&current) {
             Ok(parts) => parts,
             Err(why) => return self.keep(item, why, owned.map(|m| m.sha256.clone())),
         };
         let now = parts.map(|(_, existing, _)| sha256_hex(existing.as_bytes()));
-        if now.as_ref() == Some(&wanted) {
-            return self.step(
-                item,
-                if owned.is_some() {
-                    Action::Unchanged
-                } else {
-                    Action::Adopt
-                },
-                None,
-                Some(wanted),
-            );
-        }
-        if local_tracked {
-            return self.keep(
-                item,
-                "tracked file: local mode does not change files under version control",
-                None,
-            );
+        if let Some(step) = self.settled(item, owned, now.as_ref(), &wanted, local_tracked) {
+            return step;
         }
         match (parts, owned) {
-            (None, _) => self.step(
-                item,
-                Action::Create,
-                Some(with_block(&current, &body, "")),
-                Some(wanted),
-            ),
+            (None, _) => self.step(item, Action::Create, Some(with_block(&current, &body, "")), Some(wanted)),
             (Some((before, _, after)), Some(managed)) if Some(&managed.sha256) == now.as_ref() => {
-                self.step(
-                    item,
-                    Action::Update,
-                    Some(with_block(before, &body, after)),
-                    Some(wanted),
-                )
+                self.step(item, Action::Update, Some(with_block(before, &body, after)), Some(wanted))
             }
-            (Some(_), Some(managed)) => self.keep(
-                item,
-                "the managed block was edited",
-                Some(managed.sha256.clone()),
-            ),
-            (Some(_), None) => self.keep(
-                item,
-                "a managed block exists that this lock does not own",
-                None,
-            ),
+            (Some(_), Some(managed)) => self.keep(item, "the managed block was edited", Some(managed.sha256.clone())),
+            (Some(_), None) => self.keep(item, "a managed block exists that this lock does not own", None),
         }
     }
 
@@ -462,73 +334,33 @@ impl Planner<'_> {
             Some(text) => match serde_json::from_str(text) {
                 Ok(doc) => doc,
                 Err(e) => {
-                    return self.keep(
-                        item,
-                        format!("not valid JSON ({e})"),
-                        owned.map(|m| m.sha256.clone()),
-                    );
+                    return self.keep(item, format!("not valid JSON ({e})"), owned.map(|m| m.sha256.clone()));
                 }
             },
         };
         let existing = find_hook(&doc, &hook.event);
         let now = existing.as_ref().map(|(_, _, found)| hook_identity(found));
-        if now.as_ref() == Some(&wanted) {
-            return self.step(
-                item,
-                if owned.is_some() {
-                    Action::Unchanged
-                } else {
-                    Action::Adopt
-                },
-                None,
-                Some(wanted),
-            );
-        }
-        if local_tracked {
-            return self.keep(
-                item,
-                "tracked file: local mode does not change files under version control",
-                None,
-            );
+        if let Some(step) = self.settled(item, owned, now.as_ref(), &wanted, local_tracked) {
+            return step;
         }
         if let (Some(found), Some(managed)) = (&now, owned) {
             if &managed.sha256 != found {
-                return self.keep(
-                    item,
-                    "the hook entry was edited",
-                    Some(managed.sha256.clone()),
-                );
+                return self.keep(item, "the hook entry was edited", Some(managed.sha256.clone()));
             }
         } else if now.is_some() {
-            return self.keep(
-                item,
-                "a FORJEN hook exists that this lock does not own",
-                None,
-            );
+            return self.keep(item, "a FORJEN hook exists that this lock does not own", None);
         }
         if let Err(why) = set_hook(&mut doc, &hook) {
             return self.keep(item, why, None);
         }
-        let action = if current.is_none() || now.is_none() {
-            Action::Create
-        } else {
-            Action::Update
-        };
+        let action = if current.is_none() || now.is_none() { Action::Create } else { Action::Update };
         self.step(item, action, Some(pretty(&doc)), Some(wanted))
     }
 
     fn drop(&self, managed: &Managed) -> Step {
-        let item = Item {
-            path: managed.path.clone(),
-            kind: managed.kind,
-            content: String::new(),
-            source: managed.source.clone(),
-            key: managed.key.clone(),
-        };
-        let gone = |step: Step| Step {
-            owned: None,
-            ..step
-        };
+        let item =
+            Item { path: managed.path.clone(), kind: managed.kind, content: String::new(), source: managed.source.clone(), key: managed.key.clone() };
+        let gone = |step: Step| Step { owned: None, ..step };
         let current = match self.pending.borrow().get(&managed.path) {
             Some(planned) => Ok(planned.clone()),
             None => read(self.root, &managed.path),
@@ -540,32 +372,17 @@ impl Planner<'_> {
         };
         let edited = |what: &str| self.keep(&item, format!("{what} since FORJEN wrote it"), None);
         match managed.kind {
-            ManagedKind::File if sha256_hex(current.as_bytes()) == managed.sha256 => {
-                self.step(&item, Action::Remove, None, None)
-            }
+            ManagedKind::File if sha256_hex(current.as_bytes()) == managed.sha256 => self.step(&item, Action::Remove, None, None),
             ManagedKind::File => edited("edited"),
             ManagedKind::Block => match split_block(&current) {
-                Ok(Some((before, body, after)))
-                    if sha256_hex(body.as_bytes()) == managed.sha256 =>
-                {
+                Ok(Some((before, body, after))) if sha256_hex(body.as_bytes()) == managed.sha256 => {
                     let rest = format!(
                         "{}{}",
                         before.trim_end_matches('\n'),
-                        if after.trim().is_empty() {
-                            "\n".to_string()
-                        } else {
-                            format!("\n{}", after.trim_start_matches('\n'))
-                        }
+                        if after.trim().is_empty() { "\n".to_string() } else { format!("\n{}", after.trim_start_matches('\n')) }
                     );
-                    let rest = if rest.trim().is_empty() {
-                        None
-                    } else {
-                        Some(rest)
-                    };
-                    Step {
-                        after: rest,
-                        ..self.step(&item, Action::Remove, None, None)
-                    }
+                    let rest = if rest.trim().is_empty() { None } else { Some(rest) };
+                    Step { after: rest, ..self.step(&item, Action::Remove, None, None) }
                 }
                 Ok(Some(_)) => edited("the managed block was edited"),
                 Ok(None) => gone(self.step(&item, Action::Unchanged, None, None)),
@@ -578,10 +395,7 @@ impl Planner<'_> {
                 match find_hook(&doc, &managed.key).map(|(_, _, hook)| hook) {
                     Some(hook) if hook_identity(&hook) == managed.sha256 => {
                         let empty = unset_hook(&mut doc, &hook);
-                        Step {
-                            after: (!empty).then(|| pretty(&doc)),
-                            ..self.step(&item, Action::Remove, None, None)
-                        }
+                        Step { after: (!empty).then(|| pretty(&doc)), ..self.step(&item, Action::Remove, None, None) }
                     }
                     Some(_) => edited("the hook entry was edited"),
                     None => gone(self.step(&item, Action::Unchanged, None, None)),
@@ -611,27 +425,15 @@ struct Journal {
 }
 
 fn journals(dir: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
+    let mut found: Vec<PathBuf> =
+        fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     found.sort();
     found
 }
 
 /// Carries out a plan and writes the lock. `extra` are further whole files to write in the same change
 /// (the profile). Returns the lock as written.
-pub fn apply(
-    root: &Path,
-    plan: &Plan,
-    lock: Lock,
-    extra: &[(String, String)],
-    journal_dir: &Path,
-    what: &str,
-) -> Result<Lock, String> {
+pub fn apply(root: &Path, plan: &Plan, lock: Lock, extra: &[(String, String)], journal_dir: &Path, what: &str) -> Result<Lock, String> {
     let mut lock = lock;
     lock.files = plan
         .steps
@@ -646,8 +448,7 @@ pub fn apply(
             })
         })
         .collect();
-    lock.files
-        .sort_by(|a, b| (&a.path, &a.key).cmp(&(&b.path, &b.key)));
+    lock.files.sort_by(|a, b| (&a.path, &a.key).cmp(&(&b.path, &b.key)));
     let mut writes: BTreeMap<String, Option<String>> = BTreeMap::new();
     for step in &plan.steps {
         match step.action {
@@ -665,38 +466,21 @@ pub fn apply(
     }
     let lock_text = lock.to_json();
     let keep_lock = !lock.files.is_empty() || !extra.is_empty() || what != "uninstall";
-    writes.insert(
-        crate::context::LOCK_FILE.into(),
-        keep_lock.then_some(lock_text),
-    );
+    writes.insert(crate::context::LOCK_FILE.into(), keep_lock.then_some(lock_text));
     let mut entries = Vec::new();
     for (path, content) in &writes {
         let before = read(root, path)?;
         if before.as_ref() == content.as_ref() {
             continue;
         }
-        entries.push(JournalEntry {
-            path: path.clone(),
-            before,
-            after: content.as_ref().map(|c| sha256_hex(c.as_bytes())),
-        });
+        entries.push(JournalEntry { path: path.clone(), before, after: content.as_ref().map(|c| sha256_hex(c.as_bytes())) });
     }
     if entries.is_empty() {
         return Ok(lock);
     }
-    let journal = Journal {
-        forjen: crate::context::VERSION.into(),
-        at: crate::context::now(),
-        what: what.into(),
-        entries,
-    };
+    let journal = Journal { forjen: crate::context::VERSION.into(), at: crate::context::now(), what: what.into(), entries };
     let name = format!("{:06}-{}.json", journals(journal_dir).len() + 1, what);
-    write_atomic(
-        &journal_dir.join(name),
-        serde_json::to_string_pretty(&journal)
-            .map_err(|e| e.to_string())?
-            .as_bytes(),
-    )?;
+    write_atomic(&journal_dir.join(name), serde_json::to_string_pretty(&journal).map_err(|e| e.to_string())?.as_bytes())?;
     for (path, content) in &writes {
         let full = safe::resolve(root, path)?;
         match content {
@@ -736,12 +520,8 @@ pub fn rollback(root: &Path, journal_dir: &Path) -> Result<Option<RolledBack>, S
         return Ok(None);
     };
     let journal: Journal =
-        serde_json::from_str(&fs::read_to_string(&last).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("{}: {e}", last.display()))?;
-    let mut out = RolledBack {
-        what: journal.what.clone(),
-        ..RolledBack::default()
-    };
+        serde_json::from_str(&fs::read_to_string(&last).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", last.display()))?;
+    let mut out = RolledBack { what: journal.what.clone(), ..RolledBack::default() };
     for entry in &journal.entries {
         let current = read(root, &entry.path)?.map(|text| sha256_hex(text.as_bytes()));
         if current != entry.after {
@@ -794,11 +574,7 @@ pub fn exclude_locally(common_dir: &Path, paths: &[String]) -> Result<(), String
         text.push_str(END);
         text.push('\n');
     }
-    if text != current {
-        write_atomic(&file, text.as_bytes())
-    } else {
-        Ok(())
-    }
+    if text != current { write_atomic(&file, text.as_bytes()) } else { Ok(()) }
 }
 
 #[cfg(test)]
@@ -806,18 +582,8 @@ mod tests {
     use super::*;
 
     fn item(path: &str, kind: ManagedKind, content: &str) -> Item {
-        let key = if kind == ManagedKind::JsonEntry {
-            "Stop".to_string()
-        } else {
-            String::new()
-        };
-        Item {
-            path: path.into(),
-            kind,
-            content: content.into(),
-            source: "core/test".into(),
-            key,
-        }
+        let key = if kind == ManagedKind::JsonEntry { "Stop".to_string() } else { String::new() };
+        Item { path: path.into(), kind, content: content.into(), source: "core/test".into(), key }
     }
 
     fn hook(agent: &str, timeout: u64) -> String {
@@ -831,10 +597,7 @@ mod tests {
 
     impl Repo {
         fn new() -> Repo {
-            Repo {
-                dir: tempfile::tempdir().unwrap(),
-                journal: tempfile::tempdir().unwrap(),
-            }
+            Repo { dir: tempfile::tempdir().unwrap(), journal: tempfile::tempdir().unwrap() }
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -848,58 +611,27 @@ mod tests {
         }
 
         fn lock(&self) -> Option<Lock> {
-            self.read("forjen.lock")
-                .map(|text| Lock::from_json(&text).unwrap())
+            self.read("forjen.lock").map(|text| Lock::from_json(&text).unwrap())
         }
 
         fn run(&self, desired: &[Item], mode: Mode, tracked: &[&str], what: &str) -> Plan {
             let lock = self.lock();
             let is_tracked = |p: &str| tracked.contains(&p);
-            let plan = Planner {
-                root: self.dir.path(),
-                lock: lock.as_ref(),
-                mode,
-                tracked: &is_tracked,
-                pending: Default::default(),
-            }
-            .plan(desired);
-            apply(
-                self.dir.path(),
-                &plan,
-                Lock::new("0.1.0", mode),
-                &[],
-                self.journal.path(),
-                what,
-            )
-            .unwrap();
+            let plan = Planner { root: self.dir.path(), lock: lock.as_ref(), mode, tracked: &is_tracked, pending: Default::default() }.plan(desired);
+            apply(self.dir.path(), &plan, Lock::new("0.1.0", mode), &[], self.journal.path(), what).unwrap();
             plan
         }
 
         fn actions(plan: &Plan) -> Vec<(String, Action)> {
-            plan.steps
-                .iter()
-                .map(|s| (s.path.clone(), s.action.clone()))
-                .collect()
+            plan.steps.iter().map(|s| (s.path.clone(), s.action.clone())).collect()
         }
     }
 
     fn desired() -> Vec<Item> {
         vec![
-            item(
-                "AGENTS.md",
-                ManagedKind::Block,
-                "Run `forjen verify` before you say a change is done.\n",
-            ),
-            item(
-                ".claude/skills/forjen-start/SKILL.md",
-                ManagedKind::File,
-                "---\nname: forjen-start\n---\nbody\n",
-            ),
-            item(
-                ".claude/settings.json",
-                ManagedKind::JsonEntry,
-                &hook("claude", 120),
-            ),
+            item("AGENTS.md", ManagedKind::Block, "Run `forjen verify` before you say a change is done.\n"),
+            item(".claude/skills/forjen-start/SKILL.md", ManagedKind::File, "---\nname: forjen-start\n---\nbody\n"),
+            item(".claude/settings.json", ManagedKind::JsonEntry, &hook("claude", 120)),
         ]
     }
 
@@ -912,41 +644,23 @@ mod tests {
         let plan = repo.run(&desired(), Mode::Versioned, &[], "init");
         assert!(plan.steps.iter().all(|s| s.action == Action::Create));
         let agents = repo.read("AGENTS.md").unwrap();
-        assert!(
-            agents.starts_with("# Project\n\nHouse rules.\n\n<!-- forjen:begin"),
-            "{agents}"
-        );
-        let settings: Value =
-            serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
+        assert!(agents.starts_with("# Project\n\nHouse rules.\n\n<!-- forjen:begin"), "{agents}");
+        let settings: Value = serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
         assert_eq!(settings["permissions"]["allow"][0], "Bash(ls)");
-        assert_eq!(
-            settings["hooks"]["Stop"][0]["hooks"][0]["command"], "./mine.sh",
-            "the user's hook is untouched"
-        );
-        assert_eq!(
-            settings["hooks"]["Stop"][1]["hooks"][0]["command"],
-            "forjen hook claude stop"
-        );
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "./mine.sh", "the user's hook is untouched");
+        assert_eq!(settings["hooks"]["Stop"][1]["hooks"][0]["command"], "forjen hook claude stop");
         assert_eq!(repo.lock().unwrap().files.len(), 3);
 
         // A second run changes nothing.
         let again = repo.run(&desired(), Mode::Versioned, &[], "update");
-        assert!(
-            again.steps.iter().all(|s| s.action == Action::Unchanged),
-            "{:?}",
-            Repo::actions(&again)
-        );
+        assert!(again.steps.iter().all(|s| s.action == Action::Unchanged), "{:?}", Repo::actions(&again));
 
         // Uninstall removes exactly what was installed.
         repo.run(&[], Mode::Versioned, &[], "uninstall");
         assert_eq!(repo.read("AGENTS.md").unwrap(), before_agents);
         assert!(repo.read(".claude/skills/forjen-start/SKILL.md").is_none());
-        assert!(
-            !repo.dir.path().join(".claude/skills").exists(),
-            "empty directories go too"
-        );
-        let settings: Value =
-            serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
+        assert!(!repo.dir.path().join(".claude/skills").exists(), "empty directories go too");
+        let settings: Value = serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
         assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert!(repo.read("forjen.lock").is_none());
     }
@@ -955,18 +669,10 @@ mod tests {
     fn a_fresh_repository_gets_files_and_loses_them_on_uninstall() {
         let repo = Repo::new();
         repo.run(&desired(), Mode::Versioned, &[], "init");
-        assert!(
-            repo.read("AGENTS.md")
-                .unwrap()
-                .starts_with("<!-- forjen:begin")
-        );
+        assert!(repo.read("AGENTS.md").unwrap().starts_with("<!-- forjen:begin"));
         repo.run(&[], Mode::Versioned, &[], "uninstall");
         assert!(repo.read("AGENTS.md").is_none() && repo.read(".claude/settings.json").is_none());
-        assert_eq!(
-            fs::read_dir(repo.dir.path()).unwrap().count(),
-            0,
-            "nothing is left behind"
-        );
+        assert_eq!(fs::read_dir(repo.dir.path()).unwrap().count(), 0, "nothing is left behind");
     }
 
     #[test]
@@ -974,10 +680,7 @@ mod tests {
         let repo = Repo::new();
         repo.run(&desired(), Mode::Versioned, &[], "init");
         repo.write(".claude/skills/forjen-start/SKILL.md", "my own version\n");
-        let agents = repo
-            .read("AGENTS.md")
-            .unwrap()
-            .replace("before you say", "BEFORE you say");
+        let agents = repo.read("AGENTS.md").unwrap().replace("before you say", "BEFORE you say");
         repo.write("AGENTS.md", &agents);
         let mut newer = desired();
         newer[0].content = "New wording.\n".into();
@@ -986,58 +689,33 @@ mod tests {
         let plan = repo.run(&newer, Mode::Versioned, &[], "update");
         let kept: Vec<&str> = plan.kept().iter().map(|s| s.path.as_str()).collect();
         assert_eq!(kept, ["AGENTS.md", ".claude/skills/forjen-start/SKILL.md"]);
-        assert_eq!(
-            repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(),
-            "my own version\n"
-        );
+        assert_eq!(repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(), "my own version\n");
         assert!(repo.read("AGENTS.md").unwrap().contains("BEFORE you say"));
-        assert!(
-            repo.read(".claude/settings.json")
-                .unwrap()
-                .contains("\"timeout\": 300"),
-            "the untouched entry is updated"
-        );
+        assert!(repo.read(".claude/settings.json").unwrap().contains("\"timeout\": 300"), "the untouched entry is updated");
         // Uninstall leaves the edited ones in place.
         let plan = repo.run(&[], Mode::Versioned, &[], "uninstall");
         assert_eq!(plan.kept().len(), 2);
-        assert_eq!(
-            repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(),
-            "my own version\n"
-        );
+        assert_eq!(repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(), "my own version\n");
     }
 
     #[test]
     fn two_hooks_share_one_settings_file() {
         let repo = Repo::new();
         let mut both = desired();
-        both.push(Item { key: "SessionStart".into(), content: r#"{"event":"SessionStart","command":"forjen hook claude session-start","timeout":10}"#.into(), ..both[2].clone() });
+        both.push(Item {
+            key: "SessionStart".into(),
+            content: r#"{"event":"SessionStart","command":"forjen hook claude session-start","timeout":10}"#.into(),
+            ..both[2].clone()
+        });
         repo.run(&both, Mode::Versioned, &[], "init");
-        let settings: Value =
-            serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
-        assert_eq!(
-            settings["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "forjen hook claude stop"
-        );
-        assert_eq!(
-            settings["hooks"]["SessionStart"][0]["hooks"][0]["timeout"],
-            10
-        );
-        assert_eq!(
-            repo.lock()
-                .unwrap()
-                .files
-                .iter()
-                .filter(|m| m.kind == ManagedKind::JsonEntry)
-                .count(),
-            2
-        );
+        let settings: Value = serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "forjen hook claude stop");
+        assert_eq!(settings["hooks"]["SessionStart"][0]["hooks"][0]["timeout"], 10);
+        assert_eq!(repo.lock().unwrap().files.iter().filter(|m| m.kind == ManagedKind::JsonEntry).count(), 2);
         // Dropping one of them leaves the other.
         repo.run(&desired(), Mode::Versioned, &[], "update");
-        let settings: Value =
-            serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
-        assert!(
-            settings["hooks"].get("SessionStart").is_none() && settings["hooks"]["Stop"].is_array()
-        );
+        let settings: Value = serde_json::from_str(&repo.read(".claude/settings.json").unwrap()).unwrap();
+        assert!(settings["hooks"].get("SessionStart").is_none() && settings["hooks"]["Stop"].is_array());
         repo.run(&[], Mode::Versioned, &[], "uninstall");
         assert!(repo.read(".claude/settings.json").is_none());
     }
@@ -1045,23 +723,11 @@ mod tests {
     #[test]
     fn a_file_forjen_did_not_create_is_never_overwritten() {
         let repo = Repo::new();
-        repo.write(
-            ".claude/skills/forjen-start/SKILL.md",
-            "someone else's file\n",
-        );
+        repo.write(".claude/skills/forjen-start/SKILL.md", "someone else's file\n");
         let plan = repo.run(&desired(), Mode::Versioned, &[], "init");
         assert!(matches!(plan.steps[1].action, Action::Keep(_)));
-        assert_eq!(
-            repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(),
-            "someone else's file\n"
-        );
-        assert!(
-            repo.lock()
-                .unwrap()
-                .entry(".claude/skills/forjen-start/SKILL.md")
-                .is_none(),
-            "not owned, so uninstall will not touch it"
-        );
+        assert_eq!(repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(), "someone else's file\n");
+        assert!(repo.lock().unwrap().entry(".claude/skills/forjen-start/SKILL.md").is_none(), "not owned, so uninstall will not touch it");
     }
 
     #[test]
@@ -1073,39 +739,23 @@ mod tests {
         newer[0].content = "Second wording.\n".into();
         repo.run(&newer, Mode::Versioned, &[], "update");
         assert!(repo.read("AGENTS.md").unwrap().contains("Second wording."));
-        let back = rollback(repo.dir.path(), repo.journal.path())
-            .unwrap()
-            .unwrap();
+        let back = rollback(repo.dir.path(), repo.journal.path()).unwrap().unwrap();
         assert_eq!(back.what, "update");
         assert!(repo.read("AGENTS.md").unwrap().contains("before you say"));
-        rollback(repo.dir.path(), repo.journal.path())
-            .unwrap()
-            .unwrap();
+        rollback(repo.dir.path(), repo.journal.path()).unwrap().unwrap();
         assert_eq!(repo.read("AGENTS.md").unwrap(), "# Project\n");
         assert!(repo.read("forjen.lock").is_none() && repo.read(".claude/settings.json").is_none());
-        assert!(
-            rollback(repo.dir.path(), repo.journal.path())
-                .unwrap()
-                .is_none()
-        );
+        assert!(rollback(repo.dir.path(), repo.journal.path()).unwrap().is_none());
     }
 
     #[test]
     fn rollback_keeps_what_changed_since() {
         let repo = Repo::new();
         repo.run(&desired(), Mode::Versioned, &[], "init");
-        repo.write(
-            ".claude/skills/forjen-start/SKILL.md",
-            "edited after init\n",
-        );
-        let back = rollback(repo.dir.path(), repo.journal.path())
-            .unwrap()
-            .unwrap();
+        repo.write(".claude/skills/forjen-start/SKILL.md", "edited after init\n");
+        let back = rollback(repo.dir.path(), repo.journal.path()).unwrap().unwrap();
         assert_eq!(back.kept, [".claude/skills/forjen-start/SKILL.md"]);
-        assert_eq!(
-            repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(),
-            "edited after init\n"
-        );
+        assert_eq!(repo.read(".claude/skills/forjen-start/SKILL.md").unwrap(), "edited after init\n");
         assert!(repo.read("AGENTS.md").is_none());
     }
 
@@ -1125,29 +775,12 @@ mod tests {
         let repo = Repo::new();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("target.md"), "outside\n").unwrap();
-        std::os::unix::fs::symlink(
-            outside.path().join("target.md"),
-            repo.dir.path().join("AGENTS.md"),
-        )
-        .unwrap();
+        std::os::unix::fs::symlink(outside.path().join("target.md"), repo.dir.path().join("AGENTS.md")).unwrap();
         std::os::unix::fs::symlink(outside.path(), repo.dir.path().join(".claude")).unwrap();
         let plan = repo.run(&desired(), Mode::Versioned, &[], "init");
-        assert!(
-            plan.steps
-                .iter()
-                .all(|s| matches!(s.action, Action::Keep(_))),
-            "{:?}",
-            Repo::actions(&plan)
-        );
-        assert_eq!(
-            fs::read_to_string(outside.path().join("target.md")).unwrap(),
-            "outside\n"
-        );
-        assert_eq!(
-            fs::read_dir(outside.path()).unwrap().count(),
-            1,
-            "nothing was written outside the repository"
-        );
+        assert!(plan.steps.iter().all(|s| matches!(s.action, Action::Keep(_))), "{:?}", Repo::actions(&plan));
+        assert_eq!(fs::read_to_string(outside.path().join("target.md")).unwrap(), "outside\n");
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1, "nothing was written outside the repository");
     }
 
     #[test]
@@ -1155,23 +788,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("info")).unwrap();
         fs::write(dir.path().join("info/exclude"), "# mine\n*.swp\n").unwrap();
-        exclude_locally(
-            dir.path(),
-            &[
-                "forjen.lock".into(),
-                ".claude/skills/forjen-start/SKILL.md".into(),
-            ],
-        )
-        .unwrap();
+        exclude_locally(dir.path(), &["forjen.lock".into(), ".claude/skills/forjen-start/SKILL.md".into()]).unwrap();
         let text = fs::read_to_string(dir.path().join("info/exclude")).unwrap();
-        assert_eq!(
-            text,
-            "# mine\n*.swp\n# forjen:begin\n/forjen.lock\n/.claude/skills/forjen-start/SKILL.md\n# forjen:end\n"
-        );
+        assert_eq!(text, "# mine\n*.swp\n# forjen:begin\n/forjen.lock\n/.claude/skills/forjen-start/SKILL.md\n# forjen:end\n");
         exclude_locally(dir.path(), &[]).unwrap();
-        assert_eq!(
-            fs::read_to_string(dir.path().join("info/exclude")).unwrap(),
-            "# mine\n*.swp\n"
-        );
+        assert_eq!(fs::read_to_string(dir.path().join("info/exclude")).unwrap(), "# mine\n*.swp\n");
     }
 }

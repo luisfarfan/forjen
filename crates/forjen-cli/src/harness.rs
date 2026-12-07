@@ -29,26 +29,14 @@ fn hook(path: &str, agent: &str, event: &str, name: &str, timeout: u64) -> Item 
 }
 
 fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
-    let content = pack
-        .files
-        .get(source)
-        .ok_or_else(|| format!("pack {}: {source} is missing", pack.name))?;
-    Ok(Item {
-        path,
-        kind: ManagedKind::File,
-        content: content.clone(),
-        source: format!("{}/{source}", pack.name),
-        key: String::new(),
-    })
+    let content = pack.files.get(source).ok_or_else(|| format!("pack {}: {source} is missing", pack.name))?;
+    Ok(Item { path, kind: ManagedKind::File, content: content.clone(), source: format!("{}/{source}", pack.name), key: String::new() })
 }
 
 /// Everything FORJEN wants in this repository for this profile.
 pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
-    let block = pack
-        .files
-        .get("agents/block.md")
-        .ok_or("pack core: agents/block.md is missing")?;
+    let block = pack.files.get("agents/block.md").ok_or("pack core: agents/block.md is missing")?;
     items.push(Item {
         path: "AGENTS.md".into(),
         kind: ManagedKind::Block,
@@ -60,16 +48,9 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
         let (skills, hooks) = match agent.as_str() {
             "claude" => {
                 // Claude Code reads AGENTS.md by itself only where there is no CLAUDE.md: import it.
-                let existing = forjen_static::safe::read_text(
-                    &ctx.root,
-                    "CLAUDE.md",
-                    forjen_static::safe::MAX_FILE_BYTES,
-                )
-                .unwrap_or_default();
-                let outside: String = existing
-                    .split(materialize::BLOCK_END)
-                    .map(|part| part.split("<!-- forjen:begin").next().unwrap_or(""))
-                    .collect();
+                let existing = forjen_static::safe::read_text(&ctx.root, "CLAUDE.md", forjen_static::safe::MAX_FILE_BYTES).unwrap_or_default();
+                let outside: String =
+                    existing.split(materialize::BLOCK_END).map(|part| part.split("<!-- forjen:begin").next().unwrap_or("")).collect();
                 if !outside.contains("@AGENTS.md") {
                     items.push(Item {
                         path: "CLAUDE.md".into(),
@@ -79,29 +60,15 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
                         key: String::new(),
                     });
                 }
-                (
-                    ".claude/skills",
-                    if profile.harness.mode == Mode::Local {
-                        ".claude/settings.local.json"
-                    } else {
-                        ".claude/settings.json"
-                    },
-                )
+                (".claude/skills", if profile.harness.mode == Mode::Local { ".claude/settings.local.json" } else { ".claude/settings.json" })
             }
             "codex" => (".agents/skills", ".codex/hooks.json"),
             other => {
-                return Err(format!(
-                    "unknown agent {other:?} in [harness] agents (known: {})",
-                    AGENTS.join(", ")
-                ));
+                return Err(format!("unknown agent {other:?} in [harness] agents (known: {})", AGENTS.join(", ")));
             }
         };
         for guide in GUIDES {
-            items.push(file(
-                format!("{skills}/forjen-{guide}/SKILL.md"),
-                pack,
-                &format!("agents/skill-{guide}.md"),
-            )?);
+            items.push(file(format!("{skills}/forjen-{guide}/SKILL.md"), pack, &format!("agents/skill-{guide}.md"))?);
         }
         if profile.harness.hooks {
             items.push(hook(hooks, agent, "SessionStart", "session-start", 10));
@@ -115,25 +82,14 @@ fn tracked(ctx: &Ctx) -> BTreeSet<String> {
     let Some(repo) = &ctx.repo else {
         return BTreeSet::new();
     };
-    repo.head()
-        .and_then(|head| repo.paths(&Rev::Commit(head)).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .collect()
+    repo.head().and_then(|head| repo.paths(&Rev::Commit(head)).ok()).unwrap_or_default().into_iter().collect()
 }
 
 pub fn plan(ctx: &Ctx, items: &[Item], mode: Mode) -> Result<Plan, String> {
     let lock = ctx.lock()?;
     let tracked = tracked(ctx);
     let is_tracked = |path: &str| tracked.contains(path);
-    Ok(Planner {
-        root: &ctx.root,
-        lock: lock.as_ref(),
-        mode,
-        tracked: &is_tracked,
-        pending: Default::default(),
-    }
-    .plan(items))
+    Ok(Planner { root: &ctx.root, lock: lock.as_ref(), mode, tracked: &is_tracked, pending: Default::default() }.plan(items))
 }
 
 pub fn print_plan(plan: &Plan, extra: &[(String, String)]) {
@@ -167,31 +123,22 @@ fn confirm(question: &str, yes: bool) -> Result<bool, String> {
     print!("{question} [y/N] ");
     let _ = std::io::stdout().flush();
     let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-fn lock_for(mode: Mode, pack: &Pack) -> Result<Lock, String> {
-    let mut lock = Lock::new(VERSION, mode);
+fn lock_for(profile: &Profile, pack: &Pack) -> Result<Lock, String> {
+    let mut lock = Lock::new(VERSION, profile.harness.mode);
     let manifest = pack.manifest()?;
-    lock.packs.push(LockedPack {
-        name: manifest.name,
-        version: manifest.version,
-        sha256: pack.sha256(),
-        origin: pack.origin.clone(),
-    });
+    lock.packs.push(LockedPack { name: manifest.name, version: manifest.version, sha256: pack.sha256(), origin: pack.origin.clone() });
+    lock.packs.extend(crate::commands::locked_packs(&profile.harness.packs)?);
     Ok(lock)
 }
 
 /// The profile `init` proposes: the commands discovery found, for a person to review.
-pub fn proposed_profile(
-    report: &CheckReport,
-    mode: Mode,
-    agents: Vec<String>,
-) -> Result<String, String> {
+pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, packs: &[String]) -> Result<String, String> {
     let mut profile = Profile::from_toml("schema = 1")?;
+    profile.harness.packs.extend(packs.iter().filter(|p| p.as_str() != "core").cloned());
     profile.harness.mode = mode;
     profile.harness.agents = agents;
     profile.checks = report.proposals.clone();
@@ -217,14 +164,7 @@ pub struct Apply<'a> {
 
 impl Apply<'_> {
     /// Shows the plan and, once agreed, carries it out. Returns whether anything changed.
-    fn run(
-        &self,
-        what: &str,
-        plan: &Plan,
-        lock: Lock,
-        extra: &[(String, String)],
-        mode: Mode,
-    ) -> Result<bool, String> {
+    fn run(&self, what: &str, plan: &Plan, lock: Lock, extra: &[(String, String)], mode: Mode) -> Result<bool, String> {
         if plan.changes() == 0 && extra.is_empty() {
             println!("Nothing to change.");
             for step in plan.kept() {
@@ -234,14 +174,7 @@ impl Apply<'_> {
             }
             // The lock still records what is owned (adoptions, a new version).
             if !self.dry_run && what != "uninstall" {
-                materialize::apply(
-                    &self.ctx.root,
-                    plan,
-                    lock,
-                    extra,
-                    &self.ctx.journal_dir(),
-                    what,
-                )?;
+                materialize::apply(&self.ctx.root, plan, lock, extra, &self.ctx.journal_dir(), what)?;
             }
             return Ok(false);
         }
@@ -255,24 +188,10 @@ impl Apply<'_> {
             println!("Nothing was changed.");
             return Ok(false);
         }
-        let lock = materialize::apply(
-            &self.ctx.root,
-            plan,
-            lock,
-            extra,
-            &self.ctx.journal_dir(),
-            what,
-        )?;
-        if let (Mode::Local, Some(common)) =
-            (mode, self.ctx.repo.as_ref().and_then(|r| r.common_dir()))
-        {
+        let lock = materialize::apply(&self.ctx.root, plan, lock, extra, &self.ctx.journal_dir(), what)?;
+        if let (Mode::Local, Some(common)) = (mode, self.ctx.repo.as_ref().and_then(|r| r.common_dir())) {
             let tracked = tracked(self.ctx);
-            let mut paths: Vec<String> = lock
-                .files
-                .iter()
-                .map(|m| m.path.clone())
-                .filter(|p| !tracked.contains(p))
-                .collect();
+            let mut paths: Vec<String> = lock.files.iter().map(|m| m.path.clone()).filter(|p| !tracked.contains(p)).collect();
             if what != "uninstall" {
                 paths.push(LOCK_FILE.to_string());
             }
@@ -283,38 +202,24 @@ impl Apply<'_> {
         Ok(true)
     }
 
-    pub fn init(
-        &self,
-        report: &CheckReport,
-        mode: Option<Mode>,
-        agents: Option<Vec<String>>,
-    ) -> Result<(), String> {
+    pub fn init(&self, report: &CheckReport, mode: Option<Mode>, agents: Option<Vec<String>>, packs: Vec<String>) -> Result<(), String> {
         let existing = self.ctx.profile()?;
-        let mode = mode
-            .or(existing.as_ref().map(|p| p.harness.mode))
-            .unwrap_or_default();
+        let mode = mode.or(existing.as_ref().map(|p| p.harness.mode)).unwrap_or_default();
         if mode == Mode::Local && self.ctx.repo.is_none() {
-            return Err(
-                "local mode keeps its files out of version control: it needs a git repository"
-                    .into(),
-            );
+            return Err("local mode keeps its files out of version control: it needs a git repository".into());
         }
         let mut extra = Vec::new();
         let profile = match existing {
             Some(profile) => profile,
             None => {
-                let agents =
-                    agents.unwrap_or_else(|| AGENTS.iter().map(|a| a.to_string()).collect());
-                let text = proposed_profile(report, mode, agents)?;
+                let agents = agents.unwrap_or_else(|| AGENTS.iter().map(|a| a.to_string()).collect());
+                let text = proposed_profile(report, mode, agents, &packs)?;
                 let profile = Profile::from_toml(&text)?;
                 if mode == Mode::Local {
                     if !self.dry_run {
                         materialize::write_atomic(&self.ctx.local_profile_path(), text.as_bytes())?;
                     }
-                    println!(
-                        "Profile (local, outside the repository): {}",
-                        self.ctx.local_profile_path().display()
-                    );
+                    println!("Profile (local, outside the repository): {}", self.ctx.local_profile_path().display());
                 } else {
                     extra.push((PROFILE_FILE.to_string(), text));
                 }
@@ -324,13 +229,11 @@ impl Apply<'_> {
         let pack = forjen_static::packs::core();
         let items = desired(self.ctx, &profile, &pack)?;
         let plan = plan(self.ctx, &items, mode)?;
-        let changed = self.run("init", &plan, lock_for(mode, &pack)?, &extra, mode)?;
+        let changed = self.run("init", &plan, lock_for(&profile, &pack)?, &extra, mode)?;
         if changed {
             println!("\nInstalled. Next:");
             if !profile.checks.is_empty() {
-                println!(
-                    "  1. review the commands in {PROFILE_FILE}, then approve them on this machine: forjen trust"
-                );
+                println!("  1. review the commands in {PROFILE_FILE}, then approve them on this machine: forjen trust");
                 println!("  2. forjen verify");
             } else {
                 println!("  forjen verify");
@@ -341,16 +244,12 @@ impl Apply<'_> {
     }
 
     pub fn update(&self) -> Result<(), String> {
-        let profile = self
-            .ctx
-            .profile()?
-            .ok_or("FORJEN is not installed here (no profile): forjen init")?;
+        let profile = self.ctx.profile()?.ok_or("FORJEN is not installed here (no profile): forjen init")?;
         let pack = forjen_static::packs::core();
         let items = desired(self.ctx, &profile, &pack)?;
         let mode = profile.harness.mode;
         let plan = plan(self.ctx, &items, mode)?;
-        self.run("update", &plan, lock_for(mode, &pack)?, &[], mode)
-            .map(|_| ())
+        self.run("update", &plan, lock_for(&profile, &pack)?, &[], mode).map(|_| ())
     }
 
     pub fn uninstall(&self, purge: bool) -> Result<(), String> {
@@ -359,29 +258,17 @@ impl Apply<'_> {
             return Ok(());
         };
         let plan = plan(self.ctx, &[], lock.mode)?;
-        let removed = self.run(
-            "uninstall",
-            &plan,
-            Lock::new(VERSION, lock.mode),
-            &[],
-            lock.mode,
-        )?;
+        let removed = self.run("uninstall", &plan, Lock::new(VERSION, lock.mode), &[], lock.mode)?;
         if removed && purge && !self.dry_run {
             let _ = std::fs::remove_file(self.ctx.local_profile_path());
             for part in ["evidence", "effective", "certified", "tools.json"] {
                 let path = self.ctx.repo_state().join(part);
-                let _ = if path.is_dir() {
-                    std::fs::remove_dir_all(&path)
-                } else {
-                    std::fs::remove_file(&path)
-                };
+                let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             }
             println!("Removed the local profile and the evidence kept for this repository.");
         }
         if removed && self.ctx.root.join(PROFILE_FILE).exists() {
-            println!(
-                "{PROFILE_FILE} is yours and stays: delete it if you no longer want the policy."
-            );
+            println!("{PROFILE_FILE} is yours and stays: delete it if you no longer want the policy.");
         }
         Ok(())
     }

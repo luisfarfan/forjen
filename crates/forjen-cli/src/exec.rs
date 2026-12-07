@@ -82,10 +82,7 @@ impl Executor for Local {
             Err(e) => return not_run(format!("cannot capture output: {e}")),
         };
         let mut cmd = shell(&spec.run);
-        cmd.current_dir(&spec.cwd)
-            .envs(spec.env.iter().cloned())
-            .env("FORJEN", "1")
-            .stdin(Stdio::null());
+        cmd.current_dir(&spec.cwd).envs(spec.env.iter().cloned()).env("FORJEN", "1").stdin(Stdio::null());
         if !spec.passthrough {
             let (Ok(out), Ok(err)) = (capture.try_clone(), capture.try_clone()) else {
                 return not_run("cannot capture output".into());
@@ -97,11 +94,7 @@ impl Executor for Local {
         let mut child = match cmd.spawn() {
             Ok(child) => child,
             Err(e) => {
-                return not_run(format!(
-                    "cannot start `{}` in {}: {e}",
-                    spec.run,
-                    spec.cwd.display()
-                ));
+                return not_run(format!("cannot start `{}` in {}: {e}", spec.run, spec.cwd.display()));
             }
         };
         let group = child.id();
@@ -120,11 +113,7 @@ impl Executor for Local {
         if let Ok(mut running) = RUNNING.lock() {
             running.retain(|g| *g != group);
         }
-        let output = if spec.passthrough {
-            String::new()
-        } else {
-            tail(&mut capture)
-        };
+        let output = if spec.passthrough { String::new() } else { tail(&mut capture) };
         let status = match code {
             // The shell could not find or start the program: the environment is missing something.
             Some(127) | Some(126) => ExecStatus::NotRun(format!(
@@ -135,30 +124,16 @@ impl Executor for Local {
             Some(code) => ExecStatus::Exited(code),
             None => ExecStatus::TimedOut,
         };
-        ExecOutcome {
-            status,
-            output,
-            duration: start.elapsed(),
-            waited: Duration::ZERO,
-        }
+        ExecOutcome { status, output, duration: start.elapsed(), waited: Duration::ZERO }
     }
 }
 
 /// An anonymous file for a command's output.
 fn tempfile() -> std::io::Result<File> {
     let dir = std::env::temp_dir();
-    let name = format!(
-        "forjen-{}-{:?}-{}.out",
-        std::process::id(),
-        std::thread::current().id(),
-        Instant::now().elapsed().as_nanos()
-    );
+    let name = format!("forjen-{}-{:?}-{}.out", std::process::id(), std::thread::current().id(), Instant::now().elapsed().as_nanos());
     let path = dir.join(name.replace(['(', ')'], ""));
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
+    let file = File::options().read(true).write(true).create_new(true).open(&path)?;
     let _ = std::fs::remove_file(&path);
     Ok(file)
 }
@@ -184,24 +159,15 @@ mod tests {
 
     #[test]
     fn captures_output_and_exit_code() {
-        let ok = Local.run(&spec(
-            "echo out; echo err 1>&2; echo $FORJEN_TEST_VALUE",
-            5000,
-        ));
+        let ok = Local.run(&spec("echo out; echo err 1>&2; echo $FORJEN_TEST_VALUE", 5000));
         assert_eq!(ok.status, ExecStatus::Exited(0));
         assert_eq!(ok.output, "out\nerr\n42\n");
-        assert_eq!(
-            Local.run(&spec("exit 3", 5000)).status,
-            ExecStatus::Exited(3)
-        );
+        assert_eq!(Local.run(&spec("exit 3", 5000)).status, ExecStatus::Exited(3));
     }
 
     #[test]
     fn a_missing_program_is_not_a_failure_of_the_code() {
-        assert!(matches!(
-            Local.run(&spec("forjen-no-such-program-xyz", 5000)).status,
-            ExecStatus::NotRun(_)
-        ));
+        assert!(matches!(Local.run(&spec("forjen-no-such-program-xyz", 5000)).status, ExecStatus::NotRun(_)));
     }
 
     #[test]
@@ -213,18 +179,12 @@ mod tests {
         assert_eq!(out.status, ExecStatus::TimedOut);
         assert!(out.duration < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(2500));
-        assert!(
-            !marker.exists(),
-            "the background child was stopped with its group"
-        );
+        assert!(!marker.exists(), "the background child was stopped with its group");
     }
 
     #[test]
     fn long_output_keeps_its_end() {
-        let out = Local.run(&spec(
-            "i=0; while [ $i -lt 20000 ]; do echo line-$i; i=$((i+1)); done",
-            20000,
-        ));
+        let out = Local.run(&spec("i=0; while [ $i -lt 20000 ]; do echo line-$i; i=$((i+1)); done", 20000));
         assert!(out.output.len() as u64 <= TAIL_BYTES);
         assert!(out.output.ends_with("line-19999\n"));
     }

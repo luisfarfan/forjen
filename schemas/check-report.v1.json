@@ -1,0 +1,425 @@
+{
+  "$defs": {
+    "Canary": {
+      "additionalProperties": false,
+      "description": "A sentinel that must make the command fail: the proof that the command can fail when it should.",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "expect": {
+          "description": "Text the failing output must contain (normally the sentinel's name).",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repository-relative path of the sentinel file, written only in a disposable copy.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
+    "CheckDecl": {
+      "additionalProperties": false,
+      "description": "A command of the project that verifies something.",
+      "properties": {
+        "accept_exit_code": {
+          "description": "A person accepts that this command is judged by its exit code alone, and says why. Without it,\nand without a signature or a canary, a pass proves nothing and counts as insufficient evidence.",
+          "type": "string"
+        },
+        "canary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Canary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class": {
+          "$ref": "#/$defs/ExecClass",
+          "default": "light"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "deterministic": {
+          "default": true,
+          "description": "Only deterministic checks have their passing evidence reused.",
+          "type": "boolean"
+        },
+        "env": {
+          "description": "Environment variable names whose values are part of the evidence key (never stored in clear).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckKind"
+        },
+        "paths": {
+          "description": "Globs whose changes make this check relevant and whose contents key its evidence. Empty: whole repo.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "quarantine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Quarantine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "default": true,
+          "description": "A required check blocks; it must be `effective` to do so.",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "The command line, run through `sh -c` in `cwd`.",
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signature"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "Where the proposal came from (`pack:python`, `script:package.json#test`, `ci:.github/workflows/ci.yml`,\n`agent:<url>`). Informative.",
+          "type": "string"
+        },
+        "timeout_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "run"
+      ],
+      "type": "object"
+    },
+    "CheckKind": {
+      "enum": [
+        "build",
+        "format",
+        "lint",
+        "types",
+        "test",
+        "security",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "Debt": {
+      "description": "Something over a limit today (debt). Reported by `check`, never blocking by itself.",
+      "properties": {
+        "count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "worst": {
+          "description": "Worst offenders first.",
+          "items": {
+            "$ref": "#/$defs/Hotspot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "count",
+        "worst"
+      ],
+      "type": "object"
+    },
+    "DetectedStack": {
+      "properties": {
+        "evidence": {
+          "description": "The markers that revealed it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "support": {
+          "description": "`certified` (structural analysis backed by conformance cases) or `findings-only`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "evidence",
+        "support"
+      ],
+      "type": "object"
+    },
+    "ExecClass": {
+      "enum": [
+        "light",
+        "heavy"
+      ],
+      "type": "string"
+    },
+    "HarnessState": {
+      "properties": {
+        "agents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "instruction_files": {
+          "description": "Instruction files the agents already read here (`AGENTS.md`, `CLAUDE.md`…).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "description": "Suspicious content in instruction files (hidden Unicode), as `path:line: what`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "installed",
+        "agents",
+        "instruction_files",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "Hotspot": {
+      "description": "A place worth improving first: complex code that changes often.",
+      "properties": {
+        "changes": {
+          "description": "Commits that touched the file in the observed window.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "entity": {
+          "type": "string"
+        },
+        "limit": {
+          "format": "double",
+          "type": "number"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "value": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "path",
+        "entity",
+        "line",
+        "changes",
+        "metric",
+        "value",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "Quarantine": {
+      "additionalProperties": false,
+      "description": "A check that is known to fail and is kept visible instead of blocking, until `expires`.",
+      "properties": {
+        "expires": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "owner",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "Signature": {
+      "additionalProperties": false,
+      "description": "How FORJEN recognizes that the command did its work: a count greater than zero in its output.",
+      "properties": {
+        "min": {
+          "default": 1,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pattern": {
+          "description": "Regular expression with one capture group holding a number (tests run, files checked).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The read-only diagnosis of a repository.",
+  "properties": {
+    "absent": {
+      "description": "Kinds of verification nothing was found for.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "code_lines": {
+      "additionalProperties": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "object"
+    },
+    "debt": {
+      "items": {
+        "$ref": "#/$defs/Debt"
+      },
+      "type": "array"
+    },
+    "duplication_groups": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "files": {
+      "additionalProperties": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "object"
+    },
+    "git": {
+      "type": "boolean"
+    },
+    "harness": {
+      "$ref": "#/$defs/HarnessState"
+    },
+    "hotspots": {
+      "items": {
+        "$ref": "#/$defs/Hotspot"
+      },
+      "type": "array"
+    },
+    "limitations": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "proposals": {
+      "description": "Commands found, each with its source; none has been run.",
+      "items": {
+        "$ref": "#/$defs/CheckDecl"
+      },
+      "type": "array"
+    },
+    "root": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stacks": {
+      "items": {
+        "$ref": "#/$defs/DetectedStack"
+      },
+      "type": "array"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "root",
+    "git",
+    "stacks",
+    "proposals",
+    "absent",
+    "files",
+    "code_lines",
+    "debt",
+    "hotspots",
+    "duplication_groups",
+    "harness",
+    "limitations"
+  ],
+  "title": "CheckReport",
+  "type": "object"
+}

@@ -9,9 +9,7 @@ use forjen_contract::SCHEMA;
 use forjen_contract::evidence::{Certification, CheckResult, CheckStatus, Effectiveness, Scope};
 use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
 use forjen_contract::finding::{Allowed, Finding};
-use forjen_contract::profile::{
-    CheckDecl, CheckKind, ExecClass, FindingsBase, FindingsSource, Profile,
-};
+use forjen_contract::profile::{CheckDecl, CheckKind, ExecClass, FindingsBase, FindingsSource, Profile};
 use forjen_contract::report::{Quality, Tool, Verdict, VerifyReport};
 use forjen_static::diff::Tree;
 use forjen_static::packs::sha256_hex;
@@ -39,6 +37,17 @@ pub struct Options {
     pub static_only: bool,
     /// Do not reuse earlier passes.
     pub fresh: bool,
+    /// Judge this commit instead of what is checked out. Only what can be read from history is judged.
+    pub head: Option<String>,
+    /// Use this profile where the repository has none, instead of the one local mode keeps.
+    pub profile: Option<std::path::PathBuf>,
+}
+
+struct Sides {
+    head: Rev,
+    base_rev: Option<Rev>,
+    head_profile: Option<Profile>,
+    base_profile: Option<Profile>,
 }
 
 /// Waits until nobody else is running the same thing: `(repository, key)`.
@@ -57,10 +66,7 @@ pub struct Verifier<'a> {
 fn empty_report() -> VerifyReport {
     VerifyReport {
         schema: SCHEMA,
-        tool: Tool {
-            name: "forjen".into(),
-            version: VERSION.into(),
-        },
+        tool: Tool { name: "forjen".into(), version: VERSION.into() },
         verdict: Verdict::Unable,
         exit_code: Verdict::Unable.exit_code(),
         scope: Scope::Selected,
@@ -77,15 +83,12 @@ fn empty_report() -> VerifyReport {
 
 fn tail(text: &str) -> String {
     let start = text.len().saturating_sub(OUTPUT_KEPT);
-    let start = (start..=text.len())
-        .find(|i| text.is_char_boundary(*i))
-        .unwrap_or(text.len());
+    let start = (start..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
     text[start..].trim_end().to_string()
 }
 
 fn parse_profile(text: Option<&String>, what: &str) -> Result<Option<Profile>, String> {
-    text.map(|t| Profile::from_toml(t).map_err(|e| format!("{PROFILE_FILE} ({what}): {e}")))
-        .transpose()
+    text.map(|t| Profile::from_toml(t).map_err(|e| format!("{PROFILE_FILE} ({what}): {e}"))).transpose()
 }
 
 /// A directory that is removed when dropped.
@@ -102,9 +105,7 @@ impl Drop for Scratch {
 pub fn disposable_copy(root: &Path, home: &Path) -> Result<Scratch, String> {
     let parent = home.join("tmp");
     std::fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let dest = parent.join(format!("copy-{}-{nanos}", std::process::id()));
     std::fs::create_dir(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let scratch = Scratch(dest);
@@ -119,17 +120,9 @@ pub fn disposable_copy(root: &Path, home: &Path) -> Result<Scratch, String> {
         } else {
             cmd.args(["--reflink=auto", "-R"]);
         }
-        let status = cmd
-            .arg(entry.path())
-            .arg(&scratch.0)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let status = cmd.arg(entry.path()).arg(&scratch.0).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
         if !status.is_ok_and(|s| s.success()) {
-            return Err(format!(
-                "could not copy {} to a disposable directory",
-                entry.path().display()
-            ));
+            return Err(format!("could not copy {} to a disposable directory", entry.path().display()));
         }
     }
     Ok(scratch)
@@ -147,19 +140,11 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn cwd(&self, root: &Path, cwd: &str) -> Result<PathBuf, String> {
-        if cwd.is_empty() {
-            Ok(root.to_path_buf())
-        } else {
-            safe::resolve(root, cwd)
-        }
+        if cwd.is_empty() { Ok(root.to_path_buf()) } else { safe::resolve(root, cwd) }
     }
 
     fn spec(&self, check: &CheckDecl, root: &Path, key: &str) -> Result<ExecSpec, String> {
-        let default = if check.class == ExecClass::Heavy {
-            1800
-        } else {
-            600
-        };
+        let default = if check.class == ExecClass::Heavy { 1800 } else { 600 };
         Ok(ExecSpec {
             label: check.id.clone(),
             run: check.run.clone(),
@@ -183,16 +168,9 @@ impl Run<'_> {
             return String::new();
         }
         let command = format!("{prefix}{}", tool.version);
-        let locks: String = self
-            .lockfiles
-            .iter()
-            .filter_map(|l| self.head_ids.get(l))
-            .cloned()
-            .collect();
+        let locks: String = self.lockfiles.iter().filter_map(|l| self.head_ids.get(l)).cloned().collect();
         let probe = sha256_hex(format!("{}\0{command}\0{locks}", check.cwd).as_bytes());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if let Some(known) = self.store.tool_version(&probe, now) {
             return known;
         }
@@ -212,13 +190,7 @@ impl Run<'_> {
         };
         let outcome = self.v.exec.run(&spec);
         let version = match outcome.status {
-            ExecStatus::Exited(0) => outcome
-                .output
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim()
-                .to_string(),
+            ExecStatus::Exited(0) => outcome.output.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string(),
             _ => "unknown".to_string(),
         };
         self.store.remember_tool_version(&probe, &version, now);
@@ -227,21 +199,9 @@ impl Run<'_> {
 
     /// What a command and its proof are, apart from the code they run on.
     fn definition(&self, check: &CheckDecl, tool_version: &str) -> String {
-        let env: Vec<String> = check
-            .env
-            .iter()
-            .map(|name| {
-                format!(
-                    "{name}={}",
-                    sha256_hex(std::env::var(name).unwrap_or_default().as_bytes())
-                )
-            })
-            .collect();
-        let locks: Vec<String> = self
-            .lockfiles
-            .iter()
-            .map(|l| format!("{l}={}", self.head_ids.get(l).map_or("", String::as_str)))
-            .collect();
+        let env: Vec<String> =
+            check.env.iter().map(|name| format!("{name}={}", sha256_hex(std::env::var(name).unwrap_or_default().as_bytes()))).collect();
+        let locks: Vec<String> = self.lockfiles.iter().map(|l| format!("{l}={}", self.head_ids.get(l).map_or("", String::as_str))).collect();
         format!(
             "forjen {SCHEMA}\0{}\0{}\0{}\0{}\0{}\0{:?}\0{:?}\0{:?}\0{}\0{}\0{}\0{tool_version}",
             std::env::consts::OS,
@@ -276,12 +236,7 @@ impl Run<'_> {
         Ok(sha256_hex(text.as_bytes()))
     }
 
-    fn result(
-        &self,
-        check: &CheckDecl,
-        status: CheckStatus,
-        reason: impl Into<String>,
-    ) -> CheckResult {
+    fn result(&self, check: &CheckDecl, status: CheckStatus, reason: impl Into<String>) -> CheckResult {
         CheckResult {
             id: check.id.clone(),
             kind: check.kind,
@@ -304,14 +259,11 @@ impl Run<'_> {
         };
         let reusable = check.deterministic && !self.v.opts.fresh;
         let reuse = |store: &Store| {
-            store
-                .passed(&check.id, &key)
-                .filter(|_| reusable)
-                .map(|mut r| {
-                    r.reused = true;
-                    r.required = check.required;
-                    r
-                })
+            store.passed(&check.id, &key).filter(|_| reusable).map(|mut r| {
+                r.reused = true;
+                r.required = check.required;
+                r
+            })
         };
         if let Some(found) = reuse(&self.store) {
             return found;
@@ -366,23 +318,12 @@ impl Run<'_> {
     }
 
     /// Whether a pass of this command means something. `Ok` says how that is known.
-    fn effective(
-        &self,
-        check: &CheckDecl,
-        output: &str,
-        tool_version: &str,
-    ) -> Result<String, String> {
+    fn effective(&self, check: &CheckDecl, output: &str, tool_version: &str) -> Result<String, String> {
         let mut how = Vec::new();
         if let Some(signature) = &check.signature {
             let rx = Regex::new(&signature.pattern).map_err(|e| format!("signature: {e}"))?;
-            let count = rx
-                .captures(output)
-                .map(|c| {
-                    c.get(1)
-                        .and_then(|m| m.as_str().parse::<u64>().ok())
-                        .unwrap_or(1)
-                })
-                .unwrap_or(0);
+            // Every report of work in the output counts: a workspace prints one per package.
+            let count: u64 = rx.captures_iter(output).map(|c| c.get(1).and_then(|m| m.as_str().parse::<u64>().ok()).unwrap_or(1)).sum();
             if count < signature.min {
                 return Err(format!(
                     "it exited 0, but its output does not show the work expected (`{}` at least {}; found {count})",
@@ -392,14 +333,8 @@ impl Run<'_> {
             how.push(format!("output shows {count} unit(s) of work"));
         }
         if let Some(canary) = &check.canary {
-            let key = sha256_hex(
-                format!("effective\0{}", self.definition(check, tool_version)).as_bytes(),
-            );
-            if !self
-                .store
-                .effectiveness(&check.id)
-                .is_some_and(|e| e.key == key && e.canary_failed_as_expected)
-            {
+            let key = sha256_hex(format!("effective\0{}", self.definition(check, tool_version)).as_bytes());
+            if !self.store.effectiveness(&check.id).is_some_and(|e| e.key == key && e.canary_failed_as_expected) {
                 self.plant(check, canary, &key)?;
                 self.store.record_effectiveness(&Effectiveness {
                     check: check.id.clone(),
@@ -414,23 +349,18 @@ impl Run<'_> {
         }
         if how.is_empty() {
             if check.accept_exit_code.trim().is_empty() {
-                return Err("it exited 0, and nothing shows that it checks anything: declare a signature, a canary, or accept_exit_code with the reason".into());
+                return Err(
+                    "it exited 0, and nothing shows that it checks anything: declare a signature, a canary, or accept_exit_code with the reason"
+                        .into(),
+                );
             }
-            how.push(format!(
-                "judged by exit code: {}",
-                check.accept_exit_code.trim()
-            ));
+            how.push(format!("judged by exit code: {}", check.accept_exit_code.trim()));
         }
         Ok(how.join("; "))
     }
 
     /// Plants a failure in a disposable copy and runs the command there: it has to fail because of it.
-    fn plant(
-        &self,
-        check: &CheckDecl,
-        canary: &forjen_contract::profile::Canary,
-        key: &str,
-    ) -> Result<(), String> {
+    fn plant(&self, check: &CheckDecl, canary: &forjen_contract::profile::Canary, key: &str) -> Result<(), String> {
         let copy = disposable_copy(&self.v.ctx.root, &self.v.home)?;
         let file = safe::resolve(&copy.0, &canary.path)?;
         if file.exists() {
@@ -440,45 +370,27 @@ impl Run<'_> {
         let spec = self.spec(check, &copy.0, key)?;
         let outcome = self.v.exec.run(&spec);
         match outcome.status {
-            ExecStatus::Exited(0) => Err(format!(
-                "a failure planted at {} went unnoticed: the command passes whatever the code does",
-                canary.path
-            )),
-            ExecStatus::Exited(_)
-                if canary.expect.is_empty() || outcome.output.contains(&canary.expect) =>
-            {
-                Ok(())
-            }
+            ExecStatus::Exited(0) => Err(format!("a failure planted at {} went unnoticed: the command passes whatever the code does", canary.path)),
+            ExecStatus::Exited(_) if canary.expect.is_empty() || outcome.output.contains(&canary.expect) => Ok(()),
             ExecStatus::Exited(code) => Err(format!(
                 "with a failure planted at {} it exited {code} without mentioning `{}`: it may be failing for another reason in the disposable copy",
                 canary.path, canary.expect
             )),
             ExecStatus::TimedOut => Err("the run with a planted failure did not finish".into()),
-            ExecStatus::NotRun(why) => Err(format!(
-                "the run with a planted failure could not start: {why}"
-            )),
+            ExecStatus::NotRun(why) => Err(format!("the run with a planted failure could not start: {why}")),
         }
     }
 
     /// Runs a linter and reads its report.
-    fn tool_report(
-        &self,
-        source: &FindingsSource,
-        root: &Path,
-    ) -> Result<Vec<forjen_contract::finding::ToolFinding>, String> {
-        let report = self.v.home.join("tmp").join(format!(
-            "report-{}-{}.out",
-            std::process::id(),
-            sha256_hex(source.run.as_bytes()).get(..12).unwrap_or("")
-        ));
+    fn tool_report(&self, source: &FindingsSource, root: &Path) -> Result<Vec<forjen_contract::finding::ToolFinding>, String> {
+        let report =
+            self.v.home.join("tmp").join(format!("report-{}-{}.out", std::process::id(), sha256_hex(source.run.as_bytes()).get(..12).unwrap_or("")));
         let _ = std::fs::create_dir_all(self.v.home.join("tmp"));
         let _ = std::fs::remove_file(&report);
         let to_file = source.run.contains(REPORT_PLACEHOLDER);
         let spec = ExecSpec {
             label: format!("{} findings", source.tool),
-            run: source
-                .run
-                .replace(REPORT_PLACEHOLDER, &report.to_string_lossy()),
+            run: source.run.replace(REPORT_PLACEHOLDER, &report.to_string_lossy()),
             cwd: self.cwd(root, &source.cwd)?,
             timeout: Duration::from_secs(900),
             class: ExecClass::Light,
@@ -491,8 +403,7 @@ impl Run<'_> {
         let text = match (&outcome.status, to_file) {
             (ExecStatus::NotRun(why), _) => return Err(why.clone()),
             (ExecStatus::TimedOut, _) => return Err("did not finish".into()),
-            (_, true) => std::fs::read_to_string(&report)
-                .map_err(|_| format!("wrote no report to {REPORT_PLACEHOLDER}"))?,
+            (_, true) => std::fs::read_to_string(&report).map_err(|_| format!("wrote no report to {REPORT_PLACEHOLDER}"))?,
             (_, false) => outcome.output.clone(),
         };
         let _ = std::fs::remove_file(&report);
@@ -512,13 +423,7 @@ impl Run<'_> {
     }
 
     /// The new findings of a linter, and how the run went.
-    fn tool_findings(
-        &self,
-        source: &FindingsSource,
-        judged: &quality::Judged,
-        base: &Tree,
-        head: &Tree,
-    ) -> (CheckResult, Vec<Finding>) {
+    fn tool_findings(&self, source: &FindingsSource, judged: &quality::Judged, base: &Tree, head: &Tree) -> (CheckResult, Vec<Finding>) {
         let id = format!("findings-{}", source.tool);
         let mut result = CheckResult {
             id,
@@ -542,33 +447,19 @@ impl Run<'_> {
         let mut new = match source.base {
             FindingsBase::Lines => toolfindings::new_by_lines(&head_found, &judged.change),
             FindingsBase::Run => match self.base_report(source, &judged.change, base) {
-                Ok(base_found) => toolfindings::new_by_identity(
-                    &base_found,
-                    &head_found,
-                    &judged.change,
-                    base,
-                    head,
-                ),
+                Ok(base_found) => toolfindings::new_by_identity(&base_found, &head_found, &judged.change, base, head),
                 Err(why) => {
-                    result.reason = format!(
-                        "the base could not be measured ({why}): judged by the lines the change wrote"
-                    );
+                    result.reason = format!("the base could not be measured ({why}): judged by the lines the change wrote");
                     toolfindings::new_by_lines(&head_found, &judged.change)
                 }
             },
         };
         if !source.blocking {
             for finding in &mut new {
-                finding.allowed = Some(Allowed::Advisory {
-                    reason: format!("{} findings are advisory in this project", source.tool),
-                });
+                finding.allowed = Some(Allowed::Advisory { reason: format!("{} findings are advisory in this project", source.tool) });
             }
         }
-        result.status = if new.iter().any(Finding::blocks) {
-            CheckStatus::Failed
-        } else {
-            CheckStatus::Passed
-        };
+        result.status = if new.iter().any(Finding::blocks) { CheckStatus::Failed } else { CheckStatus::Passed };
         if result.reason.is_empty() {
             result.reason = format!("{} finding(s) in all, {} new", head_found.len(), new.len());
         }
@@ -586,14 +477,8 @@ impl Run<'_> {
         for path in change.differing() {
             let file = safe::resolve(&copy.0, &path)?;
             let _ = std::fs::remove_file(&file);
-            if let Some((origin, text)) = change
-                .base_path(&path)
-                .and_then(|origin| Some((origin, base.get(origin)?)))
-            {
-                crate::materialize::write_atomic(
-                    &safe::resolve(&copy.0, origin)?,
-                    text.as_bytes(),
-                )?;
+            if let Some((origin, text)) = change.base_path(&path).and_then(|origin| Some((origin, base.get(origin)?))) {
+                crate::materialize::write_atomic(&safe::resolve(&copy.0, origin)?, text.as_bytes())?;
             }
         }
         for path in &change.deleted {
@@ -605,10 +490,7 @@ impl Run<'_> {
     }
 
     fn quarantined(&self, check: &CheckDecl) -> bool {
-        check
-            .quarantine
-            .as_ref()
-            .is_some_and(|q| q.expires.as_str() >= self.today.as_str())
+        check.quarantine.as_ref().is_some_and(|q| q.expires.as_str() >= self.today.as_str())
     }
 }
 
@@ -623,81 +505,69 @@ impl Verifier<'_> {
         report
     }
 
+    /// The two ends of the change and the profile each one carries.
+    fn sides(&self, repo: &Repo) -> Result<Sides, String> {
+        let head_commit = match &self.opts.head {
+            None => repo.head(),
+            Some(_) if !self.opts.static_only => {
+                return Err("--head judges a commit from history; the project's commands run on what is checked out. Add --static".into());
+            }
+            Some(rev) => Some(repo.resolve(rev).ok_or_else(|| format!("{rev:?} is not a commit in this repository"))?),
+        };
+        let head = match &head_commit {
+            Some(commit) if self.opts.head.is_some() || !repo.is_dirty() => Rev::Commit(commit.clone()),
+            _ => Rev::Worktree,
+        };
+        let profile_path = [PROFILE_FILE.to_string()];
+        // A profile kept outside the repository is the same on both sides of any change.
+        let outside = match &self.opts.profile {
+            None => self.ctx.local_profile()?,
+            Some(path) => {
+                let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                Some(Profile::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?)
+            }
+        };
+        let head_profile = parse_profile(repo.read(&head, &profile_path)?.get(PROFILE_FILE), "this change")?.or_else(|| outside.clone());
+        let declared = head_profile.as_ref().map_or("", |p| p.project.integration_branch.as_str());
+        let base_rev = match repo.base_of(head_commit.as_deref(), self.opts.base.as_deref(), declared)? {
+            Base::Commit(id) => Some(Rev::Commit(id)),
+            Base::Nothing => None,
+        };
+        let base_profile = match &base_rev {
+            Some(rev) => parse_profile(repo.read(rev, &profile_path)?.get(PROFILE_FILE), "base")?.or(outside),
+            None => outside,
+        };
+        Ok(Sides { head, base_rev, head_profile, base_profile })
+    }
+
+    /// The certification of this exact tree against this base, when a full run is asked for and one
+    /// already passed.
+    fn certified_already(&self, repo: &Repo, store: &Store, head: &Rev, base: &str) -> Option<Certification> {
+        let Rev::Commit(commit) = head else { return None };
+        if self.opts.fresh || self.opts.static_only || !self.opts.only.is_empty() {
+            return None;
+        }
+        repo.tree_of(commit).and_then(|tree| store.certification(&tree)).filter(|c| c.base == base)
+    }
+
     fn judge(&self, report: &mut VerifyReport) -> Result<(), String> {
         let repo = self.ctx.repo.as_ref().ok_or("not a git repository: there is no change to verify (`forjen check` describes any directory)")?;
         let today = context::today();
-        let head_commit = repo.head();
-        let head = match &head_commit {
-            Some(commit) if !repo.is_dirty() => Rev::Commit(commit.clone()),
-            _ => Rev::Worktree,
-        };
+        let Sides { head, base_rev, head_profile, base_profile } = self.sides(repo)?;
         report.head = head.label().to_string();
-        let profile_path = [PROFILE_FILE.to_string()];
-        // Local mode keeps the profile outside the repository: it is the same on both sides of any change.
-        let local = self.ctx.local_profile()?;
-        let head_profile = parse_profile(
-            repo.read(&head, &profile_path)?.get(PROFILE_FILE),
-            "this change",
-        )?
-        .or_else(|| local.clone());
-        let declared = head_profile
-            .as_ref()
-            .map_or("", |p| p.project.integration_branch.as_str());
-        let base = if head_commit.is_some() {
-            repo.base(self.opts.base.as_deref(), declared)?
-        } else {
-            Base::Nothing
-        };
-        let base_rev = match &base {
-            Base::Commit(id) => Some(Rev::Commit(id.clone())),
-            Base::Nothing => None,
-        };
-        report.base = base_rev
-            .as_ref()
-            .map_or(EMPTY_TREE, |r| r.label())
-            .to_string();
-        let base_profile = match &base_rev {
-            Some(rev) => {
-                parse_profile(repo.read(rev, &profile_path)?.get(PROFILE_FILE), "base")?.or(local)
-            }
-            None => local,
-        };
+        report.base = base_rev.as_ref().map_or(EMPTY_TREE, |r| r.label()).to_string();
         // The rules of the base govern: a change cannot loosen what it is judged by.
-        let governing = base_profile
-            .clone()
-            .or_else(|| head_profile.clone())
-            .map_or_else(|| Profile::from_toml("schema = 1"), Ok)?;
+        let governing = base_profile.clone().or_else(|| head_profile.clone()).map_or_else(|| Profile::from_toml("schema = 1"), Ok)?;
         let policy = Policy::new(governing, &today)?;
 
         let store = Store::new(&self.ctx.repo_state());
-        if let (Rev::Commit(commit), false, false, true) = (
-            &head,
-            self.opts.fresh,
-            self.opts.static_only,
-            self.opts.only.is_empty(),
-        ) {
-            let known = repo
-                .tree_of(commit)
-                .and_then(|tree| store.certification(&tree));
-            if let Some(certification) = known.filter(|c| c.base == report.base) {
-                report.verdict = Verdict::Pass;
-                report.scope = Scope::Full;
-                report.checks = certification
-                    .checks
-                    .iter()
-                    .cloned()
-                    .map(|mut c| {
-                        c.reused = true;
-                        c
-                    })
-                    .collect();
-                report.reasons.push(format!(
-                    "this exact tree was certified on {} against the same base",
-                    certification.certified_at
-                ));
-                report.certification = Some(certification);
-                return Ok(());
-            }
+        if let Some(certification) = self.certified_already(repo, &store, &head, &report.base) {
+            report.verdict = Verdict::Pass;
+            report.scope = Scope::Full;
+            report.checks = certification.checks.iter().cloned().map(|c| CheckResult { reused: true, ..c }).collect();
+            report.reasons.push(format!("this exact tree was certified on {} against the same base", certification.certified_at));
+            report.certification = Some(certification);
+            return Ok(());
         }
 
         // Both sides of the change, as text. Unchanged files are read once.
@@ -714,23 +584,13 @@ impl Verifier<'_> {
         };
         let head_wanted: Vec<String> = head_paths
             .iter()
-            .filter(|p| {
-                policy.language(p).is_some()
-                    && (policy.outside_dependencies(p) || !in_base.contains(p.as_str()))
-            })
+            .filter(|p| policy.language(p).is_some() && (policy.outside_dependencies(p) || !in_base.contains(p.as_str())))
             .cloned()
             .collect();
         let head_tree = repo.read(&head, &head_wanted)?;
-        let base_wanted: Vec<&String> = base_paths
-            .iter()
-            .filter(|p| policy.language(p).is_some() && policy.outside_dependencies(p))
-            .collect();
+        let base_wanted: Vec<&String> = base_paths.iter().filter(|p| policy.language(p).is_some() && policy.outside_dependencies(p)).collect();
         let same = |p: &String| head_tree.contains_key(p) && head_ids.get(p) == base_ids.get(p);
-        let differing: Vec<String> = base_wanted
-            .iter()
-            .filter(|p| !same(p))
-            .map(|p| (*p).clone())
-            .collect();
+        let differing: Vec<String> = base_wanted.iter().filter(|p| !same(p)).map(|p| (*p).clone()).collect();
         let mut base_tree = match &base_rev {
             Some(rev) => repo.read(rev, &differing)?,
             None => Tree::new(),
@@ -741,50 +601,30 @@ impl Verifier<'_> {
 
         let judged = quality::judge(&policy, &base_tree, &head_tree)?;
         let mut findings = judged.findings.clone();
-        let touches_code = judged
-            .change
-            .differing()
-            .iter()
-            .chain(judged.change.deleted.iter())
-            .any(|p| policy.measured(p));
+        let touches_code = judged.change.differing().iter().chain(judged.change.deleted.iter()).any(|p| policy.measured(p));
         match (&base_profile, &head_profile) {
             (Some(before), Some(after)) => {
                 report.policy = policy_delta::deltas(before, after, &policy.languages);
-                findings.extend(policy_delta::judge(
-                    &report.policy,
-                    before,
-                    Some(after),
-                    touches_code,
-                ));
+                findings.extend(policy_delta::judge(&report.policy, before, Some(after), touches_code));
             }
-            (Some(before), None) => {
-                findings.extend(policy_delta::judge(&[], before, None, touches_code))
-            }
+            (Some(before), None) => findings.extend(policy_delta::judge(&[], before, None, touches_code)),
             _ => {}
         }
         if let (Some(before), Some(rev)) = (&base_profile, &base_rev) {
             let paths: Vec<String> = before.protected.iter().map(|p| p.path.clone()).collect();
-            findings.extend(settings::check(
-                &before.protected,
-                &repo.read(rev, &paths)?,
-                &repo.read(&head, &paths)?,
-            )?);
+            findings.extend(settings::check(&before.protected, &repo.read(rev, &paths)?, &repo.read(&head, &paths)?)?);
         }
         report.quality = Quality {
             findings: Vec::new(),
             analyzed: judged.analyzed.clone(),
-            changed_files: judged.change.differing().len() as u32
-                + judged.change.deleted.len() as u32,
+            changed_files: judged.change.differing().len() as u32 + judged.change.deleted.len() as u32,
             limitations: judged.limitations.clone(),
         };
 
         // The project's own commands.
-        let stacks = forjen_static::packs::core().stacks()?;
-        let languages: Vec<String> = policy
-            .languages
-            .iter()
-            .map(|l| l.def.name.clone())
-            .collect();
+        let in_use = head_profile.as_ref().map(|p| p.harness.packs.clone()).unwrap_or_default();
+        let stacks = crate::commands::stacks_for(&in_use)?;
+        let languages: Vec<String> = policy.languages.iter().map(|l| l.def.name.clone()).collect();
         let read = |path: &str| safe::read_text(&self.ctx.root, path, safe::MAX_FILE_BYTES);
         let found = discover::discover(&discover::Input {
             paths: &head_paths,
@@ -793,51 +633,31 @@ impl Verifier<'_> {
             languages: &languages,
             skip: &|p| !policy.outside_dependencies(p),
         })?;
-        let checks: Vec<CheckDecl> = head_profile
-            .as_ref()
-            .map(|p| p.checks.clone())
-            .unwrap_or_default();
-        let sources: Vec<FindingsSource> = head_profile
-            .as_ref()
-            .map(|p| p.findings.clone())
-            .unwrap_or_default();
+        let checks: Vec<CheckDecl> = head_profile.as_ref().map(|p| p.checks.clone()).unwrap_or_default();
+        let sources: Vec<FindingsSource> = head_profile.as_ref().map(|p| p.findings.clone()).unwrap_or_default();
         let declared_kinds: BTreeSet<CheckKind> = checks.iter().map(|c| c.kind).collect();
         report.absent = discover::EXPECTED
             .iter()
             .filter(|k| !declared_kinds.contains(k))
             .map(|k| discover::kind_name(*k))
+            .filter(|kind| !found.implied.contains(kind))
             .collect();
         for id in &self.opts.only {
             if !checks.iter().any(|c| &c.id == id) {
                 return Err(format!("no check named {id:?} in {PROFILE_FILE}"));
             }
         }
-        let run = Run {
-            v: self,
-            repo,
-            store,
-            head_ids,
-            lockfiles: found.lockfiles.iter().cloned().collect(),
-            stacks,
-            today,
-        };
+        let run = Run { v: self, repo, store, head_ids, lockfiles: found.lockfiles.iter().cloned().collect(), stacks, today };
         let _ = run.repo;
         let nothing_to_run = checks.is_empty() && sources.is_empty();
-        let trusted = nothing_to_run
-            || head_profile
-                .as_ref()
-                .is_some_and(|p| trust::is_trusted(&self.home, &self.ctx.repo_id(), p));
+        let trusted = nothing_to_run || head_profile.as_ref().is_some_and(|p| trust::is_trusted(&self.home, &self.ctx.repo_id(), p));
         let partial = self.opts.static_only || !self.opts.only.is_empty();
         for check in &checks {
             let selected = self.opts.only.is_empty() || self.opts.only.contains(&check.id);
             let result = if self.opts.static_only || !selected {
                 run.result(check, CheckStatus::Skipped, "not part of this run")
             } else if !trusted {
-                run.result(
-                    check,
-                    CheckStatus::Unable,
-                    "its command has not been approved on this machine",
-                )
+                run.result(check, CheckStatus::Unable, "its command has not been approved on this machine")
             } else {
                 run.check(check)
             };
@@ -850,45 +670,27 @@ impl Verifier<'_> {
                 report.checks.push(result);
             }
         }
-        findings.sort_by(|a, b| {
-            (a.allowed.is_some(), &a.path, a.line, &a.rule).cmp(&(
-                b.allowed.is_some(),
-                &b.path,
-                b.line,
-                &b.rule,
-            ))
-        });
+        findings.sort_by(|a, b| (a.allowed.is_some(), &a.path, a.line, &a.rule).cmp(&(b.allowed.is_some(), &b.path, b.line, &b.rule)));
         report.quality.findings = findings;
-        report.scope = if partial {
-            Scope::Selected
-        } else {
-            Scope::Full
-        };
+        report.scope = if partial { Scope::Selected } else { Scope::Full };
 
         // The verdict: a failure outranks what could not be judged, which outranks a pass.
         let (mut failed, mut unable) = (Vec::new(), Vec::new());
-        let blocking = report
-            .quality
-            .findings
-            .iter()
-            .filter(|f| f.blocks())
-            .count();
+        let blocking = report.quality.findings.iter().filter(|f| f.blocks()).count();
         if blocking > 0 {
             failed.push(format!("{blocking} finding(s) the change introduced"));
         }
         if !trusted && !self.opts.static_only {
-            unable.push("the commands this repository declares are not approved on this machine: read them with `forjen trust` and approve them".to_string());
+            unable.push(
+                "the commands this repository declares are not approved on this machine: read them with `forjen trust` and approve them".to_string(),
+            );
         }
         for result in &report.checks {
             let decl = checks.iter().find(|c| c.id == result.id);
             let quarantined = decl.is_some_and(|c| run.quarantined(c));
             match result.status {
-                CheckStatus::Failed if result.required && !quarantined => {
-                    failed.push(format!("{}: {}", result.id, result.reason))
-                }
-                CheckStatus::Unable | CheckStatus::Insufficient
-                    if result.required && !quarantined && trusted =>
-                {
+                CheckStatus::Failed if result.required && !quarantined => failed.push(format!("{}: {}", result.id, result.reason)),
+                CheckStatus::Unable | CheckStatus::Insufficient if result.required && !quarantined && trusted => {
                     unable.push(format!("{}: {}", result.id, result.reason))
                 }
                 _ => {}
@@ -904,19 +706,13 @@ impl Verifier<'_> {
         report.reasons = failed.into_iter().chain(unable).collect();
         if report.verdict == Verdict::Pass {
             if partial {
-                report
-                    .reasons
-                    .push("partial run: nothing is certified".into());
+                report.reasons.push("partial run: nothing is certified".into());
             }
             if !report.absent.is_empty() {
-                report.reasons.push(format!(
-                    "this project declares no {} command: that part is not verified",
-                    report.absent.join(", ")
-                ));
+                report.reasons.push(format!("this project declares no {} command: that part is not verified", report.absent.join(", ")));
             }
         }
-        if let (Verdict::Pass, Scope::Full, Rev::Commit(commit)) =
-            (report.verdict, report.scope, &head)
+        if let (Verdict::Pass, Scope::Full, Rev::Commit(commit)) = (report.verdict, report.scope, &head)
             && let Some(tree) = repo.tree_of(commit)
         {
             let certification = Certification {

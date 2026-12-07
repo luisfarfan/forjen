@@ -9,38 +9,19 @@ pub fn cores() -> u32 {
 }
 
 fn output(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let out = Command::new(program).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// A `Name:   123 kB` line of `/proc/meminfo`, in megabytes.
 fn meminfo(text: &str, name: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with(name))?;
-    line.split_whitespace()
-        .nth(1)?
-        .parse::<u64>()
-        .ok()
-        .map(|kb| kb / 1024)
+    line.split_whitespace().nth(1)?.parse::<u64>().ok().map(|kb| kb / 1024)
 }
 
 /// The free, inactive and speculative pages of `vm_stat`, in megabytes.
 fn vm_stat(text: &str) -> Option<u64> {
-    let page: u64 = text
-        .lines()
-        .next()?
-        .split("page size of ")
-        .nth(1)?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
+    let page: u64 = text.lines().next()?.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
     let pages = |name: &str| -> u64 {
         text.lines()
             .find(|l| l.starts_with(name))
@@ -48,21 +29,14 @@ fn vm_stat(text: &str) -> Option<u64> {
             .and_then(|v| v.trim().trim_end_matches('.').parse().ok())
             .unwrap_or(0)
     };
-    Some(
-        (pages("Pages free") + pages("Pages inactive") + pages("Pages speculative")) * page
-            / (1024 * 1024),
-    )
+    Some((pages("Pages free") + pages("Pages inactive") + pages("Pages speculative")) * page / (1024 * 1024))
 }
 
 pub fn total_memory_mb() -> Option<u64> {
     if let Ok(text) = std::fs::read_to_string("/proc/meminfo") {
         return meminfo(&text, "MemTotal:");
     }
-    output("sysctl", &["-n", "hw.memsize"])?
-        .trim()
-        .parse::<u64>()
-        .ok()
-        .map(|bytes| bytes / (1024 * 1024))
+    output("sysctl", &["-n", "hw.memsize"])?.trim().parse::<u64>().ok().map(|bytes| bytes / (1024 * 1024))
 }
 
 /// Memory a new process could use without pushing others out.
@@ -78,9 +52,7 @@ pub fn load() -> Option<f64> {
     if let Ok(text) = std::fs::read_to_string("/proc/loadavg") {
         return text.split_whitespace().next()?.parse().ok();
     }
-    output("sysctl", &["-n", "vm.loadavg"])?
-        .split_whitespace()
-        .find_map(|field| field.parse().ok())
+    output("sysctl", &["-n", "vm.loadavg"])?.split_whitespace().find_map(|field| field.parse().ok())
 }
 
 /// The process exists. When that cannot be told, it is taken as alive: its silence will expire it.
@@ -122,10 +94,7 @@ mod tests {
     fn this_machine_answers() {
         assert!(cores() >= 1);
         assert!(alive(std::process::id()));
-        assert!(
-            !alive(4_194_000),
-            "a pid above the usual range is not a live process"
-        );
+        assert!(!alive(4_194_000), "a pid above the usual range is not a live process");
         if let Some(total) = total_memory_mb() {
             assert!(total > 256);
         }

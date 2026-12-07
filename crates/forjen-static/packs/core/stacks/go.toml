@@ -3,6 +3,8 @@
 name = "go"
 markers = ["go.mod"]
 lockfiles = ["go.sum"]
+# The compiler checks the types: building or testing is the type check.
+implied = ["types"]
 
 [[runner]]
 exec = ""

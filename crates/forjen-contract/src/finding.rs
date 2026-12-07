@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum State {
     /// New code over the limit (or a new instance of a problem).
@@ -14,20 +14,16 @@ pub enum State {
 }
 
 /// Why a finding does not block.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Allowed {
     /// The rule reports without blocking (`blocking = false`).
     Advisory { reason: String },
     /// A declared exception with an owner and an end covers it.
-    Exception {
-        reason: String,
-        owner: String,
-        expires: String,
-    },
+    Exception { reason: String, owner: String, expires: String },
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Finding {
     pub rule: String,
     pub path: String,
@@ -79,7 +75,7 @@ impl Finding {
 
 /// A finding reported by an external tool (a linter), normalized. Its identity never includes the line
 /// number, so code that moves or shifts keeps its findings.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ToolFinding {
     pub tool: String,
     pub rule: String,

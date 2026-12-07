@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The state of a check. Ordered from least to most established for the first four.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckStatus {
     /// Seen in a script, a CI file or a pack; never run.
@@ -37,7 +37,7 @@ impl CheckStatus {
 }
 
 /// Proof that a command is effective, valid while `key` (command, lockfiles, tool versions, canary) holds.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Effectiveness {
     pub check: String,
     /// Hash of everything the proof depends on. A different key means the proof is stale.
@@ -52,7 +52,7 @@ pub struct Effectiveness {
 }
 
 /// One run of one check.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct CheckResult {
     pub id: String,
     pub kind: crate::profile::CheckKind,
@@ -76,7 +76,7 @@ pub struct CheckResult {
 }
 
 /// How much of the project a verification covered.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     /// Every declared check ran (or reused valid evidence) over the whole tree.
@@ -86,7 +86,7 @@ pub enum Scope {
 }
 
 /// A record that a full verification passed for an exact tree.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Certification {
     pub schema: u32,
     /// Git tree hash of what was verified: the same content certifies wherever it is committed.
