@@ -1,0 +1,87 @@
+description = "The keys of the job count wherever they are written, also after its steps."
+origin = "quality gate test suite: settings"
+profile = '''schema = 1
+
+[[protected]]
+path = "ci.sh"
+regex = '--cov-fail-under=(\d+)'
+direction = "min"
+why = "the coverage floor only goes up"
+
+[[protected]]
+path = "pyproject.toml"
+regex = '^select = \[([^\]]*)\]'
+direction = "no-removals"
+why = "lint rules stay on"
+
+[[protected]]
+path = "pyproject.toml"
+regex = '^ignore = \[([^\]]*)\]'
+direction = "no-additions"
+why = "no new ignored rules"
+
+[[protected]]
+path = "lefthook.yml"
+regex = 'verify-pre-push\.sh'
+direction = "step"
+why = "the hook stays wired"
+
+[[protected]]
+path = "ci.yml"
+regex = 'org/verify@'
+direction = "step"
+why = "the verification stays blocking"
+'''
+
+[base]
+"app/x.py" = '''X = 1
+'''
+"ci.sh" = '''pytest --cov-fail-under=67
+'''
+"ci.yml" = '''jobs:
+  unit:
+    runs-on: x
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify
+        uses: org/verify@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        with:
+          base: x
+      - run: next
+'''
+"lefthook.yml" = '''pre-push:
+  jobs:
+    - run: sh verify-pre-push.sh
+'''
+"pyproject.toml" = '''select = ["E", "F", "I"]
+ignore = ["E501"]
+'''
+
+[head]
+"app/x.py" = '''X = 1
+'''
+"ci.sh" = '''pytest --cov-fail-under=67
+'''
+"ci.yml" = '''jobs:
+  unit:
+    runs-on: x
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify
+        uses: org/verify@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        with:
+          base: x
+      - run: next
+    continue-on-error: true
+'''
+"lefthook.yml" = '''pre-push:
+  jobs:
+    - run: sh verify-pre-push.sh
+'''
+"pyproject.toml" = '''select = ["E", "F", "I"]
+ignore = ["E501"]
+'''
+
+[[expect]]
+rule = "protected-setting"
+path = "ci.yml"

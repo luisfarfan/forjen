@@ -323,7 +323,10 @@ pub enum Direction {
     Max,
     /// The pattern must keep matching.
     Present,
-    /// The matched text must stay exactly as it is.
+    /// The pattern may not start matching.
+    Absent,
+    /// The step of a pipeline or hook file that the pattern hits keeps its text, apart from a pinned
+    /// revision; neither it nor its job becomes optional or conditional.
     Step,
     /// The items of the captured block may not grow.
     NoAdditions,

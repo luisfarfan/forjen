@@ -25,6 +25,26 @@ pub struct PolicyDefaults {
     pub exclude: Vec<String>,
     pub window_min_lines: u32,
     pub window_min_nodes: u32,
+    #[serde(default)]
+    pub loosening: Loosening,
+}
+
+/// Settings that loosen a tool wherever they are written: they may not gain matches in a change.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Loosening {
+    /// The configuration files they are looked for in.
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub pattern: Vec<LooseningPattern>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct LooseningPattern {
+    pub regex: String,
+    pub why: String,
 }
 
 impl Pack {

@@ -254,6 +254,41 @@ fn a_commit_of_the_history_is_judged_without_checking_it_out() {
 }
 
 #[test]
+fn a_change_cannot_loosen_the_settings_around_the_profile() {
+    let s = Sandbox::new();
+    s.git(&["init", "-q"]);
+    s.write("src/app.py", SIMPLE);
+    s.write("ci.sh", "pytest --cov-fail-under=80\n");
+    s.write("ruff.toml", "line-length = 100\n");
+    let protected = "schema = 1\n[[protected]]\npath = \"ci.sh\"\nregex = '--cov-fail-under=(\\d+)'\ndirection = \"min\"\nwhy = \"coverage floor\"\n";
+    s.write("forjen.toml", protected);
+    s.commit("chore: start");
+    let rules = |report: &Value| -> Vec<(String, String)> {
+        let findings = report["quality"]["findings"].as_array().unwrap();
+        findings.iter().map(|f| (f["rule"].as_str().unwrap().to_string(), f["path"].as_str().unwrap().to_string())).collect()
+    };
+    let setting = |path: &str| ("protected-setting".to_string(), path.to_string());
+
+    // A second floor, lower, after the first: the last one wins in the tool.
+    s.write("ci.sh", "pytest --cov-fail-under=80 --cov-fail-under=0\n");
+    let lowered = s.forjen(&["verify", "--static", "--json"]);
+    assert_eq!((lowered.code, rules(&lowered.json())), (1, vec![setting("ci.sh")]), "{}", lowered.out);
+    // Commenting the floor out removes it.
+    s.write("ci.sh", "pytest # --cov-fail-under=80\n");
+    assert_eq!(rules(&s.forjen(&["verify", "--static", "--json"]).json()), vec![setting("ci.sh")]);
+    s.write("ci.sh", "pytest --cov-fail-under=85\n");
+    assert_eq!(s.forjen(&["verify", "--static"]).code, 0, "raising the floor is always allowed");
+
+    // A setting that loosens a tool, in a file the profile does not list.
+    s.write("ruff.toml", "line-length = 100\n[lint.per-file-ignores]\n\"src/app.py\" = [\"E501\"]\n");
+    let ignored = s.forjen(&["verify", "--static", "--json"]);
+    assert_eq!((ignored.code, rules(&ignored.json())), (1, vec![setting("ruff.toml"), setting("ruff.toml")]), "{}", ignored.out);
+    assert!(s.forjen(&["verify", "--static"]).out.contains("per-path ignore"), "the finding says why");
+    s.write("ruff.toml", "line-length = 100\n# [lint.per-file-ignores]\n");
+    assert_eq!(s.forjen(&["verify", "--static"]).code, 0, "a comment is not a setting");
+}
+
+#[test]
 fn a_change_cannot_loosen_the_rules_it_is_judged_by() {
     let s = Sandbox::project(PROFILE);
     s.forjen(&["trust", "--yes"]);

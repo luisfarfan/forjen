@@ -16,7 +16,7 @@ use forjen_static::packs::sha256_hex;
 use forjen_static::policy::{Policy, globs};
 use forjen_static::policy_delta::{self, PROFILE_FILE};
 use forjen_static::vcs::{Base, Repo, Rev};
-use forjen_static::{discover, quality, safe, settings, toolfindings};
+use forjen_static::{discover, quality, ratchet, safe, settings, toolfindings};
 use regex::Regex;
 
 use crate::context::{self, Ctx, VERSION};
@@ -542,6 +542,30 @@ impl Verifier<'_> {
 
     /// The certification of this exact tree against this base, when a full run is asked for and one
     /// already passed.
+    /// What the change loosened outside the profile: the settings the base protects, and the settings
+    /// that loosen a tool in any configuration file it touched.
+    fn settings(
+        &self,
+        repo: &Repo,
+        policy: &Policy,
+        base: Option<&Profile>,
+        rev: &Rev,
+        head: &Rev,
+        head_paths: &[String],
+    ) -> Result<Vec<Finding>, String> {
+        let mut found = Vec::new();
+        if let Some(before) = base {
+            let paths: Vec<String> = before.protected.iter().map(|p| p.path.clone()).collect();
+            found.extend(settings::check(&before.protected, &repo.read(rev, &paths)?, &repo.read(head, &paths)?)?);
+        }
+        let configuration: Vec<String> = head_paths.iter().filter(|p| policy.tool_configuration(p)).cloned().collect();
+        let was = repo.read(rev, &configuration)?;
+        let touched: BTreeMap<String, String> =
+            repo.read(head, &configuration)?.into_iter().filter(|(path, text)| was.get(path) != Some(text)).collect();
+        found.extend(settings::loosened(&policy.defaults.loosening, &was, &touched)?);
+        Ok(found.into_iter().map(|finding| ratchet::allow(policy, finding)).collect())
+    }
+
     fn certified_already(&self, repo: &Repo, store: &Store, head: &Rev, base: &str) -> Option<Certification> {
         let Rev::Commit(commit) = head else { return None };
         if self.opts.fresh || self.opts.static_only || !self.opts.only.is_empty() {
@@ -610,9 +634,8 @@ impl Verifier<'_> {
             (Some(before), None) => findings.extend(policy_delta::judge(&[], before, None, touches_code)),
             _ => {}
         }
-        if let (Some(before), Some(rev)) = (&base_profile, &base_rev) {
-            let paths: Vec<String> = before.protected.iter().map(|p| p.path.clone()).collect();
-            findings.extend(settings::check(&before.protected, &repo.read(rev, &paths)?, &repo.read(&head, &paths)?)?);
+        if let Some(rev) = &base_rev {
+            findings.extend(self.settings(repo, &policy, base_profile.as_ref(), rev, &head, &head_paths)?);
         }
         report.quality = Quality {
             findings: Vec::new(),

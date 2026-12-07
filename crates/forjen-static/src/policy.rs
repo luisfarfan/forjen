@@ -33,6 +33,7 @@ pub struct Policy {
     include: Option<GlobSet>,
     exclude: GlobSet,
     always_excluded: GlobSet,
+    loosening_files: GlobSet,
     tests: Option<GlobSet>,
     generated: GlobSet,
     language_tests: HashMap<String, GlobSet>,
@@ -61,6 +62,7 @@ impl Policy {
             include: if sources.include.is_empty() { None } else { Some(globs(&sources.include)?) },
             exclude: globs(&sources.exclude)?,
             always_excluded: globs(&defaults.exclude)?,
+            loosening_files: globs(&defaults.loosening.files)?,
             tests: if sources.tests.is_empty() { None } else { Some(globs(&sources.tests)?) },
             generated: globs(&sources.generated)?,
             language_tests,
@@ -83,6 +85,11 @@ impl Policy {
     /// A file FORJEN can read structurally and that is not a dependency, build output or cache.
     pub fn candidate(&self, path: &str) -> bool {
         self.language(path).is_some() && !self.always_excluded.is_match(path)
+    }
+
+    /// A configuration file where a setting that loosens a tool may not gain matches.
+    pub fn tool_configuration(&self, path: &str) -> bool {
+        self.loosening_files.is_match(path) && !self.always_excluded.is_match(path)
     }
 
     /// Not inside a dependency, build output or cache directory.

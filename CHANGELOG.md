@@ -29,3 +29,6 @@ First internal version.
 - `forjen measure`, and metrics calibrated function by function against a reference implementation.
 - `forjen verify --head REV --profile FILE`: judging a past commit without checking it out.
 - Local packs wired into discovery, remedies, guides, the lock and the doctor.
+- Protected settings judge every captured value, ignore comments, understand pipeline and hook steps,
+  read numbers with digit separators and gain the `absent` direction; settings that loosen a tool may
+  not appear in any configuration file. 23 conformance cases (106 in total).

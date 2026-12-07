@@ -76,6 +76,11 @@ turns.
 `forjen verify --static --json` next to the existing gate, and compare verdicts before relying on it.
 Nothing in the repository's history changes.
 
+To install nothing at all, keep the profile outside the repository and judge commits straight from
+git objects, without a checkout: `forjen verify --static --head <sha> --base <sha> --profile FILE
+--json`. That is also how to replay a stretch of history through FORJEN and through the gate it would
+replace, and to read every finding only one of them reports before trusting either.
+
 ## What FORJEN does not do for an orchestrator
 
 It does not plan, split, schedule or review work, and it does not talk to any agent API. It gives a

@@ -10,3 +10,38 @@ exclude = [
 # Duplication: the shortest run of statements that counts as a clone.
 window_min_lines = 6
 window_min_nodes = 40
+
+# Settings that loosen a tool wherever they are written. In a configuration file the change touches,
+# none of them may match more often than in the base (comments do not count). To accept one, declare an
+# exception for `protected-setting` on that file.
+[loosening]
+files = [
+  "**/pyproject.toml", "**/ruff.toml", "**/.ruff.toml", "**/setup.cfg", "**/tox.ini", "**/.coveragerc",
+  "**/mypy.ini", "**/.flake8", "**/pytest.ini", "**/tsconfig*.json", "**/eslint.config.*", "**/.eslintrc*",
+  "**/biome.json", "**/biome.jsonc", "**/angular.json", "**/.c8rc*", "**/.nycrc*", "**/clippy.toml",
+  "**/.clippy.toml",
+]
+
+[[loosening.pattern]]
+regex = 'per-file-ignores'
+why = "a per-path ignore switches lint rules off where debt grows"
+
+[[loosening.pattern]]
+regex = '''^\s*"[^"\n]*[/*.][^"\n]*"\s*=\s*\['''
+why = "a new per-path ignore entry"
+
+[[loosening.pattern]]
+regex = 'extend-(?:ignore|exclude)|exclude_also'
+why = "extends what lint or coverage leave out"
+
+[[loosening.pattern]]
+regex = 'ignore_errors\s*=\s*[Tt]rue|disable_error_code'
+why = "switches type or coverage errors off"
+
+[[loosening.pattern]]
+regex = '"(?:strict|noImplicitAny|strictNullChecks|strictTemplates)"\s*:\s*false'
+why = "the compiler stops checking types strictly"
+
+[[loosening.pattern]]
+regex = '''["']?(?:complexity|max-lines(?:-per-function)?|max-depth|max-params|max-statements|sonarjs/cognitive-complexity)["']?\s*:\s*\[?\s*["']?(?:off|0)\b'''
+why = "a size or complexity lint rule is switched off"

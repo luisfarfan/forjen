@@ -118,8 +118,10 @@ For one known case use a dated `[[exception]]` instead of moving the limit for e
 """
 
 protected-setting = """
-A setting the project protects moved in the unsafe direction (a coverage floor went down, a strict
-flag was removed, an ignore list grew).
-Fix: restore the value and fix what made you want to change it. To change it on purpose, update the
-`[[protected]]` entry in a change of its own.
+A setting moved in the unsafe direction: a coverage floor went down, a strict flag was removed, an
+ignore list grew, the step that runs the verification changed or became optional, or a setting that
+loosens a tool (a per-file ignore, a rule switched off) appeared in a configuration file.
+Fix: restore the value and fix what made you want to change it. To change a protected setting on
+purpose, update its `[[protected]]` entry in a change of its own. To accept a loosening of a tool,
+declare an `[[exception]]` for `protected-setting` on that file, with a reason, an owner and a date.
 """

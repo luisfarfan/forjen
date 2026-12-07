@@ -68,7 +68,7 @@ blocking = true
 [[protected]]                   # a setting outside the profile that may not be loosened
 path = "pyproject.toml"
 regex = 'fail_under\s*=\s*(\d+)'
-direction = "min"               # min | max | present | step | no-additions | no-removals
+direction = "min"               # min | max | present | absent | step | no-additions | no-removals
 why = "coverage floor"
 
 [boundaries.aliases]
@@ -110,6 +110,30 @@ the base has none. If both exist and differ, each difference is classified:
 | loosens | a higher limit, a new exclusion or exception, a check made optional or removed, `accept_exit_code` added | a `policy-loosening` finding, unless the change touches no measured code **and** adds a `[[policy_change]]` entry |
 
 Deleting the profile is a loosening.
+
+## Protected settings
+
+The settings that, loosened, would let debt in without touching the profile: a coverage floor, a list
+of enabled lint rules, a size budget, the pipeline step that runs the verification. The base of the
+change is the reference, so tightening always passes. A file or a setting the base did not have is not
+protected yet.
+
+| `direction` | The expression… | A finding when |
+| --- | --- | --- |
+| `min` / `max` | captures a number (`_` separators allowed) | any captured value moves the unsafe way, one is removed, or a value added after them is looser than the loosest the base had |
+| `present` | matches | it stops matching |
+| `absent` | does not match | it starts matching |
+| `no-additions` / `no-removals` | captures a block; `items` extracts each item (every group of a match, so a key with its values is one item) | the set of items grows / shrinks |
+| `step` | hits a line of a pipeline or hook step | the step is removed or its text changes (a pinned 40-character revision may move), it or its job becomes `continue-on-error`, its job gains or changes `if:` or `needs:`, or `BASH_ENV`/`ENV` appears |
+
+Expressions match line by line (`^` and `$` are the ends of a line). **Comments do not count**: a
+setting that was commented out is gone. `#` starts a comment in YAML, TOML, INI, shell and Python files,
+`//` and `/* */` everywhere else; quotes are respected.
+
+Besides what the profile lists, a few settings that loosen a tool wherever they are written (a
+per-file ignore, `"strict": false`, a complexity rule switched off; the list is `policy.toml` of the
+core pack) may not gain matches in any tool configuration file a change touches. To accept one, declare
+an `[[exception]]` for `protected-setting` on that file, with the expression as its `entity`.
 
 ## Checks: when a pass counts
 

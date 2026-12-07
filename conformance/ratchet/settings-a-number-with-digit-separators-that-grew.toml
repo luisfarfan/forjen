@@ -1,0 +1,36 @@
+description = "A protected ceiling written with digit separators may not grow."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+profile = '''schema = 1
+
+[[protected]]
+path = "src/limits.spec.ts"
+regex = 'CEILING_BYTES\s*=\s*([\d_]+)'
+direction = "max"
+why = "the ceiling only goes down"
+
+[[protected]]
+path = "budgets.json"
+regex = '"maximumError":\s*"(\d+)kB"'
+direction = "max"
+why = "budgets only go down"
+'''
+
+[base]
+"budgets.json" = '''{"a": {"maximumError": "500kB"}, "b": {"maximumError": "20kB"}}
+'''
+"src/a.ts" = '''export const A = 1;
+'''
+"src/limits.spec.ts" = '''export const CEILING_BYTES = 317_000;
+'''
+
+[head]
+"budgets.json" = '''{"a": {"maximumError": "500kB"}, "b": {"maximumError": "20kB"}}
+'''
+"src/a.ts" = '''export const A = 1;
+'''
+"src/limits.spec.ts" = '''export const CEILING_BYTES = 318_000;
+'''
+
+[[expect]]
+rule = "protected-setting"
+path = "src/limits.spec.ts"

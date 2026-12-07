@@ -1,0 +1,31 @@
+description = "A setting that loosens a tool is reported and does not block while an exception with a reason, an owner and a date covers it."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+profile = '''schema = 1
+
+[[exception]]
+rule = "protected-setting"
+path = "ruff.toml"
+entity = "per-file-ignores"
+reason = "generated protobuf stubs cannot follow the naming rules; tracked in the tooling backlog"
+owner = "platform"
+expires = "2026-08-01"
+'''
+
+[base]
+"ruff.toml" = '''line-length = 100
+'''
+"src/a.py" = '''A = 1
+'''
+
+[head]
+"ruff.toml" = '''line-length = 100
+[lint]
+per-file-ignores = { }
+'''
+"src/a.py" = '''A = 1
+'''
+
+[[expect]]
+rule = "protected-setting"
+path = "ruff.toml"
+allowed = true

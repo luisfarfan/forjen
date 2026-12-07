@@ -205,8 +205,13 @@
           "type": "string"
         },
         {
+          "const": "absent",
+          "description": "The pattern may not start matching.",
+          "type": "string"
+        },
+        {
           "const": "step",
-          "description": "The matched text must stay exactly as it is.",
+          "description": "The step of a pipeline or hook file that the pattern hits keeps its text, apart from a pinned\nrevision; neither it nor its job becomes optional or conditional.",
           "type": "string"
         },
         {

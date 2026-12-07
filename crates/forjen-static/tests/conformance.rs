@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use forjen_contract::profile::Profile;
 use forjen_static::policy::Policy;
 use forjen_static::quality::judge;
+use forjen_static::{ratchet, settings};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -86,16 +87,25 @@ fn run(case: &Case) -> Result<(), String> {
     }
     let policy = Policy::new(parsed?, &case.today)?;
     let tree = |files: &BTreeMap<String, String>| files.iter().map(|(p, t)| (p.clone(), expand(t))).collect();
-    let judged = judge(&policy, &tree(&case.base), &tree(&case.head))?;
+    let (base, head): (BTreeMap<String, String>, BTreeMap<String, String>) = (tree(&case.base), tree(&case.head));
+    let mut findings = judge(&policy, &base, &head)?.findings;
+    // What the change loosened outside the profile, as `forjen verify` judges it.
+    let touched: BTreeMap<String, String> = head
+        .iter()
+        .filter(|(path, text)| policy.tool_configuration(path) && base.get(*path) != Some(*text))
+        .map(|(p, t)| (p.clone(), t.clone()))
+        .collect();
+    let outside =
+        settings::check(&policy.profile.protected, &base, &head)?.into_iter().chain(settings::loosened(&policy.defaults.loosening, &base, &touched)?);
+    findings.extend(outside.map(|finding| ratchet::allow(&policy, finding)));
     let actual = |allowed: bool| -> BTreeSet<(String, String)> {
-        judged.findings.iter().filter(|f| f.blocks() != allowed).map(|f| (f.rule.clone(), f.path.clone())).collect()
+        findings.iter().filter(|f| f.blocks() != allowed).map(|f| (f.rule.clone(), f.path.clone())).collect()
     };
     let expected = |allowed: bool| -> BTreeSet<(String, String)> {
         case.expect.iter().filter(|e| e.allowed == allowed).map(|e| (e.rule.clone(), e.path.clone())).collect()
     };
     let shown = || {
-        judged
-            .findings
+        findings
             .iter()
             .map(|f| {
                 format!(
@@ -120,7 +130,7 @@ fn run(case: &Case) -> Result<(), String> {
         }
     }
     for e in &case.expect {
-        let hit = judged.findings.iter().any(|f| {
+        let hit = findings.iter().any(|f| {
             f.rule == e.rule
                 && f.path == e.path
                 && e.entity.as_ref().is_none_or(|x| &f.entity == x)
