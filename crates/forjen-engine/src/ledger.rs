@@ -10,7 +10,8 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use forjen_contract::run::{
-    Cleanup, Event, Explanation, ExternalRun, FailureClass, Incident, Neighbour, ResourceView, RunDetail, RunKind, RunState, RunView, Sample,
+    Cleanup, Event, Explanation, ExternalRun, FailureClass, HostReading, Incident, Neighbour, ResourceView, RunDetail, RunKind, RunState, RunView,
+    Sample, Wait,
 };
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
@@ -157,12 +158,68 @@ fn measured(run: &RunView, samples: &[Sample]) -> (Vec<String>, Vec<String>) {
     (evidence, unknown)
 }
 
+/// How long the run waited for each reason, in the order the reasons first appeared.
+fn waits(run: &RunView, events: &[Event]) -> Vec<Wait> {
+    let mut out: Vec<Wait> = Vec::new();
+    let mut open: Option<(&str, f64)> = None;
+    let mut close = |open: &mut Option<(&str, f64)>, at: f64| {
+        let Some((reason, since)) = open.take() else { return };
+        match out.iter_mut().find(|wait| wait.reason == reason) {
+            Some(wait) => wait.seconds += (at - since).max(0.0),
+            None => out.push(Wait { reason: reason.to_string(), seconds: (at - since).max(0.0) }),
+        }
+    };
+    for event in events {
+        match event.kind.as_str() {
+            "waiting" => {
+                close(&mut open, event.at);
+                open = event.data["reason"].as_str().map(|reason| (reason, event.at));
+            }
+            "admitted" | "inherited" | "started" => close(&mut open, event.at),
+            _ => {}
+        }
+    }
+    close(&mut open, run.admitted.or(run.ended).unwrap_or_else(now));
+    out
+}
+
+/// The machine as an event of the run recorded it.
+fn machine_at(events: &[Event], kind: &str) -> Option<HostReading> {
+    let event = events.iter().rev().find(|event| event.kind == kind)?;
+    serde_json::from_value(event.data.get("host")?.clone()).ok()
+}
+
+/// What changed on the machine between the admission and the end, as sentences.
+fn machine_change(before: &HostReading, after: &HostReading) -> Vec<String> {
+    let mut out = Vec::new();
+    if let (Some(was), Some(is)) = (before.oom_kills, after.oom_kills)
+        && is > was
+    {
+        out.push(format!("the kernel counted {} kill(s) for memory between its admission and its end", is - was));
+    }
+    if let (Some(was), Some(is)) = (before.available_mb, after.available_mb) {
+        out.push(format!("the machine had {was} MiB available when it was admitted and {is} MiB when it ended"));
+    }
+    if let (Some(was), Some(is)) = (before.shared_mb, after.shared_mb)
+        && is > was + 256
+    {
+        out.push(format!("tmpfs and shared memory grew from {was} MiB to {is} MiB while it ran"));
+    }
+    out
+}
+
 /// Why a run ended as it did: only what the ledger can show, with what it cannot show listed apart.
 pub fn explain(conn: &Connection, id: &str) -> Result<Explanation, String> {
     let detail = show(conn, id)?;
     let run = detail.run;
     let window = (run.started.unwrap_or(run.requested), run.ended.unwrap_or_else(now));
     let (mut evidence, unknown) = measured(&run, &detail.samples);
+    let waits = waits(&run, &detail.events);
+    evidence.extend(waits.iter().filter(|wait| wait.seconds >= 1.0).map(|wait| format!("waited {:.0}s because {}", wait.seconds, wait.reason)));
+    let (admitted_with, ended_with) = (machine_at(&detail.events, "admitted"), machine_at(&detail.events, "finished"));
+    if let (Some(before), Some(after)) = (&admitted_with, &ended_with) {
+        evidence.extend(machine_change(before, after));
+    }
     let around = neighbours(conn, &run, window)?;
     if !around.is_empty() {
         let reserved: u64 = around.iter().filter_map(|n| n.memory_mb).sum();
@@ -183,7 +240,19 @@ pub fn explain(conn: &Connection, id: &str) -> Result<Explanation, String> {
     }
     let mut incidents = detail.incidents;
     incidents.extend(store::incidents(conn, "run IS NOT ?1 AND at >= ?2 AND at <= ?3", &[&run.id, &window.0, &window.1])?);
-    Ok(Explanation { schema: 1, verdict: verdict(&run), run, evidence, unknown, neighbours: around, resources_held: held, incidents })
+    Ok(Explanation {
+        schema: 1,
+        verdict: verdict(&run),
+        run,
+        evidence,
+        unknown,
+        waits,
+        admitted_with,
+        ended_with,
+        neighbours: around,
+        resources_held: held,
+        incidents,
+    })
 }
 
 /// A line of an export: one run with everything about it.

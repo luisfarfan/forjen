@@ -125,7 +125,7 @@ fn a_run_reports_its_end_and_leaves_its_record_and_its_output() {
     let id = written["run"]["id"].as_str().unwrap();
     let detail = home.json(&["runs", "show", &id[..8], "--json"]);
     let kinds: Vec<&str> = detail["events"].as_array().unwrap().iter().map(|event| event["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, ["requested", "started", "failed"]);
+    assert_eq!(kinds, ["requested", "started", "finished", "failed"]);
     assert_eq!(home.forjen(&["runs", "logs", id]).out, "out\nerr\n");
     let records = home.forjen(&["runs", "logs", id, "--json"]).out;
     assert!(records.contains(r#""stream":"err","text":"err""#), "{records}");

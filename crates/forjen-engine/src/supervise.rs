@@ -367,6 +367,16 @@ impl Supervisor {
         (payload.exited().unwrap_or(Exit { code: None, signal: None }), !survivors.is_empty())
     }
 
+    /// The machine as the run leaves it, next to how it found it: what changed in between is evidence.
+    fn note_machine_at_the_end(&self) {
+        let conn = self.store.conn();
+        let Ok(host) = queue::fresh_host(conn, self.home(), &self.options.measure) else {
+            return;
+        };
+        let others = store::open_runs(conn).map(|rows| rows.iter().filter(|row| row.view.id != self.id() && row.view.memory_mb.is_some()).count());
+        self.event("finished", serde_json::json!({ "host": host.reading(others.ok().map(|n| n as u32)) }));
+    }
+
     /// Runs the command to its end and says how it ended.
     fn run(&mut self, workers: u32) -> (Verdict, bool) {
         let kernel = OomWatch::start();
@@ -379,6 +389,7 @@ impl Supervisor {
             self.event("stopping", serde_json::json!({ "why": format!("{stop:?}") }));
         }
         let (exit, survivors) = self.wind_down(&mut live, stop.is_some());
+        self.note_machine_at_the_end();
         let look = stop.is_none() && (exit.signal == Some(9) || exit.code == Some(137));
         let evidence = kernel.evidence(&live.meter.ever, look);
         if evidence.group_kills.unwrap_or(0) + evidence.host_kills.unwrap_or(0) > 0 {

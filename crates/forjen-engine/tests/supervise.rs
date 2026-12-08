@@ -149,7 +149,7 @@ fn a_run_is_recorded_from_request_to_end_with_its_output_and_what_it_used() {
     assert_eq!((run.workers, run.memory_mb, run.profile.as_str(), run.check.as_str()), (Some(4), Some(4096), "heavy", "lint"));
     assert_eq!((run.requester.kind.as_str(), run.code.commit.as_str(), run.cleanup), ("agent", "abc123", Cleanup::None));
     assert!(run.run_seconds >= 0.5 && run.started.is_some() && run.ended.is_some() && run.command.len() == 16);
-    assert_eq!(bench.events(&run.id), ["requested", "admitted", "started", "passed"]);
+    assert_eq!(bench.events(&run.id), ["requested", "admitted", "started", "finished", "passed"]);
     let records = logs::read(bench.home.path(), &run.id, 0);
     let lines: Vec<(&str, &str)> = records.iter().map(|r| (r.stream.as_str(), r.text.as_str())).collect();
     assert!(lines.contains(&("out", "to-out")) && lines.contains(&("err", "to-err")), "{lines:?}");
@@ -507,6 +507,31 @@ fn a_run_asked_for_from_inside_a_run_uses_the_room_its_parent_holds() {
     assert!(bench.events(&run.id).contains(&"inherited".to_string()));
     std::fs::write(&gate, "").unwrap();
     assert_eq!(handle.join().unwrap().0, 0);
+}
+
+#[test]
+fn a_run_records_the_machine_it_found_and_left_and_what_it_waited_for() {
+    let bench = Arc::new(Bench::new(""));
+    bench.machine.available_mb.store(5 * GIB, Ordering::Relaxed);
+    let request = bench.request("echo done");
+    let waiting = bench.start(request.clone());
+    bench.until(&request.id, RunState::Queued);
+    std::thread::sleep(Duration::from_millis(1200));
+    bench.machine.available_mb.store(40 * GIB, Ordering::Relaxed);
+    assert_eq!(waiting.join().unwrap().0, 0);
+    let explained = ledger::explain(bench.store().conn(), &request.id).unwrap();
+    let [wait] = explained.waits.as_slice() else { panic!("{:?}", explained.waits) };
+    assert_eq!(wait.reason, "host memory headroom is below the job reservation");
+    assert!(wait.seconds >= 1.0 && wait.seconds < 10.0, "{}", wait.seconds);
+    assert!(
+        explained
+            .evidence
+            .iter()
+            .any(|line| line.starts_with("waited ") && line.ends_with("because host memory headroom is below the job reservation"))
+    );
+    let (found, left) = (explained.admitted_with.unwrap(), explained.ended_with.unwrap());
+    assert_eq!((found.available_mb, found.other_runs, left.other_runs), (Some(40 * GIB), Some(0), Some(0)));
+    assert!(explained.evidence.iter().any(|line| line.contains("MiB available when it was admitted")), "{:?}", explained.evidence);
 }
 
 #[test]

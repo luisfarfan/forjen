@@ -272,6 +272,11 @@ pub fn explain(id: &str, as_json: bool) -> Result<i32, String> {
             lines.iter().for_each(|line| println!("  - {line}"));
         }
     }
+    for (moment, machine) in [("admitted", &explanation.admitted_with), ("ended", &explanation.ended_with)] {
+        if let Some(machine) = machine {
+            println!("machine when it {moment}: {}", serde_json::to_string(machine).map_err(|e| e.to_string())?);
+        }
+    }
     for near in &explanation.neighbours {
         let used = near.peak_rss_mb.map_or("use unknown".to_string(), |mb| format!("peak {mb} MiB"));
         println!("at the same time: {} {} ({}), {} together, {used}", &near.id[..8], near.label, near.profile, seconds(near.overlap_seconds));

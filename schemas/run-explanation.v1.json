@@ -97,6 +97,77 @@
         }
       ]
     },
+    "HostReading": {
+      "description": "The machine at one moment of a run: when it was admitted, or when it ended. What the machine does\nnot report is absent.",
+      "properties": {
+        "available_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_busy": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "load1": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "oom_kills": {
+          "description": "Kills for memory the kernel had counted by then.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "other_runs": {
+          "description": "Other runs of this engine that held room at that moment.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pressure": {
+          "description": "From 0 to 1, where 1 is critical.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "shared_mb": {
+          "description": "Memory in tmpfs and shared segments.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "swap_used_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Incident": {
       "description": "Something that went wrong around the runs: a kill by the kernel, a full disk, a lost supervisor.",
       "properties": {
@@ -628,11 +699,49 @@
         }
       },
       "type": "object"
+    },
+    "Wait": {
+      "description": "Time a run spent waiting for one reason.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "reason",
+        "seconds"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "`forjen runs explain`: why a run ended as it did, what it used and what else was going on. Every\nstatement comes with the evidence it rests on; what is not known is said to be unknown.",
   "properties": {
+    "admitted_with": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostReading"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The machine when it was admitted and when it ended, for a run that got that far."
+    },
+    "ended_with": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostReading"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "evidence": {
       "items": {
         "type": "string"
@@ -673,6 +782,14 @@
     },
     "verdict": {
       "type": "string"
+    },
+    "waits": {
+      "default": [],
+      "description": "Every reason it waited for, with the time each one took.",
+      "items": {
+        "$ref": "#/$defs/Wait"
+      },
+      "type": "array"
     }
   },
   "required": [

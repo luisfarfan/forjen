@@ -173,8 +173,9 @@ pub fn turn<'a>(conn: &Connection, config: &'a Config, host: &'a HostSample, mut
     Ok(Turn { host, config, running, queue, outside, slots: config.slots_for(host.cores, host.total_mb), now: now() })
 }
 
-/// Writes what a decision means for a waiting run. True when the run is now admitted.
-fn apply(conn: &Connection, config: &Config, row: &RunRow, decision: &Decision) -> Result<bool, String> {
+/// Writes what a decision means for a waiting run. True when the run is now admitted. `machine` is
+/// what the decision saw, and goes on the record of a run that starts.
+fn apply(conn: &Connection, config: &Config, row: &RunRow, decision: &Decision, machine: &forjen_contract::run::HostReading) -> Result<bool, String> {
     let id = row.view.id.as_str();
     let waiting = "ended IS NULL AND state IN ('requested', 'queued', 'held')";
     match decision {
@@ -184,7 +185,7 @@ fn apply(conn: &Connection, config: &Config, row: &RunRow, decision: &Decision) 
                 [("state", &"admitted"), ("admitted", &now()), ("workers", workers), ("memory_mb", &memory), ("reason", &"")];
             let admitted = store::update(conn, id, waiting, &fields)?;
             if admitted {
-                store::event(conn, id, "admitted", serde_json::json!({ "workers": workers, "memory_mb": memory }))?;
+                store::event(conn, id, "admitted", serde_json::json!({ "workers": workers, "memory_mb": memory, "host": machine }))?;
             }
             Ok(admitted)
         }
@@ -217,8 +218,9 @@ pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: O
         let Some(row) = store::get(conn, me)? else {
             return Err(format!("run {me} left the ledger"));
         };
-        let decision = turn(conn, config, host, outside)?.decide(me);
-        apply(conn, config, &row, &decision)?;
+        let turn = turn(conn, config, host, outside)?;
+        let decision = turn.decide(me);
+        apply(conn, config, &row, &decision, &host.reading(Some(turn.running.len() as u32)))?;
         Ok(decision)
     })
 }

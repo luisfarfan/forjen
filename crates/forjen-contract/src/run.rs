@@ -367,6 +367,40 @@ pub struct RunList {
     pub runs: Vec<RunView>,
 }
 
+/// The machine at one moment of a run: when it was admitted, or when it ended. What the machine does
+/// not report is absent.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct HostReading {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swap_used_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load1: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_busy: Option<f64>,
+    /// From 0 to 1, where 1 is critical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<f64>,
+    /// Memory in tmpfs and shared segments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_mb: Option<u64>,
+    /// Kills for memory the kernel had counted by then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oom_kills: Option<u64>,
+    /// Other runs of this engine that held room at that moment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_runs: Option<u32>,
+}
+
+/// Time a run spent waiting for one reason.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct Wait {
+    pub reason: String,
+    pub seconds: f64,
+}
+
 /// Another run that overlapped the one being explained.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Neighbour {
@@ -390,6 +424,14 @@ pub struct Explanation {
     pub verdict: String,
     pub evidence: Vec<String>,
     pub unknown: Vec<String>,
+    /// Every reason it waited for, with the time each one took.
+    #[serde(default)]
+    pub waits: Vec<Wait>,
+    /// The machine when it was admitted and when it ended, for a run that got that far.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admitted_with: Option<HostReading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_with: Option<HostReading>,
     pub neighbours: Vec<Neighbour>,
     pub resources_held: Vec<ResourceView>,
     pub incidents: Vec<Incident>,

@@ -51,6 +51,22 @@ pub struct CpuTicks {
     pub source: String,
 }
 
+impl HostSample {
+    /// What a run's record keeps of the machine at one of its moments.
+    pub fn reading(&self, other_runs: Option<u32>) -> forjen_contract::run::HostReading {
+        forjen_contract::run::HostReading {
+            available_mb: self.available_mb,
+            swap_used_mb: self.swap_used_mb,
+            load1: self.load1,
+            cpu_busy: self.cpu_busy,
+            pressure: self.pressure,
+            shared_mb: self.shared_mb,
+            oom_kills: self.oom_kills,
+            other_runs,
+        }
+    }
+}
+
 /// Share of CPU used between two readings of the same counter. Nothing when they do not compare.
 pub fn cpu_busy(previous: &CpuTicks, current: &CpuTicks) -> Option<f64> {
     if previous.source != current.source || current.total <= previous.total {
