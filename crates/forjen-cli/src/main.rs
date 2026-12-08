@@ -15,6 +15,7 @@ mod evidence;
 mod harness;
 mod materialize;
 mod mutate;
+mod remote;
 mod render;
 mod reports;
 mod runs;
@@ -28,6 +29,10 @@ struct Cli {
     /// Work in this directory instead of the current one.
     #[arg(short = 'C', long, global = true, value_name = "DIR")]
     dir: Option<PathBuf>,
+    /// Ask another machine instead of this one: its history, its logs, its queue (`forjen runs` and
+    /// `forjen engine`). The machines this one can reach are named in its queue's config.toml.
+    #[arg(long, global = true, value_name = "MACHINE")]
+    remote: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -365,6 +370,15 @@ enum RunsCommand {
     Cancel { run: String },
     /// Apply the retention of this machine now.
     Prune,
+    /// Bring the finished runs of other machines into this history. Their logs stay where they were
+    /// written and are read from there (`runs logs RUN --remote MACHINE`). Without a name: every
+    /// machine this queue knows.
+    Sync {
+        machines: Vec<String>,
+        /// How far back to ask. By default, since the last time.
+        #[arg(long, value_name = "HOURS")]
+        since: Option<f64>,
+    },
     /// The run this process is part of: its identifier, and exit 0. Exit 1 when it is part of none.
     /// Proven by the process's ancestry, not by the environment.
     Current,
@@ -533,7 +547,11 @@ fn main() {
         }
     });
     let dir = cli.dir.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
-    let code = match dispatch(cli, &dir) {
+    let asked = match cli.remote.clone() {
+        Some(machine) => ask_remote(&cli.command, &machine),
+        None => dispatch(cli, &dir),
+    };
+    let code = match asked {
         Ok(code) => code,
         Err(why) => {
             eprintln!("forjen: {why}");
@@ -541,6 +559,32 @@ fn main() {
         }
     };
     std::process::exit(if engine::stopping() { 130 } else { code });
+}
+
+/// Sends the command to another machine's FORJEN. Only what reads its history and its queue, or asks
+/// its queue for something: everything else is about the machine and the code it is typed on.
+fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
+    use EngineCommand as Queue;
+    use RunsCommand as Runs;
+    let travels = match command {
+        Command::Runs { command } => {
+            matches!(
+                command,
+                Runs::List { .. } | Runs::Show { .. } | Runs::Logs { .. } | Runs::Explain { .. } | Runs::Export { .. } | Runs::Cancel { .. }
+            )
+        }
+        Command::Engine { command } => {
+            matches!(command, Queue::Status | Queue::Snapshot { .. } | Queue::Profiles | Queue::Operate { .. } | Queue::Pause { .. } | Queue::Resume)
+        }
+        _ => false,
+    };
+    if !travels {
+        return Err("--remote reads another machine's history and logs and speaks to its queue (runs list, show, logs, explain, export, cancel; \
+                    engine status, snapshot, profiles, operate, pause, resume): this command only works where it is typed"
+            .into());
+    }
+    let typed: Vec<String> = std::env::args().skip(1).collect();
+    remote::forward(machine, &remote::without_remote(&typed))
 }
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
@@ -630,6 +674,7 @@ fn runs_command(ctx: &context::Ctx, command: RunsCommand) -> Result<i32, String>
         RunsCommand::Current => runs::current(),
         RunsCommand::Cancel { run } => runs::operate(ctx, None, "cancel", &run, serde_json::Value::Null, false),
         RunsCommand::Prune => runs::prune(),
+        RunsCommand::Sync { machines, since } => remote::sync(&machines, since),
     }
 }
 

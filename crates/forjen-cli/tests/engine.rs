@@ -497,3 +497,55 @@ fn maintenance_runs_on_its_own_and_doctor_says_when_a_schedule_stops_arriving() 
     let doctor = home.forjen(&["doctor"]);
     assert!(doctor.out.contains("is scheduled every 300s and last ran") && doctor.code != 0, "{}", doctor.out);
 }
+
+#[test]
+fn the_history_logs_and_queue_of_another_machine_are_read_and_operated_from_here() {
+    let forjen = env!("CARGO_BIN_EXE_forjen");
+    // The other machine: a queue of its own, with a run that already happened.
+    let there = Home::new();
+    assert_eq!(there.forjen(&["run", "--label", "built-there", "--", "echo built on the other machine"]).code, 0);
+    let run = there.runs()[0].clone();
+    let (id, origin) = (run["id"].as_str().unwrap(), run["origin"].as_str().unwrap());
+    // This machine reaches it with a command it already has. Here, a shell that finds the other queue.
+    let reach = |more: &str| {
+        let way = format!("command = ['/usr/bin/env', 'FORJEN_ISOLATED_ENGINE={}', '/bin/sh', '-c']", there.path().display());
+        Home::with(&format!("[engine.remotes.other]\n{way}\nbinary = '{forjen}'\n{more}"))
+    };
+    let here = reach("");
+    assert!(here.runs().is_empty());
+
+    let listed = here.json(&["runs", "list", "--json", "--remote", "other"]);
+    assert_eq!(listed["runs"][0]["id"], id);
+    let log = here.forjen(&["runs", "logs", id, "--remote", "other"]);
+    assert!(log.out.contains("built on the other machine"), "{} {}", log.out, log.err);
+    assert_eq!(here.json(&["--remote", "other", "engine", "snapshot"])["queue"]["dir"].as_str(), there.path().to_str());
+
+    // Its finished runs are brought here once; their logs stay there.
+    let brought = here.forjen(&["runs", "sync"]);
+    assert!(brought.out.contains("other: 1 run(s) added"), "{} {}", brought.out, brought.err);
+    assert!(here.forjen(&["runs", "sync", "other"]).out.contains("other: 0 run(s) added"));
+    let mine = here.runs();
+    assert_eq!((mine.len(), &mine[0]["id"], &mine[0]["log"]), (1, &run["id"], &"remote".into()));
+    let lost = here.forjen(&["runs", "logs", id]);
+    assert_eq!(lost.code, 1);
+    assert!(lost.err.contains("is on the machine that ran it") && lost.err.contains("--remote MACHINE"), "{}", lost.err);
+    // A queue that knows which machine gives itself that name goes and reads it there.
+    let knowing = reach(&format!("origin = '{origin}'\n"));
+    assert!(knowing.forjen(&["runs", "sync"]).out.contains("1 run(s) added"));
+    assert!(knowing.forjen(&["runs", "logs", id]).out.contains("built on the other machine"));
+
+    // An operator here stops a run there: the order is written in that machine's ledger.
+    let mut long = there.start(&["run", "--label", "long", "--", "sleep 60"]);
+    let going = there.until("running");
+    let stopped = here.forjen(&["runs", "cancel", going["id"].as_str().unwrap(), "--remote", "other"]);
+    assert!(stopped.out.contains("applied: cancel"), "{} {}", stopped.out, stopped.err);
+    assert_eq!(long.wait().unwrap().code(), Some(143));
+
+    // What is about the machine a command is typed on does not travel, and a machine nobody named is said.
+    let refused = here.forjen(&["--remote", "other", "run", "--", "true"]);
+    assert!(refused.code != 0 && refused.err.contains("only works where it is typed"), "{}", refused.err);
+    assert!(there.runs().iter().all(|run| run["label"] != "true"));
+    let unknown = here.forjen(&["runs", "list", "--remote", "elsewhere"]);
+    assert!(unknown.code != 0 && unknown.err.contains("this queue knows other"), "{}", unknown.err);
+    assert!(Home::new().forjen(&["runs", "sync"]).err.contains("declares none"));
+}

@@ -339,6 +339,21 @@ pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Resul
     if seen == 0
         && let Some(row) = store::get(store.conn(), &id)?
     {
+        if row.view.log == "remote" {
+            // The log is where the run happened. Read from there when this queue knows the way.
+            return match crate::remote::of_origin(&row.view.origin) {
+                Some(machine) => crate::remote::forward(&machine, &crate::remote::without_remote(&std::env::args().skip(1).collect::<Vec<_>>())),
+                None => {
+                    eprintln!(
+                        "forjen: the log of run {} is on the machine that ran it ({}): `forjen runs logs {} --remote MACHINE`",
+                        &id[..8],
+                        row.view.origin,
+                        &id[..8]
+                    );
+                    Ok(exit::FAIL)
+                }
+            };
+        }
         eprintln!("forjen: run {} has no output to show (log: {})", &id[..8], row.view.log);
     }
     Ok(exit::PASS)

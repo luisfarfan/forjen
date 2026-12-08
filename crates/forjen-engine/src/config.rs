@@ -124,6 +124,22 @@ pub struct Adapter {
     pub timeout_secs: Option<u64>,
 }
 
+/// Another machine's FORJEN, reached through a command this machine already has.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Remote {
+    /// What runs one shell command line on that machine: `["ssh", "-o", "BatchMode=yes", "builder"]`,
+    /// `["orb", "-m", "ci", "sh", "-c"]`. FORJEN adds the line as one last argument, already quoted.
+    pub command: Vec<String>,
+    /// FORJEN on that machine.
+    pub binary: String,
+    /// The name that machine gives itself in its runs (their `origin`): a run brought from it is then
+    /// known to have its log there.
+    pub origin: String,
+    /// How long an answer may take when its runs are brought here. Looking at it has no limit.
+    pub timeout_secs: Option<u64>,
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Logs {
@@ -182,6 +198,8 @@ pub struct Config {
     pub peers: Vec<Peer>,
     pub peer_slots: Option<PeerSlots>,
     pub resources: BTreeMap<String, Adapter>,
+    /// The other machines whose history, logs and queue can be read from this one, by name.
+    pub remotes: BTreeMap<String, Remote>,
     pub logs: Logs,
     /// Labels to record on every run, each read from the named environment variable when it is set.
     pub correlation: BTreeMap<String, String>,
@@ -209,6 +227,7 @@ impl Default for Config {
             peers: Vec::new(),
             peer_slots: None,
             resources: BTreeMap::new(),
+            remotes: BTreeMap::new(),
             logs: Logs::default(),
             correlation: BTreeMap::new(),
         }
@@ -269,6 +288,17 @@ impl Config {
         for (name, profile) in &self.profiles {
             if profile.min_workers == 0 || profile.max_workers < profile.min_workers || profile.nice > 19 {
                 return Err(format!("engine.profiles.{name}: workers go from at least 1 up to max_workers, and nice from 0 to 19"));
+            }
+        }
+        for (name, remote) in &mut self.remotes {
+            let plain = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !plain || remote.command.is_empty() {
+                return Err(format!(
+                    "engine.remotes.{name}: a machine has a name of lowercase letters, digits and dashes, and the command that reaches it"
+                ));
+            }
+            if remote.binary.is_empty() {
+                remote.binary = "forjen".into();
             }
         }
         for pattern in &self.logs.redact {
