@@ -63,6 +63,26 @@ fn over_limits(policy: &Policy, snapshot: &Snapshot) -> Vec<Hotspot> {
     out
 }
 
+/// The agents the repository is set up for, the files they read, and what is wrong in those files.
+fn harness_state(input: &Input<'_>) -> HarnessState {
+    let instruction_files = instructions::files(input.paths);
+    let exists = |path: &str| input.paths.iter().any(|known| known == path) || (input.read)(path).is_some();
+    let read_instructions = |path: &String| {
+        let text = (input.read)(path)?;
+        Some([instructions::scan(path, &text), instructions::dead_pointers(path, &text, &exists)].concat())
+    };
+    let warnings = instruction_files.iter().filter_map(read_instructions).flatten().collect();
+    let has = |prefix: &str| input.paths.iter().any(|p| p == prefix || p.starts_with(&format!("{prefix}/")));
+    let mut agents = Vec::new();
+    if has("CLAUDE.md") || has(".claude") {
+        agents.push("claude".to_string());
+    }
+    if has("AGENTS.md") || has(".codex") {
+        agents.push("codex".to_string());
+    }
+    HarnessState { installed: has("forjen.lock"), agents, instruction_files, warnings }
+}
+
 pub fn diagnose(input: &Input<'_>) -> Result<CheckReport, String> {
     let policy = input.policy;
     let files: Vec<(String, String)> = input.files.iter().filter(|(p, _)| policy.measured(p)).map(|(p, t)| (p.clone(), t.clone())).collect();
@@ -135,17 +155,6 @@ pub fn diagnose(input: &Input<'_>) -> Result<CheckReport, String> {
     hotspots.truncate(HOTSPOTS);
     let counted: BTreeSet<String> = snapshot.keys().filter(|p| policy.kind(p) != Kind::Test).cloned().collect();
     let duplication_groups = clones::groups(&clones::index(&snapshot, &counted)).len() as u32;
-    let instruction_files = instructions::files(input.paths);
-    let warnings =
-        instruction_files.iter().flat_map(|path| (input.read)(path).map(|text| instructions::scan(path, &text)).unwrap_or_default()).collect();
-    let has = |prefix: &str| input.paths.iter().any(|p| p == prefix || p.starts_with(&format!("{prefix}/")));
-    let mut agents = Vec::new();
-    if has("CLAUDE.md") || has(".claude") {
-        agents.push("claude".to_string());
-    }
-    if has("AGENTS.md") || has(".codex") {
-        agents.push("codex".to_string());
-    }
     Ok(CheckReport {
         schema: forjen_contract::SCHEMA,
         tool: Tool { name: "forjen".into(), version: input.version.into() },
@@ -159,7 +168,7 @@ pub fn diagnose(input: &Input<'_>) -> Result<CheckReport, String> {
         debt,
         hotspots,
         duplication_groups,
-        harness: HarnessState { installed: has("forjen.lock"), agents, instruction_files, warnings },
+        harness: harness_state(input),
         limitations,
     })
 }
