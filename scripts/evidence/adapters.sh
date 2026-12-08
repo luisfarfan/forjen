@@ -17,7 +17,8 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
 server="forjen-ev-pg-$$"
 stranger="forjen-ev-other-$$"
-export FORJEN_HOME="$work/home" FORJEN_DOCKER="$docker" FORJEN_PG_PREFIX="ev_$$_"
+# A queue apart: this evidence must not hold, or be held by, the real work of the machine it runs on.
+export FORJEN_ISOLATED_ENGINE="$work/home" FORJEN_DOCKER="$docker" FORJEN_PG_PREFIX="ev_$$_"
 unset FORJEN_RUN_ID || true
 
 cleanup() {
@@ -32,7 +33,7 @@ databases() { psql -qtA -c "SELECT datname FROM pg_database WHERE datname LIKE '
 
 # The adapters reach the server through `psql`. Here it is the one inside the server's own container:
 # no port is published and no password exists.
-mkdir -p "$work/bin" "$FORJEN_HOME"
+mkdir -p "$work/bin" "$FORJEN_ISOLATED_ENGINE"
 cat > "$work/bin/psql" <<WRAP
 #!/bin/sh
 exec "$docker" exec -i -e PGDATABASE -e PGCONNECT_TIMEOUT "$server" psql -U postgres "\$@"
@@ -41,7 +42,7 @@ chmod +x "$work/bin/psql"
 PATH="$work/bin:$(dirname "$forjen"):$PATH"
 export PATH
 
-cat > "$FORJEN_HOME/config.toml" <<TOML
+cat > "$FORJEN_ISOLATED_ENGINE/config.toml" <<TOML
 [engine.profiles.service]
 memory_mb = 256
 
@@ -113,7 +114,7 @@ wait "$build_client" || fail "the build that ran beside the session did not pass
 cat "$work/after-suite"
 grep -q "after the suite: ev_$$_someone_elses\$" "$work/after-suite" || fail "the suite's database was not dropped when it ended, or another one was"
 cat "$work/reconcile"
-grep -q "postgres-database \`ev_$$_someone_elses\`" "$work/reconcile" || fail "the database nobody registered was not named"
+grep -q "postgres-database \`ev_$$_someone_elses\` ([0-9]* MiB of disk)" "$work/reconcile" || fail "the database nobody registered was not named with what it occupies and where"
 grep -q "container \`$stranger\`" "$work/reconcile" || fail "the container nobody registered was not named"
 
 say "after the session"
@@ -128,10 +129,11 @@ build="$(sed -n 's/.*"id": *"\([0-9a-f]\{8\}\).*/\1/p' "$work/build.json" | head
 forjen runs explain "$build" > "$work/build-explained"
 cat "$work/build-explained"
 # One admission decided for both. Where there is room for two, the record of the build names the session
-# it ran beside; on a machine of two cores there is room for one, and the record says what it waited for.
+# it ran beside; on a small machine there is room for one, and the record says what it waited for: the
+# cores of a machine of two, the one background slot of a machine of four.
 if grep -q "at the same time: .* session " "$work/build-explained"; then
     echo "the build ran beside the session"
-elif grep -q "waited .* because CPU reservations are full" "$work/build-explained"; then
+elif grep -Eq "waited .* because (CPU reservations are full|heavy slots are reserved)" "$work/build-explained"; then
     echo "the build waited for the session: this machine has room for one"
 else
     fail "the build's record shows neither the session it ran beside nor the wait for it"

@@ -42,7 +42,12 @@ impl Home {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_forjen"));
-        command.current_dir(self.path()).args(args).env("FORJEN_HOME", self.path()).env_remove("FORJEN_RUN_ID");
+        command
+            .current_dir(self.path())
+            .args(args)
+            .env("FORJEN_HOME", self.path())
+            .env("FORJEN_ISOLATED_ENGINE", self.path())
+            .env_remove("FORJEN_RUN_ID");
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     }
@@ -252,7 +257,7 @@ fn what_a_run_registers_is_released_when_it_ends_only_if_it_is_provably_its_own(
     );
     let ran = home.command(&["run", "--", &script]).env("STORE", &store).output().map(finish).unwrap();
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert!(ran.out.contains("held      fake-db mine") && ran.out.contains("512 MiB reserved"), "{}", ran.out);
+    assert!(ran.out.contains("held      fake-db mine") && ran.out.contains("reserved 512 MiB of memory"), "{}", ran.out);
     assert!(!store.join("mine").exists(), "its own database was removed");
     assert!(store.join("theirs").exists(), "the one it cannot prove is its own was left alone");
     let dir = PathBuf::from(fs::read_to_string(home.file("dir")).unwrap().trim());
@@ -399,7 +404,14 @@ fn a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing() {
     // anything answers a snapshot without creating its ledger.
     let empty = tempfile::tempdir().unwrap();
     let look = |args: &[&str]| {
-        finish(Command::new(env!("CARGO_BIN_EXE_forjen")).args(args).env("FORJEN_HOME", empty.path()).current_dir(empty.path()).output().unwrap())
+        finish(
+            Command::new(env!("CARGO_BIN_EXE_forjen"))
+                .args(args)
+                .env("FORJEN_ISOLATED_ENGINE", empty.path())
+                .current_dir(empty.path())
+                .output()
+                .unwrap(),
+        )
     };
     let snapshot: Value = serde_json::from_str(&look(&["engine", "snapshot"]).out).unwrap();
     assert_eq!((&snapshot["ledger"], snapshot["active"].as_array().map(Vec::len)), (&false.into(), Some(0)));
@@ -413,4 +425,127 @@ fn a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing() {
     assert_eq!(first["state"], "applied", "{first}");
     assert_eq!(first, again);
     assert_eq!(home.forjen(&["run", "--profile", "light", "--", "true"]).code, 0, "light work goes on with nobody watching");
+}
+
+#[test]
+fn the_environment_does_not_move_the_queue() {
+    let home = Home::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // `FORJEN_HOME`, `HOME` and `XDG_STATE_HOME` place this user's own state. None of them is a queue.
+    let ran = home
+        .command(&["run", "--label", "moved", "--", "true"])
+        .env("FORJEN_HOME", elsewhere.path().join("forjen-home"))
+        .env("HOME", elsewhere.path().join("home"))
+        .env("XDG_STATE_HOME", elsewhere.path().join("xdg"))
+        .output()
+        .map(finish)
+        .unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(home.runs().len(), 1, "the run is in the queue it was in before");
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "and nothing was created where the environment pointed");
+    // A queue apart is said aloud on every run, and a snapshot says which queue answered.
+    assert!(ran.err.contains("queue apart at") && ran.err.contains("FORJEN_ISOLATED_ENGINE"), "{}", ran.err);
+    let snapshot = home.json(&["engine", "snapshot"]);
+    assert_eq!((&snapshot["queue"]["scope"], snapshot["queue"]["dir"].as_str()), (&"isolated".into(), home.path().to_str()));
+    assert!(home.forjen(&["doctor"]).out.contains("it does not see this machine's other runs"));
+}
+
+#[test]
+fn a_supervisor_serves_the_queue_of_its_machine_and_no_other() {
+    use std::io::Write;
+    let home = Home::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let request = serde_json::json!({ "id": "0123456789abcdef0123456789abcdef", "home": elsewhere.path(), "argv": ["true"], "cwd": home.path() });
+    let mut child = home.command(&["__supervise", "--queue", "whatever"]).stdin(Stdio::piped()).spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let ran = finish(child.wait_with_output().unwrap());
+    assert_eq!(ran.code, 125, "{}", ran.err);
+    assert!(ran.err.contains("nothing was run"), "{}", ran.err);
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "no ledger appeared where the request pointed");
+    assert!(home.runs().is_empty());
+}
+
+#[test]
+fn a_process_learns_which_run_it_is_part_of_from_its_ancestry() {
+    let home = Home::new();
+    let forjen = env!("CARGO_BIN_EXE_forjen");
+    // Asked from a grandchild of the command, with the environment emptied of what names the run.
+    let script = format!("env -u FORJEN_RUN_ID sh -c '{forjen} runs current' > {}", home.file("inside").display());
+    let ran = home.forjen(&["run", "--label", "outer", "--", &script]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let run = &home.runs()[0];
+    assert_eq!(fs::read_to_string(home.file("inside")).unwrap().trim(), run["id"].as_str().unwrap());
+    // From outside every run, and with a name in the environment that proves nothing: none.
+    let outside = home.command(&["runs", "current"]).env("FORJEN_RUN_ID", run["id"].as_str().unwrap()).output().map(finish).unwrap();
+    assert_eq!((outside.code, outside.out.as_str()), (1, ""), "{}", outside.err);
+}
+
+#[test]
+fn maintenance_runs_on_its_own_and_doctor_says_when_a_schedule_stops_arriving() {
+    let home = Home::new();
+    assert!(home.forjen(&["doctor"]).out.contains("no periodic maintenance is scheduled"));
+    let done = home.forjen(&["engine", "maintain", "--every", "300"]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("0 run(s) closed as abandoned"), "{}", done.out);
+    assert_eq!(home.forjen(&["engine", "maintain", "--quiet"]).out, "", "nothing to do, nothing said");
+    assert_eq!(home.json(&["engine", "maintain", "--json"])["compacted"], true);
+    assert!(home.forjen(&["doctor"]).out.contains("queue maintenance ran"));
+    // The same schedule, an hour without a pass.
+    let ledger = rusqlite::Connection::open(home.file("ledger-v1.sqlite3")).unwrap();
+    assert_eq!(ledger.execute("UPDATE meta SET value = '1000' WHERE key = 'maintained_at'", []).unwrap(), 1);
+    drop(ledger);
+    let doctor = home.forjen(&["doctor"]);
+    assert!(doctor.out.contains("is scheduled every 300s and last ran") && doctor.code != 0, "{}", doctor.out);
+}
+
+#[test]
+fn the_history_logs_and_queue_of_another_machine_are_read_and_operated_from_here() {
+    let forjen = env!("CARGO_BIN_EXE_forjen");
+    // The other machine: a queue of its own, with a run that already happened.
+    let there = Home::new();
+    assert_eq!(there.forjen(&["run", "--label", "built-there", "--", "echo built on the other machine"]).code, 0);
+    let run = there.runs()[0].clone();
+    let (id, origin) = (run["id"].as_str().unwrap(), run["origin"].as_str().unwrap());
+    // This machine reaches it with a command it already has. Here, a shell that finds the other queue.
+    let reach = |more: &str| {
+        let way = format!("command = ['/usr/bin/env', 'FORJEN_ISOLATED_ENGINE={}', '/bin/sh', '-c']", there.path().display());
+        Home::with(&format!("[engine.remotes.other]\n{way}\nbinary = '{forjen}'\n{more}"))
+    };
+    let here = reach("");
+    assert!(here.runs().is_empty());
+
+    let listed = here.json(&["runs", "list", "--json", "--remote", "other"]);
+    assert_eq!(listed["runs"][0]["id"], id);
+    let log = here.forjen(&["runs", "logs", id, "--remote", "other"]);
+    assert!(log.out.contains("built on the other machine"), "{} {}", log.out, log.err);
+    assert_eq!(here.json(&["--remote", "other", "engine", "snapshot"])["queue"]["dir"].as_str(), there.path().to_str());
+
+    // Its finished runs are brought here once; their logs stay there.
+    let brought = here.forjen(&["runs", "sync"]);
+    assert!(brought.out.contains("other: 1 run(s) added"), "{} {}", brought.out, brought.err);
+    assert!(here.forjen(&["runs", "sync", "other"]).out.contains("other: 0 run(s) added"));
+    let mine = here.runs();
+    assert_eq!((mine.len(), &mine[0]["id"], &mine[0]["log"]), (1, &run["id"], &"remote".into()));
+    let lost = here.forjen(&["runs", "logs", id]);
+    assert_eq!(lost.code, 1);
+    assert!(lost.err.contains("is on the machine that ran it") && lost.err.contains("--remote MACHINE"), "{}", lost.err);
+    // A queue that knows which machine gives itself that name goes and reads it there.
+    let knowing = reach(&format!("origin = '{origin}'\n"));
+    assert!(knowing.forjen(&["runs", "sync"]).out.contains("1 run(s) added"));
+    assert!(knowing.forjen(&["runs", "logs", id]).out.contains("built on the other machine"));
+
+    // An operator here stops a run there: the order is written in that machine's ledger.
+    let mut long = there.start(&["run", "--label", "long", "--", "sleep 60"]);
+    let going = there.until("running");
+    let stopped = here.forjen(&["runs", "cancel", going["id"].as_str().unwrap(), "--remote", "other"]);
+    assert!(stopped.out.contains("applied: cancel"), "{} {}", stopped.out, stopped.err);
+    assert_eq!(long.wait().unwrap().code(), Some(143));
+
+    // What is about the machine a command is typed on does not travel, and a machine nobody named is said.
+    let refused = here.forjen(&["--remote", "other", "run", "--", "true"]);
+    assert!(refused.code != 0 && refused.err.contains("only works where it is typed"), "{}", refused.err);
+    assert!(there.runs().iter().all(|run| run["label"] != "true"));
+    let unknown = here.forjen(&["runs", "list", "--remote", "elsewhere"]);
+    assert!(unknown.code != 0 && unknown.err.contains("this queue knows other"), "{}", unknown.err);
+    assert!(Home::new().forjen(&["runs", "sync"]).err.contains("declares none"));
 }

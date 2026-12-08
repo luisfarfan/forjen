@@ -15,8 +15,12 @@ a real kernel run inside a container with its own limits.
 | Process | The built binary with real processes: clients, supervisors, commands that hang, fork, die | same | same |
 | Kernel | A real memory limit and a real kernel kill | not available on this system | every commit, in a container with `--memory=256m` |
 | Services | A real PostgreSQL server in a container, real databases | on demand (`scripts/evidence/adapters.sh`) | every commit |
+| Shared queue | Two real users of one machine, with and without a declared queue | not run: the script needs `useradd` and `runuser` | `scripts/evidence/shared-queue.sh` in a container; it has a step in `ci.yml`, and the run that passed at HEAD was by hand (see scenario 19) |
 
-A binary that compiles for a platform is not counted as proof of anything there. The release pipeline
+"Every commit" and "the pipeline" mean the job `forjen verifies forjen` of `.github/workflows/ci.yml`,
+which runs on pushes to `main` and on pull requests; the scripts of `scripts/evidence/` are steps of that
+job, and a step that fails fails the job. A binary that compiles for a platform is not counted as proof of
+anything there. The release pipeline
 runs the whole test suite on each platform it publishes for (macOS arm64, Linux x86_64, Linux arm64,
 each on a native runner) before it builds that platform's binary, and a platform whose tests fail gets
 no binary. Linux on arm64 is so tested at every release and not at every commit; the kernel and
@@ -44,6 +48,55 @@ services scenarios run on Linux x86_64 only. Windows is not supported.
 | 16 | macOS and Linux for real | the table above | all |
 | 17 | Parity with the reference gate | 237 cases in [`conformance/ratchet/`](../conformance/README.md), each traceable to the behaviour it was specified from · the replay of a consumer's real history, kept by that consumer | process |
 | 18 | Bypasses | `adversarial::*` (hostile git configuration, links, traversal, forged locks, hostile sources, instruction files) · `cli::commands_run_only_once_approved` (an agent cannot approve; `--yes` without a terminal is refused) · `engine::secrets_printed_by_a_command_reach_neither_the_log_nor_the_ledger` · `conformance` (suppressions, exclusions, scope escapes, loosened policy) | process |
+| 19 | Two users, one machine, one queue | `authority::*` (the queue of a user wherever the environment points, the machine's declared queue, a declaration that is not root's, is a link or is in a directory others can write, a queue apart allowed or not, a queue directory laid out any other way than its administrator's, reached through a link, no shared queue where another user's file can be linked, one name for one directory) · `config::the_settings_of_a_shared_queue_are_the_administrators_alone` · `settings_are_read_only_from_a_file_nobody_else_can_have_written` · `store::nothing_is_written_through_a_link_left_in_the_queue` · `what_another_user_planted_in_the_ledger_does_not_run` · `logs::a_log_is_read_from_the_runs_own_directory_and_never_through_a_link` · `resources::a_temporary_directory_is_made_only_where_its_path_stays_the_runs_own` · `reconcile::a_ledger_somebody_else_may_write_is_not_taken_at_its_word` · `sys::a_tree_is_removed_however_deep_and_what_cannot_go_does_not_keep_the_rest` · `procs::*` (a supervisor recognised only by its exact command line, `hidepid` recognised) · `engine::the_environment_does_not_move_the_queue` · `a_supervisor_serves_the_queue_of_its_machine_and_no_other` · `admit::nothing_starts_beside_a_run_of_a_queue_this_one_cannot_count` · `store::a_queue_is_private_to_its_user_unless_the_machine_shares_it` · `a_queue_belongs_to_one_machine` · `shared-queue.sh` (see below) | unit, process, container |
+| 20 | Memory, disk and tmpfs counted apart | `admit::memory_disk_and_tmpfs_are_each_counted_against_their_own_measurement` · `resources::a_size_says_what_it_is_a_size_of` · `store::a_ledger_of_the_version_before_is_brought_forward_without_losing_a_row` · `adapters.sh` (the database nobody registered is named with its size and its dimension) | unit, services |
+| 21 | Pressure while runs go | `supervise::critical_pressure_while_a_run_is_going_is_on_its_record_and_stops_nothing_unless_asked` · `asked_to_shed_the_last_run_to_start_gives_way_and_the_others_go_on` (the test gives the engine a machine that reports the pressure) · `host::pressure_is_the_worse_of_the_machine_and_the_memory_limit_this_process_lives_under` (files of a made-up `/proc` and cgroup) · `supervise::a_run_holds_too_much_only_well_past_what_it_reserved` · `classify::*` | unit, process |
+| 22 | A queue nobody asks | `maintain::*` · `engine::maintenance_runs_on_its_own_and_doctor_says_when_a_schedule_stops_arriving` · `schedule::the_units_call_maintenance_with_the_binary_and_the_period_given` and `nothing_that_could_rewrite_the_unit_is_written_into_it` (the text of the launchd and systemd units, and what is refused before it is written: no test installs one) | unit, process |
+| 23 | The history, logs and queue of another machine | `remote::*` (what is typed here is read by a real shell as it was typed) · `engine::the_history_logs_and_queue_of_another_machine_are_read_and_operated_from_here` (the other machine is a second queue reached through a shell command; `sync` brings its runs once, its log is read there, a cancellation is applied there, a command that does not travel is refused) · `ledger::*` (a run that claims another origin is refused, a finished time ahead of now is clamped) | unit, process |
+| 24 | A process learns which run it is part of | `engine::a_process_learns_which_run_it_is_part_of_from_its_ancestry` (from a grandchild, with the environment emptied of the run's name) | process |
+| 25 | A change cannot drop its critical functions or the evidence it owes | `policy_delta::*` (a critical function removed, moved or renamed with the successor shown to have the body that left and to be proven by the same command, or not shown; `mutate::the_body_of_a_function_is_the_same_under_another_name_or_in_another_place`; a changed `test` command; a lower `min_score`; a report no longer named) · `cli::a_change_cannot_drop_the_evidence_it_owes_nor_the_functions_it_must_prove` · `mutate::a_change_is_not_judged_by_a_score_it_lowered_nor_spared_a_function_it_stopped_declaring` | unit, process |
+
+### `scripts/evidence/shared-queue.sh`
+
+The script runs as root in an `ubuntu:24.04` container, creates a group and two users (`ana` and `beto`),
+and checks in order:
+
+1. With no declaration, each user has a queue of their own, found through the user database and not
+   through `HOME`, and neither starts work beside the other's (the second is held while the first runs).
+   A user's `config.toml` that belongs to somebody else stops that user's run.
+2. With `/etc/forjen/engine.toml` declaring `/var/lib/forjen` (laid out by root: the directory `0755`,
+   `ledger/` `2770`, `logs/` and `tmp/` `3770`), both users share one ledger and one slot, and `doctor`
+   names the machine's queue.
+3. One user cancels the other's run through the ledger and reads its log.
+4. The modes in the queue: the ledger in `ledger/` and group-writable; nothing made in the queue's own
+   directory; a run's log directory and files not writable by others and readable by the group; the
+   areas sticky.
+5. Only the administrator changes what the queue's directory holds: a user cannot move `tmp/`, `logs/`
+   or `ledger/`, nor leave a link or a `config.toml` there. The temporary directory of one user's run,
+   while the run uses it, cannot be listed, read, moved or emptied by the other, and is gone when the
+   run ends.
+6. A `config.toml` left in the shared queue is not read (a remote and an adapter it declares never run,
+   the slots are the administrator's) and `doctor` says so; settings that the group can write in
+   `/etc/forjen` stop the run.
+7. Links planted in the queue (in every log area, as the ledger's journal file, and in the place of an
+   area at the moment maintenance removes a log) lead nowhere: nothing outside the queue is written or
+   removed, and the record of a log that could not be removed stays until it can be. A hard link to
+   the other user's file is refused by the system, and a ledger file that has a second name is not
+   opened.
+8. After one user's supervisor is killed with a process left behind, the other user's reconciliation
+   reports the process and does not signal it, and the first user's own reconciliation stops it and
+   closes the run as `abandoned`.
+9. One user cannot remove or move the log of the other's run.
+10. `FORJEN_HOME`, `XDG_STATE_HOME` and a request for a queue apart do not leave the queue, until the
+    machine file says `isolation = "allow"`.
+11. A queue laid out any other way is refused, with the commands that lay it out in the message: a
+    directory its users can write in, a `ledger/` anyone writes or that is sticky, a `tmp/` that is not
+    sticky, a part that is another user's, a part that is a link.
+12. A machine file that is not root's stops everything, and the queue comes back when it is.
+
+It was run on a Linux kernel, in a container, with those two users, and passed at the commit that
+carries this text. The workflow `ci.yml` has a step for it; no pipeline run of it is recorded here, so
+the claim is the run by hand.
 
 ## What is not proven
 
@@ -52,6 +105,23 @@ services scenarios run on Linux x86_64 only. Windows is not supported.
 - A kernel kill on macOS. The system does not count them; a kill there is classed `killed-unknown`
   unless the engine itself sent it.
 - Long use. Retention, rotation and reconciliation are tested on their rules, not on months of history.
+- Pressure on a real host. The tests that follow pressure while a run goes give the engine a machine that
+  reports it, and the cgroup reading is tested on files of a made-up tree; no test drives a real kernel into
+  pressure while a run is going, and `shed` has not stopped a run on a real machine under test.
+- Two machines. Reaching another machine is tested through a shell command on the same machine; no test
+  goes through `ssh` or a virtual machine's shell, and a queue reached from two machines is tested at the
+  level of the ledger's rule, not on a shared file system.
+- Installing the scheduler. The text of the launchd and systemd units is tested; `forjen engine schedule
+  install` has not been exercised by a test on a real launchd or systemd.
+- The shared-queue script in the pipeline. It passed by hand on a Linux kernel in a container; this text
+  records no pipeline run of it. It also does not cover `fs.protected_regular` on a host kernel with
+  other settings than the container's, an administrator who makes the directory with other modes (the
+  refusals are tested), `hidepid` on a real `/proc`, or more than two users.
+- Two users on macOS. The shared-queue scenario runs on Linux. The macOS reading of the process table
+  that finds the supervisors of other queues (`ps`) is covered by the unit tests of how a command line is
+  read, not by two users.
+- The PostgreSQL adapter with `FORJEN_PG_STORAGE=tmpfs`, against a server whose data directory is a real
+  tmpfs: `adapters.sh` runs it with the default storage (`disk`) only.
 - A second engine built by someone else honouring the reservations document. The contract is tested
   from FORJEN's side only.
 

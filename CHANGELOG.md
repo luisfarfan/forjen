@@ -6,6 +6,181 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+The first stable release of the execution engine that 0.2.0-rc.1 introduced. It counts memory, disk and tmpfs
+apart, gives a machine one queue that no environment variable moves, follows memory pressure while runs go,
+keeps an idle queue true, and lets one machine read and operate another's history, logs and queue. The policy
+judgement now protects critical functions and the evidence a profile asks for, and the repository is public,
+so a release installs with `curl` and can be pinned by the SHA-256 of its archive. What is proven, and where,
+is in [`docs/validation.md`](docs/validation.md).
+
+The documents of the engine (`run-report`, `run-list`, `run-detail`, `run-explanation`,
+`engine-snapshot`, `engine-operation`, `engine-reservations`, `external-run`) first appeared in the
+0.2.0 release candidate. No stable release ever carried them: v0.1.0 has none of these schemas. 0.2.0 is
+their first stable version, so their `schema` stays 1, and a release candidate is not a compatibility
+baseline. Anything that read the output of 0.2.0-rc.1 has to follow the changes below.
+
+### Changed (breaking against 0.2.0-rc.1)
+
+- **Memory, disk and tmpfs are counted apart, each against its own measure.** A resource or a profile used
+  to reserve one figure, in megabytes, and admission subtracted it from memory: a database's megabytes
+  (storage) were mixed with a container's (memory), and disk was never counted. Now:
+  - A profile has `memory_mb` (with `worker_memory_mb`), `disk_mb` and `tmpfs_mb`; `forjen resource
+    register` takes `--memory-mb`, `--disk-mb` and `--tmpfs-mb`. tmpfs is storage that lives in memory:
+    it is counted against memory once, and toward `shared_memory_limit`. Disk is counted against free
+    disk: what is free, less what is promised and not yet written, must hold `min_disk_free_mb` and the
+    profile's `disk_mb`. A run's profile reserves its disk and tmpfs whole until it ends.
+  - **An adapter's `usage` and `list` commands must name the dimension of each figure**: `memory 512`, `disk
+    2048`, `tmpfs 256` (`list`: a tab, then `disk=12`). A bare number, the form of 0.2.0-rc.1, is not read as
+    a measurement: the resource keeps the last value that was measured. Adapters written for 0.2.0-rc.1 have
+    to be changed. `adapters/docker-container.sh` reports `memory`; `adapters/postgres-database.sh` reports
+    `disk`, or `tmpfs` when `FORJEN_PG_STORAGE=tmpfs` says the server keeps its data in tmpfs, and refuses any
+    other value.
+  - The resource view carries `tmpfs_mb` beside `memory_mb` and `disk_mb` and, in place of the
+    `usage_mb` of 0.2.0-rc.1, `used.memory_mb`, `used.disk_mb` and `used.tmpfs_mb` (absent when not
+    measured); the snapshot's `capacity` has `disk_promised_mb` and `tmpfs_promised_mb`, and its
+    `resources_mb` includes the tmpfs of resources.
+  - **The ledger moves to version 2 and migrates itself** when 0.2.0 opens it, in place and inside the
+    transaction that opens it. The single `usage_mb` of version 1 is not read as any dimension. A
+    0.2.0-rc.1 binary refuses a ledger at version 2.
+- **A machine has one queue, and no environment variable moves it.** The queue (the ledger, the logs,
+  `tmp/` and the engine's `config.toml`) lived in `FORJEN_HOME`, so each runner, shell or user that set it,
+  or had another `$HOME`, got a queue of its own that could not see the others. Where it lives is now
+  decided from outside the process's environment:
+  - `/etc/forjen/engine.toml`, owned by root and not writable by group or others, declares the machine's
+    queue for every user: `authority = "/abs/dir"` and `isolation = "allow"` or `"deny"`. It and its
+    directory must be root's and not writable by others, and it is opened without following a link. A file
+    that is not right, or has an `isolation` that is neither value, stops every command that needs the
+    queue, including one that asks for a queue apart; it is not skipped.
+  - The directory the file names is laid out by the administrator: `install -d -m 0755 DIR`,
+    `install -d -m 2770 -g GROUP DIR/ledger` and `install -d -m 3770 -g GROUP DIR/logs DIR/tmp`. Only root
+    writes in the directory itself, so no user can put another directory or a link where the ledger, the
+    logs or a run's temporary files are; `ledger/` is the group's and not sticky (Linux refuses a ledger
+    several users write in a sticky directory), `logs/` and `tmp/` are sticky. Any other layout is
+    refused with those commands in the message. A user's own queue keeps its ledger directly in its
+    directory, as before. A machine file is followed only where the system refuses a hard link to
+    another user's file (Linux with `fs.protected_hardlinks = 1`): elsewhere, macOS included, it stops
+    every command that needs the queue, and each user has a queue of their own without it.
+  - The settings of the machine's queue are read only from `/etc/forjen/config.toml`, beside the
+    declaration: root's, not writable by others, in a directory that is root's, opened without following a
+    link. Nothing inside the shared queue is read as settings, because settings name commands each of
+    its users runs; `forjen doctor` reports a `config.toml` left there. A user's own queue and a queue
+    apart read `<queue>/config.toml` only when the file is the user's, neither its group nor others can
+    write it, and its directory is the user's and written by nobody else; otherwise nothing runs.
+    `FORJEN_ENGINE_ROLE` is ignored for a shared queue.
+  - Without that file each user has one queue, in `.local/state/forjen` of the home the user database
+    gives them, whatever `FORJEN_HOME`, `XDG_STATE_HOME` or `HOME` say.
+  - `FORJEN_ISOLATED_ENGINE=/abs/dir` is an explicit escape for tests and containers that are a machine of
+    their own: it is said on standard error at every run. Where the machine declares its queue it is
+    refused unless the machine file says `isolation = "allow"` (the default there is deny); without a
+    machine file it is allowed.
+  - In a queue several users share, the ledger and its journal files are `660`; `logs/`, its two-digit
+    areas and `tmp/` are sticky (`3770`); a run's log directory is `2750` and its files `640` (its user
+    writes, the group reads); a run's temporary directory is `700`, and is made only where its path
+    stays the run's own. Nothing is written, created, read or removed through a symbolic link, and the
+    ledger is opened refusing links, with triggers and views off and SQLite's defensive mode on.
+    Removing a run's directory has no limit of depth. Where somebody else may write the ledger, a
+    recorded process is signalled by reconciliation only if its own environment names the run (`FORJEN_RUN_ID`, read from
+    `/proc/<pid>/environ`, Linux only); otherwise it is reported as an `unproven-processes` incident and
+    the run is left `orphaned`, and a shared queue on macOS never signals. Each user's own maintenance
+    closes that user's orphans and removes that user's logs; a log that another user cannot remove keeps
+    its record until its owner's maintenance runs. Users of a shared queue can still operate it and write
+    its ledger: they can cancel and pause each other's runs and misreport them. See
+    [`docs/threat-model.md`](docs/threat-model.md).
+  - `FORJEN_HOME` still places the trust decisions, the local packs and the scratch copies of
+    verifications. It is no longer exported to a supervised command; a run in a queue apart receives
+    `FORJEN_ISOLATED_ENGINE` instead, so that what it starts queues in the same place.
+  - Two safety nets for what a declaration does not cover: a queue belongs to one machine and is refused
+    from a second while the first has runs open in it (`forjen engine reconcile --adopt` takes it over, all or
+    none, when that machine is gone), and nothing is admitted beside a run of another FORJEN queue seen on the
+    same machine (`forjen doctor` reports it). The second reads the process table and takes a process for a
+    supervisor only by its exact command line (`forjen __supervise --queue <16 hex digits> [--isolated]`); it
+    is not a security boundary, and `forjen doctor` warns when `/proc` hides other users' processes
+    (`hidepid`) on a user's own queue.
+- **Migrating from 0.2.0-rc.1.** The queue was in `FORJEN_HOME`. If you did not set `FORJEN_HOME` or
+  `XDG_STATE_HOME` and your `$HOME` is the one the user database gives you, it is where the new queue is and
+  nothing moves. If you did, 0.2.0 looks in `.local/state/forjen` of the user's home instead, or in the
+  directory the machine declares: copy `config.toml` there (for the machine's queue,
+  `/etc/forjen/config.toml`) and bring the history over with `forjen runs export` and `forjen runs import`, or
+  declare the machine's queue where your state already is. A runner or container that relied on `FORJEN_HOME`
+  to be apart from the machine's queue sets `FORJEN_ISOLATED_ENGINE` now. Change adapters to name their
+  dimensions. The ledger migrates when 0.2.0 first opens it, and there is no way back to 0.2.0-rc.1 with that
+  ledger. `forjen doctor` names the queue, its scope and anything it finds wrong.
+- **Exit `75` has a second meaning.** It was "no room within the wait": the command did not run. A run
+  that was stopped, after it started, to give way to memory pressure (only with `under_pressure =
+  "shed"`, see Added) also exits `75`, with `state: interrupted` and `class: infrastructure`. A consumer
+  that took `75` to mean that nothing ran reads `class` as well.
+
+### Added
+
+- **Pressure while runs are going.** Pressure was a condition for starting a run and nothing once it was
+  going. The supervisor of each run now follows it: an episode at or over `pressure_limit` goes on the run's
+  record (events `pressure` and `pressure-over`, `usage.pressure_seconds`) and once on the machine's (incident
+  `pressure-while-running`, at most once a minute). On Linux the pressure read, for admission too, is the
+  worse of the machine's and that of the memory cgroup where a limit applies (`memory.pressure`).
+  `under_pressure = "report"` (default) stops nothing. `under_pressure = "shed"` is opt-in: when pressure has
+  lasted `pressure_grace_secs` (default 20) and several background runs are going, the last of them to have
+  started gives way, one per grace period (exit `75`, class `infrastructure`, which `forjen run --retries`
+  retries). Runs of the interactive lane and the only background run are never stopped. `pressure_grace_secs =
+  0` is rejected: it is at least 1. A run that holds well over its reservation is reported once (incident
+  `over-reservation`).
+- **Periodic maintenance without a daemon.** `forjen engine maintain [--json] [--quiet] [--every SECS]`
+  closes what died, releases what it provably left, applies retention and compacts the ledger, so that a
+  run left by a dead supervisor does not stay open on a machine nobody asks for room.
+  `forjen engine schedule install [--every 300] [--binary PATH] [--user NAME]`, `status` and `remove` hand
+  it to the machine's scheduler: a launchd LaunchAgent `dev.forjen.maintain` on macOS, a systemd
+  `forjen-maintain.service` and `.timer` on Linux (as root, system units named after the user,
+  `forjen-maintain-NAME.service` and `.timer`, which need `--user NAME`; `status` and `remove` take
+  `--user` too). `--binary` must be a full path without quotes, `%`, `$`, a backslash or control
+  characters, and `--user` a plain user name.
+  `forjen doctor` says when a schedule stops arriving. The text of the units is covered by tests; writing
+  and starting them is done by `schedule install` on the machine where it is run.
+- **`forjen runs current`** prints the identifier of the run the calling process belongs to, proven by the
+  process's ancestry and not by `FORJEN_RUN_ID`, and exits `1` when there is none.
+- **Other machines.** The queue's settings can declare `[engine.remotes.NAME]` (`command`, `binary`,
+  `origin`, `timeout_secs`). The global `--remote NAME` sends `runs list|show|logs|explain|export|cancel`
+  and `engine status|snapshot|profiles|operate|pause|resume` to that machine's FORJEN, quoted so that
+  nothing typed here is run by the shell there; `forjen runs sync [NAME…] [--since HOURS]` brings its
+  finished runs into this ledger. An answer larger than 256 MiB is refused; `runs sync` imports only runs
+  whose `origin` equals the remote's declared `origin` (when declared), and a finished time ahead of now
+  is clamped to now. Logs stay on the machine that wrote them (capped, compressed, expired
+  and redacted there) and are read from there. FORJEN opens no network door of its own: whoever the
+  reaching command (`ssh`, a virtual machine's shell) lets in may ask.
+- **The queue is visible.** `forjen doctor` and `forjen engine snapshot` (`queue`: `dir`, `scope`,
+  `foreign`) say which queue answered and whose it is.
+- **Policy protects critical functions and owed evidence.** Removing a function from
+  `[[mutation.targets]]`, lowering `mutation.min_score` and no longer naming `[coverage] report` or
+  `base_report` are `policy-loosening` findings: a loosening goes alone, in a change that touches no
+  measured code, with a `[[policy_change]]` entry. So is changing a mutation target's `test` command,
+  because another command may be one that no mutant survives. A critical function renamed or moved in the
+  same change is followed (and neutral) only when it is shown to have left the code and the change
+  declares a function whose body is the one that left, under the same invariant and with the same test
+  command; anything that cannot be read counts as not shown. `forjen mutate --base`
+  judges with the higher of the base's and the head's `min_score`, and fails a change that stops
+  declaring a function it still has, without running a command nobody approved. A report the profile
+  names is owed by every verification: one that is absent gives exit `126` and no verdict.
+- **Install and CI.** The repository is public. `scripts/install.sh vX.Y.Z` downloads with `curl` and
+  checks the release's checksum, and `FORJEN_SHA256=…` pins the exact archive; `action.yml` has a `sha256`
+  input and no longer needs a token for a public repository (`token` remains for one that is not). A tag
+  without a suffix publishes a release; one with a suffix publishes a pre-release.
+  `scripts/evidence/shared-queue.sh` exercises two users of one machine in a container; see
+  [`docs/validation.md`](docs/validation.md) for what has been run.
+
+### Fixed
+
+- A change could stop declaring a critical function, lower `min_score` or stop naming the coverage report
+  it is judged with, and nothing called it a loosening: the policy judgement did not look at those
+  sections.
+- `forjen mutate --base` judged a change by the score the change had lowered itself, and did not fail it
+  for disowning a function it still has.
+- A run left open by a dead supervisor stayed open on an idle machine until some run asked for room (see
+  `forjen engine maintain`).
+- Incidents on the machine's own record and operator operations older than `history_days` were not
+  removed by retention; they are now.
+- The supply-chain check of FORJEN's own pipeline failed on every run because `cargo-deny` was never on
+  the runner; the pipeline installs one release of it, by its checksum.
+
 ## [0.2.0-rc.1] - 2026-12-07
 
 Release candidate. It completes the quality gate, replaces the queue of 0.1.0 with an execution engine

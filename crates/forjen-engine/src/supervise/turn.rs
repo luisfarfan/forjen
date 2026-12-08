@@ -8,6 +8,7 @@ use forjen_contract::run::{FailureClass, RunState};
 
 use super::{POLL, REAP_EVERY, Supervisor, ledger_failed, lock_peer_slot, rejected, verdict};
 use crate::admit::{Decision, Outside};
+use crate::authority::Authority;
 use crate::classify::Verdict;
 use crate::host::{self, HostSample};
 use crate::store::{self, RunRow};
@@ -175,7 +176,9 @@ impl<'a> Turn<'a> {
             return self.inherit(&parent, widest).map(Step::Go);
         }
         let host = queue::fresh_host(self.run.store.conn(), self.run.home(), &self.run.options.measure).map_err(ledger_failed)?;
-        let outside = queue::peers(self.run.store.conn(), &self.run.config);
+        let mut outside = queue::peers(self.run.store.conn(), &self.run.config);
+        let queue = Authority { dir: self.run.home().to_path_buf(), scope: self.run.options.scope };
+        outside.foreign_pid = queue::foreign(self.run.store.conn(), &self.run.config, &queue).first().map_or(0, |run| run.pid);
         match self.try_admit(&host, outside).map_err(ledger_failed)? {
             Decision::Start(workers) => Ok(Step::Go(workers)),
             Decision::Reject(reason) => Err(rejected(reason)),

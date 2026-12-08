@@ -26,6 +26,30 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `engine-reservations` | `forjen engine reservations` | another engine on the machine |
 | `external-run` | CI jobs, deploys | `forjen runs observe` |
 
+The engine's documents (the run, run list, run detail, run explanation, engine snapshot, engine operation,
+engine reservations and external run schemas) first appeared in the 0.2.0 release candidate, and no stable
+release carried them: v0.1.0 has none of them. 0.2.0 is their first stable version, so `schema` stays 1
+for all of them. A release candidate is not a compatibility baseline: what the candidate called `usage_mb`
+(one figure, in no stated dimension) is not in 0.2.0, and a reader written for the candidate has to follow
+the fields below.
+
+What the documents carry about the engine, in 0.2.0:
+
+- A resource is registered and measured in three dimensions, never one figure. `memory_mb`, `disk_mb` and
+  `tmpfs_mb` are what it was registered to need; `used.memory_mb`, `used.disk_mb` and `used.tmpfs_mb` are
+  what its adapter last measured, and a dimension that was not measured is absent, never zero.
+- `capacity` of `engine-snapshot` has `resources_mb` (memory still claimed by resources, tmpfs included),
+  `disk_promised_mb` and `tmpfs_promised_mb`. The snapshot also has `queue`: `dir`, `scope` (`machine`,
+  `user` or `isolated`) and `foreign`, the runs (`pid`, `user`) of other FORJEN queues seen on the machine.
+- A run's `usage` has `pressure_seconds`, the time the machine was under critical memory pressure while it
+  ran, absent when there was none. The events `pressure` and `pressure-over` and the incidents
+  `pressure-while-running` and `over-reservation` are in its record.
+
+The output of an adapter's `usage` and `list` commands is a contract too: every figure names its dimension
+(`memory N`, `disk N`, `tmpfs N`, in megabytes; `list` puts them after a tab, `name<TAB>disk=12`). A bare
+number (the form of the candidate), an unknown or repeated dimension, or a figure that is not a whole
+number is not read as a measurement, and what was last measured stays ([engine.md](engine.md#resources)).
+
 Two line formats are also stable: the export of `forjen runs export` (one JSON object per run, with
 its events, samples, resources and incidents) and the records of `forjen runs logs --json` (`ms`,
 `stream`, `text`).
@@ -46,8 +70,11 @@ its events, samples, resources and incidents) and the records of `forjen runs lo
 | Command | Codes |
 | --- | --- |
 | `verify`, `check`, `mutate`, `certified`, `trust` | `0` pass · `1` fail · `126` could not judge |
-| `run` | the command's own when it ran · `75` no room within the wait · `124` time limit · `125` rejected or lost · `126` could not start · `143` cancelled · `130` interrupted |
+| `run` | the command's own when it ran · `75` no room within the wait, or stopped to give way to memory pressure · `124` time limit · `125` rejected or lost · `126` could not start · `143` cancelled · `130` interrupted |
 | `engine operate` | `0` done · `1` refused |
+| `runs current` | `0` the run's identifier is printed · `1` the process belongs to no run |
+| `runs sync`, `engine schedule status` | `0` done, or maintenance not late · `1` a machine did not answer, or maintenance is late |
+| `--remote` with a command that does not travel | `126` |
 | any | `2` wrong usage |
 
 ## Environment
@@ -56,11 +83,18 @@ Read by FORJEN:
 
 | Variable | Meaning |
 | --- | --- |
-| `FORJEN_HOME` | Where the machine's state lives |
-| `FORJEN_ENGINE_ROLE` | `workstation` or `ci`, over the configuration |
+| `FORJEN_HOME` | Where the user's trust decisions, local packs and scratch copies live. It does not place the engine's queue |
+| `FORJEN_ISOLATED_ENGINE` | `/abs/dir`: a queue apart from the machine's, said aloud on every run. Where the machine declares its queue it is refused unless the machine file says `isolation = "allow"` |
+| `FORJEN_ENGINE_ROLE` | `workstation` or `ci`, over the configuration; ignored for the machine's queue |
 | `FORJEN_SESSION`, `FORJEN_AGENT`, `FORJEN_TASK`, `FORJEN_PLAN`, `FORJEN_WORKFLOW`, `FORJEN_DEPLOY`, `FORJEN_WORKER` | Labels recorded on the run |
 | `FORJEN_CACHE`, `FORJEN_CACHE_DIR`, `FORJEN_CACHE_MAX_MIB` | The analysis cache |
 | `FORJEN_TODAY` | Fixes the date used for expiries |
+
+Read from outside the environment: `/etc/forjen/engine.toml` (owned by root, not writable by group or
+others, in a directory that is root's too; `authority = "/abs/dir"`, `isolation = "allow"|"deny"`) names
+the queue of the machine, `/etc/forjen/config.toml` (same conditions) holds that queue's settings, and the
+home of the user database places the queue of a user who has none declared. `HOME`, `XDG_STATE_HOME` and
+`FORJEN_HOME` do not. See [engine.md](engine.md#one-queue-per-machine).
 
 Set by FORJEN for a supervised command:
 
@@ -69,7 +103,7 @@ Set by FORJEN for a supervised command:
 | `FORJEN` | `1`: the command runs under the engine |
 | `FORJEN_RUN_ID` | The run it belongs to |
 | `FORJEN_WORKERS` | The width it was admitted with (also in every `worker_env` of its profile) |
-| `FORJEN_HOME` | The home of the engine that runs it |
+| `FORJEN_ISOLATED_ENGINE` | Only when the run is in a queue apart: that queue's directory, so that what the command starts queues in the same place |
 
 Set for an adapter: `FORJEN_RESOURCE_KIND`, `FORJEN_RESOURCE_NAME`, `FORJEN_RESOURCE_TOKEN`,
 `FORJEN_RESOURCE_RUN`.

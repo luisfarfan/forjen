@@ -304,10 +304,48 @@ pub struct Imported {
     pub skipped: u32,
 }
 
-fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
+/// Records a resource of an imported run.
+fn import_resource(conn: &Connection, mut resource: ResourceView) -> Result<(), String> {
+    // What another machine still holds claims nothing here.
+    if resource.released.is_none() {
+        resource.state = format!("remote-{}", resource.state);
+    }
+    let released = resource.released.unwrap_or_else(now);
+    conn.execute(
+        "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, released, used_memory_mb, used_disk_mb, used_tmpfs_mb, note)
+         VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        rusqlite::params![
+            resource.id,
+            resource.run,
+            resource.kind,
+            resource.name,
+            resource.state,
+            resource.memory_mb as i64,
+            resource.disk_mb as i64,
+            resource.tmpfs_mb as i64,
+            resource.created,
+            released,
+            resource.used.memory_mb.map(|mb| mb as i64),
+            resource.used.disk_mb.map(|mb| mb as i64),
+            resource.used.tmpfs_mb.map(|mb| mb as i64),
+            resource.note
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn import_line(conn: &Connection, mut line: Line, origin: Option<&str>) -> Result<bool, String> {
     if line.schema != 1 || line.kind != "run" {
         return Err(format!("unsupported export line: schema {} kind `{}`", line.schema, line.kind));
     }
+    // A machine speaks for itself: what it sends as another machine's is not taken.
+    if origin.is_some_and(|expected| line.run.origin != expected) {
+        return Err(format!("run {} says it comes from `{}`, and this export is `{}`'s", line.run.id, line.run.origin, origin.unwrap_or_default()));
+    }
+    // Nothing ended after now: a date ahead would outlive every retention.
+    let present = now();
+    line.run.ended = line.run.ended.map(|at| at.min(present));
     // An export may come from anywhere: what it names must be runs, and only its own.
     let view = &line.run;
     let named = [Some(&view.id), view.parent.as_ref(), view.retry_of.as_ref(), view.reused_from.as_ref()];
@@ -355,17 +393,8 @@ fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
     for sample in line.samples {
         store::add_sample(conn, &view.id, &sample)?;
     }
-    for mut resource in line.resources {
-        // What another machine still holds claims nothing here.
-        if resource.released.is_none() {
-            resource.state = format!("remote-{}", resource.state);
-        }
-        let released = resource.released.unwrap_or_else(now);
-        conn.execute(
-            "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, created, released, usage_mb, note) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            rusqlite::params![resource.id, resource.run, resource.kind, resource.name, resource.state, resource.memory_mb as i64, resource.disk_mb as i64, resource.created, released, resource.usage_mb.map(|mb| mb as i64), resource.note],
-        )
-        .map_err(|e| e.to_string())?;
+    for resource in line.resources {
+        import_resource(conn, resource)?;
     }
     for incident in line.incidents {
         conn.execute(
@@ -377,8 +406,9 @@ fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Merges an export into this ledger. Importing the same lines again adds nothing.
-pub fn import(store: &mut Store, input: &mut dyn BufRead) -> Result<Imported, String> {
+/// Merges an export into this ledger. Importing the same lines again adds nothing. With `origin`,
+/// every run must be of that machine.
+pub fn import(store: &mut Store, input: &mut dyn BufRead, origin: Option<&str>) -> Result<Imported, String> {
     let mut done = Imported::default();
     let (mut number, mut bytes) = (0, Vec::new());
     loop {
@@ -399,7 +429,7 @@ pub fn import(store: &mut Store, input: &mut dyn BufRead) -> Result<Imported, St
             continue;
         }
         let line: Line = serde_json::from_str(&text).map_err(|e| format!("line {number}: {e}"))?;
-        if store.atomically(|conn| import_line(conn, line)).map_err(|e| format!("line {number}: {e}"))? {
+        if store.atomically(|conn| import_line(conn, line, origin)).map_err(|e| format!("line {number}: {e}"))? {
             done.added += 1;
         } else {
             done.skipped += 1;
@@ -471,15 +501,32 @@ pub fn record_reused(conn: &Connection, origin: &str, template: &RunRow, from: O
     Ok(row.view.id)
 }
 
+/// The open run a process is part of: the nearest of the process and its ancestors that is the
+/// command of a run, or one of the processes its supervisor recorded. Proven by process identity
+/// (number and start moment), never by what the environment says.
+pub fn run_of_process(conn: &Connection, table: &[crate::procs::Proc], pid: i32) -> Result<Option<String>, String> {
+    let rows: Vec<RunRow> = store::open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised && row.group > 0).collect();
+    let own = table.iter().find(|p| p.pid == pid);
+    for process in own.into_iter().chain(crate::procs::ancestors(table, pid)) {
+        let is_of = |row: &&RunRow| {
+            (row.group == process.pid && row.leader_identity == process.start) || row.members.get(&process.pid) == Some(&process.start)
+        };
+        if let Some(row) = rows.iter().find(is_of) {
+            return Ok(Some(row.view.id.clone()));
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pruned {
     pub runs_removed: u32,
     pub logs_removed: u32,
 }
 
+/// A log is expired once it is gone: one this user could not remove waits for whoever can.
 fn expire_log(store: &Store, home: &Path, id: &str) -> bool {
-    logs::remove(home, id);
-    store::update(store.conn(), id, "", &[("log", &"expired")]).unwrap_or(false)
+    logs::remove(home, id) && store::update(store.conn(), id, "", &[("log", &"expired")]).unwrap_or(false)
 }
 
 /// Applies the machine's retention: history older than its limit goes, logs older than theirs go, and
@@ -491,7 +538,10 @@ pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, Stri
         let before = now() - f64::from(config.history_days) * DAY;
         for row in store::select(conn, "ended IS NOT NULL AND ended < ?1", &[&before])? {
             let id = row.view.id.as_str();
-            logs::remove(home, id);
+            // The record is what says there is a log: it stays while its log does.
+            if !logs::remove(home, id) {
+                continue;
+            }
             for table in ["events", "samples", "incidents"] {
                 conn.execute(&format!("DELETE FROM {table} WHERE run = ?1"), [id]).map_err(|e| e.to_string())?;
             }
@@ -499,6 +549,9 @@ pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, Stri
             conn.execute("DELETE FROM runs WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
             done.runs_removed += 1;
         }
+        // What is on the machine's own record, not on a run's, follows the same history.
+        conn.execute("DELETE FROM incidents WHERE run IS NULL AND at < ?1", [before]).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM operations WHERE requested < ?1", [before]).map_err(|e| e.to_string())?;
     }
     let kept = "ended IS NOT NULL AND log IN ('kept', 'truncated', 'lost')";
     let before = now() - f64::from(config.logs.keep_days) * DAY;
@@ -613,9 +666,10 @@ mod tests {
             state: "pending".into(),
             memory_mb: 8192,
             disk_mb: 0,
+            tmpfs_mb: 0,
             created: t,
             released: None,
-            usage_mb: None,
+            used: forjen_contract::run::Used::default(),
             note: String::new(),
         };
         store::add_resource(a.conn(), &left, "token").unwrap();
@@ -625,13 +679,13 @@ mod tests {
         assert!(!String::from_utf8_lossy(&exported).contains("token"), "the proof of ownership stays on its machine");
 
         let (_home_b, mut b) = setup();
-        assert_eq!(import(&mut b, &mut exported.as_slice()).unwrap(), Imported { added: 1, skipped: 0 });
-        assert_eq!(import(&mut b, &mut exported.as_slice()).unwrap(), Imported { added: 0, skipped: 1 });
+        assert_eq!(import(&mut b, &mut exported.as_slice(), None).unwrap(), Imported { added: 1, skipped: 0 });
+        assert_eq!(import(&mut b, &mut exported.as_slice(), None).unwrap(), Imported { added: 0, skipped: 1 });
         let detail = show(b.conn(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1").unwrap();
         assert_eq!((detail.run.origin.as_str(), detail.run.state, detail.run.usage.peak_rss_mb), ("host-a", RunState::Passed, Some(5000)));
         assert_eq!((detail.events.len(), detail.samples.len(), detail.resources[0].state.as_str()), (2, 1, "remote-pending"));
-        assert_eq!(crate::queue::resources_mb(b.conn()), 0, "another machine's leftovers take no room here");
-        assert!(import(&mut b, &mut "{not json".as_bytes()).is_err());
+        assert_eq!(crate::queue::resources_promised(b.conn()), (0, 0, 0), "another machine's leftovers take no room here");
+        assert!(import(&mut b, &mut "{not json".as_bytes(), None).is_err());
     }
 
     #[test]
@@ -649,9 +703,9 @@ mod tests {
         std::fs::create_dir_all(victim.join("work")).unwrap();
         for name in ["../victim", "../../victim", victim.to_str().unwrap(), "ñandú"] {
             let forged = honest.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", name).replace("\"log\":\"none\"", "\"log\":\"kept\"");
-            let refused = import(&mut b, &mut forged.as_bytes()).unwrap_err();
+            let refused = import(&mut b, &mut forged.as_bytes(), None).unwrap_err();
             assert!(refused.contains("is not a run identifier"), "{refused}");
-            assert!(!logs::remove(home_b.path(), name), "a name that is not a run's has no log to remove");
+            assert!(logs::remove(home_b.path(), name), "a name that is not a run's has no log, and nothing is removed for it");
             assert_eq!((logs::disk_bytes(home_b.path(), name), logs::summary(home_b.path(), name).is_none()), (0, true));
         }
         prune(&b, &Config::default(), home_b.path()).unwrap();
@@ -660,7 +714,7 @@ mod tests {
         // A line may carry only the records of its own run.
         let mut line: serde_json::Value = serde_json::from_str(honest.trim()).unwrap();
         line["incidents"] = serde_json::json!([{ "id": 1, "at": t, "run": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2", "kind": "oom-kill", "detail": {} }]);
-        let refused = import(&mut b, &mut line.to_string().as_bytes()).unwrap_err();
+        let refused = import(&mut b, &mut line.to_string().as_bytes(), None).unwrap_err();
         assert!(refused.contains("holds records of another run"), "{refused}");
         assert_eq!(list(b.conn(), &Filter::default()).unwrap().len(), 0, "a refused line leaves nothing behind");
     }

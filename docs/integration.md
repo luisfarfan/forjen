@@ -66,7 +66,10 @@ Rules for consumers:
   and `killed-unknown` belong to the machine and are the only ones worth retrying; `cancellation`,
   `timeout` and `stalled` say who or what stopped it.
 - `75` (no room within the wait) and `125` (rejected or lost) mean **the command did not run or its
-  result is unknown**. Never map them to a failed test, and never to success.
+  result is unknown**. Never map them to a failed test, and never to success. `75` is also the code of a
+  run that was stopped to give way to memory pressure on a machine configured with
+  `under_pressure = "shed"`: it did run, was stopped by the machine, and has `state: interrupted` and
+  `class: infrastructure`; retrying it is right.
 - Do not treat `137` as "out of memory". Read `class`.
 - `run.cleanup: "pending"` means something the run left could not be removed or proven to be its own.
 
@@ -81,13 +84,29 @@ Filter by what you know: `--repo`, `--session` (the agent session, by its identi
 the history shows for it),
 `--check`, `--parent`, `--state`, `--class`, `--since`.
 
+A run's `usage.pressure_seconds` says how long the machine was under critical memory pressure while it
+went, and its resources carry what was registered and what was measured in memory, disk and tmpfs
+separately (`memory_mb`, `disk_mb`, `tmpfs_mb`; `used.*`).
+
+History of other machines: a queue can name them in `[engine.remotes.NAME]` of its settings (its `config.toml`, or
+`/etc/forjen/config.toml` for the machine's queue), each
+with the command that runs a shell line there (`ssh`, a virtual machine's shell). `--remote NAME` on
+`runs list|show|logs|explain|export|cancel` and `engine status|snapshot|profiles|operate|pause|resume`
+asks that machine's FORJEN and returns its output and exit code; `forjen runs sync [NAME…]` brings its
+finished runs into this ledger, and their logs are read from where they were written. FORJEN opens no
+network service: who may ask is whoever the reaching command lets in. An answer larger than 256 MiB is
+refused, and `runs sync` imports only runs whose `origin` is the one declared for that machine. See
+[engine.md](engine.md#one-history-across-machines).
+
 ## 7. The machine, for a panel (`forjen engine snapshot`)
 
-Schema: `engine-snapshot`. One read-only document: the machine as admission sees it (with what could
-not be measured), the capacity (slots, what each profile would get now and why not), a pause if there
-is one, the open runs, the recent ones, the resources held and the last operations. It creates
-nothing, so it is safe to poll from a dashboard, also on a machine that never ran FORJEN (`ledger:
-false`). A panel that is down changes nothing for the engine: there is no service to be down.
+Schema: `engine-snapshot`. One read-only document: which queue answered (`queue`: its directory, its
+scope `machine`, `user` or `isolated`, and the runs of other FORJEN queues seen on the machine), the
+machine as admission sees it (with what could not be measured), the capacity (slots, memory, and the
+disk and tmpfs promised; what each profile would get now and why not), a pause if there is one, the open
+runs, the recent ones, the resources held and the last operations. It creates nothing, so it is safe to
+poll from a dashboard, also on a machine that never ran FORJEN (`ledger: false`). A panel that is down
+changes nothing for the engine: there is no service to be down.
 
 To act, a panel calls `forjen engine operate ACTION --id <32 hex> [--run RUN] [--params JSON] --json`
 (`engine-operation` schema). The identifier makes the call idempotent: a retry after a lost answer
@@ -119,13 +138,48 @@ Session identifiers are stored as digests. No prompt, command line or environmen
 
 A run started from inside another (a test script that calls `forjen run`, a `verify` inside a
 supervised session) is linked to it as its child and uses the room its parent holds. The orchestrator
-does not have to pass anything: `FORJEN_RUN_ID` is in the environment of every supervised command.
+does not have to pass anything: `FORJEN_RUN_ID` is in the environment of every supervised command. A
+process that must know which run it is part of, and cannot trust its environment, asks
+`forjen runs current`: it prints the run's identifier, proven by the process's ancestry, and exits `1`
+when the process belongs to none.
 
 ## 10. Another engine on the same machine
 
 See [engine.md](engine.md#sharing-a-machine-with-another-engine): reservations are exchanged as the
 `engine-reservations` document, and heavy work excludes through shared lock files, until the machine
 has one engine.
+
+## 11. Where runners and sandboxes queue
+
+Admission works only if everything on a machine asks the same queue, so the queue is not placed by
+`FORJEN_HOME`, `HOME` or `XDG_STATE_HOME`, which differ per runner, shell and sandbox. On a machine that
+several users or runners share, whoever administers it declares the queue once in `/etc/forjen/engine.toml`
+(owned by root, not writable by others): `authority = "/var/lib/forjen"`, a directory root lays out for the
+group that may run work there:
+
+```sh
+install -d -m 0755 /var/lib/forjen
+install -d -m 2770 -g GROUP /var/lib/forjen/ledger
+install -d -m 3770 -g GROUP /var/lib/forjen/logs /var/lib/forjen/tmp
+```
+
+Only root writes in the directory itself, so no user can put another directory where the ledger, the logs
+or the temporary files are ([engine.md](engine.md#one-queue-per-machine)). The queue's settings are then
+`/etc/forjen/config.toml` (root's, in a directory that is root's); nothing inside the queue is read as
+settings. Each user of the group should have a maintenance
+timer of their own (`forjen engine schedule install --user NAME` as root). Without that file each user has one
+queue, in `.local/state/forjen` of the home the user database gives them. A runner that moves `$HOME` is still
+the same user and queues in the same place.
+
+A container or sandbox that is a machine of its own, and the tests of FORJEN itself, ask for a queue apart
+with `FORJEN_ISOLATED_ENGINE=/abs/dir`. It is announced on standard error at every run, such a queue does not
+count the machine's other runs and they do not count it. On a machine that declares its queue it is refused
+unless `/etc/forjen/engine.toml` says `isolation = "allow"`; the default there is deny. A queue belongs to one
+machine: a directory reached from two (a shared mount) is refused while the first has runs open in it. If
+`forjen doctor` reports another FORJEN queue running work on the machine, the machine needs one declared
+queue. Keeping `forjen engine maintain` on a timer (`forjen engine schedule install`) closes what a dead run
+left on a machine nobody asks; `doctor` reports a timer that stops arriving. Details:
+[engine.md](engine.md#one-queue-per-machine).
 
 ## Recipes
 
@@ -137,10 +191,10 @@ forjen trust --fingerprint 4d86470a…     # what a person read with `forjen tru
 forjen verify --base origin/main
 ```
 
-In GitHub Actions the same three steps are one: `action.yml` at the root of this repository installs
-the release it is told (checked against the SHA-256 published with it), works out the base, presents
-the pinned fingerprint and runs `forjen verify`. Findings become annotations of the change and the
-verdict the summary of the job.
+In GitHub Actions the same three steps are one: `action.yml` at the root of this repository installs the
+release it is told (checked against the SHA-256 published with it, and against `sha256` when the
+workflow pins one), works out the base, presents the pinned fingerprint and runs `forjen verify`.
+Findings become annotations of the change and the verdict the summary of the job.
 
 The base is the newest commit already judged: the newest ancestor of the change whose push run of the
 same workflow passed, on the branch that was pushed (for a pull request, on its target: never on its
@@ -160,11 +214,27 @@ those runs have not seen instead of on everything since the last release.
 - uses: luisfarfan/forjen@v0.2.0          # pin a tag or a commit
   with:
     version: v0.2.0
-    token: ${{ secrets.FORJEN_READ_TOKEN }}   # may read the releases of the private repository
+    sha256: 6f1c…                             # optional: the archive must be exactly this one
     fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
     coverage: coverage.json                   # optional: the report the suite already wrote
     args: --fresh                             # optional: anything else `forjen verify` takes
 ```
+
+**Installing a pinned release** (the repository is public, so nothing needs a token or the GitHub CLI):
+
+```sh
+scripts/install.sh v0.2.0
+FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.2.0
+```
+
+The script downloads the archive and the checksum its release publishes with `curl`, checks the archive
+against that checksum and installs into `~/.local/bin` (`FORJEN_BIN_DIR` changes it). A checksum that is
+published with the archive it describes proves the download was complete, not that the release is the one
+you reviewed: with `FORJEN_SHA256` the archive must also hash to the value you pinned, and when it does not,
+nothing is installed (exit `1`). The action's `sha256` input does the same (a mismatch stops the step with
+`126`); its `token` input is only for a `repository` that is not public, and otherwise the job's own
+`github-token` is used. A tag without a suffix (`v0.2.0`) publishes a release; one with a suffix
+(`v0.2.0-rc.1`) publishes a candidate marked as a pre-release.
 
 With `coverage`, the report is judged (`crap`, `diff-coverage`), kept as the artifact `forjen-coverage`
 of the run, and compared with the one the base's own passing run kept: tests taken away from code the

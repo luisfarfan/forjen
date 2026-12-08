@@ -15,9 +15,11 @@ mod evidence;
 mod harness;
 mod materialize;
 mod mutate;
+mod remote;
 mod render;
 mod reports;
 mod runs;
+mod schedule;
 mod trust;
 mod verify;
 
@@ -27,6 +29,11 @@ struct Cli {
     /// Work in this directory instead of the current one.
     #[arg(short = 'C', long, global = true, value_name = "DIR")]
     dir: Option<PathBuf>,
+    /// Ask another machine instead of this one: its history, its logs, its queue (`forjen runs` and
+    /// `forjen engine`). The machines this one can reach are named in the settings of its queue
+    /// (`forjen doctor` says which file that is).
+    #[arg(long, global = true, value_name = "MACHINE")]
+    remote: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -219,7 +226,13 @@ enum Command {
     Hook { agent: String, event: String },
     /// The supervisor of one run. Started by `forjen run`; reads its request from standard input.
     #[command(name = "__supervise", hide = true)]
-    Supervise,
+    Supervise {
+        /// The name of the queue it serves. Read by the supervisors of other queues, from the process table.
+        #[arg(long, default_value = "")]
+        queue: String,
+        #[arg(long)]
+        isolated: bool,
+    },
     /// What a supervised command starts as: waits to be released, then becomes the command.
     #[command(name = "__payload", hide = true)]
     Payload {
@@ -358,6 +371,45 @@ enum RunsCommand {
     Cancel { run: String },
     /// Apply the retention of this machine now.
     Prune,
+    /// Bring the finished runs of other machines into this history. Their logs stay where they were
+    /// written and are read from there (`runs logs RUN --remote MACHINE`). Without a name: every
+    /// machine this queue knows.
+    Sync {
+        machines: Vec<String>,
+        /// How far back to ask. By default, since the last time.
+        #[arg(long, value_name = "HOURS")]
+        since: Option<f64>,
+    },
+    /// The run this process is part of: its identifier, and exit 0. Exit 1 when it is part of none.
+    /// Proven by the process's ancestry, not by the environment.
+    Current,
+}
+
+#[derive(Subcommand)]
+enum ScheduleCommand {
+    /// Write the unit and start it. As root on Linux it is a unit of the system, and needs --user.
+    Install {
+        /// Seconds between two passes.
+        #[arg(long, default_value_t = 300)]
+        every: u64,
+        /// The binary to call, when it should not be the one running now (a path that outlives upgrades).
+        #[arg(long)]
+        binary: Option<PathBuf>,
+        /// As root: the user maintenance runs as, one that may write this machine's queue.
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// Whether the unit is there and when maintenance last ran.
+    Status {
+        /// As root: the user whose maintenance is asked about.
+        #[arg(long)]
+        user: Option<String>,
+    },
+    Remove {
+        /// As root: the user whose maintenance is removed.
+        #[arg(long)]
+        user: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -378,6 +430,10 @@ enum EngineCommand {
     Reconcile {
         #[arg(long)]
         json: bool,
+        /// Take over a queue that another machine left with runs open: they are closed as abandoned.
+        /// Only when that machine no longer uses this directory.
+        #[arg(long)]
+        adopt: bool,
     },
     /// Hold new admissions for a while. Runs already going continue.
     Pause {
@@ -386,6 +442,23 @@ enum EngineCommand {
     },
     /// End a pause.
     Resume,
+    /// Everything that keeps the queue true while nothing runs: close what died, release what it
+    /// provably left, apply retention, compact the ledger. For the machine's scheduler to call.
+    Maintain {
+        #[arg(long)]
+        json: bool,
+        /// Print nothing when there was nothing to do.
+        #[arg(long)]
+        quiet: bool,
+        /// Record that this is called every so many seconds: `doctor` then says when it stops arriving.
+        #[arg(long)]
+        every: Option<u64>,
+    },
+    /// Have the machine's scheduler (launchd, a systemd timer) call `engine maintain`.
+    Schedule {
+        #[command(subcommand)]
+        command: ScheduleCommand,
+    },
     /// Ask for one operation with an identifier of the caller: asking twice does it once.
     Operate {
         /// cancel, withdraw, suspend, continue, priority, pause or resume.
@@ -416,11 +489,15 @@ enum ResourceCommand {
         /// The run it belongs to. Default: the run this command is inside.
         #[arg(long)]
         run: Option<String>,
-        /// Memory it will hold, counted against the machine while it lives.
+        /// Memory its processes will hold, counted against the machine's memory while it lives.
         #[arg(long, default_value_t = 0)]
         memory_mb: u64,
+        /// Storage it will take on disk, counted against the free disk.
         #[arg(long, default_value_t = 0)]
         disk_mb: u64,
+        /// Storage it will take in tmpfs. tmpfs lives in memory: it is counted against memory too.
+        #[arg(long, default_value_t = 0)]
+        tmpfs_mb: u64,
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -461,7 +538,7 @@ enum PackCommand {
 fn main() {
     let cli = Cli::parse();
     match &cli.command {
-        Command::Supervise => {
+        Command::Supervise { .. } => {
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let asked = stop.clone();
             let _ = ctrlc::set_handler(move || asked.store(true, std::sync::atomic::Ordering::Relaxed));
@@ -479,7 +556,11 @@ fn main() {
         }
     });
     let dir = cli.dir.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
-    let code = match dispatch(cli, &dir) {
+    let asked = match cli.remote.clone() {
+        Some(machine) => ask_remote(&cli.command, &machine),
+        None => dispatch(cli, &dir),
+    };
+    let code = match asked {
         Ok(code) => code,
         Err(why) => {
             eprintln!("forjen: {why}");
@@ -487,6 +568,32 @@ fn main() {
         }
     };
     std::process::exit(if engine::stopping() { 130 } else { code });
+}
+
+/// Sends the command to another machine's FORJEN. Only what reads its history and its queue, or asks
+/// its queue for something: everything else is about the machine and the code it is typed on.
+fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
+    use EngineCommand as Queue;
+    use RunsCommand as Runs;
+    let travels = match command {
+        Command::Runs { command } => {
+            matches!(
+                command,
+                Runs::List { .. } | Runs::Show { .. } | Runs::Logs { .. } | Runs::Explain { .. } | Runs::Export { .. } | Runs::Cancel { .. }
+            )
+        }
+        Command::Engine { command } => {
+            matches!(command, Queue::Status | Queue::Snapshot { .. } | Queue::Profiles | Queue::Operate { .. } | Queue::Pause { .. } | Queue::Resume)
+        }
+        _ => false,
+    };
+    if !travels {
+        return Err("--remote reads another machine's history and logs and speaks to its queue (runs list, show, logs, explain, export, cancel; \
+                    engine status, snapshot, profiles, operate, pause, resume): this command only works where it is typed"
+            .into());
+    }
+    let typed: Vec<String> = std::env::args().skip(1).collect();
+    remote::forward(machine, &remote::without_remote(&typed))
 }
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
@@ -573,8 +680,10 @@ fn runs_command(ctx: &context::Ctx, command: RunsCommand) -> Result<i32, String>
         RunsCommand::Export { since, out } => runs::export(since, out.as_deref()),
         RunsCommand::Import { file } => runs::import(&file),
         RunsCommand::Observe { file } => runs::observe(&file),
+        RunsCommand::Current => runs::current(),
         RunsCommand::Cancel { run } => runs::operate(ctx, None, "cancel", &run, serde_json::Value::Null, false),
         RunsCommand::Prune => runs::prune(),
+        RunsCommand::Sync { machines, since } => remote::sync(&machines, since),
     }
 }
 
@@ -584,9 +693,15 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
         EngineCommand::Snapshot { history } => runs::snapshot(history),
         EngineCommand::Reservations => runs::reservations(),
         EngineCommand::Profiles => runs::profiles(),
-        EngineCommand::Reconcile { json } => runs::reconcile(json),
+        EngineCommand::Reconcile { json, adopt } => runs::reconcile(json, adopt),
         EngineCommand::Pause { minutes } => runs::operate(ctx, None, "pause", "", serde_json::json!({ "minutes": minutes }), false),
         EngineCommand::Resume => runs::operate(ctx, None, "resume", "", serde_json::Value::Null, false),
+        EngineCommand::Maintain { json, quiet, every } => runs::maintain(json, quiet, every),
+        EngineCommand::Schedule { command } => match command {
+            ScheduleCommand::Install { every, binary, user } => schedule::install(&schedule::Install { every, binary, user }),
+            ScheduleCommand::Status { user } => schedule::status(user.as_deref()),
+            ScheduleCommand::Remove { user } => schedule::remove(user.as_deref()),
+        },
         EngineCommand::Operate { action, run, id, params, json } => {
             let params = serde_json::from_str(&params).map_err(|e| format!("--params is not JSON: {e}"))?;
             runs::operate(ctx, id, &action, &run, params, json)
@@ -596,8 +711,8 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
 
 fn resource_command(command: ResourceCommand) -> Result<i32, String> {
     match command {
-        ResourceCommand::Register { kind, name, run, memory_mb, disk_mb, note } => {
-            runs::resource_register(runs::ResourceArgs { kind, name, run, memory_mb, disk_mb, note })
+        ResourceCommand::Register { kind, name, run, memory_mb, disk_mb, tmpfs_mb, note } => {
+            runs::resource_register(runs::ResourceArgs { kind, name, run, memory_mb, disk_mb, tmpfs_mb, note })
         }
         ResourceCommand::Tempdir { run } => runs::resource_tempdir(run),
         ResourceCommand::Release { kind, name } => runs::resource_release(&kind, &name),

@@ -50,7 +50,9 @@ pub struct Origin {
 
 impl Origin {
     pub fn locate(ctx: &Ctx) -> Result<Origin, String> {
-        let home = context::home();
+        let queue = context::queue()?;
+        queue.announce();
+        let (home, scope) = (queue.dir, queue.scope);
         let config = Config::load(&home)?;
         let exe = std::env::current_exe().map_err(|e| format!("cannot find the forjen binary to supervise with: {e}"))?;
         let env = |name: &str| std::env::var(name).ok();
@@ -59,7 +61,7 @@ impl Origin {
             parent: env("FORJEN_RUN_ID").filter(|id| sys::is_id(id)),
             code: request::code_state(&ctx.root),
             repo: ctx.repo_id(),
-            engine: Engine { home, exe },
+            engine: Engine { home, scope, exe },
         })
     }
 

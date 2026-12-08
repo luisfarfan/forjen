@@ -90,7 +90,8 @@ declared checks ──► consent ──► evidence key ──► reuse │ run
 | Profile (local mode) | `<git common dir>/forjen/forjen.toml` | the worktrees of one clone |
 | What FORJEN owns in a working tree | `forjen.lock` | that working tree |
 | Evidence, effectiveness, certifications, journals | `<git common dir>/forjen/` | the worktrees of one clone |
-| Consent, admission queue, local packs, machine config | `$FORJEN_HOME` (default `~/.local/state/forjen`) | the user on that machine |
+| Consent, local packs, scratch copies | `$FORJEN_HOME` (default `~/.local/state/forjen`) | the user on that machine |
+| The queue: ledger, logs, temporary directories and engine settings | decided per machine, not by `$FORJEN_HOME`: see [docs/engine.md](docs/engine.md#one-queue-per-machine) | every user of the machine, or one user |
 
 Nothing is stored inside tracked files except what `init` plans and shows. There is no hosted service
 and no telemetry.

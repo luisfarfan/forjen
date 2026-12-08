@@ -21,11 +21,13 @@ const GIB: u64 = 1024;
 /// A machine with 16 cores and 64 GiB whose available memory the test sets.
 struct Machine {
     available_mb: AtomicU64,
+    /// Memory pressure in thousandths: 1000 is critical.
+    pressure: AtomicU64,
 }
 
 impl Machine {
     fn new() -> Arc<Machine> {
-        Arc::new(Machine { available_mb: AtomicU64::new(40 * GIB) })
+        Arc::new(Machine { available_mb: AtomicU64::new(40 * GIB), pressure: AtomicU64::new(0) })
     }
 
     fn sampler(self: &Arc<Machine>) -> Sampler {
@@ -39,6 +41,7 @@ impl Machine {
             available_mb: Some(machine.available_mb.load(Ordering::Relaxed)),
             swap_used_mb: Some(0),
             disk_free_mb: Some(100 * GIB),
+            pressure: Some(machine.pressure.load(Ordering::Relaxed) as f64 / 1000.0),
             ..HostSample::default()
         })
     }
@@ -74,7 +77,7 @@ impl Bench {
     }
 
     fn engine(&self) -> Engine {
-        Engine { home: self.path(), exe: PathBuf::from("/nonexistent/forjen") }
+        Engine { home: self.path(), scope: forjen_engine::authority::Scope::Isolated, exe: PathBuf::from("/nonexistent/forjen") }
     }
 
     fn run(&self, request: &Request) -> (i32, RunView) {
@@ -614,7 +617,7 @@ fn client_process() {
         ..Request::default()
     };
     request.code.repo = word("repo");
-    let engine = Engine { home, exe: PathBuf::from("/nonexistent/forjen") };
+    let engine = Engine { home, scope: forjen_engine::authority::Scope::Isolated, exe: PathBuf::from("/nonexistent/forjen") };
     let finished = engine.run_inline(&request, Arc::new(AtomicBool::new(false)), machine.sampler());
     std::process::exit(finished.exit_code);
 }
@@ -684,4 +687,54 @@ fn a_supervisor_process_that_dies_frees_its_place_for_the_next_run_and_its_proce
     assert!(dead.reason.contains("its supervisor"), "{}", dead.reason);
     assert!(none_alive(&recorded), "its processes were its own beyond doubt, and were stopped");
     assert!(next.queue_seconds > 0.0);
+}
+
+/// Waits until `seen` is true, for as long as a run of these tests may take.
+fn eventually(what: &str, seen: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !seen() {
+        assert!(began.elapsed() < Duration::from_secs(30), "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn critical_pressure_while_a_run_is_going_is_on_its_record_and_stops_nothing_unless_asked() {
+    let bench = Arc::new(Bench::new(""));
+    let request = bench.request("sleep 7");
+    let id = request.id.clone();
+    let run = bench.start(request);
+    bench.until(&id, RunState::Running);
+    bench.machine.pressure.store(1000, Ordering::Relaxed);
+    eventually("the pressure is seen", || bench.events(&id).contains(&"pressure".to_string()));
+    eventually("the time under it is counted while it lasts", || bench.view(&id).is_some_and(|view| view.usage.pressure_seconds.is_some()));
+    bench.machine.pressure.store(0, Ordering::Relaxed);
+    let (code, view) = run.join().unwrap();
+    assert_eq!((code, view.state), (0, RunState::Passed), "{}", view.reason);
+    assert!(view.usage.pressure_seconds.is_some_and(|secs| secs > 0.0), "{:?}", view.usage);
+    let events = bench.events(&id);
+    assert!(events.contains(&"pressure".to_string()) && events.contains(&"pressure-over".to_string()), "{events:?}");
+    // The machine's record has the episode once, with the runs that were going.
+    let noted = store::incidents(bench.store().conn(), "kind = 'pressure-while-running'", &[]).unwrap();
+    assert_eq!(noted.len(), 1, "{noted:?}");
+    assert_eq!(noted[0].detail["runs"], serde_json::json!([id]));
+}
+
+#[test]
+fn asked_to_shed_the_last_run_to_start_gives_way_and_the_others_go_on() {
+    let bench = Arc::new(Bench::new("[engine]\nunder_pressure = 'shed'\npressure_grace_secs = 1\n"));
+    let (first, second) = (bench.request("sleep 6"), bench.request("sleep 30"));
+    let (first_id, second_id) = (first.id.clone(), second.id.clone());
+    let older = bench.start(first);
+    bench.until(&first_id, RunState::Running);
+    let newer = bench.start(second);
+    bench.until(&second_id, RunState::Running);
+    bench.machine.pressure.store(1000, Ordering::Relaxed);
+    let (code, view) = newer.join().unwrap();
+    assert_eq!((code, view.state, view.class), (75, RunState::Interrupted, Some(FailureClass::Infrastructure)), "{}", view.reason);
+    assert!(view.reason.contains("critical memory pressure") && view.reason.contains("last run to start"), "{}", view.reason);
+    // The pressure goes on, and the run that is left is not stopped for it: there is nothing to give way to.
+    let (code, view) = older.join().unwrap();
+    assert_eq!((code, view.state), (0, RunState::Passed), "{}", view.reason);
+    assert!(view.usage.pressure_seconds.is_some_and(|secs| secs > 1.0), "{:?}", view.usage);
 }

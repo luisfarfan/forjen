@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use forjen_contract::exit;
-use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunState, RunView};
+use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunState, RunView, Used};
 use forjen_engine::config::Config;
 use forjen_engine::control::{self, Ask_};
 use forjen_engine::store::{self, Store};
@@ -179,7 +179,7 @@ pub fn list(args: ListArgs) -> Result<i32, String> {
         open: args.open,
         limit: args.limit,
     };
-    let home = context::home();
+    let home = context::queue()?.dir;
     let runs = match Store::read_only(&home)? {
         Some(store) => ledger::list(store.conn(), &filter)?,
         None => Vec::new(),
@@ -238,7 +238,7 @@ fn describe(run: &RunView) {
 }
 
 pub fn show(id: &str, as_json: bool) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let detail = ledger::show(store.conn(), &store::resolve(store.conn(), id)?)?;
     if as_json {
         print_json(&detail)?;
@@ -263,7 +263,7 @@ pub fn show(id: &str, as_json: bool) -> Result<i32, String> {
 }
 
 pub fn explain(id: &str, as_json: bool) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let explanation = ledger::explain(store.conn(), &store::resolve(store.conn(), id)?)?;
     if as_json {
         print_json(&explanation)?;
@@ -315,7 +315,7 @@ fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<us
 }
 
 pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let store = reading(&home)?;
     let id = store::resolve(store.conn(), id)?;
     let ended = |store: &Store| store::get(store.conn(), &id).ok().flatten().is_none_or(|row| row.view.state.is_final());
@@ -339,6 +339,21 @@ pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Resul
     if seen == 0
         && let Some(row) = store::get(store.conn(), &id)?
     {
+        if row.view.log == "remote" {
+            // The log is where the run happened. Read from there when this queue knows the way.
+            return match crate::remote::of_origin(&row.view.origin) {
+                Some(machine) => crate::remote::forward(&machine, &crate::remote::without_remote(&std::env::args().skip(1).collect::<Vec<_>>())),
+                None => {
+                    eprintln!(
+                        "forjen: the log of run {} is on the machine that ran it ({}): `forjen runs logs {} --remote MACHINE`",
+                        &id[..8],
+                        row.view.origin,
+                        &id[..8]
+                    );
+                    Ok(exit::FAIL)
+                }
+            };
+        }
         eprintln!("forjen: run {} has no output to show (log: {})", &id[..8], row.view.log);
     }
     Ok(exit::PASS)
@@ -353,7 +368,7 @@ fn input(path: &str) -> Result<Box<dyn BufRead>, String> {
 }
 
 pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let since = since_hours.map(|hours| sys::now() - hours * 3600.0);
     let written = match out {
         Some(path) => {
@@ -367,8 +382,8 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
 }
 
 pub fn import(path: &str) -> Result<i32, String> {
-    let mut store = Store::open(&context::home())?;
-    let done = ledger::import(&mut store, &mut input(path)?)?;
+    let mut store = Store::open(&context::queue()?.dir)?;
+    let done = ledger::import(&mut store, &mut input(path)?, None)?;
     println!("imported {} run(s); {} were already here or not finished where they came from", done.added, done.skipped);
     Ok(exit::PASS)
 }
@@ -390,7 +405,7 @@ pub fn observe(path: &str) -> Result<i32, String> {
             lines.map_err(|_| format!("{path} is not a run report (forjen schema external-run): {whole}"))?
         }
     };
-    let store = Store::open(&context::home())?;
+    let store = Store::open(&context::queue()?.dir)?;
     let origin = sys::hostname();
     for report in &reports {
         println!("{}", ledger::observe(store.conn(), &origin, report)?);
@@ -399,7 +414,7 @@ pub fn observe(path: &str) -> Result<i32, String> {
 }
 
 pub fn prune() -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
     let done = ledger::prune(&store, &config, &home)?;
     println!("removed {} run(s) past {} days and the logs of {} run(s)", done.runs_removed, config.history_days, done.logs_removed);
@@ -423,15 +438,15 @@ pub fn operate(ctx: &Ctx, id: Option<String>, action: &str, target: &str, params
 }
 
 pub fn snapshot(history: u32) -> Result<i32, String> {
-    let home = context::home();
-    print_json(&control::snapshot(&home, &Config::load(&home)?, history)?)?;
+    let queue = context::queue()?;
+    print_json(&control::snapshot(&queue, &Config::load(&queue.dir)?, history)?)?;
     Ok(exit::PASS)
 }
 
 pub fn status() -> Result<i32, String> {
-    let home = context::home();
-    let config = Config::load(&home)?;
-    let picture = control::snapshot(&home, &config, 5)?;
+    let queue = context::queue()?;
+    let config = Config::load(&queue.dir)?;
+    let picture = control::snapshot(&queue, &config, 5)?;
     let host = &picture.host;
     let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
     println!(
@@ -451,7 +466,7 @@ pub fn status() -> Result<i32, String> {
     }
     let capacity = &picture.capacity;
     println!(
-        "background {} of {} slot(s), short lane {} of {}; {} MiB promised to runs, {} MiB to their resources, {} MiB to other engines",
+        "background {} of {} slot(s), short lane {} of {}; memory: {} MiB promised to runs, {} MiB to their resources, {} MiB to other engines",
         capacity.slots_used,
         capacity.slots_total,
         capacity.interactive_used,
@@ -460,6 +475,9 @@ pub fn status() -> Result<i32, String> {
         capacity.resources_mb,
         capacity.peers_mb
     );
+    if capacity.disk_promised_mb + capacity.tmpfs_promised_mb > 0 {
+        println!("storage promised and not yet written: {} MiB of disk, {} MiB of tmpfs", capacity.disk_promised_mb, capacity.tmpfs_promised_mb);
+    }
     if !config.enabled {
         println!("admission is off (config.toml): runs are recorded and never wait");
     }
@@ -479,7 +497,7 @@ pub fn status() -> Result<i32, String> {
 }
 
 pub fn reservations() -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let config = Config::load(&home)?;
     let held = match Store::read_only(&home)? {
         Some(store) => queue::reservations(store.conn(), &config)?,
@@ -490,9 +508,15 @@ pub fn reservations() -> Result<i32, String> {
 }
 
 /// Closes the runs whose supervisors died and releases what they provably left behind.
-pub fn reconcile(as_json: bool) -> Result<i32, String> {
-    let home = context::home();
-    let (store, config) = (Store::open(&home)?, Config::load(&home)?);
+pub fn reconcile(as_json: bool, adopt: bool) -> Result<i32, String> {
+    let home = context::queue()?.dir;
+    let (mut store, config) = (Store::open(&home)?, Config::load(&home)?);
+    if adopt {
+        // All of it or none: a queue half taken over would belong to neither machine.
+        let machine = forjen_engine::host::machine_id();
+        let closed = store.atomically(|conn| forjen_engine::store::adopt_machine(conn, &machine))?;
+        eprintln!("forjen: this queue is now this machine's; {closed} run(s) the other machine left open were closed as abandoned");
+    }
     let report = reconcile::everything(&store, &config, &home)?;
     if as_json {
         print_json(&report)?;
@@ -510,14 +534,55 @@ pub fn reconcile(as_json: bool) -> Result<i32, String> {
         println!("  not touched: processes {:?} may be what run {} left, and nothing proves it", unproven.pids, &unproven.run[..8]);
     }
     for found in &report.unowned {
-        let size = found.usage_mb.map_or("size unknown".to_string(), |mb| format!("{mb} MiB"));
+        let size = sizes(&found.used).unwrap_or_else(|| "size unknown".to_string());
         println!("  not touched: {} `{}` ({size}) exists and no run registered it", found.kind, found.name);
     }
     Ok(exit::PASS)
 }
 
+pub fn maintain(as_json: bool, quiet: bool, every: Option<u64>) -> Result<i32, String> {
+    let home = context::queue()?.dir;
+    let (store, config) = (Store::open(&home)?, Config::load(&home)?);
+    if every.is_some() {
+        forjen_engine::maintain::expect_every(store.conn(), every)?;
+    }
+    let report = forjen_engine::maintain::run(&store, &config, &home)?;
+    if as_json {
+        print_json(&report)?;
+        return Ok(exit::PASS);
+    }
+    let done = &report.reconciled;
+    let nothing = done.abandoned.is_empty() && done.resources_released == 0 && report.pruned.runs_removed + report.pruned.logs_removed == 0;
+    if !(quiet && nothing) {
+        println!(
+            "{} run(s) closed as abandoned, {} resource(s) released, {} pending; {} run(s) and {} log(s) past their retention removed",
+            done.abandoned.len(),
+            done.resources_released,
+            done.resources_pending,
+            report.pruned.runs_removed,
+            report.pruned.logs_removed
+        );
+    }
+    Ok(exit::PASS)
+}
+
+/// Prints the run this process belongs to. Quiet and exit 1 when it belongs to none.
+pub fn current() -> Result<i32, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else {
+        return Ok(exit::FAIL);
+    };
+    let table = forjen_engine::procs::table().ok_or("the processes of this machine cannot be listed here")?;
+    match ledger::run_of_process(store.conn(), &table, std::process::id() as i32)? {
+        Some(id) => {
+            println!("{id}");
+            Ok(exit::PASS)
+        }
+        None => Ok(exit::FAIL),
+    }
+}
+
 pub fn profiles() -> Result<i32, String> {
-    let config = Config::load(&context::home())?;
+    let config = Config::load(&context::queue()?.dir)?;
     for name in config.profile_names() {
         let Some(profile) = config.profile(&name) else { continue };
         let room = if profile.admitted {
@@ -533,12 +598,22 @@ pub fn profiles() -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
+/// Sizes by dimension, for a person: `300 MiB of memory, 12 MiB of tmpfs`. Nothing when none is known.
+fn sizes(used: &Used) -> Option<String> {
+    let parts: Vec<String> = [("memory", used.memory_mb), ("disk", used.disk_mb), ("tmpfs", used.tmpfs_mb)]
+        .into_iter()
+        .filter_map(|(name, mb)| mb.map(|mb| format!("{mb} MiB of {name}")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 pub struct ResourceArgs {
     pub kind: String,
     pub name: String,
     pub run: Option<String>,
     pub memory_mb: u64,
     pub disk_mb: u64,
+    pub tmpfs_mb: u64,
     pub note: String,
 }
 
@@ -549,17 +624,24 @@ fn owner(run: Option<String>) -> Result<String, String> {
 }
 
 pub fn resource_register(args: ResourceArgs) -> Result<i32, String> {
-    let store = Store::open(&context::home())?;
+    let store = Store::open(&context::queue()?.dir)?;
     let run = store::resolve(store.conn(), &owner(args.run)?)?;
-    let request =
-        resources::Request { run: &run, kind: &args.kind, name: &args.name, memory_mb: args.memory_mb, disk_mb: args.disk_mb, note: &args.note };
+    let request = resources::Request {
+        run: &run,
+        kind: &args.kind,
+        name: &args.name,
+        memory_mb: args.memory_mb,
+        disk_mb: args.disk_mb,
+        tmpfs_mb: args.tmpfs_mb,
+        note: &args.note,
+    };
     // The token goes on the resource itself (a label, a comment): it is what proves ownership later.
     println!("{}", resources::register(store.conn(), &request)?.token);
     Ok(exit::PASS)
 }
 
 pub fn resource_tempdir(run: Option<String>) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let store = Store::open(&home)?;
     let run = store::resolve(store.conn(), &owner(run)?)?;
     println!("{}", resources::tempdir(store.conn(), &home, &run)?.0.display());
@@ -567,14 +649,14 @@ pub fn resource_tempdir(run: Option<String>) -> Result<i32, String> {
 }
 
 pub fn resource_release(kind: &str, name: &str) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
     println!("{}", resources::released_by_owner(store.conn(), &config, &home, kind, name)?);
     Ok(exit::PASS)
 }
 
 pub fn resource_list(all: bool, as_json: bool) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let found = match Store::read_only(&home)? {
         Some(store) => store::resources(store.conn(), if all { "1 = 1" } else { "released IS NULL" }, &[])?,
         None => Vec::new(),
@@ -588,8 +670,15 @@ pub fn resource_list(all: bool, as_json: bool) -> Result<i32, String> {
         println!("no resources are registered");
     }
     for view in &views {
-        let used = view.usage_mb.map_or(String::new(), |mb| format!(", using {mb} MiB"));
-        println!("{:<9} {} {}  run {}  {} MiB reserved{used}", view.state, view.kind, view.name, &view.run[..view.run.len().min(8)], view.memory_mb);
+        let reserved = Used { memory_mb: Some(view.memory_mb), disk_mb: Some(view.disk_mb), tmpfs_mb: Some(view.tmpfs_mb) };
+        let reserved = sizes(&Used {
+            memory_mb: reserved.memory_mb.filter(|mb| *mb > 0),
+            disk_mb: reserved.disk_mb.filter(|mb| *mb > 0),
+            tmpfs_mb: reserved.tmpfs_mb.filter(|mb| *mb > 0),
+        })
+        .map_or("nothing reserved".to_string(), |text| format!("reserved {text}"));
+        let used = sizes(&view.used).map_or(String::new(), |text| format!(", using {text}"));
+        println!("{:<9} {} {}  run {}  {reserved}{used}", view.state, view.kind, view.name, &view.run[..view.run.len().min(8)]);
     }
     Ok(exit::PASS)
 }

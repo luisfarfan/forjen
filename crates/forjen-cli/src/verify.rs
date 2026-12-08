@@ -145,6 +145,25 @@ struct Trees {
     base_tree: Tree,
 }
 
+/// What the code of one side has under the name `function` in the file `path`: `None` when it cannot
+/// be told, `Some(None)` when the side has no such function, its body otherwise.
+fn function_on_side(repo: &Repo, policy: &Policy, tree: &Tree, rev: Option<&Rev>, path: &str, function: &str) -> Option<Option<String>> {
+    let Some(text) = text_on_side(repo, tree, rev, path)? else {
+        return Some(None);
+    };
+    forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.body(function))
+}
+
+/// The text of `path` on one side: `Some(None)` when that side has no such file, `None` when it
+/// cannot be read.
+fn text_on_side(repo: &Repo, tree: &Tree, rev: Option<&Rev>, path: &str) -> Option<Option<String>> {
+    if let Some(text) = tree.get(path) {
+        return Some(Some(text.clone()));
+    }
+    // A file a side does not have has none of its functions; one that cannot be read says nothing.
+    Some(repo.read(rev?, &[path.to_string()]).ok()?.remove(path))
+}
+
 /// Both sides of the change, as text. Unchanged files are read once.
 fn read_trees(repo: &Repo, policy: &Policy, head: &Rev, base_rev: Option<&Rev>) -> Result<Trees, String> {
     let head_paths = repo.paths(head)?;
@@ -595,6 +614,49 @@ impl Run<'_> {
     fn quarantined(&self, check: &CheckDecl) -> bool {
         check.quarantine.as_ref().is_some_and(|q| q.expires.as_str() >= self.today.as_str())
     }
+
+    /// What keeps the change from passing, as `(failed, unable)`: the findings it introduced and each
+    /// required check that failed, and what could not be judged. A quarantined check never counts.
+    fn shortfalls(&self, report: &VerifyReport, checks: &[CheckDecl], trusted: bool) -> (Vec<String>, Vec<String>) {
+        let (mut failed, mut unable) = (Vec::new(), Vec::new());
+        let blocking = report.quality.findings.iter().filter(|f| f.blocks()).count();
+        if blocking > 0 {
+            failed.push(format!("{blocking} finding(s) the change introduced"));
+        }
+        if !trusted && !self.v.statically() {
+            unable.push(
+                "the commands this repository declares are not approved on this machine: read them with `forjen trust` and approve them".to_string(),
+            );
+        }
+        for result in &report.checks {
+            let decl = checks.iter().find(|c| c.id == result.id);
+            let quarantined = decl.is_some_and(|c| self.quarantined(c));
+            match result.status {
+                CheckStatus::Failed if result.required && !quarantined => failed.push(format!("{}: {}", result.id, result.reason)),
+                CheckStatus::Unable | CheckStatus::Insufficient if result.required && !quarantined && trusted => {
+                    unable.push(format!("{}: {}", result.id, result.reason))
+                }
+                _ => {}
+            }
+        }
+        (failed, unable)
+    }
+
+    /// What a pass still leaves unsaid: a partial run, a day other than today, a missing kind of command.
+    fn notes_on_pass(&self, report: &VerifyReport, partial: bool) -> Vec<String> {
+        let mut notes = Vec::new();
+        if partial {
+            notes.push("partial run: nothing is certified".into());
+        }
+        if context::today_is_given() {
+            // An exception that ended is alive again on an earlier day.
+            notes.push(format!("judged as of {} (FORJEN_TODAY), not today: nothing is certified", self.today));
+        }
+        if !report.absent.is_empty() {
+            notes.push(format!("this project declares no {} command: that part is not verified", report.absent.join(", ")));
+        }
+        notes
+    }
 }
 
 impl Verifier<'_> {
@@ -712,7 +774,15 @@ impl Verifier<'_> {
         let touches_code = judged.change.differing().iter().chain(judged.change.deleted.iter()).any(|p| policy.measured(p));
         match (&base_profile, &head_profile) {
             (Some(before), Some(after)) => {
-                report.policy = policy_delta::deltas(before, after, &policy.languages);
+                // A function a target named is looked for in the code of each side, measured or not.
+                let in_code = |side: policy_delta::Side, path: &str, function: &str| {
+                    let (tree, rev) = match side {
+                        policy_delta::Side::Head => (&head_tree, Some(&head)),
+                        policy_delta::Side::Base => (&base_tree, base_rev.as_ref()),
+                    };
+                    function_on_side(repo, &policy, tree, rev, path, function)
+                };
+                report.policy = policy_delta::deltas(before, after, &policy.languages, &in_code);
                 findings.extend(policy_delta::judge(&report.policy, before, Some(after), touches_code));
             }
             (Some(before), None) => findings.extend(policy_delta::judge(&[], before, None, touches_code)),
@@ -787,27 +857,7 @@ impl Verifier<'_> {
         report.scope = if partial { Scope::Selected } else { Scope::Full };
 
         // The verdict: a failure outranks what could not be judged, which outranks a pass.
-        let (mut failed, mut unable) = (Vec::new(), Vec::new());
-        let blocking = report.quality.findings.iter().filter(|f| f.blocks()).count();
-        if blocking > 0 {
-            failed.push(format!("{blocking} finding(s) the change introduced"));
-        }
-        if !trusted && !self.statically() {
-            unable.push(
-                "the commands this repository declares are not approved on this machine: read them with `forjen trust` and approve them".to_string(),
-            );
-        }
-        for result in &report.checks {
-            let decl = checks.iter().find(|c| c.id == result.id);
-            let quarantined = decl.is_some_and(|c| run.quarantined(c));
-            match result.status {
-                CheckStatus::Failed if result.required && !quarantined => failed.push(format!("{}: {}", result.id, result.reason)),
-                CheckStatus::Unable | CheckStatus::Insufficient if result.required && !quarantined && trusted => {
-                    unable.push(format!("{}: {}", result.id, result.reason))
-                }
-                _ => {}
-            }
-        }
+        let (failed, unable) = run.shortfalls(report, &checks, trusted);
         report.verdict = if !failed.is_empty() {
             Verdict::Fail
         } else if !unable.is_empty() {
@@ -817,16 +867,7 @@ impl Verifier<'_> {
         };
         report.reasons = failed.into_iter().chain(unable).collect();
         if report.verdict == Verdict::Pass {
-            if partial {
-                report.reasons.push("partial run: nothing is certified".into());
-            }
-            if context::today_is_given() {
-                // An exception that ended is alive again on an earlier day.
-                report.reasons.push(format!("judged as of {} (FORJEN_TODAY), not today: nothing is certified", run.today));
-            }
-            if !report.absent.is_empty() {
-                report.reasons.push(format!("this project declares no {} command: that part is not verified", report.absent.join(", ")));
-            }
+            report.reasons.extend(run.notes_on_pass(report, partial));
         }
         if let (Verdict::Pass, Scope::Full, Rev::Commit(commit)) = (report.verdict, report.scope, &head)
             && !context::today_is_given()

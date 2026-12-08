@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use forjen_contract::run::{
-    Cleanup, CodeState, Event, FailureClass, Incident, Pause, Requester, ResourceView, RunKind, RunState, RunView, Sample, Usage,
+    Cleanup, CodeState, Event, FailureClass, Incident, Pause, Requester, ResourceView, RunKind, RunState, RunView, Sample, Usage, Used,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
@@ -21,7 +21,17 @@ use crate::sys::now;
 pub const FILE: &str = "ledger-v1.sqlite3";
 
 /// The version of the tables. A ledger written by a newer FORJEN is refused instead of guessed at.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
+
+/// What each version added to the one before. A ledger is brought forward one step at a time, inside
+/// the transaction that opens it; nothing is ever dropped or rewritten.
+const MIGRATIONS: &[(i64, &str)] = &[(
+    2,
+    "ALTER TABLE resources ADD COLUMN tmpfs_mb INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE resources ADD COLUMN used_memory_mb INTEGER;
+     ALTER TABLE resources ADD COLUMN used_disk_mb INTEGER;
+     ALTER TABLE resources ADD COLUMN used_tmpfs_mb INTEGER;",
+)];
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS runs (
@@ -51,7 +61,8 @@ CREATE TABLE IF NOT EXISTS samples (run TEXT NOT NULL, at REAL NOT NULL, data TE
 CREATE TABLE IF NOT EXISTS resources (
     id TEXT PRIMARY KEY, run TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL,
     state TEXT NOT NULL, memory_mb INTEGER NOT NULL DEFAULT 0, disk_mb INTEGER NOT NULL DEFAULT 0,
-    created REAL NOT NULL, released REAL, usage_mb INTEGER, note TEXT NOT NULL DEFAULT '');
+    tmpfs_mb INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, released REAL,
+    used_memory_mb INTEGER, used_disk_mb INTEGER, used_tmpfs_mb INTEGER, note TEXT NOT NULL DEFAULT '');
 CREATE UNIQUE INDEX IF NOT EXISTS resources_name ON resources(kind, name) WHERE released IS NULL;
 CREATE TABLE IF NOT EXISTS incidents (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, run TEXT, kind TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS operations (
@@ -246,6 +257,56 @@ fn read(row: &Row<'_>) -> rusqlite::Result<RunRow> {
     })
 }
 
+/// The ledger by the real path of its directory. It is opened refusing links, and that refusal covers
+/// the whole path: the way to the queue may go through one (the administrator's, or the system's own),
+/// the ledger itself is the file in the directory and never what a link left there points to.
+fn in_place(file: &Path) -> PathBuf {
+    match (file.parent().and_then(|dir| dir.canonicalize().ok()), file.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => file.to_path_buf(),
+    }
+}
+
+/// Where the ledger of the queue in `dir` is: in the part of a shared queue its users write, or in
+/// the directory of a queue that is one user's.
+pub fn ledger_file(dir: &Path) -> PathBuf {
+    if crate::authority::is_shared(dir) { dir.join(crate::authority::LEDGER_DIR).join(FILE) } else { dir.join(FILE) }
+}
+
+/// In a queue several users share, each file of the ledger is one file with one name. A user could
+/// remove one and give its name to a file of somebody else's, for whoever opens the ledger next to
+/// write in: where the system does not refuse such links there is no shared queue at all
+/// ([`crate::authority::links_protected`]), and here what is about to be opened is looked at once more.
+fn one_name_each(dir: &Path, file: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !crate::authority::is_shared(dir) {
+        return Ok(());
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    for suffix in ["", "-wal", "-shm"] {
+        let part = file.with_file_name(format!("{name}{suffix}"));
+        match std::fs::symlink_metadata(&part) {
+            Ok(meta) if !meta.is_file() || meta.nlink() != 1 => {
+                return Err(format!("{}: not a file with one name: it is not opened", part.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The file of a ledger may be written by every user of a shared queue, so nothing in it is taken
+/// for part of the program: triggers and views, which FORJEN never makes, do not run, what the
+/// schema says is not trusted, and the file's own structure cannot be rewritten through SQL.
+fn guard(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::config::DbConfig;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    Ok(())
+}
+
 pub struct Store {
     conn: Connection,
     pub dir: PathBuf,
@@ -254,19 +315,23 @@ pub struct Store {
 impl Store {
     /// Opens the machine's ledger in `dir`, creating it and bringing its tables up to date.
     pub fn open(dir: &Path) -> Result<Store, String> {
+        let fresh = !dir.exists();
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        restrict(dir, 0o700);
-        let file = dir.join(FILE);
+        if fresh {
+            restrict(dir, 0o700);
+        }
+        let file = ledger_file(dir);
+        // The file exists with its permissions before SQLite opens it: the journal files SQLite makes
+        // beside it take theirs from it, and in a queue several users share each must be able to write them.
+        one_name_each(dir, &file)?;
+        crate::sys::append_to(&file, crate::sys::modes(dir).ledger).map_err(|e| format!("{}: {e}", file.display()))?;
         // Several processes may open a ledger that does not exist yet at the same moment. Creating it
         // and switching its journal need the file to themselves for an instant, and SQLite answers
         // "locked" to the others at once instead of waiting: they try again.
         let deadline = Instant::now() + OPEN_PATIENCE;
         loop {
             match Store::prepare(&file) {
-                Ok(Ok(conn)) => {
-                    restrict(&file, 0o600);
-                    return Ok(Store { conn, dir: dir.to_path_buf() });
-                }
+                Ok(Ok(conn)) => return Ok(Store { conn, dir: dir.to_path_buf() }),
                 Ok(Err(newer)) => {
                     return Err(format!("{}: written by a newer FORJEN (ledger version {newer}); update FORJEN on this machine", file.display()));
                 }
@@ -278,7 +343,10 @@ impl Store {
 
     /// A connection with the tables in place, or the version of a ledger too new to be read.
     fn prepare(file: &Path) -> rusqlite::Result<Result<Connection, i64>> {
-        let mut conn = Connection::open(file)?;
+        let flags =
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let mut conn = Connection::open_with_flags(in_place(file), flags)?;
+        guard(&conn)?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -290,8 +358,14 @@ impl Store {
         if version > VERSION {
             return Ok(Err(version));
         }
-        if version < VERSION {
+        if version == 0 {
             tx.execute_batch(SCHEMA)?;
+        } else {
+            for (_, step) in MIGRATIONS.iter().filter(|(to, _)| *to > version) {
+                tx.execute_batch(step)?;
+            }
+        }
+        if version < VERSION {
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         tx.commit()?;
@@ -301,11 +375,14 @@ impl Store {
     /// Opens an existing ledger for reading. Nothing is created, migrated or written: looking at a
     /// machine never changes it. `None` when the machine has no ledger.
     pub fn read_only(dir: &Path) -> Result<Option<Store>, String> {
-        let file = dir.join(FILE);
+        let file = ledger_file(dir);
         if !file.is_file() {
             return Ok(None);
         }
-        let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", file.display()))?;
+        one_name_each(dir, &file)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(in_place(&file), flags).map_err(|e| format!("{}: {e}", file.display()))?;
+        sql(guard(&conn))?;
         sql(conn.busy_timeout(Duration::from_secs(2)))?;
         let version: i64 = sql(conn.query_row("PRAGMA user_version", [], |row| row.get(0)))?;
         if version != VERSION {
@@ -326,6 +403,46 @@ impl Store {
     pub fn conn(&self) -> &Connection {
         &self.conn
     }
+}
+
+/// Ties the queue to the machine it counts. A directory reached from two machines (a shared or mounted
+/// home) would otherwise be one queue for two memories, each closing the other's runs as dead.
+/// A machine that cannot name itself is not checked.
+pub fn bind_machine(conn: &Connection, machine: &str) -> Result<(), String> {
+    let known = meta(conn, "machine").unwrap_or_default();
+    if machine.is_empty() || known == machine {
+        return Ok(());
+    }
+    if known.is_empty() {
+        return set_meta(conn, "machine", machine);
+    }
+    let open: i64 = sql(conn.query_row("SELECT COUNT(*) FROM runs WHERE ended IS NULL AND kind = 'supervised'", [], |row| row.get(0)))?;
+    if open > 0 {
+        return Err(format!(
+            "this queue belongs to another machine, which has {open} run(s) open in it: two machines cannot share a queue. \
+             If that machine no longer uses this directory, `forjen engine reconcile --adopt` closes them and keeps the queue here"
+        ));
+    }
+    set_meta(conn, "machine", machine)?;
+    incident(conn, None, "queue-moved", serde_json::json!({ "from": known, "to": machine }))
+}
+
+/// Takes a queue over from the machine that left it: its open runs are closed as what they are here,
+/// abandoned. Returns how many. Only for an operator who knows that machine is gone.
+pub fn adopt_machine(conn: &Connection, machine: &str) -> Result<usize, String> {
+    let known = meta(conn, "machine").unwrap_or_default();
+    if machine.is_empty() || known.is_empty() || known == machine {
+        return Ok(0);
+    }
+    let reason = "it was open when this queue was taken over from another machine";
+    let ending = Ending { state: RunState::Abandoned, class: Some(FailureClass::Infrastructure), exit_code: None, signal: None, reason };
+    let mut closed = 0;
+    for row in open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised) {
+        closed += usize::from(finish(conn, &row.view.id, &ending)?);
+    }
+    set_meta(conn, "machine", machine)?;
+    incident(conn, None, "queue-adopted", serde_json::json!({ "from": known, "to": machine, "closed": closed }))?;
+    Ok(closed)
 }
 
 fn restrict(path: &Path, mode: u32) {
@@ -581,9 +698,10 @@ fn read_resource(row: &Row<'_>) -> rusqlite::Result<(ResourceView, String)> {
         state: row.get("state")?,
         memory_mb: size(row, "memory_mb")?.unwrap_or(0),
         disk_mb: size(row, "disk_mb")?.unwrap_or(0),
+        tmpfs_mb: size(row, "tmpfs_mb")?.unwrap_or(0),
         created: row.get("created")?,
         released: row.get("released")?,
-        usage_mb: size(row, "usage_mb")?,
+        used: Used { memory_mb: size(row, "used_memory_mb")?, disk_mb: size(row, "used_disk_mb")?, tmpfs_mb: size(row, "used_tmpfs_mb")? },
         note: row.get("note")?,
     };
     Ok((view, row.get("token")?))
@@ -598,169 +716,24 @@ pub fn resources(conn: &Connection, condition: &str, values: &[&dyn ToSql]) -> R
 
 pub fn add_resource(conn: &Connection, view: &ResourceView, token: &str) -> Result<(), String> {
     sql(conn.execute(
-        "INSERT INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, created, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![view.id, view.run, view.kind, view.name, token, view.state, view.memory_mb as i64, view.disk_mb as i64, view.created, view.note],
+        "INSERT INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![view.id, view.run, view.kind, view.name, token, view.state, view.memory_mb as i64, view.disk_mb as i64, view.tmpfs_mb as i64, view.created, view.note],
     ))
     .map_err(|e| if e.contains("UNIQUE") { format!("a {} named `{}` is already registered and not released", view.kind, view.name) } else { e })?;
     Ok(())
 }
 
-pub fn set_resource(conn: &Connection, id: &str, state: &str, released: bool, usage_mb: Option<u64>, note: &str) -> Result<(), String> {
+/// Sets the state of a resource. A dimension the measurement does not carry keeps what was last known.
+pub fn set_resource(conn: &Connection, id: &str, state: &str, released: bool, used: Used, note: &str) -> Result<(), String> {
     let at = released.then(now);
+    let mb = |value: Option<u64>| value.map(|mb| mb as i64);
     sql(conn.execute(
-        "UPDATE resources SET state = ?2, released = COALESCE(?3, released), usage_mb = COALESCE(?4, usage_mb), note = ?5 WHERE id = ?1",
-        params![id, state, at, usage_mb.map(|mb| mb as i64), note],
+        "UPDATE resources SET state = ?2, released = COALESCE(?3, released), used_memory_mb = COALESCE(?4, used_memory_mb),
+         used_disk_mb = COALESCE(?5, used_disk_mb), used_tmpfs_mb = COALESCE(?6, used_tmpfs_mb), note = ?7 WHERE id = ?1",
+        params![id, state, at, mb(used.memory_mb), mb(used.disk_mb), mb(used.tmpfs_mb), note],
     ))?;
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn store() -> (tempfile::TempDir, Store) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(dir.path()).unwrap();
-        (dir, store)
-    }
-
-    fn row(id: &str) -> RunRow {
-        let mut row = RunRow::new(id, "host-a", "cargo", "heavy");
-        row.view.requester.kind = "agent".into();
-        row.view.code.commit = "abc".into();
-        row
-    }
-
-    #[test]
-    fn a_periodic_job_is_taken_by_one_of_those_who_look_together() {
-        let dir = tempfile::tempdir().unwrap();
-        let (one, other) = (Store::open(dir.path()).unwrap(), Store::open(dir.path()).unwrap());
-        assert!(claim_due(one.conn(), "swept_at", 60.0), "never done: due");
-        assert!(!claim_due(other.conn(), "swept_at", 60.0), "taken a moment ago by someone else");
-        assert!(!claim_due(one.conn(), "swept_at", 60.0));
-        set_meta(one.conn(), "swept_at", &(crate::sys::now() - 61.0).to_string()).unwrap();
-        assert!(claim_due(other.conn(), "swept_at", 60.0), "due again when its time has passed");
-    }
-
-    #[test]
-    fn a_run_round_trips_and_keeps_one_identity_from_queue_to_history() {
-        let (_dir, store) = store();
-        let conn = store.conn();
-        insert(conn, &row("aaaa0000000000000000000000000001")).unwrap();
-        let read = get(conn, "aaaa0000000000000000000000000001").unwrap().unwrap();
-        assert_eq!((read.view.state, read.view.requester.kind.as_str(), read.view.code.commit.as_str()), (RunState::Requested, "agent", "abc"));
-        assert_eq!(open_runs(conn).unwrap().len(), 1);
-        let started = now() - 5.0;
-        assert!(update(conn, &read.view.id, "state = 'requested'", &[("state", &"running"), ("started", &started), ("workers", &4)]).unwrap());
-        assert!(!update(conn, &read.view.id, "state = 'requested'", &[("state", &"queued")]).unwrap(), "decided for a state it is no longer in");
-        let ending = Ending { state: RunState::Failed, class: Some(FailureClass::Test), exit_code: Some(1), signal: None, reason: "" };
-        assert!(finish(conn, &read.view.id, &ending).unwrap());
-        let late = Ending { state: RunState::Passed, class: None, exit_code: Some(0), signal: None, reason: "" };
-        assert!(!finish(conn, &read.view.id, &late).unwrap(), "the first ending wins");
-        let closed = get(conn, &read.view.id).unwrap().unwrap().view;
-        assert_eq!((closed.state, closed.class, closed.exit_code, closed.workers), (RunState::Failed, Some(FailureClass::Test), Some(1), Some(4)));
-        assert!(closed.run_seconds >= 5.0 && closed.run_seconds < 7.0, "{}", closed.run_seconds);
-        assert!(open_runs(conn).unwrap().is_empty());
-        assert_eq!(events(conn, &read.view.id).unwrap().iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["failed"]);
-    }
-
-    #[test]
-    fn a_prefix_names_one_run_or_none() {
-        let (_dir, store) = store();
-        let conn = store.conn();
-        insert(conn, &row("aaaa1111000000000000000000000001")).unwrap();
-        insert(conn, &row("aaaa2222000000000000000000000002")).unwrap();
-        assert_eq!(resolve(conn, "aaaa1").unwrap(), "aaaa1111000000000000000000000001");
-        assert!(resolve(conn, "aaaa").unwrap_err().contains("more than one"));
-        assert!(resolve(conn, "bbbb").unwrap_err().contains("no run"));
-        assert!(resolve(conn, "aa").unwrap_err().contains("four"));
-        assert!(resolve(conn, "aaaa%").unwrap_err().contains("not a run identifier"));
-    }
-
-    #[test]
-    fn looking_at_a_machine_changes_nothing_on_it() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(Store::read_only(dir.path()).unwrap().is_none());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "no ledger was created to look for one");
-        Store::open(dir.path()).unwrap();
-        let before = std::fs::read(dir.path().join(FILE)).unwrap();
-        let reader = Store::read_only(dir.path()).unwrap().unwrap();
-        assert!(open_runs(reader.conn()).unwrap().is_empty());
-        assert!(insert(reader.conn(), &row("aaaa0000000000000000000000000001")).is_err());
-        assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
-    }
-
-    #[test]
-    fn many_processes_may_open_a_ledger_that_does_not_exist_yet() {
-        for _ in 0..5 {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().to_path_buf();
-            let openers: Vec<_> = (0..16)
-                .map(|n| {
-                    let path = path.clone();
-                    std::thread::spawn(move || {
-                        let store = Store::open(&path)?;
-                        insert(store.conn(), &row(&format!("{n:032x}")))?;
-                        event(store.conn(), &format!("{n:032x}"), "requested", serde_json::Value::Null)
-                    })
-                })
-                .collect();
-            for opener in openers {
-                opener.join().unwrap().unwrap();
-            }
-            assert_eq!(open_runs(Store::open(&path).unwrap().conn()).unwrap().len(), 16);
-        }
-    }
-
-    #[test]
-    fn a_ledger_from_a_newer_version_is_refused() {
-        let (dir, store) = store();
-        store.conn().pragma_update(None, "user_version", 99).unwrap();
-        drop(store);
-        assert!(Store::open(dir.path()).err().unwrap().contains("newer FORJEN"));
-        assert!(Store::read_only(dir.path()).err().unwrap().contains("version 99"));
-    }
-
-    #[test]
-    fn samples_stay_bounded_and_a_pause_ends_by_itself() {
-        let (_dir, store) = store();
-        let conn = store.conn();
-        for n in 0..10 {
-            add_sample(conn, "r", &Sample { at: f64::from(n), rss_mb: Some(n as u64), ..Sample::default() }).unwrap();
-        }
-        thin_samples(conn, "r").unwrap();
-        assert_eq!(samples(conn, "r").unwrap().iter().map(|s| s.at as u32).collect::<Vec<_>>(), [0, 2, 4, 6, 8]);
-        set_pause(conn, Some(&Pause { since: now(), until: now() + 60.0, actor: "ana".into() })).unwrap();
-        assert_eq!(pause(conn).unwrap().actor, "ana");
-        set_pause(conn, Some(&Pause { since: now() - 120.0, until: now() - 60.0, actor: "ana".into() })).unwrap();
-        assert!(pause(conn).is_none(), "an expired pause holds nothing");
-    }
-
-    #[test]
-    fn a_resource_name_is_held_by_one_run_until_released() {
-        let (_dir, store) = store();
-        let conn = store.conn();
-        let view = |id: &str| ResourceView {
-            id: id.into(),
-            run: "r1".into(),
-            kind: "container".into(),
-            name: "db".into(),
-            state: "held".into(),
-            memory_mb: 512,
-            disk_mb: 0,
-            created: now(),
-            released: None,
-            usage_mb: None,
-            note: String::new(),
-        };
-        add_resource(conn, &view("res1"), "token-1").unwrap();
-        assert!(add_resource(conn, &view("res2"), "token-2").unwrap_err().contains("already registered"));
-        set_resource(conn, "res1", "released", true, Some(300), "").unwrap();
-        add_resource(conn, &view("res2"), "token-2").unwrap();
-        let all = resources(conn, "run = ?1", &[&"r1"]).unwrap();
-        assert_eq!(
-            all.iter().map(|(v, t)| (v.state.as_str(), v.usage_mb, t.as_str())).collect::<Vec<_>>(),
-            [("released", Some(300), "token-1"), ("held", None, "token-2")]
-        );
-    }
-}
+mod unit_tests;

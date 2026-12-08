@@ -7,17 +7,21 @@
 use std::path::Path;
 use std::time::Duration;
 
-use forjen_contract::run::{Reservations, RunKind, RunState};
+use forjen_contract::run::{ForeignRun, Reservations, RunKind, RunState};
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
 use serde::{Deserialize, Serialize};
 
 use crate::admit::{Decision, Held, Outside, Turn, Waiting};
+use crate::authority::{Authority, Scope};
 use crate::config::{Config, Profile};
 use crate::host::{self, HostSample};
+use crate::procs;
 use crate::store::{self, RunRow, Store};
 use crate::sys::now;
 
+/// A look at the process table for runs of other queues serves every supervisor for this long.
+const FOREIGN_TTL: f64 = 5.0;
 /// A measurement of the machine serves every supervisor for this long.
 pub const SAMPLE_TTL: f64 = 0.75;
 /// What another engine said it holds serves for this long.
@@ -127,13 +131,55 @@ pub fn peers(conn: &Connection, config: &Config) -> Outside {
             cache
         }
     };
-    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, ..Outside::default() }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct ForeignCache {
+    at: f64,
+    seen: Vec<ForeignRun>,
+}
+
+fn foreign_cache(conn: &Connection, within: f64) -> Option<ForeignCache> {
+    let cache: ForeignCache = store::meta(conn, "foreign").and_then(|text| serde_json::from_str(&text).ok())?;
+    let at = now();
+    (cache.at <= at && at - cache.at <= within).then_some(cache)
+}
+
+/// Runs that another FORJEN queue has going on this machine: two users each with a queue of their
+/// own, where the machine never declared one. Looked for in the process table at most every few
+/// seconds, by whichever supervisor asks first.
+///
+/// A queue apart does not look (it asked to be blind), and neither does one that declares its peers:
+/// it has said how the others are counted.
+pub fn foreign(conn: &Connection, config: &Config, queue: &Authority) -> Vec<ForeignRun> {
+    if queue.scope == Scope::Isolated || !config.peers.is_empty() {
+        return Vec::new();
+    }
+    if let Some(cache) = foreign_cache(conn, FOREIGN_TTL) {
+        return cache.seen;
+    }
+    let all = procs::supervisors();
+    let mine = queue.id();
+    // The table of every process is read only when there is someone else's supervisor to ask about.
+    let others = all.iter().any(|supervisor| !supervisor.isolated && supervisor.queue != mine);
+    let running = if others { procs::foreign_running(all, &procs::table().unwrap_or_default(), &mine) } else { Vec::new() };
+    let seen: Vec<ForeignRun> = running.into_iter().map(|supervisor| ForeignRun { pid: supervisor.pid, user: supervisor.user }).collect();
+    let cache = ForeignCache { at: now(), seen };
+    let _ = store::set_meta(conn, "foreign", &serde_json::to_string(&cache).unwrap_or_default());
+    cache.seen
+}
+
+/// What was last seen of other queues, if anyone looked in the last minute: for commands that only look.
+pub fn foreign_seen(conn: &Connection) -> Vec<ForeignRun> {
+    foreign_cache(conn, 60.0).map(|cache| cache.seen).unwrap_or_default()
 }
 
 /// What the other engines said last, whenever that was: for commands that only look.
 pub fn peers_seen(conn: &Connection) -> Outside {
     let cache: PeerCache = store::meta(conn, "peers").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, ..Outside::default() }
 }
 
 /// Megabytes the processes of a run occupied when the machine was measured at `as_of`. A measurement
@@ -146,12 +192,19 @@ fn occupied_mb(conn: &Connection, run: &str, as_of: f64) -> u64 {
     last.and_then(|text| serde_json::from_str::<forjen_contract::run::Sample>(&text).ok()).and_then(|sample| sample.rss_mb).unwrap_or(0)
 }
 
-/// Memory registered resources still claim beyond what they already occupy.
-pub fn resources_mb(conn: &Connection) -> u64 {
-    conn.query_row("SELECT COALESCE(SUM(MAX(memory_mb - COALESCE(usage_mb, 0), 0)), 0) FROM resources WHERE released IS NULL", [], |row| {
-        row.get::<_, i64>(0)
-    })
-    .map_or(0, |mb| mb.max(0) as u64)
+/// What registered resources still claim beyond what they already occupy, each dimension against its
+/// own measurement: `(memory, disk, tmpfs)`. A megabyte of database is never subtracted from a
+/// megabyte of container memory.
+pub fn resources_promised(conn: &Connection) -> (u64, u64, u64) {
+    let left = |reserved: &str, used: &str| format!("COALESCE(SUM(MAX({reserved} - COALESCE({used}, 0), 0)), 0)");
+    let query = format!(
+        "SELECT {}, {}, {} FROM resources WHERE released IS NULL",
+        left("memory_mb", "used_memory_mb"),
+        left("disk_mb", "used_disk_mb"),
+        left("tmpfs_mb", "used_tmpfs_mb")
+    );
+    let mb = |value: i64| value.max(0) as u64;
+    conn.query_row(&query, [], |row| Ok((mb(row.get(0)?), mb(row.get(1)?), mb(row.get(2)?)))).unwrap_or((0, 0, 0))
 }
 
 /// A profile the ledger names and this machine's settings do not know: admitted like the default.
@@ -161,12 +214,15 @@ fn profile_of(config: &Config, row: &RunRow) -> Profile {
 
 fn held(conn: &Connection, config: &Config, row: &RunRow, as_of: f64) -> Option<Held> {
     let memory_mb = row.view.memory_mb?;
+    let profile = profile_of(config, row);
     Some(Held {
         run: row.view.id.clone(),
-        interactive: profile_of(config, row).interactive,
+        interactive: profile.interactive,
         workers: row.view.workers.unwrap_or(0),
         memory_mb,
         occupied_mb: occupied_mb(conn, &row.view.id, as_of),
+        disk_mb: profile.disk_mb,
+        tmpfs_mb: profile.tmpfs_mb,
         exclusive: row.view.exclusive.clone(),
         orphaned: row.view.state == RunState::Orphaned,
     })
@@ -201,7 +257,7 @@ pub fn turn<'a>(conn: &Connection, config: &'a Config, host: &'a HostSample, mut
             running.extend(held(conn, config, &row, host.at));
         }
     }
-    outside.resources_mb = resources_mb(conn);
+    (outside.resources_mb, outside.resources_disk_mb, outside.resources_tmpfs_mb) = resources_promised(conn);
     Ok(Turn { host, config, running, queue, outside, slots: config.slots_for(host.cores, host.total_mb), now: now() })
 }
 
@@ -264,10 +320,12 @@ pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: O
 
 /// What this engine holds, for another engine of the machine to count.
 pub fn reservations(conn: &Connection, config: &Config) -> Result<Reservations, String> {
-    let mut answer = Reservations { schema: 1, reserved_mb: resources_mb(conn), workers: 0 };
+    // Memory another engine must leave alone: what processes and tmpfs are still promised here.
+    let (memory, _, tmpfs) = resources_promised(conn);
+    let mut answer = Reservations { schema: 1, reserved_mb: memory + tmpfs, workers: 0 };
     for row in store::open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised) {
         if let Some(held) = held(conn, config, &row, f64::MAX) {
-            answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb);
+            answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb) + held.tmpfs_mb;
             answer.workers += held.workers;
         }
     }
@@ -391,9 +449,10 @@ mod tests {
             state: "held".into(),
             memory_mb: 2 * GIB,
             disk_mb: 0,
+            tmpfs_mb: 0,
             created: now(),
             released: None,
-            usage_mb: None,
+            used: forjen_contract::run::Used::default(),
             note: String::new(),
         };
         store::add_resource(store.conn(), &db, "token").unwrap();
@@ -408,7 +467,7 @@ mod tests {
         store::finish(store.conn(), "suite", &ending).unwrap();
         assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 2 * GIB);
         assert_eq!(attempt(&mut store, &config, &tight, Outside::default(), "next").unwrap(), Decision::Start(4));
-        store::set_resource(store.conn(), "res", "released", true, None, "").unwrap();
+        store::set_resource(store.conn(), "res", "released", true, forjen_contract::run::Used::default(), "").unwrap();
         assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 4096, "only the run that is now admitted");
     }
 

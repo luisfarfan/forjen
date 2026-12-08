@@ -24,7 +24,19 @@
 #
 # `list` prints every database whose name starts with FORJEN_PG_PREFIX (for example `test_`), with its
 # size: the ones no run registered are what `forjen engine reconcile` reports as unowned.
+#
+# The size of a database is storage, never the memory of a process. Where the server keeps its data
+# decides what that storage costs the machine, and only whoever set the server up knows it:
+# FORJEN_PG_STORAGE=disk (the default) or FORJEN_PG_STORAGE=tmpfs for a disposable server whose data
+# directory is a tmpfs, where every megabyte of database is a megabyte of memory. Register the database
+# the same way (`--disk-mb` or `--tmpfs-mb`).
 set -eu
+
+storage="${FORJEN_PG_STORAGE:-disk}"
+case "$storage" in
+    disk | tmpfs) ;;
+    *) echo "postgres-database: FORJEN_PG_STORAGE is '$storage': it is disk or tmpfs" >&2; exit 2 ;;
+esac
 
 name="${FORJEN_RESOURCE_NAME:-}"
 token="${FORJEN_RESOURCE_TOKEN:-}"
@@ -68,15 +80,18 @@ SQL
         ;;
     usage)
         plain "$name"
-        sql --set name="$name" <<'SQL'
+        size="$(sql --set name="$name" <<'SQL'
 SELECT pg_database_size(:'name') / 1048576;
 SQL
+)"
+        [ -n "$size" ] || exit 1
+        printf '%s %s\n' "$storage" "$size"
         ;;
     list)
         prefix="${FORJEN_PG_PREFIX:?set FORJEN_PG_PREFIX to the prefix of the databases runs create}"
         plain "$prefix"
-        sql --field-separator="$(printf '\t')" --set prefix="$prefix" <<'SQL'
-SELECT datname, pg_database_size(datname) / 1048576 FROM pg_database
+        sql --field-separator="$(printf '\t')" --set prefix="$prefix" --set storage="$storage" <<'SQL'
+SELECT datname, :'storage' || '=' || (pg_database_size(datname) / 1048576) FROM pg_database
 WHERE NOT datistemplate AND left(datname, length(:'prefix')) = :'prefix' ORDER BY datname;
 SQL
         ;;

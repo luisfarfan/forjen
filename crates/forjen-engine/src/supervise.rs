@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use forjen_contract::run::{Cleanup, FailureClass, RunState, Sample, exit};
+use forjen_contract::run::{Cleanup, FailureClass, RunKind, RunState, Sample, exit};
 use nix::fcntl::{Flock, FlockArg};
 use rusqlite::types::ToSql;
 
+use crate::authority::Scope;
 use crate::classify::{self, Facts, OomWatch, Stop, Verdict};
 use crate::config::{Config, PeerSlots, Profile};
 use crate::host;
@@ -40,6 +41,11 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(2);
 /// A run keeps at most this many samples: past it, one in two goes and the pace halves.
 const MAX_SAMPLES: u32 = 512;
 
+/// Megabytes over its reservation, beyond a quarter of it, before a run is said to hold too much.
+const OVER_RESERVATION_SLACK_MB: u64 = 256;
+/// One note on the machine's record per minute of critical pressure, at most.
+const PRESSURE_NOTE_EVERY: f64 = 60.0;
+
 pub struct Options {
     /// The command line that waits for the gate and then becomes the payload.
     pub shim: Vec<String>,
@@ -52,6 +58,8 @@ pub struct Options {
     pub adopts: bool,
     /// How the machine is measured.
     pub measure: queue::Sampler,
+    /// Whose queue this is: the machine's, the user's, or one apart.
+    pub scope: Scope,
 }
 
 struct Supervisor {
@@ -80,6 +88,23 @@ struct Live {
     /// When the run last used CPU, and how much it had used by then.
     progress: (Instant, f64),
     log_loss_reported: bool,
+    /// The memory its profile reserved for its processes.
+    reserved_mb: u64,
+    over_reservation_reported: bool,
+    /// Since when the machine has been under critical memory pressure, and up to when that time is
+    /// already on the run's record.
+    pressure: Option<(Instant, Instant)>,
+}
+
+/// A quarter over its reservation and the slack besides: less than that is the noise of measuring.
+fn holds_too_much(reserved_mb: u64, rss_mb: u64) -> bool {
+    rss_mb > reserved_mb + reserved_mb / 4 + OVER_RESERVATION_SLACK_MB
+}
+
+/// The supervised runs whose command is going.
+fn going(conn: &rusqlite::Connection) -> Vec<RunRow> {
+    let all = store::open_runs(conn).unwrap_or_default();
+    all.into_iter().filter(|row| row.view.kind == RunKind::Supervised && matches!(row.view.state, RunState::Running | RunState::Suspended)).collect()
 }
 
 fn verdict(state: RunState, class: FailureClass, code: Option<i32>, reason: impl Into<String>) -> Verdict {
@@ -176,7 +201,10 @@ impl Supervisor {
             ("FORJEN_RUN_ID".to_string(), self.request.id.clone()),
             ("FORJEN_WORKERS".to_string(), workers.to_string()),
         ]);
-        env.push(("FORJEN_HOME".to_string(), self.home().to_string_lossy().into_owned()));
+        if self.options.scope == Scope::Isolated {
+            // What the command starts queues where the command itself does.
+            env.push((crate::authority::ISOLATED_ENV.to_string(), self.home().to_string_lossy().into_owned()));
+        }
         env.extend(self.profile.worker_env.iter().map(|name| (name.clone(), workers.to_string())));
         env
     }
@@ -221,6 +249,9 @@ impl Supervisor {
             next_resources: at + Duration::from_secs(15),
             progress: (at, 0.0),
             log_loss_reported: false,
+            reserved_mb: if self.profile.admitted { self.profile.reservation_mb(workers) } else { 0 },
+            over_reservation_reported: false,
+            pressure: None,
         })
     }
 
@@ -282,6 +313,7 @@ impl Supervisor {
             host_load: host.as_ref().and_then(|h| h.load1),
             pressure: host.as_ref().and_then(|h| h.pressure),
         };
+        self.note_pressure(live, host.as_ref());
         let usage = &mut live.meter.usage;
         usage.min_host_available_mb = [usage.min_host_available_mb, sample.host_available_mb].into_iter().flatten().min();
         usage.max_host_swap_mb = [usage.max_host_swap_mb, sample.host_swap_mb].into_iter().flatten().max();
@@ -299,7 +331,78 @@ impl Supervisor {
             resources::measure(&self.store, &self.config, self.id());
             live.next_resources = Instant::now() + Duration::from_secs(15);
         }
+        self.note_over_reservation(live, used.map(|u| u.rss_mb));
+        if let Some(stop) = self.gives_way_to_pressure(live) {
+            return Some(stop);
+        }
         self.stalled(live, used.map(|u| u.cpu_seconds))
+    }
+
+    /// A run that holds well over what its profile reserved was admitted on a wrong figure: said once,
+    /// so that the profile gets corrected. Admission is not fooled meanwhile: what the run holds is
+    /// already missing from the machine's available memory.
+    fn note_over_reservation(&self, live: &mut Live, rss_mb: Option<u64>) {
+        let Some(rss_mb) = rss_mb.filter(|_| live.reserved_mb > 0 && !live.over_reservation_reported) else {
+            return;
+        };
+        if holds_too_much(live.reserved_mb, rss_mb) {
+            live.over_reservation_reported = true;
+            let detail = serde_json::json!({ "profile": self.request.profile, "reserved_mb": live.reserved_mb, "rss_mb": rss_mb });
+            let _ = store::incident(self.store.conn(), Some(self.id()), "over-reservation", detail);
+        }
+    }
+
+    /// Follows critical memory pressure while the run is going: when it begins and ends goes on the
+    /// run's record, and once per episode on the machine's.
+    fn note_pressure(&self, live: &mut Live, host: Option<&host::HostSample>) {
+        let conn = self.store.conn();
+        let level = host.and_then(|host| host.pressure).filter(|level| *level >= self.config.pressure_limit);
+        let at = Instant::now();
+        match (level, live.pressure) {
+            (Some(level), None) => {
+                live.pressure = Some((at, at));
+                let available = host.and_then(|host| host.available_mb);
+                self.event("pressure", serde_json::json!({ "level": level, "host_available_mb": available }));
+                // One line for the machine, however many runs see the same episode.
+                if store::claim_due(conn, "pressure_noted_at", PRESSURE_NOTE_EVERY) {
+                    let going: Vec<String> = going(conn).into_iter().map(|row| row.view.id).collect();
+                    let detail = serde_json::json!({ "level": level, "host_available_mb": available, "runs": going });
+                    let _ = store::incident(conn, None, "pressure-while-running", detail);
+                }
+            }
+            (Some(_), Some((since, counted))) => {
+                let usage = &mut live.meter.usage;
+                usage.pressure_seconds = Some(usage.pressure_seconds.unwrap_or(0.0) + (at - counted).as_secs_f64());
+                live.pressure = Some((since, at));
+            }
+            (None, Some((since, _))) => {
+                live.pressure = None;
+                self.event("pressure-over", serde_json::json!({ "seconds": (at - since).as_secs_f64() }));
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Under the `shed` policy, the stop for the run that must give way to pressure that has lasted.
+    fn gives_way_to_pressure(&self, live: &Live) -> Option<Stop> {
+        let lasted = live.pressure.map(|(since, _)| since.elapsed().as_secs_f64())?;
+        let grace = self.config.pressure_grace_secs as f64;
+        let sheds = self.config.under_pressure == "shed" && !self.profile.interactive && lasted >= grace && self.gives_way(grace);
+        sheds.then_some(Stop::Pressure(lasted))
+    }
+
+    /// True when this is the run to stop: the last to start of several background runs, with nothing
+    /// shed in the last `grace` seconds. Every supervisor reads the same ledger, so they agree on which
+    /// one it is; and the claim makes one give way at a time, so that the pressure can be seen to ease
+    /// before another does.
+    fn gives_way(&self, grace: f64) -> bool {
+        let conn = self.store.conn();
+        let background: Vec<RunRow> =
+            going(conn).into_iter().filter(|row| !self.config.profile(&row.view.profile).is_some_and(|profile| profile.interactive)).collect();
+        let last = background
+            .iter()
+            .max_by(|a, b| a.view.started.partial_cmp(&b.view.started).unwrap_or(std::cmp::Ordering::Equal).then(a.view.id.cmp(&b.view.id)));
+        background.len() > 1 && last.is_some_and(|row| row.view.id == self.id()) && store::claim_due(conn, "shed_at", grace)
     }
 
     fn stalled(&self, live: &mut Live, cpu: Option<f64>) -> Option<Stop> {
@@ -397,6 +500,11 @@ impl Supervisor {
             queue::note_oom_kill(self.store.conn(), &host::boot_id(), now());
         }
         self.note_machine_at_the_end();
+        if let Some((_, counted)) = live.pressure.take() {
+            // It ended with the machine still under pressure: the time since the last look counts too.
+            let usage = &mut live.meter.usage;
+            usage.pressure_seconds = Some(usage.pressure_seconds.unwrap_or(0.0) + counted.elapsed().as_secs_f64());
+        }
         let test = self.request.test || self.request.profile == "test-suite";
         let outcome = classify::classify(&Facts { exit, stop, test, kernel: evidence });
         let summary = live.log.close();
@@ -470,6 +578,10 @@ pub fn supervise(request: Request, options: Options) -> i32 {
             return exit::REJECTED;
         }
     };
+    if let Err(error) = store::bind_machine(store.conn(), &host::machine_id()) {
+        eprintln!("forjen: {error}");
+        return exit::REJECTED;
+    }
     let known = config.profile(&request.profile);
     let unknown =
         known.is_none().then(|| format!("`{}` is not a profile of this machine: it knows {}", request.profile, config.profile_names().join(", ")));
@@ -483,5 +595,19 @@ pub fn supervise(request: Request, options: Options) -> i32 {
             }
         },
         None => supervisor.drive(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_too_much;
+
+    #[test]
+    fn a_run_holds_too_much_only_well_past_what_it_reserved() {
+        assert!(!holds_too_much(4096, 4096));
+        assert!(!holds_too_much(4096, 5376), "a quarter and the slack are allowed for");
+        assert!(holds_too_much(4096, 5377));
+        assert!(!holds_too_much(64, 300));
+        assert!(holds_too_much(64, 400));
     }
 }

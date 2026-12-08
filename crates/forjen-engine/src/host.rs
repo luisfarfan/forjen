@@ -88,6 +88,15 @@ pub fn disk_free_mb(path: &Path) -> Option<u64> {
 }
 
 /// What changes when the machine restarts, or nothing when it cannot be read.
+/// What names this machine across restarts, or nothing where it has no such name (many containers).
+pub fn machine_id() -> String {
+    if cfg!(target_os = "linux") {
+        let read = |file: &str| std::fs::read_to_string(file).ok().map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
+        return read("/etc/machine-id").or_else(|| read("/var/lib/dbus/machine-id")).unwrap_or_default();
+    }
+    macos::machine_id()
+}
+
 pub fn boot_id() -> String {
     if cfg!(target_os = "linux") {
         return std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default();
@@ -250,8 +259,8 @@ pub mod linux {
     /// Percent of the last ten seconds in which every task was stalled on memory that counts as critical.
     const CRITICAL_STALL: f64 = 10.0;
 
-    fn pressure(proc: &Path) -> Option<f64> {
-        let text = read(&proc.join("pressure/memory"))?;
+    fn pressure(file: &Path) -> Option<f64> {
+        let text = read(file)?;
         let full = text.lines().find(|line| line.starts_with("full "))?;
         let avg10: f64 = full.split_whitespace().find_map(|part| part.strip_prefix("avg10="))?.parse().ok()?;
         Some((avg10 / CRITICAL_STALL).min(1.0))
@@ -266,13 +275,17 @@ pub mod linux {
             host.swap_used_mb = meminfo(&text, "SwapTotal").zip(meminfo(&text, "SwapFree")).map(|(total, free)| total.saturating_sub(free));
             host.shared_mb = meminfo(&text, "Shmem");
         }
-        host.pressure = pressure(proc);
+        // Where a memory limit applies, tasks stall against that limit long before the whole machine
+        // notices: the pressure that counts is the worse of the two.
+        let limits = limits(proc, cgroup);
+        let inside = limits.memory_dir.as_ref().and_then(|dir| pressure(&dir.join("memory.pressure")));
+        host.pressure = [pressure(&proc.join("pressure/memory")), inside].into_iter().flatten().reduce(f64::max);
         host.oom_kills = oom_kills(proc, cgroup).or_else(|| host_oom_kills(proc));
         let optional = [("memory pressure", host.pressure.is_none()), ("kills for memory", host.oom_kills.is_none())];
         host.unknown
             .extend(optional.iter().filter(|(_, absent)| *absent).map(|(name, _)| format!("{name} (not reported here: not part of admission)")));
         host.cpu_ticks = host_ticks(proc);
-        apply(host, &limits(proc, cgroup));
+        apply(host, &limits);
     }
 
     /// A capped machine answers for its own ceiling: its cores, its memory, its own CPU counter.
@@ -332,6 +345,10 @@ pub mod macos {
         capture("/usr/sbin/sysctl", &["-n", name], TOOL_LIMIT).map(|text| text.trim().to_string())
     }
 
+    pub fn machine_id() -> String {
+        sysctl("kern.uuid").unwrap_or_default()
+    }
+
     pub fn boot_id() -> String {
         sysctl("kern.boottime").and_then(|text| Some(text.split("sec = ").nth(1)?.split(',').next()?.trim().to_string())).unwrap_or_default()
     }
@@ -376,6 +393,15 @@ mod tests {
         write(root, "proc/pressure/memory", "some avg10=12.50 avg60=1.00 avg300=0.10 total=1\nfull avg10=2.50 avg60=0.00 avg300=0.00 total=0\n");
     }
 
+    /// A machine whose process lives in the cgroup `ci/job`, under a memory limit of 7168 MiB with 3072 in use.
+    fn in_memory_limited_job(root: &Path) {
+        machine(root);
+        write(root, "proc/self/cgroup", "0::/ci/job\n");
+        write(root, "cg/cgroup.controllers", "cpu memory\n");
+        write(root, "cg/ci/memory.max", "7516192768\n");
+        write(root, "cg/ci/memory.current", "3221225472\n");
+    }
+
     #[test]
     fn an_uncapped_linux_machine_reports_the_host() {
         let dir = tempfile::tempdir().unwrap();
@@ -392,13 +418,27 @@ mod tests {
     }
 
     #[test]
+    fn pressure_is_the_worse_of_the_machine_and_the_memory_limit_this_process_lives_under() {
+        let dir = tempfile::tempdir().unwrap();
+        in_memory_limited_job(dir.path());
+        let (proc, cg) = (dir.path().join("proc"), dir.path().join("cg"));
+        let pressure = || {
+            let mut host = HostSample { cores: 8, at: 100.0, ..HostSample::default() };
+            linux::fill(&mut host, &proc, &cg);
+            host.pressure
+        };
+        assert_eq!(pressure(), Some(0.25), "no figure for the limit: the machine's");
+        // Tasks inside the limit stall while the machine as a whole has memory to spare.
+        write(dir.path(), "cg/ci/memory.pressure", "some avg10=80.00 avg60=0 avg300=0 total=1\nfull avg10=30.00 avg60=0 avg300=0 total=1\n");
+        assert_eq!(pressure(), Some(1.0));
+        write(dir.path(), "cg/ci/memory.pressure", "some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n");
+        assert_eq!(pressure(), Some(0.25), "calm inside does not hide the machine's own");
+    }
+
+    #[test]
     fn a_capped_machine_reports_its_own_ceiling() {
         let dir = tempfile::tempdir().unwrap();
-        machine(dir.path());
-        write(dir.path(), "proc/self/cgroup", "0::/ci/job\n");
-        write(dir.path(), "cg/cgroup.controllers", "cpu memory\n");
-        write(dir.path(), "cg/ci/memory.max", "7516192768\n");
-        write(dir.path(), "cg/ci/memory.current", "3221225472\n");
+        in_memory_limited_job(dir.path());
         write(dir.path(), "cg/ci/memory.stat", "anon 1\ninactive_file 1073741824\n");
         write(dir.path(), "cg/ci/memory.events", "low 0\noom 2\noom_kill 3\n");
         write(dir.path(), "cg/ci/job/cpu.max", "600000 100000\n");

@@ -20,6 +20,11 @@ pub struct Profile {
     /// Memory the run is expected to need whatever its width, and what each worker adds to it.
     pub memory_mb: u64,
     pub worker_memory_mb: u64,
+    /// Storage the run is expected to write: on disk, and in tmpfs (which lives in memory, so it is
+    /// counted against memory too). Both are held in full while the run goes: the engine measures a
+    /// run's processes, not what they write.
+    pub disk_mb: u64,
+    pub tmpfs_mb: u64,
     /// How much its processes yield the CPU to everything else (0 to 19).
     pub nice: u8,
     /// Stop the run when its processes use no CPU for this long. Off unless set: a command that waits
@@ -39,6 +44,8 @@ impl Default for Profile {
             max_workers: 1,
             memory_mb: 1024,
             worker_memory_mb: 0,
+            disk_mb: 0,
+            tmpfs_mb: 0,
             nice: 10,
             stall_timeout_secs: None,
             run_timeout_secs: None,
@@ -48,9 +55,14 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// What a run of this profile reserves once admitted with `workers`.
+    /// The memory the processes of a run of this profile reserve once admitted with `workers`.
     pub fn reservation_mb(&self, workers: u32) -> u64 {
         self.memory_mb + self.worker_memory_mb * u64::from(workers)
+    }
+
+    /// Everything of the machine's memory such a run takes: its processes and what it writes to tmpfs.
+    pub fn ram_mb(&self, workers: u32) -> u64 {
+        self.reservation_mb(workers) + self.tmpfs_mb
     }
 }
 
@@ -102,11 +114,29 @@ pub struct Adapter {
     /// it no longer exists. Without a probe, ownership cannot be proven and nothing is ever removed.
     pub probe: Vec<String>,
     pub release: Vec<String>,
-    /// Prints the megabytes the resource occupies now.
+    /// Prints what the resource occupies now, each figure with its dimension: `memory N`, `disk N`,
+    /// `tmpfs N` (megabytes). A dimension the adapter cannot measure is left out.
     pub usage: Vec<String>,
     /// Prints everything of this kind that exists on the machine, one per line: its name and, after a
-    /// tab, the megabytes it occupies. What nobody registered is reported as unowned and never removed.
+    /// tab, its sizes in the same form (`disk=12 tmpfs=3`). What nobody registered is reported as
+    /// unowned and never removed.
     pub list: Vec<String>,
+    pub timeout_secs: Option<u64>,
+}
+
+/// Another machine's FORJEN, reached through a command this machine already has.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Remote {
+    /// What runs one shell command line on that machine: `["ssh", "-o", "BatchMode=yes", "builder"]`,
+    /// `["orb", "-m", "ci", "sh", "-c"]`. FORJEN adds the line as one last argument, already quoted.
+    pub command: Vec<String>,
+    /// FORJEN on that machine.
+    pub binary: String,
+    /// The name that machine gives itself in its runs (their `origin`): a run brought from it is then
+    /// known to have its log there.
+    pub origin: String,
+    /// How long an answer may take when its runs are brought here. Looking at it has no limit.
     pub timeout_secs: Option<u64>,
 }
 
@@ -148,6 +178,12 @@ pub struct Config {
     pub pressure_limit: f64,
     /// Nothing starts for this long after the kernel was seen to kill a process for memory.
     pub oom_cooldown_secs: u64,
+    /// What happens when memory pressure turns critical while runs are going. `report`: it is written
+    /// on their record and nothing is stopped. `shed`: when it has lasted `pressure_grace_secs` and
+    /// several background runs are going, the one that started last is stopped (exit 75, a failure of
+    /// the machine): the least work is lost, and what the kernel would kill instead is anyone's guess.
+    pub under_pressure: String,
+    pub pressure_grace_secs: u64,
     /// With more than this share of memory in tmpfs and shared segments, runs go one at a time: that
     /// memory cannot be reclaimed, and whatever fills it may not be this engine's to remove.
     pub shared_memory_limit: f64,
@@ -162,9 +198,16 @@ pub struct Config {
     pub peers: Vec<Peer>,
     pub peer_slots: Option<PeerSlots>,
     pub resources: BTreeMap<String, Adapter>,
+    /// The other machines whose history, logs and queue can be read from this one, by name.
+    pub remotes: BTreeMap<String, Remote>,
     pub logs: Logs,
     /// Labels to record on every run, each read from the named environment variable when it is set.
     pub correlation: BTreeMap<String, String>,
+}
+
+/// The file the settings of the queue in `home` are read from.
+pub fn settings_file(home: &Path) -> PathBuf {
+    if crate::authority::is_shared(home) { crate::authority::machine_settings() } else { home.join("config.toml") }
 }
 
 impl Default for Config {
@@ -178,6 +221,8 @@ impl Default for Config {
             swap_limit: 0.5,
             pressure_limit: 1.0,
             oom_cooldown_secs: 120,
+            under_pressure: "report".into(),
+            pressure_grace_secs: 20,
             shared_memory_limit: 0.35,
             min_disk_free_mb: 2048,
             queue_timeout_secs: 1800,
@@ -187,6 +232,7 @@ impl Default for Config {
             peers: Vec::new(),
             peer_slots: None,
             resources: BTreeMap::new(),
+            remotes: BTreeMap::new(),
             logs: Logs::default(),
             correlation: BTreeMap::new(),
         }
@@ -211,13 +257,31 @@ struct Legacy {
 }
 
 impl Config {
-    /// Reads `<home>/config.toml`. A missing file is the defaults; a file that does not parse is an
-    /// error, because guessing the limits of a machine is how it gets saturated.
+    /// The settings of the queue in `home`. A missing file is the defaults; a file that does not parse
+    /// is an error, because guessing the limits of a machine is how it gets saturated.
+    ///
+    /// Settings name commands that whoever uses the queue runs, so they are read only from a file
+    /// nobody else can have written. A queue of one user keeps them in `<home>/config.toml`, which
+    /// must be that user's, in a directory only they write. A queue several users share is laid out
+    /// by the machine's administrator, and its settings are the administrator's too, beside the
+    /// declaration: nothing inside the queue is read, however the process came to it.
     pub fn load(home: &Path) -> Result<Config, String> {
+        if crate::authority::is_shared(home) {
+            return Config::of_machine(&crate::authority::machine_settings(), 0);
+        }
         let file = home.join("config.toml");
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(_) => return Config::default().finish(),
+        Config::parse(&file, crate::authority::trusted_text(&file, crate::sys::effective_uid())?, true)
+    }
+
+    /// The settings of a queue its users share: a file that `owner` alone can have written.
+    pub fn of_machine(file: &Path, owner: u32) -> Result<Config, String> {
+        Config::parse(file, crate::authority::trusted_text(file, owner)?, false)
+    }
+
+    /// `environment`: whether the process may say what kind of machine this is. Not on a queue it shares.
+    fn parse(file: &Path, text: Option<String>, environment: bool) -> Result<Config, String> {
+        let Some(text) = text else {
+            return Config::default().finish(environment);
         };
         let machine: MachineFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut config = machine.engine.unwrap_or_default();
@@ -227,29 +291,69 @@ impl Config {
             config.memory_floor_mb = old.min_free_mb.unwrap_or(config.memory_floor_mb);
             config.queue_timeout_secs = old.max_wait_secs.unwrap_or(config.queue_timeout_secs);
         }
-        config.finish().map_err(|e| format!("{}: {e}", file.display()))
+        config.finish(environment).map_err(|e| format!("{}: {e}", file.display()))
     }
 
     /// Applies the environment and checks the values.
-    fn finish(mut self) -> Result<Config, String> {
-        if let Ok(role) = std::env::var("FORJEN_ENGINE_ROLE") {
+    fn finish(mut self, environment: bool) -> Result<Config, String> {
+        if let Some(role) = std::env::var("FORJEN_ENGINE_ROLE").ok().filter(|_| environment) {
             self.role = role;
+        }
+        self.check_choices()?;
+        self.check_profiles()?;
+        self.check_remotes()?;
+        self.check_redactions()?;
+        Ok(self)
+    }
+
+    /// The settings that take one of a few words, and the grace that must be at least a second.
+    fn check_choices(&self) -> Result<(), String> {
+        // With none, the first figure that says "critical" would already stop a run: it takes a second look.
+        if self.pressure_grace_secs == 0 {
+            return Err("engine.pressure_grace_secs is 0: it is at least 1".into());
         }
         if !matches!(self.role.as_str(), "workstation" | "ci") {
             return Err(format!("engine.role is `{}`: it is `workstation` or `ci`", self.role));
         }
+        if !matches!(self.under_pressure.as_str(), "report" | "shed") {
+            return Err(format!("engine.under_pressure is `{}`: it is `report` or `shed`", self.under_pressure));
+        }
         if !matches!(self.orphans.as_str(), "terminate" | "report") {
             return Err(format!("engine.orphans is `{}`: it is `terminate` or `report`", self.orphans));
         }
+        Ok(())
+    }
+
+    fn check_profiles(&self) -> Result<(), String> {
         for (name, profile) in &self.profiles {
             if profile.min_workers == 0 || profile.max_workers < profile.min_workers || profile.nice > 19 {
                 return Err(format!("engine.profiles.{name}: workers go from at least 1 up to max_workers, and nice from 0 to 19"));
             }
         }
+        Ok(())
+    }
+
+    /// Each remote needs a plain name and a command; one that names no binary runs `forjen`.
+    fn check_remotes(&mut self) -> Result<(), String> {
+        for (name, remote) in &mut self.remotes {
+            let plain = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !plain || remote.command.is_empty() {
+                return Err(format!(
+                    "engine.remotes.{name}: a machine has a name of lowercase letters, digits and dashes, and the command that reaches it"
+                ));
+            }
+            if remote.binary.is_empty() {
+                remote.binary = "forjen".into();
+            }
+        }
+        Ok(())
+    }
+
+    fn check_redactions(&self) -> Result<(), String> {
         for pattern in &self.logs.redact {
             regex::Regex::new(pattern).map_err(|e| format!("engine.logs.redact `{pattern}`: {e}"))?;
         }
-        Ok(self)
+        Ok(())
     }
 
     pub fn is_ci(&self) -> bool {
@@ -282,6 +386,52 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join("config.toml"), text).unwrap();
         Config::load(home.path())
+    }
+
+    #[test]
+    fn settings_are_read_only_from_a_file_nobody_else_can_have_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("config.toml");
+        let allow = |path: &Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::write(&file, "[engine]\nslots = 7\n").unwrap();
+        allow(&file, 0o644);
+        assert_eq!(Config::load(home.path()).unwrap().slots, Some(7));
+        // A directory, or a file, somebody else may write: the settings could be theirs.
+        allow(home.path(), 0o770);
+        assert!(Config::load(home.path()).unwrap_err().contains("the directory it is in"));
+        allow(home.path(), 0o700);
+        allow(&file, 0o664);
+        assert!(Config::load(home.path()).unwrap_err().contains("writable by nobody else"));
+        // A link is not followed to a file that would pass.
+        let real = home.path().join("real.toml");
+        std::fs::rename(&file, &real).unwrap();
+        allow(&real, 0o644);
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(Config::load(home.path()).unwrap_err().contains("a link is not followed"));
+        // And in the directory of a queue several users share nothing is read at all: its settings
+        // are the administrator's, however the process came to the queue.
+        crate::authority::lay_out(home.path());
+        assert_eq!(settings_file(home.path()), crate::authority::machine_settings());
+    }
+
+    #[test]
+    fn the_settings_of_a_shared_queue_are_the_administrators_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let etc = tempfile::tempdir().unwrap();
+        let (file, me) = (etc.path().join("config.toml"), nix::unistd::Uid::effective().as_raw());
+        std::fs::set_permissions(etc.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Config::of_machine(&file, me).unwrap().enabled, "no file is the defaults");
+        std::fs::write(&file, "[engine]\nslots = 3\n[engine.remotes.ci]\ncommand = ['ssh', 'ci']\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let config = Config::of_machine(&file, me).unwrap();
+        assert_eq!((config.slots, config.remotes.len()), (Some(3), 1));
+        // Settings name commands every user of the queue runs: nobody but the administrator writes them.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(Config::of_machine(&file, me).unwrap_err().contains("writable by nobody else"));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Config::of_machine(&file, me + 1).unwrap_err().contains("must belong to the user it is for"));
+        assert!(load("[engine]\npressure_grace_secs = 0\n").unwrap_err().contains("at least 1"));
     }
 
     #[test]

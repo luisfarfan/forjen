@@ -90,6 +90,7 @@ impl Lab {
             .current_dir(self.repo())
             .args(args)
             .env("FORJEN_HOME", self.dir.path().join("home"))
+            .env("FORJEN_ISOLATED_ENGINE", self.dir.path().join("home"))
             .env("COUNTER", self.dir.path().join("counter"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             // The tests may themselves run in a pipeline: what they start is not in one unless it says so.
@@ -267,7 +268,7 @@ fn a_declared_function_that_moved_away_fails_the_change() {
     lab.write("stock.py", "from ledger import AUDIT, allow, take\n");
     let ran = lab.mutate(&["--base", "main"]);
     assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
-    let message = "critical function take left stock.py (moved, renamed or deleted): update mutation.targets in the same change";
+    let message = "critical function take left stock.py (moved or renamed: update mutation.targets in the same change; deleted: stop declaring it first, in a change of its own)";
     assert_eq!(ran.json()["missing"][0], serde_json::json!({"path": "stock.py", "entity": "take", "invariant": "stock", "message": message}));
     let text = lab.forjen(&["mutate", "--base", "main"]);
     assert!(text.out.contains(&format!("stock.py:1: [mutation] {message}")), "{}", text.out);
@@ -359,4 +360,28 @@ fn a_profile_without_targets_has_nothing_to_judge_and_the_schema_is_published() 
     assert!(lab.forjen(&["schema"]).out.lines().any(|l| l == "mutation-report"));
     let schema = lab.forjen(&["schema", "mutation-report"]).json();
     assert!(schema["properties"]["targets"].is_object());
+}
+
+#[test]
+fn a_change_is_not_judged_by_a_score_it_lowered_nor_spared_a_function_it_stopped_declaring() {
+    if !python3() {
+        return;
+    }
+    let lab = Lab::new(STOCK, WEAK, &["take"]);
+    // The change edits the critical function and, in the same breath, asks less of its tests.
+    lab.write("stock.py", &STOCK.replace("return stock - qty", "left = stock - qty\n    return left"));
+    lab.write("forjen.toml", &profile("stock.py", &["take"]).replace("min_score = 0.8", "min_score = 0.1"));
+    let lowered = lab.mutate(&["--base", "main"]);
+    assert_eq!(lowered.code, 1, "{}{}", lowered.out, lowered.err);
+    assert!(lab.forjen(&["mutate", "--base", "main"]).err.contains("(minimum 0.8 per function)"), "the base's score governs");
+    // Or stops calling it critical at all, while it is still there.
+    let runs = lab.runs();
+    lab.write("forjen.toml", "schema = 1\n");
+    let dropped = lab.mutate(&["--base", "main"]);
+    assert_eq!(dropped.code, 1, "{}{}", dropped.out, dropped.err);
+    let said = dropped.json()["missing"][0]["message"].as_str().unwrap().to_string();
+    assert!(said.contains("take is still in stock.py and this change stopped declaring it"), "{said}");
+    assert_eq!(lab.runs(), runs, "the base's command was approved by nobody here: it did not run");
+    // Without a base there is nothing to compare with: the profile at hand is the whole story.
+    assert_eq!(lab.mutate(&[]).code, 0);
 }

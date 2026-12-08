@@ -126,19 +126,35 @@ impl Closing<'_> {
         if rebooted {
             return self.abandon(row, &format!("the machine restarted while it was {was}"), false);
         }
-        let mine = owned(row, table);
+        let mut mine = owned(row, table);
         let loose = unrecorded(row, table, &mine);
-        if !loose.is_empty() {
-            let detail = serde_json::json!({ "pids": loose, "why": "in the run's process group, but not recorded by its supervisor: left running" });
-            store::incident(self.store.conn(), Some(&row.view.id), "unproven-processes", detail)?;
-            self.report.unproven.push(Unproven { run: row.view.id.clone(), pids: loose.clone() });
+        // A ledger somebody else may write says what they wrote: what it records about a process is
+        // a claim. The process's own environment is not. One that does not name the run there, or
+        // that cannot be asked, is never signalled: it keeps the run open and is named. Only a ledger
+        // in a directory this user alone writes is taken at its word.
+        let own_ledger = store::ledger_file(self.home).parent().is_some_and(crate::sys::only_mine);
+        let claimed: Vec<i32> =
+            if own_ledger { Vec::new() } else { mine.keys().copied().filter(|pid| procs::names_run(*pid, &row.view.id) != Some(true)).collect() };
+        mine.retain(|pid, _| !claimed.contains(pid));
+        for (pids, why) in [
+            (&loose, "in the run's process group, but not recorded by its supervisor: left running"),
+            (
+                &claimed,
+                "recorded as part of the run in a ledger several users write, and not confirmed by the process itself (its environment does not name the run, or is not this user's to read): left running",
+            ),
+        ] {
+            if !pids.is_empty() {
+                store::incident(self.store.conn(), Some(&row.view.id), "unproven-processes", serde_json::json!({ "pids": pids, "why": why }))?;
+                self.report.unproven.push(Unproven { run: row.view.id.clone(), pids: pids.clone() });
+            }
         }
-        if mine.is_empty() {
+        if mine.is_empty() && claimed.is_empty() {
             return self.abandon(row, &format!("its supervisor ended while it was {was}, without closing it"), !loose.is_empty());
         }
-        if self.config.orphans != "terminate" {
+        if self.config.orphans != "terminate" || mine.is_empty() {
             if store::update(self.store.conn(), &row.view.id, "ended IS NULL AND state != 'orphaned'", &[("state", &"orphaned")])? {
-                store::event(self.store.conn(), &row.view.id, "orphaned", serde_json::json!({ "pids": mine.keys().collect::<Vec<_>>() }))?;
+                let pids: Vec<&i32> = mine.keys().chain(&claimed).collect();
+                store::event(self.store.conn(), &row.view.id, "orphaned", serde_json::json!({ "pids": pids }))?;
             }
             self.report.orphaned.push(row.view.id.clone());
             return Ok(());
@@ -147,7 +163,7 @@ impl Closing<'_> {
         self.report.processes_stopped += stopped;
         let survived = mine.len() as u32 - stopped;
         let reason = format!("its supervisor ended while it was {was}; {stopped} process(es) proven to be its own were stopped");
-        self.abandon(row, &reason, survived > 0 || !loose.is_empty())
+        self.abandon(row, &reason, survived > 0 || !loose.is_empty() || !claimed.is_empty())
     }
 }
 
@@ -261,6 +277,24 @@ mod tests {
         let closed = view(&store, "running1");
         assert_eq!((closed.state, closed.cleanup.as_str()), (RunState::Abandoned, "cleaned"));
         assert!(closed.reason.contains("1 process(es) proven to be its own were stopped"));
+    }
+
+    #[test]
+    fn a_ledger_somebody_else_may_write_is_not_taken_at_its_word() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, store) = setup();
+        // Whoever else writes in the directory could have written the row. The process it names says
+        // nothing of the run (its environment does not name it, or cannot be asked): it is left alone.
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o770)).unwrap();
+        let mut claimed = sleeper();
+        insert(&store, &dead_supervisor_row("claimed1", "running", Some(&claimed)));
+        let report = dead_runs(&store, &Config::default(), home.path(), None, 0).unwrap();
+        assert_eq!((report.processes_stopped, report.unproven.len()), (0, 1));
+        assert_eq!(report.orphaned, ["claimed1"]);
+        assert_eq!(view(&store, "claimed1").state, RunState::Orphaned);
+        assert!(claimed.try_wait().unwrap().is_none(), "the process is still running");
+        claimed.kill().unwrap();
+        claimed.wait().unwrap();
     }
 
     #[test]

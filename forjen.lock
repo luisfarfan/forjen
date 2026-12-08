@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "forjen": "0.1.0",
+  "forjen": "0.2.0",
   "mode": "versioned",
   "packs": [
     {
       "name": "core",
       "version": "0.1.0",
-      "sha256": "258fcb62a5139a48588f7cbbc10b66fd3b2469e17acfed7b6ebb38592e0cb8e5",
+      "sha256": "ba87cfd7ed00ff9dd4f079448276b3b8938523dac9a1e06509b25f5e5c75cd2f",
       "origin": "embedded"
     }
   ],
@@ -78,7 +78,7 @@
     {
       "path": "AGENTS.md",
       "kind": "block",
-      "sha256": "3962391dfbe6f45563506015160100ef326a17a4e06a9abdd843a75b6e518f63",
+      "sha256": "4eaa73517c349028d889acc7c277c8c2f4908fe2b2ec961ba841d903507410cf",
       "source": "core/agents/block.md"
     },
     {

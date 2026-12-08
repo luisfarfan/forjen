@@ -94,6 +94,23 @@ impl<'l> Source<'l> {
         &self.imports
     }
 
+    /// The body of a function as it is written, without the indentation it sits at: the same text
+    /// for a function that only changed its name or its place. `None` when the file has no such function.
+    pub fn body(&self, name: &str) -> Option<String> {
+        let function = self.node_of(name)?;
+        let Some(body) = function.child_by_field_name(&self.def.body) else {
+            return Some(String::new());
+        };
+        // The first line starts at the node; the others carry the indentation of the line the body starts on.
+        let line = &self.text[self.text[..body.start_byte()].rfind('\n').map_or(0, |at| at + 1)..];
+        let base = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let lines = self.text_of(body).lines().enumerate().map(|(index, line)| {
+            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+            line[if index == 0 { 0 } else { indent.min(base) }..].trim_end()
+        });
+        Some(lines.collect::<Vec<_>>().join("\n"))
+    }
+
     /// The functions whose lines the change edits. The caller says whether the file is touched at all.
     pub fn edited(&self, edits: &dyn Fn(u32, u32) -> bool) -> BTreeSet<String> {
         self.functions().filter(|e| edits(e.line, e.end)).map(|e| e.name.clone()).collect()
@@ -607,7 +624,7 @@ fn left(declared: &Declared) -> Missing {
         entity: declared.function.clone(),
         invariant: declared.invariant.clone(),
         message: format!(
-            "critical function {} left {} (moved, renamed or deleted): update mutation.targets in the same change",
+            "critical function {} left {} (moved or renamed: update mutation.targets in the same change; deleted: stop declaring it first, in a change of its own)",
             declared.function, declared.path
         ),
     }

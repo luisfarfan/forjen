@@ -76,7 +76,13 @@ impl Ctx {
     }
 }
 
-/// State of this machine and user: trust decisions, the engine's ledger and logs, local packs.
+/// The queue of this machine: the engine's ledger, its logs and its settings. It is not placed by
+/// `FORJEN_HOME`: every process of the machine must find the same one (`forjen_engine::authority`).
+pub fn queue() -> Result<forjen_engine::authority::Authority, String> {
+    forjen_engine::authority::resolve()
+}
+
+/// State of this user alone: trust decisions and local packs.
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("FORJEN_HOME") {
         return PathBuf::from(dir);

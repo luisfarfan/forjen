@@ -1,6 +1,9 @@
 # Commands
 
-Every command accepts `-C DIR`. Exit codes are the contract:
+Every command accepts `-C DIR`. The commands of `forjen runs` and `forjen engine` that read history or
+speak to a queue also accept `--remote MACHINE`, which asks another machine instead of this one (see
+[`runs` and `engine`](#forjen-runs-listshowexplainlogsexportimportobservecancelprunesynccurrent) below).
+Exit codes are the contract:
 
 | Code | Meaning |
 | --- | --- |
@@ -83,6 +86,13 @@ passes, the tests did not notice the break (the mutant *survived*).
   to another module stays under the tests of the function that calls it ([what is followed and what is
   not](limitations.md)). A declared function that `REV` had at its path and the head no longer has is a
   finding (`critical function … left …`): the declaration must move with the code.
+- With `--base`, what `REV` declared governs as well. The score each function is judged by is the
+  higher of `REV`'s `min_score` and the head's, so a change is not judged by a score it lowered itself. A
+  function `REV` declared that is still in its file and that the change no longer declares fails the
+  change (`critical function … is still in … and this change stopped declaring it`) without running
+  anything: its test command is `REV`'s, and nobody approved it here. A function stops being critical in
+  a change of its own that touches only the profile and says who decided it
+  ([profile.md](profile.md#which-profile-applies)).
 - The commands are the repository's own, so `forjen mutate` refuses (exit `126`, nothing runs) until
   they are approved, like `verify`. The `test` of each target is part of what `forjen trust` shows and
   fingerprints.
@@ -191,13 +201,14 @@ as they are.
 | `--retries N` | Try again when the machine failed and not the command |
 | `--report FILE` | Write how it ended as JSON (`run-report` schema) |
 
-Exit code: the command's own when it ran; `75` no room within the wait, `124` time limit, `125`
-rejected or lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
+Exit code: the command's own when it ran; `75` no room within the wait (also: stopped to give way to
+memory pressure, when the machine's `under_pressure` is `"shed"`), `124` time limit, `125` rejected or
+lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
 is printed once each time it changes. Ctrl-C cancels the run and stops everything it started.
 
-## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune`
+## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune|sync|current`
 
-The history of runs on this machine.
+The history of runs on this machine, or, with `--remote MACHINE`, on another one.
 
 - `runs list [--repo R] [--state S] [--class C] [--since HOURS] [--session ID] [--check ID] [--parent RUN]
   [--open] [--limit N] [--json]`: the runs that match, newest first. A repository is named by its path
@@ -206,45 +217,95 @@ The history of runs on this machine.
   measurements, resources, incidents and the runs it started. A run is named by its identifier or the
   beginning of it.
 - `runs explain RUN [--json]`: why it ended as it did, with the evidence, and what is not known.
-- `runs logs RUN [--follow] [--tail BYTES] [--json]`: what it printed, also while it is running.
+- `runs logs RUN [--follow] [--tail BYTES] [--json]`: what it printed, also while it is running. A run
+  that `runs sync` brought from another machine has its log there: it is read from that machine when this
+  queue declares exactly one machine with that run's `origin`; otherwise the command says where the log
+  is and exits `1`.
 - `runs export [--since HOURS] [-o FILE]` and `runs import FILE`: merge the history of machines.
   Importing twice adds nothing.
 - `runs observe FILE`: record a run another system made (`external-run` schema).
 - `runs cancel RUN`: stop a run, or take it out of the queue.
 - `runs prune`: apply the retention of this machine now.
+- `runs sync [NAME…] [--since HOURS]`: bring the finished runs of the named machines (without a name,
+  every machine this queue declares) into this history. By default it asks for what is new since the last
+  sync; `--since` says how many hours back. Logs stay on the machine that wrote them. It imports only
+  runs whose `origin` equals the `origin` declared for that machine (when one is declared), and clamps a
+  finished time ahead of now to now. Exit `1` if any machine failed to answer; the others are still
+  brought.
+- `runs current`: print the identifier of the run the calling process belongs to and exit `0`; exit `1`
+  and print nothing when it belongs to none. It is proven by the process's ancestry (the process or one
+  of its ancestors is a command or a recorded process of an open run), never by `FORJEN_RUN_ID`, which
+  anyone can set.
 
-## `forjen engine status|snapshot|reservations|profiles|reconcile|pause|resume|operate`
+`--remote MACHINE` sends `runs list`, `show`, `logs`, `explain`, `export` and `cancel`, and `engine status`,
+`snapshot`, `profiles`, `operate`, `pause` and `resume`, to the machine of that name declared under
+`[engine.remotes.NAME]` in this queue's settings (its `config.toml`, or `/etc/forjen/config.toml` for the
+machine's queue), and prints what its FORJEN answers, with its exit code. An answer larger than 256 MiB is
+refused. Any other command refuses it (exit `126`). FORJEN opens no connection of its
+own: the machine's `command` (for example `ssh`) is what reaches it. See
+[engine.md](engine.md#one-history-across-machines).
+
+## `forjen engine status|snapshot|reservations|profiles|reconcile|pause|resume|operate|maintain|schedule`
 
 - `engine status`: the machine as admission sees it, what each profile would get now, and the open
   runs. `engine snapshot` is the same as one JSON document (`engine-snapshot` schema) and changes
-  nothing, not even a ledger that does not exist yet.
+  nothing, not even a ledger that does not exist yet. The snapshot's `queue` says which directory
+  answered (`dir`), whose it is (`scope`: `machine`, `user` or `isolated`) and, in `foreign`, the runs of
+  other FORJEN queues seen on the machine.
 - `engine profiles`: the resource profiles of this machine.
-- `engine reconcile [--json]`: close the runs whose supervisors died, release what they provably left
-  behind, and list what exists that nobody registered.
+- `engine reconcile [--json] [--adopt]`: close the runs whose supervisors died, release what they
+  provably left behind, and list what exists that nobody registered. Where somebody else may write the
+  ledger (a queue the machine shares), it signals only a process whose own environment names the run,
+  and reports the others
+  ([engine.md](engine.md#when-a-supervisor-dies)). `--adopt` takes over a queue that another machine left
+  with runs open: they are closed as `abandoned`, all or none. Only for a queue whose other machine no
+  longer uses the directory ([engine.md](engine.md#one-queue-per-machine)).
+- `engine maintain [--json] [--quiet] [--every SECS]`: the periodic work in one pass: close what died,
+  release what it provably left, apply retention, compact the ledger. Safe at any moment and by several
+  at once. `--quiet` prints nothing when there was nothing to do; `--every` records that something calls
+  it that often, so that `doctor` can say when it stops arriving.
+- `engine schedule install [--every 300] [--binary PATH] [--user NAME]`, `status [--user NAME]`,
+  `remove [--user NAME]`: have the machine's scheduler call `engine maintain --quiet --every N` (launchd
+  LaunchAgent `dev.forjen.maintain` on macOS; systemd `forjen-maintain.service` and `.timer` on Linux, in
+  the user's units or, as root, system units in `/etc/systemd/system` named
+  `forjen-maintain-NAME.service` and `.timer`, one pair per user, with `--user NAME`). `--every` is from
+  60 to 86400 seconds. `--binary` must be a full path without quotes, `%`, `$`, a backslash or control
+  characters, and `--user` a plain user name; anything else is refused. `status` exits `1` when
+  maintenance is scheduled and late. See [engine.md](engine.md#periodic-maintenance).
 - `engine pause [--minutes M]` and `engine resume`: hold new admissions. Runs already going continue.
 - `engine operate ACTION [--run RUN] --id ID [--params JSON] [--json]`: one operation (`cancel`,
   `withdraw`, `suspend`, `continue`, `priority`, `pause`, `resume`) with an identifier chosen by the
   caller: asking twice does it once (`engine-operation` schema). Exit `1` when it is refused.
 - `engine reservations`: what this engine holds, for another engine of the machine to count.
 
+`engine status`, `snapshot`, `profiles`, `operate`, `pause` and `resume` also take `--remote MACHINE`.
+
 ## `forjen resource register|tempdir|release|list`
 
 What a run creates outside its own processes. See [engine.md](engine.md#resources).
 
-- `resource register --kind K --name N [--memory-mb M] [--disk-mb D] [--run RUN] [--note TEXT]`: puts
-  it on the books of the run (by default the one this command is inside) and prints the token to
-  store on the resource itself.
+- `resource register --kind K --name N [--memory-mb M] [--disk-mb D] [--tmpfs-mb T] [--run RUN]
+  [--note TEXT]`: puts it on the books of the run (by default the one this command is inside) and prints
+  the token to store on the resource itself. Each figure is in its own dimension and counts against its
+  own measure: `--memory-mb` is what its processes will hold (counted against memory), `--disk-mb` the
+  storage it will take on disk (against free disk), `--tmpfs-mb` the storage it will take in tmpfs
+  (against memory, as tmpfs lives in memory). A figure left out reserves nothing.
 - `resource tempdir [--run RUN]`: creates a private directory that is removed with the run.
 - `resource release --kind K --name N`: says you removed it yourself. Believed only if its adapter
   sees it gone: an adapter that cannot look right now (its service is down) has not seen that, and
   the resource stays on the books. For a kind this machine has no adapter for, your word is all
   there is, and the record says so.
-- `resource list [--all] [--json]`: what is registered and not released.
+- `resource list [--all] [--json]`: what is registered and not released, with what each reserved and
+  what its adapter measured, by dimension.
 
 ## `forjen doctor`
 
 Checks git, history depth, the integration branch, the profile, consent, the programs the checks need,
-the harness version, and the machine: cores, memory, slots, what is running or waiting. It names every
+the harness version, and the machine: which queue it uses and whose it is (`machine`, `user`, or apart
+through `FORJEN_ISOLATED_ENGINE`), whether periodic maintenance is scheduled and arriving, runs of other
+FORJEN queues on the same machine, cores, memory, slots, what is running or waiting. It reports as
+problems a `config.toml` left inside the machine's shared queue (it is not read) and, on a user's own
+queue, a `/proc` mounted with `hidepid`, where another user's queue cannot be seen. It names every
 exception and quarantine that has expired (a problem: it allows nothing and is to be removed or decided
 again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
 
@@ -258,7 +319,15 @@ Prints a JSON Schema. Without a name, the list. See [contracts.md](contracts.md)
 
 ## Machine configuration
 
-`$FORJEN_HOME/config.toml` (default `~/.local/state/forjen/config.toml`), optional:
+The settings are a `config.toml`, optional. Which queue they belong to does not depend on `FORJEN_HOME`,
+`XDG_STATE_HOME` or `$HOME`: the queue is the directory `/etc/forjen/engine.toml` names for every user of
+the machine, or else `.local/state/forjen` in the home the user database gives the user, or the directory
+`FORJEN_ISOLATED_ENGINE` names for a queue apart, which a machine that declares its queue allows only with
+`isolation = "allow"` (`forjen doctor` prints the queue). A user's own queue and a queue apart read
+`config.toml` in the queue's directory. The machine's queue reads `/etc/forjen/config.toml` only, which
+must be root's and writable by nobody else, in a directory that is root's too; a `config.toml` inside the
+shared queue is not read. `FORJEN_HOME` places only the user's trust decisions, local packs and scratch
+copies. See [engine.md](engine.md#one-queue-per-machine).
 
 The `[engine]` table and everything under it is described in [engine.md](engine.md#configuration).
 The `[admission]` table of the first version (`enabled`, `heavy_slots`, `min_free_mb`,

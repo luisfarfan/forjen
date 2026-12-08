@@ -9,10 +9,11 @@
 #     -v "$PWD/scripts/evidence:/evidence:ro" ubuntu:24.04 sh /evidence/linux-memory-limit.sh
 set -eu
 
-export FORJEN_HOME=/tmp/forjen-home
-mkdir -p "$FORJEN_HOME" /tmp/work
+# The queue of this user, where FORJEN finds it by itself: nothing here points at it.
+queue="$HOME/.local/state/forjen"
+mkdir -p "$queue" /tmp/work
 cd /tmp/work
-cat > "$FORJEN_HOME/config.toml" <<'TOML'
+cat > "$queue/config.toml" <<'TOML'
 [engine]
 memory_floor_mb = 16
 interactive_floor_mb = 16

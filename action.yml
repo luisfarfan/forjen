@@ -5,7 +5,7 @@
 #     - uses: luisfarfan/forjen@<tag or sha>
 #       with:
 #         version: v0.2.0
-#         token: ${{ secrets.FORJEN_READ_TOKEN }}
+#         sha256: <the SHA-256 of that release's archive for the runner, to pin what is installed>
 #         fingerprint: <what `forjen trust` shows, pinned here by a person who read the commands>
 #
 # It installs the release it is told (checked against its published SHA-256), works out the base of the
@@ -37,8 +37,13 @@ inputs:
   repository:
     description: The repository that publishes the releases.
     default: luisfarfan/forjen
+  sha256:
+    description: >-
+      The SHA-256 the archive of `version` must have on this runner. The release's own checksum is
+      always checked; with this, a release that was replaced does not install.
+    default: ""
   token:
-    description: A token that can read the releases of that repository (it is private).
+    description: A token that can read the releases of `repository`, when it is not public. Empty to use `github-token`.
     default: ""
   fingerprint:
     description: The fingerprint of the commands of the profile, as `forjen trust` shows it.
@@ -75,7 +80,8 @@ runs:
         FORJEN_BINARY: ${{ inputs.binary }}
         FORJEN_VERSION: ${{ inputs.version }}
         FORJEN_REPOSITORY: ${{ inputs.repository }}
-        GH_TOKEN: ${{ inputs.token }}
+        FORJEN_SHA256: ${{ inputs.sha256 }}
+        GH_TOKEN: ${{ inputs.token != '' && inputs.token || inputs.github-token }}
       run: |
         set -euo pipefail
         if [ -n "$FORJEN_BINARY" ]; then
@@ -100,6 +106,10 @@ runs:
           --pattern "$name.tar.gz" --pattern "$name.tar.gz.sha256"
         # What is run is what was published: the archive against the checksum of its release.
         (cd "$dir" && shasum -a 256 -c "$name.tar.gz.sha256")
+        if [ -n "$FORJEN_SHA256" ]; then
+          got="$(shasum -a 256 "$dir/$name.tar.gz" | cut -d' ' -f1)"
+          test "$got" = "$FORJEN_SHA256" || { echo "::error::forjen: $name.tar.gz is $got, not the pinned $FORJEN_SHA256"; exit 126; }
+        fi
         tar -xzf "$dir/$name.tar.gz" -C "$dir"
         echo "path=$dir/$name/forjen" >> "$GITHUB_OUTPUT"
     - name: verify
