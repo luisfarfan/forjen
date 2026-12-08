@@ -51,5 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md." --prerelease
+          # A tag with a suffix (v0.2.0-rc.1) is a candidate; one without is the release.
+          case "$GITHUB_REF_NAME" in *-*) kind="--prerelease" ;; *) kind="--latest" ;; esac
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md." $kind
           gh release upload "$GITHUB_REF_NAME" forjen-*.tar.gz forjen-*.tar.gz.sha256 --clobber

@@ -74,8 +74,8 @@ fn   forjen_canary( ) {     }
 """
 expect = "forjen_canary"
 
-# Supply chain: licences, advisories and sources. Advisory here because not every machine has
-# cargo-deny; run it before a release.
+# Supply chain: licences, advisories and sources. Advisory because not every machine has cargo-deny;
+# FORJEN's own pipeline installs it, so every change is seen by it there.
 [[check]]
 id = "supply-chain"
 kind = "security"

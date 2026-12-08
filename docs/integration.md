@@ -160,7 +160,7 @@ those runs have not seen instead of on everything since the last release.
 - uses: luisfarfan/forjen@v0.2.0          # pin a tag or a commit
   with:
     version: v0.2.0
-    token: ${{ secrets.FORJEN_READ_TOKEN }}   # may read the releases of the private repository
+    sha256: 6f1c…                             # optional: the archive must be exactly this one
     fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
     coverage: coverage.json                   # optional: the report the suite already wrote
     args: --fresh                             # optional: anything else `forjen verify` takes
