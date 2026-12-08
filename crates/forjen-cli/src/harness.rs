@@ -5,15 +5,16 @@ use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write};
 
 use forjen_contract::lock::{Lock, LockedPack, ManagedKind};
+use forjen_contract::pack::Receiver;
 use forjen_contract::profile::{Mode, Profile};
 use forjen_contract::report::CheckReport;
 use forjen_static::packs::Pack;
 use forjen_static::policy_delta::PROFILE_FILE;
 use forjen_static::vcs::Rev;
 
-use crate::pack::AgentFile;
 use crate::context::{Ctx, LOCK_FILE, VERSION};
 use crate::materialize::{self, Action, Item, Plan, Planner};
+use crate::pack::{AgentFile, PackFile};
 
 /// The guides an agent gets a skill for: the three ways into a piece of work.
 pub const GUIDES: [&str; 3] = ["start", "improve", "maintain"];
@@ -37,10 +38,26 @@ fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
     Ok(Item { path, kind: ManagedKind::File, content: content.clone(), source: format!("{}/{source}", pack.name), key: String::new() })
 }
 
-/// A skill or a rule of a local pack, as a file FORJEN manages at `path`.
-fn from_pack(path: String, (pack, kind, name, text): &crate::pack::FromPack) -> Item {
-    let source = if *kind == AgentFile::Skill { format!("{pack}/skills/{name}/SKILL.md") } else { format!("{pack}/rules/{name}.md") };
-    Item { path, kind: ManagedKind::File, content: text.clone(), source, key: String::new() }
+/// The files of the local packs this agent gets in this repository, where it reads each kind.
+fn from_packs(ctx: &Ctx, profile: &Profile, given: &[PackFile], agent: &str, skills: &str) -> Result<Vec<Item>, String> {
+    let repo = ctx.repo_name();
+    let receiver = Receiver { repo: &repo, tags: &profile.harness.tags, agent };
+    let mut items = Vec::new();
+    for file in given {
+        if !file.for_receiver(&receiver)? {
+            continue;
+        }
+        // Only Claude Code has directories of rules and of commands. Other agents are sent to a rule
+        // from AGENTS.md.
+        let path = match file.kind {
+            AgentFile::Skill | AgentFile::SkillFile => format!("{skills}/{}/{}", file.name, file.rel),
+            AgentFile::Rule if agent == "claude" => format!(".claude/rules/{}", file.rel),
+            AgentFile::Command if agent == "claude" => format!(".claude/commands/{}", file.rel),
+            AgentFile::Rule | AgentFile::Command => continue,
+        };
+        items.push(Item { path, kind: ManagedKind::File, content: file.text.clone(), source: file.source(), key: String::new() });
+    }
+    Ok(items)
 }
 
 /// Everything FORJEN wants in this repository for this profile.
@@ -81,15 +98,7 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
         for guide in GUIDES {
             items.push(file(format!("{skills}/forjen-{guide}/SKILL.md"), pack, &format!("agents/skill-{guide}.md"))?);
         }
-        for skill in given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Skill) {
-            items.push(from_pack(format!("{skills}/{}/SKILL.md", skill.2), skill));
-        }
-        // Only Claude Code has a directory of rules. Other agents are sent to a rule from AGENTS.md.
-        if agent == "claude" {
-            items.extend(
-                given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Rule).map(|rule| from_pack(format!(".claude/rules/{}.md", rule.2), rule)),
-            );
-        }
+        items.extend(from_packs(ctx, profile, &given, agent, skills)?);
         if profile.harness.hooks {
             items.push(hook(hooks, agent, "SessionStart", "session-start", 10));
             items.push(hook(hooks, agent, "Stop", "stop", 120));
@@ -324,6 +333,14 @@ pub fn turn(ctx: &Ctx) -> Result<std::fs::File, String> {
 
 /// Brings every working tree of the repository up to date, each by its own profile. One that cannot be
 /// updated is said and the rest go on.
+/// What `update` would do here, without doing it: the plan for the profile and the packs of this machine.
+pub fn drift(ctx: &Ctx) -> Result<Plan, String> {
+    let profile = ctx.profile()?.ok_or("no profile here: FORJEN is not installed")?;
+    let pack = forjen_static::packs::core();
+    let items = desired(ctx, &profile, &pack)?;
+    plan(ctx, &items, profile.harness.mode)
+}
+
 pub fn update_worktrees(ctx: &Ctx, dry_run: bool, yes: bool) -> Result<(), String> {
     let repo = ctx.repo.as_ref().ok_or("--worktrees needs a git repository")?;
     let mut failed = Vec::new();

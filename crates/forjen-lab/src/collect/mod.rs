@@ -56,7 +56,8 @@ pub fn signals(output: &str) -> Vec<String> {
     });
     static TIMEOUT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)timed out|timeout after|deadline exceeded|exit (?:code|status):? 124\b").expect("fixed pattern"));
-    static KILLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bkilled\b|terminated by signal|exit (?:code|status):? 143\b").expect("fixed pattern"));
+    static KILLED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bkilled\b|terminated by signal|exit (?:code|status):? 143\b").expect("fixed pattern"));
     let mut out = Vec::new();
     let head: String = output.chars().take(64 * 1024).collect();
     if OOM.is_match(&head) {

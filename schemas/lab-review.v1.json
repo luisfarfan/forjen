@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "Decision": {
+      "description": "A person's decision on a proposal.",
+      "enum": [
+        "approve",
+        "reject"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`review.json`: who decided, on which candidate and with which evaluation in front of them.",
+  "properties": {
+    "at": {
+      "type": "string"
+    },
+    "candidate": {
+      "type": "string"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "evaluation": {
+      "description": "Digest of the evaluation the reviewer saw.",
+      "type": "string"
+    },
+    "proposal": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "reviewer": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "proposal",
+    "candidate",
+    "evaluation",
+    "decision",
+    "reviewer",
+    "at",
+    "reason"
+  ],
+  "title": "Review",
+  "type": "object"
+}

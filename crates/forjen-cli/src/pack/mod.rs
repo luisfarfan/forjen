@@ -12,6 +12,12 @@ use forjen_static::{packs, safe};
 use crate::commands::diagnose;
 use crate::context::{self, Ctx};
 
+pub mod history;
+pub mod items;
+pub mod lint;
+
+pub use items::{AgentFile, PackFile};
+
 pub(crate) fn packs_dir() -> PathBuf {
     context::home().join("packs")
 }
@@ -67,45 +73,21 @@ fn pack_file_allowed(path: &str) -> bool {
         || path == "remediation.toml"
         || (path.starts_with("stacks/") && path.ends_with(".toml"))
         || (path.starts_with("guides/") && path.ends_with(".md"))
-        || agent_file(path).is_some()
+        || items::agent_file(path).is_some()
 }
 
-/// What a pack gives the agents of a repository that uses it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AgentFile {
-    /// `skills/<name>/SKILL.md`: listed in every session, read when it applies.
-    Skill,
-    /// `rules/<name>.md`: read in every session, or when one of the paths it names is touched.
-    Rule,
-}
-
-/// The skill or the rule a path of a pack is, with its name. Names are plain (`a-z`, digits, `-`,
-/// `_`), and `forjen-` is kept for what the tool itself installs.
-fn agent_file(path: &str) -> Option<(AgentFile, &str)> {
-    let (kind, name) = match path.split('/').collect::<Vec<_>>()[..] {
-        ["skills", name, "SKILL.md"] => (AgentFile::Skill, name),
-        ["rules", file] => (AgentFile::Rule, file.strip_suffix(".md")?),
-        _ => return None,
-    };
-    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
-    (plain && !name.starts_with("forjen-")).then_some((kind, name))
-}
-
-/// One skill or rule of a local pack in use: `(pack, kind, name, text)`.
-pub type FromPack = (String, AgentFile, String, String);
-
-/// The skills and rules of the local packs named, to be written where each agent reads them.
-pub fn agent_files(names: &[String]) -> Result<Vec<FromPack>, String> {
-    let mut out: Vec<FromPack> = Vec::new();
+/// The files of the items of the local packs named, each with how its item is distributed. Two packs
+/// cannot hold the same item: one name, one owner.
+pub fn agent_files(names: &[String]) -> Result<Vec<PackFile>, String> {
+    let mut out: Vec<PackFile> = Vec::new();
     for pack in names.iter().filter(|n| n.as_str() != "core") {
         let files = local_pack(pack)?;
-        validate_pack(&files)?;
-        for (path, text) in &files {
-            let Some((kind, name)) = agent_file(path) else { continue };
-            if let Some((other, ..)) = out.iter().find(|(_, k, n, _)| *k == kind && n == name) {
-                return Err(format!("packs {other} and {pack} both hold {path}: one name, one owner"));
+        let manifest = validate_pack(&files)?;
+        for file in items::files_of(pack, &manifest, &files) {
+            if let Some(other) = out.iter().find(|f| f.pack != *pack && f.kind == file.kind && f.name == file.name) {
+                return Err(format!("packs {} and {pack} both hold {}: one name, one owner", other.pack, file.source()));
             }
-            out.push((pack.clone(), kind, name.to_string(), text.clone()));
+            out.push(file);
         }
     }
     Ok(out)
@@ -120,12 +102,12 @@ pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_c
     for (path, text) in files {
         if !pack_file_allowed(path) {
             return Err(format!(
-                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md and rules/<name>.md"
+                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md with the files beside it, rules/<name>.md and commands/<name>.md"
             ));
         }
         // What an agent will read as instructions has nothing a reviewer cannot see, and a skill says
         // what it is for: its description is all an agent knows of it until it opens it.
-        if let Some((kind, _)) = agent_file(path) {
+        if let Some((kind, ..)) = items::agent_file(path) {
             if let Some(hidden) = forjen_static::instructions::scan(path, text).first() {
                 return Err(hidden.clone());
             }
@@ -140,19 +122,29 @@ pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_c
             toml::from_str::<Remediation>(text).map_err(|e| format!("{path}: {e}"))?;
         }
     }
+    items::validate(&manifest, files)?;
     Ok(manifest)
 }
 
 fn install_pack(files: &BTreeMap<String, String>) -> Result<String, String> {
     let manifest = validate_pack(files)?;
-    let dir = packs_dir().join(&manifest.name);
+    let current = local_pack(&manifest.name).unwrap_or_default();
+    if history::before_replacing(&manifest.name, &current, files)? {
+        replace(&manifest.name, files)?;
+    }
+    Ok(manifest.name)
+}
+
+/// Puts these files where the pack of that name lives, in place of what was there.
+pub(crate) fn replace(name: &str, files: &BTreeMap<String, String>) -> Result<(), String> {
+    let dir = packs_dir().join(name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     for (path, text) in files {
         crate::materialize::write_atomic(&dir.join(path), text.as_bytes())?;
     }
-    Ok(manifest.name)
+    Ok(())
 }
 
 /// Copies a pack from a directory into this machine's packs, after checking that it is only data.
@@ -196,11 +188,21 @@ pub fn save(ctx: &Ctx, name: &str) -> Result<i32, String> {
             }
         }
     }
-    let manifest = format!(
-        "name = {name:?}\nversion = \"0.1.0\"\ndescription = \"Commands saved from a project on this machine\"\nlicense = \"LicenseRef-private\"\n\n[[provenance]]\nwhat = \"Declared commands and their proofs\"\nsource = \"forjen pack save, {}\"\n",
-        context::today()
-    );
-    let files = BTreeMap::from([("pack.toml".to_string(), manifest), (format!("stacks/{name}.toml"), stack)]);
+    let pack = |version: &str| {
+        let manifest = format!(
+            "name = {name:?}\nversion = {version:?}\ndescription = \"Commands saved from a project on this machine\"\nlicense = \"LicenseRef-private\"\n\n[[provenance]]\nwhat = \"Declared commands and their proofs\"\nsource = \"forjen pack save\"\n"
+        );
+        BTreeMap::from([("pack.toml".to_string(), manifest), (format!("stacks/{name}.toml"), stack.clone())])
+    };
+    // Saved again with other commands, the pack takes the next version; with the same, it stays as it is.
+    let existing =
+        local_pack(name).ok().and_then(|files| files.get("pack.toml").and_then(|t| toml::from_str::<forjen_contract::pack::PackManifest>(t).ok()));
+    let mut files = pack(existing.as_ref().map_or("0.1.0", |m| m.version.as_str()));
+    if let Some(manifest) = existing
+        && history::identity(&files) != history::identity(&local_pack(name).unwrap_or_default())
+    {
+        files = pack(&history::next_patch(&manifest.version));
+    }
     let name = install_pack(&files)?;
     println!("Saved pack {name} in {}. It stays on this machine.", packs_dir().join(&name).display());
     Ok(exit::PASS)

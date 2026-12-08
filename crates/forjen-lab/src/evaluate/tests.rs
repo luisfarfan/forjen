@@ -10,7 +10,10 @@ fn skill(name: &str, description: &str) -> SkillInfo {
 }
 
 fn inventory() -> Vec<SkillInfo> {
-    vec![skill("release", "Prepare a release: bump versions, write the changelog, tag"), skill("deploy", "Diagnose a failing deployment on the cluster")]
+    vec![
+        skill("release", "Prepare a release: bump versions, write the changelog, tag"),
+        skill("deploy", "Diagnose a failing deployment on the cluster"),
+    ]
 }
 
 const SUITE: &str = r#"
@@ -58,7 +61,9 @@ fn reads_front_matter_however_it_is_written() {
 #[test]
 fn a_good_modification_passes_every_check() {
     let skills = ["release".to_string()];
-    let files = modify("---\nname: release\ndescription: Prepare a release: bump versions, write the changelog, tag it\n---\n## Steps\n\nRun `forjen verify` first.\n");
+    let files = modify(
+        "---\nname: release\ndescription: Prepare a release: bump versions, write the changelog, tag it\n---\n## Steps\n\nRun `forjen verify` first.\n",
+    );
     let inventory = inventory();
     let subject = Subject { kind: ProposalKind::Modify, skills: &skills, files: &files, removes: &[], inventory: &inventory };
     let (checks, comparison, verdict) = evaluate(&subject, &suite(), None, Vec::new());
@@ -78,7 +83,11 @@ fn a_candidate_may_not_touch_anything_but_its_skills() {
     let (checks, _, verdict) = evaluate(&subject, &suite(), None, Vec::new());
     assert_eq!(verdict, EvalVerdict::Fail);
     let scope = checks.iter().find(|c| c.name == "scope").unwrap();
-    assert!(scope.detail.contains("pack.toml") && scope.detail.contains("skills/deploy") && scope.detail.contains("suites/release.toml"), "{}", scope.detail);
+    assert!(
+        scope.detail.contains("pack.toml") && scope.detail.contains("skills/deploy") && scope.detail.contains("suites/release.toml"),
+        "{}",
+        scope.detail
+    );
 }
 
 #[test]
@@ -109,7 +118,8 @@ fn a_retirement_is_judged_by_the_suites_of_the_skills_that_stay() {
     let removes = ["skills/deploy/SKILL.md".to_string()];
     let files = BTreeMap::new();
     let subject = Subject { kind: ProposalKind::Retire, skills: &skills, files: &files, removes: &removes, inventory: &inventory };
-    let deploy_suite = Suite::parse("schema = 1\nskill = \"deploy\"\n[[case]]\nid = \"d\"\nkind = \"trigger\"\nquery = \"deployment failing\"\n").unwrap().0;
+    let deploy_suite =
+        Suite::parse("schema = 1\nskill = \"deploy\"\n[[case]]\nid = \"d\"\nkind = \"trigger\"\nquery = \"deployment failing\"\n").unwrap().0;
     let mut suites = suite();
     suites.push(deploy_suite);
     let (checks, _, verdict) = evaluate(&subject, &suites, None, Vec::new());
@@ -119,7 +129,9 @@ fn a_retirement_is_judged_by_the_suites_of_the_skills_that_stay() {
 
 #[test]
 fn replayed_cases_compare_both_answers_and_refuse_a_regression() {
-    let text = format!("{SUITE}\n[[case]]\nid = \"r1\"\nkind = \"replay\"\nquery = \"q\"\n[[case.check]]\nop = \"contains\"\narg = \"forjen verify\"\n\n[[case]]\nid = \"r2\"\nkind = \"replay\"\nquery = \"q\"\n[[case.check]]\nop = \"contains\"\narg = \"changelog\"\n");
+    let text = format!(
+        "{SUITE}\n[[case]]\nid = \"r1\"\nkind = \"replay\"\nquery = \"q\"\n[[case.check]]\nop = \"contains\"\narg = \"forjen verify\"\n\n[[case]]\nid = \"r2\"\nkind = \"replay\"\nquery = \"q\"\n[[case.check]]\nop = \"contains\"\narg = \"changelog\"\n"
+    );
     let suites = vec![Suite::parse(&text).unwrap().0];
     let skills = ["release".to_string()];
     let inventory = inventory();

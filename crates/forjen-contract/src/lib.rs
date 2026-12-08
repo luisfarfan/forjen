@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod evidence;
 pub mod exec;
 pub mod finding;
+pub mod fleet;
 pub mod lab;
 pub mod lock;
 pub mod mutation;
@@ -68,6 +69,14 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("engine-reservations", text::<run::Reservations>()),
         ("engine-operation", text::<run::Operation>()),
         ("external-run", text::<run::ExternalRun>()),
+        ("pack-lint", text::<pack::LintReport>()),
+        ("fleet", text::<fleet::Fleet>()),
+        ("fleet-report", text::<fleet::FleetReport>()),
+        ("lab-session", text::<lab::Session>()),
+        ("lab-report", text::<lab::LabReport>()),
+        ("lab-proposal", text::<lab::Proposal>()),
+        ("lab-evaluation", text::<lab::Evaluation>()),
+        ("lab-review", text::<lab::Review>()),
     ]
 }
 

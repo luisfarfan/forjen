@@ -145,7 +145,14 @@ mod tests {
 
     #[test]
     fn the_split_of_a_case_is_stable() {
-        let case = Case { id: "deploy-1".into(), kind: CaseKind::Trigger, query: "q".into(), expect: Expect::Select, split: String::new(), checks: Vec::new() };
+        let case = Case {
+            id: "deploy-1".into(),
+            kind: CaseKind::Trigger,
+            query: "q".into(),
+            expect: Expect::Select,
+            split: String::new(),
+            checks: Vec::new(),
+        };
         assert_eq!(Suite::split(&case), Suite::split(&case.clone()));
         assert_eq!(Suite::split(&Case { split: "test".into(), ..case }), "test");
     }

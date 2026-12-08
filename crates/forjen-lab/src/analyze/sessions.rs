@@ -50,7 +50,15 @@ fn redundant(sessions: &[Session]) -> Vec<Insight> {
         .into_iter()
         .map(|(shape, t)| {
             let summary = format!("`{shape}` passed and ran again {} time(s) with no edit in between ({:.0} s)", t.count, t.seconds);
-            insight("redundant-verification", Basis::Measured, &shape, summary, t.seconds.max(t.count as f64), "seconds", evidence(t.sessions.iter().map(String::as_str)))
+            insight(
+                "redundant-verification",
+                Basis::Measured,
+                &shape,
+                summary,
+                t.seconds.max(t.count as f64),
+                "seconds",
+                evidence(t.sessions.iter().map(String::as_str)),
+            )
         })
         .collect()
 }
@@ -78,7 +86,8 @@ fn commands(sessions: &[Session]) -> Vec<Insight> {
     let mut slow: Vec<(String, Tally)> = all.into_iter().filter(|(_, t)| t.seconds >= 300.0).collect();
     slow.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds).then_with(|| a.0.cmp(&b.0)));
     for (shape, t) in slow.into_iter().take(5) {
-        let summary = format!("`{shape}` ran {} time(s) for {:.0} s in all ({:.0} s each on average)", t.count, t.seconds, t.seconds / f64::from(t.count));
+        let summary =
+            format!("`{shape}` ran {} time(s) for {:.0} s in all ({:.0} s each on average)", t.count, t.seconds, t.seconds / f64::from(t.count));
         out.push(insight("long-command", Basis::Measured, &shape, summary, t.seconds, "seconds", evidence(t.sessions.iter().map(String::as_str))));
     }
     if waits.seconds >= 60.0 {
@@ -87,13 +96,29 @@ fn commands(sessions: &[Session]) -> Vec<Insight> {
     }
     for (shape, t) in oom {
         let summary = format!("`{shape}` was killed for memory {} time(s), as its output said", t.count);
-        out.push(insight("oom", Basis::Measured, &shape, summary, f64::from(t.count) * 60.0, "occurrences×60s", evidence(t.sessions.iter().map(String::as_str))));
+        out.push(insight(
+            "oom",
+            Basis::Measured,
+            &shape,
+            summary,
+            f64::from(t.count) * 60.0,
+            "occurrences×60s",
+            evidence(t.sessions.iter().map(String::as_str)),
+        ));
     }
     let repeated: Vec<(&String, &u32)> = rebases.iter().filter(|(_, n)| **n >= 2).collect();
     if !repeated.is_empty() {
         let total: u32 = repeated.iter().map(|(_, n)| **n).sum();
         let summary = format!("{} session(s) rewrote their branch two or more times ({total} rebases or merges)", repeated.len());
-        out.push(insight("rebase", Basis::Measured, "git rebase", summary, f64::from(total), "rebases", evidence(repeated.iter().map(|(id, _)| id.as_str()))));
+        out.push(insight(
+            "rebase",
+            Basis::Measured,
+            "git rebase",
+            summary,
+            f64::from(total),
+            "rebases",
+            evidence(repeated.iter().map(|(id, _)| id.as_str())),
+        ));
     }
     out
 }
@@ -185,8 +210,14 @@ pub(crate) mod tests {
     pub fn sample() -> Vec<Session> {
         let verify = |at| command(at, "cargo test", CommandKind::Verify, 120.0, false);
         let mut out = vec![
-            session("t:a", vec![verify(1.0), verify(2.0), Step::Edit { at: 3.0 }, verify(4.0), command(5.0, "git rebase", CommandKind::Rebase, 2.0, false)]),
-            session("t:b", vec![command(1.0, "git rebase", CommandKind::Rebase, 1.0, false), command(2.0, "git rebase", CommandKind::Rebase, 1.0, false)]),
+            session(
+                "t:a",
+                vec![verify(1.0), verify(2.0), Step::Edit { at: 3.0 }, verify(4.0), command(5.0, "git rebase", CommandKind::Rebase, 2.0, false)],
+            ),
+            session(
+                "t:b",
+                vec![command(1.0, "git rebase", CommandKind::Rebase, 1.0, false), command(2.0, "git rebase", CommandKind::Rebase, 1.0, false)],
+            ),
             session("t:c", vec![command(1.0, "sleep", CommandKind::Wait, 90.0, false)]),
         ];
         out[2].tools.insert("Read".into(), ToolStat { calls: 10, errors: 6, seconds: 1.0 });
@@ -220,7 +251,10 @@ pub(crate) mod tests {
     #[test]
     fn an_association_needs_support_and_says_what_it_is() {
         let failing = |id: &str| {
-            let mut s = session(id, vec![Step::Skill { at: 0.5, name: "deploy".into(), version: String::new() }, command(1.0, "pytest", CommandKind::Verify, 5.0, true)]);
+            let mut s = session(
+                id,
+                vec![Step::Skill { at: 0.5, name: "deploy".into(), version: String::new() }, command(1.0, "pytest", CommandKind::Verify, 5.0, true)],
+            );
             s.outcome = Outcome::Completed;
             s
         };

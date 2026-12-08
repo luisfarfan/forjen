@@ -12,6 +12,7 @@ mod commands;
 mod context;
 mod engine;
 mod evidence;
+mod fleet;
 mod harness;
 mod materialize;
 mod mutate;
@@ -234,6 +235,12 @@ enum Command {
     Pack {
         #[command(subcommand)]
         command: PackCommand,
+    },
+    /// The repositories a team distributes its packs to (`fleet.toml`): where each stands, and bringing
+    /// those that lag behind up to date.
+    Fleet {
+        #[command(subcommand)]
+        command: FleetCommand,
     },
     /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
     /// name: the list.
@@ -541,6 +548,31 @@ enum ResourceCommand {
 }
 
 #[derive(Subcommand)]
+enum FleetCommand {
+    /// Where each repository of the fleet stands. Exit 0 when all are current, 1 when one drifts, 126 when
+    /// one cannot be read.
+    Status {
+        #[arg(long, default_value = "fleet.toml", value_name = "FILE")]
+        manifest: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update the repositories that only lag behind; one whose profile disagrees with the fleet is left to
+    /// a person.
+    Apply {
+        #[arg(long, default_value = "fleet.toml", value_name = "FILE")]
+        manifest: PathBuf,
+        /// Every working tree of each repository.
+        #[arg(long)]
+        worktrees: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum PackCommand {
     /// The packs available on this machine.
     List,
@@ -548,8 +580,34 @@ enum PackCommand {
     Show { name: String },
     /// Save this repository's declared commands as a local pack.
     Save { name: String },
-    /// Add a pack from a directory, after checking that it is only data.
+    /// Add a pack from a directory, after checking that it is only data. A pack that changes takes a new
+    /// version; the one it replaces is kept.
     Add { dir: PathBuf },
+    /// Judge a pack (by name, or a directory) as one repository would receive it: the form of its skills,
+    /// the files they point to, what looks like a secret, the budgets of a session, near duplicates.
+    Lint {
+        target: String,
+        /// The repository to judge the selection for (default: this one).
+        #[arg(long)]
+        repo: Option<String>,
+        /// Its tags (default: this repository's profile).
+        #[arg(long, value_delimiter = ',')]
+        tags: Option<Vec<String>>,
+        /// Fail on warnings too.
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The versions of a pack this machine has held.
+    History { name: String },
+    /// Bring back the version of a pack kept before this one (or `--to VERSION`). Repositories follow with
+    /// `forjen update`.
+    Rollback {
+        name: String,
+        #[arg(long, value_name = "VERSION")]
+        to: Option<String>,
+    },
 }
 
 fn main() {
@@ -638,6 +696,10 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor => commands::doctor(&ctx),
         Command::Pack { command } => pack_command(&ctx, command),
+        Command::Fleet { command } => match command {
+            FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
+            FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),
+        },
         machine => machine_command(&ctx, machine),
     }
 }
@@ -771,5 +833,13 @@ fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String>
         PackCommand::Show { name } => pack::show(&name),
         PackCommand::Save { name } => pack::save(ctx, &name),
         PackCommand::Add { dir } => pack::add(&dir),
+        PackCommand::Lint { target, repo, tags, strict, json } => {
+            let profile_tags = || ctx.profile().ok().flatten().map(|p| p.harness.tags).unwrap_or_default();
+            let args =
+                pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), tags: tags.unwrap_or_else(profile_tags), strict, json };
+            pack::lint::lint(&args)
+        }
+        PackCommand::History { name } => pack::history::list(&name),
+        PackCommand::Rollback { name, to } => pack::history::rollback(&name, to.as_deref()),
     }
 }

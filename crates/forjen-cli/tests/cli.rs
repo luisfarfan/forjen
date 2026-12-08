@@ -825,6 +825,8 @@ fn a_pack_gives_the_agents_of_a_repository_its_skills_and_rules() {
     put("skills/release/SKILL.md", &skill.replace("then publish", "then publish and announce"));
     fs::remove_file(pack.join("skills/release/SKILL.md")).unwrap();
     put("skills/ship/SKILL.md", &skill.replace("name: release", "name: ship"));
+    assert!(add().err.contains("new version"), "other contents under the same version are refused");
+    put("pack.toml", "name = \"house\"\nversion = \"1.1.0\"\ndescription = \"How this house works\"\nlicense = \"private\"\n");
     assert_eq!(add().code, 0);
     let update = s.forjen(&["update", "--yes"]);
     assert_eq!(update.code, 0, "{}{}", update.out, update.err);
@@ -835,6 +837,134 @@ fn a_pack_gives_the_agents_of_a_repository_its_skills_and_rules() {
     assert_eq!(s.forjen(&["uninstall", "--yes"]).code, 0);
     assert_eq!(read(".claude/skills/ship/SKILL.md"), None);
     assert!(read(".claude/rules/10-commits.md").is_some(), "the edited rule is the person's");
+}
+
+#[test]
+fn a_pack_chooses_what_each_repository_gets_and_keeps_its_versions() {
+    let s = Sandbox::project(&format!("{PROFILE}\n[harness]\npacks = [\"core\", \"house\"]\ntags = [\"backend\"]\n"));
+    let pack = s.dir.path().join("pack");
+    let put = |path: &str, text: &str| {
+        fs::create_dir_all(pack.join(path).parent().unwrap()).unwrap();
+        fs::write(pack.join(path), text).unwrap();
+    };
+    let add = || s.forjen(&["pack", "add", pack.to_str().unwrap()]);
+    let manifest = |version: &str| {
+        format!(
+            "name = \"house\"\nversion = \"{version}\"\nlicense = \"private\"\nowner = \"platform\"\n\n[budgets]\nrules_bytes = 200\n\n\
+             [skills.api]\nconsumers = [\"backend\"]\n\n[skills.screens]\nconsumers = [\"frontend\"]\n\n[skills.old]\nstatus = \"retired\"\n\n\
+             [rules.10-style]\nagents = [\"claude\"]\n"
+        )
+    };
+    let skill =
+        |name: &str, body: &str| format!("---\nname: {name}\ndescription: Work on the {name}. Use when asked about the {name}.\n---\n\n{body}\n");
+    put("pack.toml", &manifest("1.0.0"));
+    put("skills/api/SKILL.md", &skill("api", "Read `references/errors.md` first."));
+    put("skills/api/references/errors.md", "# Errors\n\nEach code and what it means.\n");
+    put("skills/screens/SKILL.md", &skill("screens", "Use the kit."));
+    put("skills/old/SKILL.md", &skill("old", "Gone."));
+    put("rules/10-style.md", "# Style\n\nSmall functions.\n");
+    put("commands/ship.md", "Ship the current branch.\n");
+    assert_eq!(add().code, 0, "{}", add().err);
+
+    let init = s.forjen(&["init", "--yes"]);
+    assert_eq!(init.code, 0, "{}{}", init.out, init.err);
+    let read = |path: &str| fs::read_to_string(s.repo().join(path)).ok();
+    assert!(read(".claude/skills/api/SKILL.md").is_some() && read(".agents/skills/api/SKILL.md").is_some(), "a backend gets the api skill");
+    assert_eq!(
+        read(".claude/skills/api/references/errors.md").as_deref(),
+        Some("# Errors\n\nEach code and what it means.\n"),
+        "with the file beside it"
+    );
+    assert_eq!(read(".agents/skills/api/references/errors.md").as_deref(), Some("# Errors\n\nEach code and what it means.\n"));
+    assert!(read(".claude/skills/screens/SKILL.md").is_none(), "a skill for the frontend is not a backend's");
+    assert!(read(".claude/skills/old/SKILL.md").is_none(), "a retired skill is not distributed");
+    assert!(read(".claude/rules/10-style.md").is_some() && read(".claude/commands/ship.md").is_some());
+
+    // The lint says what a repository of other tags would carry, and that a rule over budget costs.
+    let lint = s.forjen(&["pack", "lint", "house", "--tags", "frontend", "--repo", "web", "--json"]);
+    assert_eq!(lint.code, 0, "{}{}", lint.out, lint.err);
+    let report: serde_json::Value = serde_json::from_str(&lint.out).unwrap();
+    assert_eq!(report["rules_bytes"], 26, "the rule is for every repository, the skills are not a frontend's");
+    put("rules/10-style.md", &format!("# Style\n\n{}\n", "Small functions. ".repeat(20)));
+    put("skills/api/SKILL.md", &skill("api", "Read `references/errors.md` and `references/missing.md`."));
+    put("pack.toml", &manifest("1.1.0"));
+    let lint = s.forjen(&["pack", "lint", pack.to_str().unwrap(), "--json"]);
+    assert_eq!(lint.code, 1, "a pointer to a file the pack lacks is an error: {}", lint.out);
+    assert!(lint.out.contains("references/missing.md") && lint.out.contains("over the budget"), "{}", lint.out);
+    put("skills/api/SKILL.md", &skill("api", "Read `references/errors.md`."));
+    assert_eq!(add().code, 0, "{}", add().err);
+
+    // A version replaced is kept, and coming back is one command; the repository follows with update.
+    let history = s.forjen(&["pack", "history", "house"]);
+    assert!(history.out.contains("1.1.0") && history.out.contains("1.0.0"), "{}", history.out);
+    assert_eq!(s.forjen(&["update", "--yes"]).code, 0);
+    assert!(read(".claude/rules/10-style.md").unwrap().len() > 100);
+    let back = s.forjen(&["pack", "rollback", "house"]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    assert_eq!(s.forjen(&["update", "--yes"]).code, 0);
+    assert_eq!(read(".claude/rules/10-style.md").as_deref(), Some("# Style\n\nSmall functions.\n"));
+
+    // Tags that contradict an entry are an error, not a silent skip.
+    put("pack.toml", &manifest("1.2.0").replace("consumers = [\"backend\"]", "consumers = [\"backend\"]\nrequires = [\"python\"]"));
+    assert_eq!(add().code, 0);
+    let update = s.forjen(&["update", "--yes"]);
+    assert_eq!(update.code, 126, "{}{}", update.out, update.err);
+    assert!(update.err.contains("requires"), "{}", update.err);
+}
+
+#[test]
+fn a_fleet_says_where_each_repository_stands_and_updates_those_that_lag() {
+    let s = Sandbox::new();
+    let pack = s.dir.path().join("pack");
+    let put = |path: &str, text: &str| {
+        fs::create_dir_all(pack.join(path).parent().unwrap()).unwrap();
+        fs::write(pack.join(path), text).unwrap();
+    };
+    put("pack.toml", "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\nowner = \"platform\"\n");
+    put("rules/10-style.md", "# Style\n\nSmall functions.\n");
+    assert_eq!(s.forjen(&["pack", "add", pack.to_str().unwrap()]).code, 0);
+    let repo = |name: &str, tags: &str| {
+        let dir = s.dir.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        s.git_in(&dir, &["init", "-q"]);
+        fs::write(dir.join("forjen.toml"), format!("schema = 1\n\n[harness]\npacks = [\"core\", \"house\"]\ntags = [{tags}]\n")).unwrap();
+        assert_eq!(s.forjen_in(&dir, &["init", "--yes"], "").code, 0);
+        dir
+    };
+    let api = repo("api", "\"backend\"");
+    repo("web", "\"frontend\"");
+    fs::write(
+        s.dir.path().join("fleet.toml"),
+        "schema = 1\n\n[[repo]]\npath = \"api\"\ntags = [\"backend\"]\n\n[[repo]]\npath = \"web\"\ntags = [\"frontend\", \"angular\"]\n\n[[repo]]\npath = \"gone\"\n",
+    )
+    .unwrap();
+    let status = |s: &Sandbox| {
+        let ran = s.forjen_in(s.dir.path(), &["fleet", "status", "--json"], "");
+        let report: serde_json::Value = serde_json::from_str(&ran.out).unwrap_or_else(|e| panic!("{e}: {}{}", ran.out, ran.err));
+        (ran.code, report)
+    };
+    let (code, report) = status(&s);
+    assert_eq!(code, 126, "a repository that is not there cannot be judged");
+    assert_eq!(report["repos"][0]["state"], "current");
+    assert_eq!(report["repos"][1]["state"], "drift");
+    assert!(report["repos"][1]["problems"][0].as_str().unwrap().contains("angular"), "{report}");
+    assert_eq!(report["repos"][2]["state"], "unable");
+    assert_eq!(report["repos"][0]["packs"][0]["owner"], "platform");
+
+    // A new version of the pack: the fleet shows who lags and apply brings them up to date, leaving alone
+    // the one whose profile disagrees.
+    put("pack.toml", "name = \"house\"\nversion = \"1.1.0\"\nlicense = \"private\"\nowner = \"platform\"\n");
+    put("rules/10-style.md", "# Style\n\nSmall functions, small files.\n");
+    assert_eq!(s.forjen(&["pack", "add", pack.to_str().unwrap()]).code, 0);
+    let (_, report) = status(&s);
+    assert!(report["repos"][0]["changes"][0].as_str().unwrap().contains("update .claude/rules/10-style.md"), "{report}");
+    let apply = s.forjen_in(s.dir.path(), &["fleet", "apply", "--yes"], "");
+    assert_eq!(apply.code, 126, "{}{}", apply.out, apply.err);
+    assert!(apply.out.contains("web: left alone"), "{}", apply.out);
+    assert_eq!(fs::read_to_string(api.join(".claude/rules/10-style.md")).unwrap(), "# Style\n\nSmall functions, small files.\n");
+    let (_, report) = status(&s);
+    assert_eq!(report["repos"][0]["state"], "current", "{report}");
+    assert_eq!(fs::read_to_string(s.dir.path().join("web/.claude/rules/10-style.md")).unwrap(), "# Style\n\nSmall functions.\n");
 }
 
 #[test]

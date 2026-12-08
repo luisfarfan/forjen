@@ -307,6 +307,7 @@ dependencies = [
  "ctrlc",
  "forjen-contract",
  "forjen-engine",
+ "forjen-lab",
  "forjen-static",
  "globset",
  "regex",

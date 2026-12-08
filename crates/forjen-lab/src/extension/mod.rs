@@ -56,7 +56,12 @@ impl Extensions {
         let mut stages = BTreeMap::new();
         for ext in &extensions.list {
             if !STAGES.contains(&ext.stage.as_str()) || !FORMATS.contains(&ext.format.as_str()) || ext.command.is_empty() {
-                return Err(format!("extension {:?}: stage is one of {}, format one of {}, and it needs a command", ext.name, STAGES.join(", "), FORMATS.join(", ")));
+                return Err(format!(
+                    "extension {:?}: stage is one of {}, format one of {}, and it needs a command",
+                    ext.name,
+                    STAGES.join(", "),
+                    FORMATS.join(", ")
+                ));
             }
             if let Some(other) = stages.insert(ext.stage.clone(), ext.name.clone()) {
                 return Err(format!("extensions {other:?} and {:?} both write {} changes: keep one mechanism per stage", ext.name, ext.stage));
@@ -142,7 +147,8 @@ pub fn sleep_outcome(report: &str) -> Result<SleepOutcome, String> {
     let value: Value = serde_json::from_str(report).map_err(|e| format!("the report is not JSON: {e}"))?;
     let number = |key: &str| value.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let gate = value.get("gate_action").and_then(Value::as_str).unwrap_or("").to_string();
-    let accepted = value.get("accepted").and_then(Value::as_bool).unwrap_or(false) && !matches!(gate.as_str(), "reject" | "reject_unverified" | "budget_exhausted");
+    let accepted = value.get("accepted").and_then(Value::as_bool).unwrap_or(false)
+        && !matches!(gate.as_str(), "reject" | "reject_unverified" | "budget_exhausted");
     Ok(SleepOutcome {
         accepted,
         gate,
@@ -157,7 +163,11 @@ pub fn sleep_outcome(report: &str) -> Result<SleepOutcome, String> {
 /// would review must be the file its gate judged.
 pub fn sleep_staged(manifest: &str, read: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let manifest: Value = serde_json::from_str(manifest).map_err(|e| format!("manifest.json: {e}"))?;
-    let entry = manifest.get("legacy").and_then(|l| l.get("skill")).or_else(|| manifest.get("skills").and_then(|s| s.get(0))).ok_or("manifest.json names no proposed skill")?;
+    let entry = manifest
+        .get("legacy")
+        .and_then(|l| l.get("skill"))
+        .or_else(|| manifest.get("skills").and_then(|s| s.get(0)))
+        .ok_or("manifest.json names no proposed skill")?;
     let file = entry.get("proposed_file").and_then(Value::as_str).ok_or("manifest.json: no proposed_file")?;
     let pinned = entry.get("sha256").and_then(Value::as_str).ok_or("manifest.json: no sha256")?;
     let name = file.rsplit('/').next().unwrap_or(file);
@@ -169,7 +179,10 @@ pub fn sleep_staged(manifest: &str, read: &dyn Fn(&str) -> Option<String>) -> Re
 }
 
 /// A skill set SkillLens extracted (`skill_set.json`), as `SKILL.md` texts with their resource files.
-pub fn skilllens_skills(skill_set: &str) -> Result<Vec<(String, BTreeMap<String, String>)>, String> {
+/// A skill an extension proposed: its name and its files, by path inside the skill.
+pub type ProposedSkill = (String, BTreeMap<String, String>);
+
+pub fn skilllens_skills(skill_set: &str) -> Result<Vec<ProposedSkill>, String> {
     let value: Value = serde_json::from_str(skill_set).map_err(|e| format!("skill_set.json: {e}"))?;
     let mut out = Vec::new();
     for skill in value.get("skills").and_then(Value::as_array).into_iter().flatten() {
@@ -179,7 +192,8 @@ pub fn skilllens_skills(skill_set: &str) -> Result<Vec<(String, BTreeMap<String,
             return Err(format!("skill_set.json: {name:?} is not a plain skill name"));
         }
         let description = field("description").replace('\n', " ");
-        let mut files = BTreeMap::from([("SKILL.md".to_string(), format!("---\nname: {name}\ndescription: {description}\n---\n\n{}\n", field("body")))]);
+        let mut files =
+            BTreeMap::from([("SKILL.md".to_string(), format!("---\nname: {name}\ndescription: {description}\n---\n\n{}\n", field("body")))]);
         for (dir, key) in [("references", "references"), ("scripts", "scripts")] {
             for item in skill.get(key).and_then(Value::as_array).into_iter().flatten() {
                 let file = item.get("filename").and_then(Value::as_str).unwrap_or("");

@@ -145,6 +145,18 @@ impl Ctx {
         }
     }
 
+    /// The repository's name, the same from each of its worktrees: the directory that holds its git data,
+    /// or the working directory outside git.
+    pub fn repo_name(&self) -> String {
+        let common = self.repo.as_ref().and_then(Repo::common_dir);
+        let dir = match common {
+            Some(common) if common.file_name().is_some_and(|n| n == ".git") => common.parent().map(Path::to_path_buf),
+            Some(common) => Some(common),
+            None => Some(self.root.clone()),
+        };
+        dir.and_then(|d| d.file_name().map(|n| n.to_string_lossy().trim_end_matches(".git").to_string())).unwrap_or_default()
+    }
+
     pub fn repo_id(&self) -> String {
         self.repo.as_ref().and_then(Repo::common_dir).unwrap_or_else(|| self.root.clone()).to_string_lossy().into_owned()
     }

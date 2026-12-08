@@ -121,11 +121,14 @@ pub struct Harness {
     /// Install the agents' hooks (a reminder when a session starts, a quality check when a turn ends).
     #[serde(default = "yes")]
     pub hooks: bool,
+    /// What this repository is (`backend`, `angular`): the skills and rules of the packs are chosen by it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl Default for Harness {
     fn default() -> Self {
-        Harness { mode: Mode::default(), agents: default_agents(), packs: default_packs(), hooks: true }
+        Harness { mode: Mode::default(), agents: default_agents(), packs: default_packs(), hooks: true, tags: Vec::new() }
     }
 }
 

@@ -20,13 +20,25 @@ use forjen_contract::run::RunView;
 pub const NEXT: &[(&str, &str)] = &[
     ("queue-wait", "Give the queue room when this command waits (slots, memory floor, a profile for it), or run it when the machine is idle."),
     ("oom", "Size the command's memory: declare a profile for it so admission reserves what it uses, or split its work into smaller runs."),
-    ("redundant-verification", "Let the first pass stand: the same verification passed and nothing changed before it ran again. Run it through `forjen verify` so an identical pass is reused."),
-    ("evidence-reuse", "Identical runs on the same code passed more than once: declare the command as a check so its proof is kept by content and reused."),
+    (
+        "redundant-verification",
+        "Let the first pass stand: the same verification passed and nothing changed before it ran again. Run it through `forjen verify` so an identical pass is reused.",
+    ),
+    (
+        "evidence-reuse",
+        "Identical runs on the same code passed more than once: declare the command as a check so its proof is kept by content and reused.",
+    ),
     ("rebase", "Integrate earlier and in smaller steps; a branch rebased again and again re-runs its verification each time."),
     ("long-command", "Look at what this command spends its time on; keep its scope, and make the time it takes visible to the queue."),
-    ("wait", "Replace fixed waits with a notification or a condition (`forjen runs logs --follow`, a watcher), so a turn does not sleep past the event."),
+    (
+        "wait",
+        "Replace fixed waits with a notification or a condition (`forjen runs logs --follow`, a watcher), so a turn does not sleep past the event.",
+    ),
     ("tool-errors", "Read the errors of this tool: a wrong path, a missing permission or an unclear instruction repeats itself across sessions."),
-    ("skill-outcome", "Sessions with this skill ended in trouble more often. Read some of them before changing the skill: the skill may be used for harder work."),
+    (
+        "skill-outcome",
+        "Sessions with this skill ended in trouble more often. Read some of them before changing the skill: the skill may be used for harder work.",
+    ),
     ("failure-class", "Runs failed for reasons that are not the code: look at the machine and the tooling before the tests."),
 ];
 
@@ -112,7 +124,9 @@ pub fn report(sessions: &[Session], runs: &[RunView], forjen: &str) -> LabReport
     let (from, to) = moments.fold((f64::MAX, 0.0_f64), |(lo, hi), at| (lo.min(at), hi.max(at)));
     let mut not_seen = Vec::new();
     if runs.is_empty() {
-        not_seen.push("no runs of the engine: waits in its queue, kills for memory the kernel confirmed and the reuse of evidence are not measured".into());
+        not_seen.push(
+            "no runs of the engine: waits in its queue, kills for memory the kernel confirmed and the reuse of evidence are not measured".into(),
+        );
     }
     if sessions.is_empty() {
         not_seen.push("no agent sessions: models, skills, tokens and the steps of the work are not measured".into());
@@ -141,7 +155,8 @@ mod tests {
     /// The lab looks for time to save, and it must never find it in the controls themselves.
     #[test]
     fn no_remedy_weakens_a_control() {
-        let weakening = ["skip", "disable", "fewer test", "less test", "remove the check", "turn off", "lower the", "ignore", "--no-verify", "exclude"];
+        let weakening =
+            ["skip", "disable", "fewer test", "less test", "remove the check", "turn off", "lower the", "ignore", "--no-verify", "exclude"];
         for (kind, text) in NEXT {
             let lower = text.to_lowercase();
             for word in weakening {

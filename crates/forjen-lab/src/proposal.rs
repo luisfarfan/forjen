@@ -125,7 +125,14 @@ mod tests {
     use super::*;
 
     fn opportunity(kind: ProposalKind, skills: &[&str]) -> Opportunity {
-        Opportunity { kind, skills: skills.iter().map(|s| s.to_string()).collect(), basis: Basis::Measured, summary: "seen".into(), support: 5, evidence: vec!["t:1".into()] }
+        Opportunity {
+            kind,
+            skills: skills.iter().map(|s| s.to_string()).collect(),
+            basis: Basis::Measured,
+            summary: "seen".into(),
+            support: 5,
+            evidence: vec!["t:1".into()],
+        }
     }
 
     fn skill(name: &str) -> SkillInfo {
@@ -146,7 +153,9 @@ mod tests {
     fn every_draft_that_needs_writing_is_marked_as_a_draft() {
         let skills = [skill("a"), skill("b")];
         let files_of = |name: &str| vec![format!("skills/{name}/SKILL.md"), format!("skills/{name}/references/x.md")];
-        for (kind, names) in [(ProposalKind::Create, &["flow-x"][..]), (ProposalKind::Modify, &["a"][..]), (ProposalKind::Consolidate, &["a", "b"][..])] {
+        for (kind, names) in
+            [(ProposalKind::Create, &["flow-x"][..]), (ProposalKind::Modify, &["a"][..]), (ProposalKind::Consolidate, &["a", "b"][..])]
+        {
             let draft = draft(&opportunity(kind, names), &skills, &files_of).unwrap();
             assert!(draft.files.values().all(|t| t.contains(DRAFT_MARK)), "{kind:?}");
         }

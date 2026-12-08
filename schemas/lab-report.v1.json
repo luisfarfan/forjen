@@ -1,0 +1,256 @@
+{
+  "$defs": {
+    "Basis": {
+      "description": "What the lab knows of an insight: measured, or seen together and nothing more.",
+      "oneOf": [
+        {
+          "const": "measured",
+          "description": "Counted directly from the records (a wait, a repeated run): a fact about what happened.",
+          "type": "string"
+        },
+        {
+          "const": "association",
+          "description": "Two things seen together. It says where to look, never what caused what.",
+          "type": "string"
+        }
+      ]
+    },
+    "Insight": {
+      "additionalProperties": false,
+      "description": "One thing the records show that is worth a look. An insight never proposes running fewer checks.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/Basis"
+        },
+        "evidence": {
+          "default": [],
+          "description": "Sessions and runs that show it, at most ten.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "description": "`queue-wait`, `oom`, `redundant-verification`, `evidence-reuse`, `rebase`, `stall`, `tool-errors`,\n`skill-outcome`, `long-command`.",
+          "type": "string"
+        },
+        "measure": {
+          "description": "The number the insight is ranked by (seconds lost, occurrences).",
+          "format": "double",
+          "type": "number"
+        },
+        "next": {
+          "description": "What to look at, in the lab's words. Always within the quality controls.",
+          "type": "string"
+        },
+        "subject": {
+          "description": "What it is about: a command shape, a skill, a check, a repository.",
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "basis",
+        "subject",
+        "summary",
+        "measure",
+        "unit",
+        "next"
+      ],
+      "type": "object"
+    },
+    "Tokens": {
+      "additionalProperties": false,
+      "description": "Tokens an agent spent, as the agent reported them.",
+      "properties": {
+        "cache_read": {
+          "default": 0,
+          "description": "Read from a prompt cache: paid at a lower price.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "default": 0,
+          "description": "Written to a prompt cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Totals": {
+      "additionalProperties": false,
+      "description": "Totals of a report.",
+      "properties": {
+        "commands": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "sessions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "$ref": "#/$defs/Tokens"
+        },
+        "tool_errors": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verifications": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessions",
+        "runs",
+        "seconds",
+        "tokens",
+        "commands",
+        "verifications",
+        "tool_errors"
+      ],
+      "type": "object"
+    },
+    "Usage": {
+      "additionalProperties": false,
+      "description": "Use of one model, or one skill at one version, across the sessions read.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sessions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "$ref": "#/$defs/Tokens"
+        },
+        "troubled": {
+          "description": "Sessions that ended interrupted, or with a failed verification as their last.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "sessions",
+        "tokens",
+        "troubled"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab analyze --json`.",
+  "properties": {
+    "forjen": {
+      "type": "string"
+    },
+    "from": {
+      "description": "Unix seconds of the first and the last record read.",
+      "format": "double",
+      "type": "number"
+    },
+    "insights": {
+      "items": {
+        "$ref": "#/$defs/Insight"
+      },
+      "type": "array"
+    },
+    "models": {
+      "items": {
+        "$ref": "#/$defs/Usage"
+      },
+      "type": "array"
+    },
+    "not_seen": {
+      "default": [],
+      "description": "What the report could not see, said rather than guessed.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "skills": {
+      "items": {
+        "$ref": "#/$defs/Usage"
+      },
+      "type": "array"
+    },
+    "sources": {
+      "additionalProperties": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "description": "Sessions read per source.",
+      "type": "object"
+    },
+    "to": {
+      "format": "double",
+      "type": "number"
+    },
+    "totals": {
+      "$ref": "#/$defs/Totals"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "from",
+    "to",
+    "sources",
+    "totals",
+    "models",
+    "skills",
+    "insights"
+  ],
+  "title": "LabReport",
+  "type": "object"
+}

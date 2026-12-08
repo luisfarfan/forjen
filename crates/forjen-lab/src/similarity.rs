@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 /// Words that say nothing about what a skill is for, in the languages skills are usually written in.
 const STOP: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "how", "if", "in", "into", "is", "it", "its", "of", "on", "or", "that", "the",
-    "this", "to", "use", "used", "uses", "using", "when", "with", "what", "which", "you", "your", "skill", "el", "la", "los", "las", "de", "del", "y",
-    "o", "en", "un", "una", "para", "por", "con", "que", "se", "su", "al", "lo", "es", "usa", "cuando",
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "how", "if", "in", "into", "is", "it", "its", "of", "on", "or", "that",
+    "the", "this", "to", "use", "used", "uses", "using", "when", "with", "what", "which", "you", "your", "skill", "el", "la", "los", "las", "de",
+    "del", "y", "o", "en", "un", "una", "para", "por", "con", "que", "se", "su", "al", "lo", "es", "usa", "cuando",
 ];
 
 /// The words of a text that carry meaning: lower case, letters and digits, three or more characters,

@@ -1,0 +1,215 @@
+{
+  "$defs": {
+    "Author": {
+      "additionalProperties": false,
+      "description": "Who wrote something: a person, an agent, the lab itself or an extension.",
+      "properties": {
+        "kind": {
+          "description": "`person`, `agent`, `forjen` or `extension`.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Basis": {
+      "description": "What the lab knows of an insight: measured, or seen together and nothing more.",
+      "oneOf": [
+        {
+          "const": "measured",
+          "description": "Counted directly from the records (a wait, a repeated run): a fact about what happened.",
+          "type": "string"
+        },
+        {
+          "const": "association",
+          "description": "Two things seen together. It says where to look, never what caused what.",
+          "type": "string"
+        }
+      ]
+    },
+    "CandidateFile": {
+      "additionalProperties": false,
+      "description": "A file of a candidate: its path inside the pack and the digest of its bytes.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "Opportunity": {
+      "additionalProperties": false,
+      "description": "An opportunity: what the records suggest about the skills, before anyone writes a candidate.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/Basis"
+        },
+        "evidence": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProposalKind"
+        },
+        "skills": {
+          "description": "The skills it is about; for `create`, the name it would take.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "support": {
+          "description": "Sessions that support it, and how many.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "skills",
+        "basis",
+        "summary",
+        "support"
+      ],
+      "type": "object"
+    },
+    "ProposalKind": {
+      "description": "What a proposal changes about the skills of a pack.",
+      "oneOf": [
+        {
+          "enum": [
+            "create",
+            "modify",
+            "retire"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "consolidate",
+          "description": "Several skills become one.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProposalState": {
+      "description": "Where a proposal is in its life. Only a person moves it to `approved`.",
+      "oneOf": [
+        {
+          "enum": [
+            "draft",
+            "approved",
+            "rejected",
+            "published"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "evaluated",
+          "description": "The last evaluation of its exact candidate passed.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`proposal.json`: one change to the skills of one pack, kept apart from every active skill until it is\npublished.",
+  "properties": {
+    "author": {
+      "$ref": "#/$defs/Author"
+    },
+    "candidate": {
+      "description": "Digest of the whole candidate (files and removals): what is evaluated, reviewed and published.",
+      "type": "string"
+    },
+    "created": {
+      "type": "string"
+    },
+    "files": {
+      "default": [],
+      "description": "The files the change writes into the pack. A retirement has none; it lists `removes`.",
+      "items": {
+        "$ref": "#/$defs/CandidateFile"
+      },
+      "type": "array"
+    },
+    "id": {
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/ProposalKind"
+    },
+    "opportunity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Opportunity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pack": {
+      "description": "The pack whose skills change.",
+      "type": "string"
+    },
+    "removes": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "skills": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "state": {
+      "$ref": "#/$defs/ProposalState"
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "kind",
+    "pack",
+    "skills",
+    "summary",
+    "author",
+    "created",
+    "state",
+    "candidate"
+  ],
+  "title": "Proposal",
+  "type": "object"
+}

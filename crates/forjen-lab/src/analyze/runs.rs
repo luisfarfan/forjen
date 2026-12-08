@@ -20,7 +20,16 @@ fn subject(run: &RunView) -> String {
 }
 
 fn insight(kind: &str, subject: &str, summary: String, measure: f64, unit: &str, ids: Vec<String>) -> Insight {
-    Insight { kind: kind.into(), basis: Basis::Measured, subject: subject.into(), summary, measure, unit: unit.into(), evidence: ids, next: next(kind) }
+    Insight {
+        kind: kind.into(),
+        basis: Basis::Measured,
+        subject: subject.into(),
+        summary,
+        measure,
+        unit: unit.into(),
+        evidence: ids,
+        next: next(kind),
+    }
 }
 
 fn waits_and_kills(runs: &[RunView]) -> Vec<Insight> {
@@ -92,7 +101,8 @@ fn repeated_passes(runs: &[RunView]) -> Vec<Insight> {
 fn not_the_code(runs: &[RunView]) -> Vec<Insight> {
     let mut by_class: BTreeMap<&str, (u32, Vec<&str>)> = BTreeMap::new();
     for run in runs {
-        if let Some(class @ (FailureClass::Infrastructure | FailureClass::KilledUnknown | FailureClass::Timeout | FailureClass::Stalled)) = run.class {
+        if let Some(class @ (FailureClass::Infrastructure | FailureClass::KilledUnknown | FailureClass::Timeout | FailureClass::Stalled)) = run.class
+        {
             let entry = by_class.entry(class.as_str()).or_default();
             entry.0 += 1;
             entry.1.push(&run.id);

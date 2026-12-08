@@ -47,7 +47,8 @@ pub fn stacks_for(names: &[String]) -> Result<Vec<forjen_contract::pack::StackDe
 
 /// A file of the packs in use, the local ones first.
 fn pack_texts(names: &[String], path: &str) -> Vec<String> {
-    let mut found: Vec<String> = names.iter().filter(|n| n.as_str() != "core").filter_map(|n| crate::pack::local_pack(n).ok()?.remove(path)).collect();
+    let mut found: Vec<String> =
+        names.iter().filter(|n| n.as_str() != "core").filter_map(|n| crate::pack::local_pack(n).ok()?.remove(path)).collect();
     found.extend(packs::core().files.get(path).cloned());
     found
 }

@@ -66,7 +66,8 @@ fn a_change_its_own_gate_refused_is_no_candidate() {
 #[test]
 fn a_staged_file_must_be_the_one_its_manifest_pins() {
     let text = "---\nname: release\n---\nbody\n";
-    let manifest = format!(r#"{{"legacy": {{"skill": {{"proposed_file": "/s/proposed_SKILL.md", "sha256": "{}"}}}}}}"#, crate::proposal::sha256(text));
+    let manifest =
+        format!(r#"{{"legacy": {{"skill": {{"proposed_file": "/s/proposed_SKILL.md", "sha256": "{}"}}}}}}"#, crate::proposal::sha256(text));
     assert_eq!(sleep_staged(&manifest, &|name| (name == "proposed_SKILL.md").then(|| text.to_string())).unwrap(), text);
     assert!(sleep_staged(&manifest, &|_| Some("tampered".to_string())).unwrap_err().contains("refused"));
 }

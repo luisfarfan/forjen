@@ -39,7 +39,8 @@ const SUBCOMMANDS: &[(&str, usize)] = &[
 const WRAPPERS: &[&str] = &["env", "time", "nice", "timeout", "nohup", "sudo", "npx", "bunx", "xargs", "exec", "command"];
 
 /// Two-word wrappers: `uv run x`, `forjen run -- x`, `poetry run x`, `bundle exec x`, `python -m x`.
-const RUNNERS: &[(&str, &str)] = &[("uv", "run"), ("poetry", "run"), ("forjen", "run"), ("bundle", "exec"), ("pnpm", "exec"), ("python", "-m"), ("python3", "-m")];
+const RUNNERS: &[(&str, &str)] =
+    &[("uv", "run"), ("poetry", "run"), ("forjen", "run"), ("bundle", "exec"), ("pnpm", "exec"), ("python", "-m"), ("python3", "-m")];
 
 fn plain(word: &str) -> bool {
     let first = word.chars().next().is_some_and(|c| c.is_ascii_lowercase());
@@ -136,30 +137,59 @@ fn shape_of(words: &[String]) -> Option<(String, Vec<String>)> {
     Some((shape.join(" "), flags))
 }
 
+/// Words that name a check: a command holding one proves something about the code.
+const VERIFY: &[&str] = &[
+    "test",
+    "tests",
+    "pytest",
+    "jest",
+    "vitest",
+    "clippy",
+    "lint",
+    "eslint",
+    "ruff",
+    "mypy",
+    "pyright",
+    "tsc",
+    "check",
+    "verify",
+    "mutate",
+    "typecheck",
+    "nextest",
+    "playwright",
+    "deny",
+    "audit",
+];
+
+/// What a `git` command does to the work: replay it, add a worktree, or move history around.
+fn git_kind(sub: &str, rebase_flag: bool) -> CommandKind {
+    match sub {
+        "rebase" | "merge" | "cherry-pick" => CommandKind::Rebase,
+        "pull" if rebase_flag => CommandKind::Rebase,
+        "worktree" => CommandKind::Worktree,
+        _ => CommandKind::Vcs,
+    }
+}
+
+/// A check by its words, or a formatter asked only to check.
+fn verifies(words: &[&str], check_flag: bool) -> bool {
+    words.iter().any(|w| VERIFY.contains(w)) || (check_flag && (words.contains(&"fmt") || words[0] == "prettier"))
+}
+
 /// What a shaped command does, from its words and the names of its flags.
 pub fn kind(shape: &str, flags: &[String]) -> CommandKind {
     let words: Vec<&str> = shape.split(' ').collect();
-    let has = |w: &str| words.contains(&w);
     let flag = |f: &str| flags.iter().any(|x| x == f);
-    if words[0] == "sleep" || has("wait") || has("watch") {
+    if words[0] == "sleep" || words.iter().any(|w| matches!(*w, "wait" | "watch")) {
         return CommandKind::Wait;
     }
     if words[0] == "git" {
-        return match words.get(1).copied().unwrap_or("") {
-            "rebase" | "merge" | "cherry-pick" => CommandKind::Rebase,
-            "pull" if flag("rebase") => CommandKind::Rebase,
-            "worktree" => CommandKind::Worktree,
-            _ => CommandKind::Vcs,
-        };
+        return git_kind(words.get(1).copied().unwrap_or(""), flag("rebase"));
     }
-    const VERIFY: &[&str] = &[
-        "test", "tests", "pytest", "jest", "vitest", "clippy", "lint", "eslint", "ruff", "mypy", "pyright", "tsc", "check", "verify", "mutate",
-        "typecheck", "nextest", "playwright", "deny", "audit",
-    ];
-    if words.iter().any(|w| VERIFY.contains(w)) || (has("fmt") && flag("check")) || (words[0] == "prettier" && flag("check")) {
+    if verifies(&words, flag("check")) {
         return CommandKind::Verify;
     }
-    if words.iter().any(|w| matches!(*w, "build" | "compile" | "tsc" | "bundle")) {
+    if words.iter().any(|w| matches!(*w, "build" | "compile" | "bundle")) {
         return CommandKind::Build;
     }
     if words.iter().skip(1).any(|w| matches!(*w, "install" | "add" | "sync" | "ci" | "i")) {

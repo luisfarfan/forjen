@@ -38,8 +38,9 @@ fn command_of(arguments: &Value) -> String {
 
 /// An exit code a call's output reports.
 fn exit_code(output: &str) -> Option<i64> {
-    static CODE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?i)(?:exit(?:ed with)? code:?\s*|"exit_code"\s*:\s*|process exited with code\s+)(-?\d+)"#).expect("fixed pattern"));
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?:exit(?:ed with)? code:?\s*|"exit_code"\s*:\s*|process exited with code\s+)(-?\d+)"#).expect("fixed pattern")
+    });
     CODE.captures(output).and_then(|c| c[1].parse().ok())
 }
 

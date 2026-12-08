@@ -151,16 +151,21 @@ fn trigger_cases(subject: &Subject, suite: &Suite) -> EvalCheck {
 /// Replayed cases: each answered with today's skill and with the candidate. No case may get worse, and
 /// the candidate must not score lower on the whole.
 fn replay_cases(suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Option<Comparison>) {
-    let cases: Vec<(String, &suite::Case)> =
-        suites.iter().flat_map(|s| s.cases.iter().filter(|c| c.kind == CaseKind::Replay).map(move |c| (format!("{}/{}", s.skill, c.id), c))).collect();
+    let cases: Vec<(String, &suite::Case)> = suites
+        .iter()
+        .flat_map(|s| s.cases.iter().filter(|c| c.kind == CaseKind::Replay).map(move |c| (format!("{}/{}", s.skill, c.id), c)))
+        .collect();
     if cases.is_empty() {
         return (check("replay-cases", EvalVerdict::Pass, "no replayed case"), None);
     }
     let Some(answers) = answers else {
         return (check("replay-cases", EvalVerdict::Unable, format!("{} replayed case(s) and no answers to judge", cases.len())), None);
     };
-    let missing: Vec<&str> =
-        cases.iter().filter(|(key, _)| !answers.baseline.contains_key(key) || !answers.candidate.contains_key(key)).map(|(key, _)| key.as_str()).collect();
+    let missing: Vec<&str> = cases
+        .iter()
+        .filter(|(key, _)| !answers.baseline.contains_key(key) || !answers.candidate.contains_key(key))
+        .map(|(key, _)| key.as_str())
+        .collect();
     if !missing.is_empty() {
         return (check("replay-cases", EvalVerdict::Unable, format!("no answer for {}", missing.join(", "))), None);
     }
@@ -189,7 +194,12 @@ fn replay_cases(suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Opt
 /// The suites judged are those of the skills that stay: a retirement is judged by what it leaves to the
 /// other skills, never by the cases of the skill it removes. `extra` are the checks only the caller can
 /// make (characters a reviewer cannot see, the pack's budgets).
-pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, extra: Vec<EvalCheck>) -> (Vec<EvalCheck>, Option<Comparison>, EvalVerdict) {
+pub fn evaluate(
+    subject: &Subject,
+    suites: &[Suite],
+    answers: Option<&Answers>,
+    extra: Vec<EvalCheck>,
+) -> (Vec<EvalCheck>, Option<Comparison>, EvalVerdict) {
     let mut checks = vec![scope(subject), documents(subject)];
     let retired = |skill: &str| subject.kind == ProposalKind::Retire && subject.skills.iter().any(|s| s == skill);
     let judged: Vec<&Suite> = suites.iter().filter(|s| !retired(&s.skill)).collect();

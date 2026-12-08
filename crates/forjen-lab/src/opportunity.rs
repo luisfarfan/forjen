@@ -106,7 +106,28 @@ fn modify(insights: &[forjen_contract::lab::Insight], skills: &[SkillInfo]) -> V
 
 /// Commands that say nothing about a procedure: reading, listing, searching.
 fn telling(kind: CommandKind, shape: &str) -> bool {
-    const PLAIN: &[&str] = &["ls", "cat", "head", "tail", "grep", "rg", "find", "sed", "wc", "pwd", "which", "tree", "awk", "sort", "uniq", "jq", "git status", "git diff", "git log", "git show"];
+    const PLAIN: &[&str] = &[
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "grep",
+        "rg",
+        "find",
+        "sed",
+        "wc",
+        "pwd",
+        "which",
+        "tree",
+        "awk",
+        "sort",
+        "uniq",
+        "jq",
+        "git status",
+        "git diff",
+        "git log",
+        "git show",
+    ];
     kind != CommandKind::Wait && !PLAIN.contains(&shape) && shape != "(script)"
 }
 
@@ -143,7 +164,11 @@ fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opp
     // A longer sequence with the same support says more than the shorter ones inside it.
     let keep: Vec<bool> = found
         .iter()
-        .map(|(gram, ids)| !found.iter().any(|(other, more)| other.len() > gram.len() && more.len() >= ids.len() && other.windows(gram.len()).any(|w| w == gram.as_slice())))
+        .map(|(gram, ids)| {
+            !found
+                .iter()
+                .any(|(other, more)| other.len() > gram.len() && more.len() >= ids.len() && other.windows(gram.len()).any(|w| w == gram.as_slice()))
+        })
         .collect();
     let mut kept: Vec<(Vec<&str>, BTreeSet<&str>)> = found.drain(..).zip(keep).filter(|(_, k)| *k).map(|(f, _)| f).collect();
     kept.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
@@ -208,7 +233,9 @@ mod tests {
     #[test]
     fn an_unused_skill_is_a_candidate_only_over_a_long_enough_window() {
         let skills = [skill("used", "x", ""), skill("idle", "y", "")];
-        let use_it = |i: u32| session(&format!("t:{i}"), f64::from(i) * 3.0 * 86_400.0, vec![Step::Skill { at: 0.0, name: "p:used".into(), version: String::new() }]);
+        let use_it = |i: u32| {
+            session(&format!("t:{i}"), f64::from(i) * 3.0 * 86_400.0, vec![Step::Skill { at: 0.0, name: "p:used".into(), version: String::new() }])
+        };
         let short: Vec<Session> = (0..30).map(|i| session(&format!("t:{i}"), f64::from(i), Vec::new())).collect();
         assert!(retire(&short, &skills, &Thresholds::default()).is_empty(), "thirty sessions in a minute are no window");
         let long: Vec<Session> = (0..30).map(use_it).collect();
@@ -232,13 +259,17 @@ mod tests {
     #[test]
     fn a_sequence_many_sessions_repeat_is_a_candidate_unless_a_skill_covers_it() {
         let flow = |id: &str| {
-            session(id, 0.0, vec![
-                command(1.0, "pnpm install", CommandKind::Install, 1.0, false),
-                command(2.0, "git status", CommandKind::Vcs, 1.0, false),
-                command(3.0, "orval", CommandKind::Other, 1.0, false),
-                command(4.0, "pnpm test", CommandKind::Verify, 1.0, false),
-                command(5.0, "pnpm test", CommandKind::Verify, 1.0, false),
-            ])
+            session(
+                id,
+                0.0,
+                vec![
+                    command(1.0, "pnpm install", CommandKind::Install, 1.0, false),
+                    command(2.0, "git status", CommandKind::Vcs, 1.0, false),
+                    command(3.0, "orval", CommandKind::Other, 1.0, false),
+                    command(4.0, "pnpm test", CommandKind::Verify, 1.0, false),
+                    command(5.0, "pnpm test", CommandKind::Verify, 1.0, false),
+                ],
+            )
         };
         let sessions: Vec<Session> = (0..5).map(|i| flow(&format!("t:{i}"))).collect();
         let found = create(&sessions, &[], &Thresholds::default());

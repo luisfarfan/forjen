@@ -32,7 +32,12 @@ fn str_at<'a>(value: &'a Value, key: &str) -> &'a str {
 
 fn tokens(usage: &Value) -> Tokens {
     let n = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    Tokens { input: n("input_tokens"), output: n("output_tokens"), cache_read: n("cache_read_input_tokens"), cache_write: n("cache_creation_input_tokens") }
+    Tokens {
+        input: n("input_tokens"),
+        output: n("output_tokens"),
+        cache_read: n("cache_read_input_tokens"),
+        cache_write: n("cache_creation_input_tokens"),
+    }
 }
 
 /// The steps one tool call produces.
@@ -43,7 +48,9 @@ fn steps_of(name: &str, input: &Value, at: f64) -> Vec<Step> {
             let skill = str_at(input, "skill");
             if skill.is_empty() { Vec::new() } else { vec![Step::Skill { at, name: skill.to_string(), version: String::new() }] }
         }
-        "Read" => crate::shape::skill_read(str_at(input, "file_path")).map(|name| Step::Skill { at, name, version: String::new() }).into_iter().collect(),
+        "Read" => {
+            crate::shape::skill_read(str_at(input, "file_path")).map(|name| Step::Skill { at, name, version: String::new() }).into_iter().collect()
+        }
         _ if EDITS.contains(&name) => vec![Step::Edit { at }],
         _ => Vec::new(),
     }
