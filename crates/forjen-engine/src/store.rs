@@ -556,6 +556,17 @@ pub fn meta(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |row| row.get(0)).ok()
 }
 
+/// Whether a job that is done every `every` seconds is due, taking it for this caller if it is. One
+/// statement decides: of several processes that look together, one gets it.
+pub fn claim_due(conn: &Connection, key: &str, every: f64) -> bool {
+    let at = crate::sys::now();
+    let claimed = conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE CAST(meta.value AS REAL) <= ?3",
+        params![key, at.to_string(), at - every],
+    );
+    claimed.is_ok_and(|changed| changed == 1)
+}
+
 pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
     sql(conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, value]))?;
     Ok(())
@@ -618,6 +629,17 @@ mod tests {
         row.view.requester.kind = "agent".into();
         row.view.code.commit = "abc".into();
         row
+    }
+
+    #[test]
+    fn a_periodic_job_is_taken_by_one_of_those_who_look_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, other) = (Store::open(dir.path()).unwrap(), Store::open(dir.path()).unwrap());
+        assert!(claim_due(one.conn(), "swept_at", 60.0), "never done: due");
+        assert!(!claim_due(other.conn(), "swept_at", 60.0), "taken a moment ago by someone else");
+        assert!(!claim_due(one.conn(), "swept_at", 60.0));
+        set_meta(one.conn(), "swept_at", &(crate::sys::now() - 61.0).to_string()).unwrap();
+        assert!(claim_due(other.conn(), "swept_at", 60.0), "due again when its time has passed");
     }
 
     #[test]

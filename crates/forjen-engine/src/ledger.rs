@@ -294,6 +294,9 @@ pub fn export(conn: &Connection, since: Option<f64>, out: &mut dyn Write) -> Res
     Ok(written)
 }
 
+/// The longest line of an export that is read.
+const IMPORT_LINE_MAX: u64 = 32 * 1024 * 1024;
+
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Imported {
     pub added: u32,
@@ -304,6 +307,16 @@ pub struct Imported {
 fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
     if line.schema != 1 || line.kind != "run" {
         return Err(format!("unsupported export line: schema {} kind `{}`", line.schema, line.kind));
+    }
+    // An export may come from anywhere: what it names must be runs, and only its own.
+    let view = &line.run;
+    let named = [Some(&view.id), view.parent.as_ref(), view.retry_of.as_ref(), view.reused_from.as_ref()];
+    if let Some(bad) = named.into_iter().flatten().find(|id| !crate::sys::is_id(id)) {
+        return Err(format!("`{}` is not a run identifier", bad.chars().take(40).collect::<String>()));
+    }
+    let foreign = line.resources.iter().any(|r| r.run != view.id) || line.incidents.iter().any(|i| i.run.as_ref().is_some_and(|run| *run != view.id));
+    if foreign {
+        return Err(format!("the line of run {} holds records of another run", view.id));
     }
     if line.run.ended.is_none() || store::get(conn, &line.run.id)?.is_some() {
         return Ok(false);
@@ -316,7 +329,7 @@ fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
     let class = view.class.map(FailureClass::as_str);
     let usage = serde_json::to_string(&view.usage).unwrap_or_default();
     // A log lives on the machine that wrote it: here only its record does.
-    let log = if matches!(view.log.as_str(), "kept" | "truncated") { "remote" } else { view.log.as_str() };
+    let log = if matches!(view.log.as_str(), "none" | "lost" | "expired") { view.log.as_str() } else { "remote" };
     let fields: [(&str, &dyn ToSql); 11] = [
         ("class", &class),
         ("signal", &view.signal),
@@ -367,19 +380,31 @@ fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
 /// Merges an export into this ledger. Importing the same lines again adds nothing.
 pub fn import(store: &mut Store, input: &mut dyn BufRead) -> Result<Imported, String> {
     let mut done = Imported::default();
-    for (number, text) in input.lines().enumerate() {
-        let text = text.map_err(|e| format!("cannot read the export: {e}"))?;
+    let (mut number, mut bytes) = (0, Vec::new());
+    loop {
+        number += 1;
+        bytes.clear();
+        // One run per line, and a run's record is bounded: a line that is not is not an export.
+        let read = std::io::Read::take(&mut *input, IMPORT_LINE_MAX + 1)
+            .read_until(b'\n', &mut bytes)
+            .map_err(|e| format!("cannot read the export: {e}"))?;
+        if read == 0 {
+            return Ok(done);
+        }
+        if read as u64 > IMPORT_LINE_MAX {
+            return Err(format!("line {number} is longer than {} MiB: not an export of runs", IMPORT_LINE_MAX / 1024 / 1024));
+        }
+        let text = String::from_utf8_lossy(&bytes);
         if text.trim().is_empty() {
             continue;
         }
-        let line: Line = serde_json::from_str(&text).map_err(|e| format!("line {}: {e}", number + 1))?;
-        if store.atomically(|conn| import_line(conn, line))? {
+        let line: Line = serde_json::from_str(&text).map_err(|e| format!("line {number}: {e}"))?;
+        if store.atomically(|conn| import_line(conn, line)).map_err(|e| format!("line {number}: {e}"))? {
             done.added += 1;
         } else {
             done.skipped += 1;
         }
     }
-    Ok(done)
 }
 
 /// Records a run another system reports. The same report twice is one run; a later report of the same
@@ -387,6 +412,13 @@ pub fn import(store: &mut Store, input: &mut dyn BufRead) -> Result<Imported, St
 pub fn observe(conn: &Connection, origin: &str, external: &ExternalRun) -> Result<String, String> {
     if external.source.is_empty() || external.source_id.is_empty() || external.label.is_empty() {
         return Err("an observed run needs `source`, `source_id` and `label`".into());
+    }
+    // What is observed already happened or is happening elsewhere: it never waits for room here.
+    if external.state.is_waiting() {
+        return Err(format!("an observed run is running or ended: `{}` is a state of this engine's own queue", external.state.as_str()));
+    }
+    if external.parent.as_ref().is_some_and(|parent| !crate::sys::is_id(parent)) {
+        return Err("`parent` is not a run identifier".into());
     }
     let source = format!("{}:{}", external.source, external.source_id);
     let known = store::select(conn, "source = ?1", &[&source])?.into_iter().next();
@@ -486,8 +518,7 @@ pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, Stri
 
 /// Retention at most once an hour, from whichever supervisor notices it is due.
 pub fn prune_when_due(store: &Store, config: &Config, home: &Path) {
-    let last = store::meta(store.conn(), "pruned_at").and_then(|text| text.parse::<f64>().ok()).unwrap_or(0.0);
-    if now() - last >= 3600.0 && store::set_meta(store.conn(), "pruned_at", &now().to_string()).is_ok() {
+    if store::claim_due(store.conn(), "pruned_at", 3600.0) {
         let _ = prune(store, config, home);
     }
 }
@@ -571,12 +602,12 @@ mod tests {
     fn history_moves_between_machines_once_and_claims_nothing_there() {
         let (_home_a, a) = setup();
         let t = now() - 1000.0;
-        ran(&a, &Past { id: "run-on-a", repo: "api", started: t, ended: t + 10.0, state: RunState::Passed });
-        store::event(a.conn(), "run-on-a", "started", serde_json::json!({ "pid": 1 })).unwrap();
-        store::add_sample(a.conn(), "run-on-a", &Sample { at: t + 1.0, rss_mb: Some(10), ..Sample::default() }).unwrap();
+        ran(&a, &Past { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", repo: "api", started: t, ended: t + 10.0, state: RunState::Passed });
+        store::event(a.conn(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", "started", serde_json::json!({ "pid": 1 })).unwrap();
+        store::add_sample(a.conn(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", &Sample { at: t + 1.0, rss_mb: Some(10), ..Sample::default() }).unwrap();
         let left = ResourceView {
             id: "res1".into(),
-            run: "run-on-a".into(),
+            run: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1".into(),
             kind: "database".into(),
             name: "x".into(),
             state: "pending".into(),
@@ -596,11 +627,42 @@ mod tests {
         let (_home_b, mut b) = setup();
         assert_eq!(import(&mut b, &mut exported.as_slice()).unwrap(), Imported { added: 1, skipped: 0 });
         assert_eq!(import(&mut b, &mut exported.as_slice()).unwrap(), Imported { added: 0, skipped: 1 });
-        let detail = show(b.conn(), "run-on-a").unwrap();
+        let detail = show(b.conn(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1").unwrap();
         assert_eq!((detail.run.origin.as_str(), detail.run.state, detail.run.usage.peak_rss_mb), ("host-a", RunState::Passed, Some(5000)));
         assert_eq!((detail.events.len(), detail.samples.len(), detail.resources[0].state.as_str()), (2, 1, "remote-pending"));
         assert_eq!(crate::queue::resources_mb(b.conn()), 0, "another machine's leftovers take no room here");
         assert!(import(&mut b, &mut "{not json".as_bytes()).is_err());
+    }
+
+    #[test]
+    fn an_export_names_runs_and_nothing_else_on_the_machine_that_reads_it() {
+        let (_home_a, a) = setup();
+        let t = now() - 400.0 * DAY;
+        ran(&a, &Past { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", repo: "api", started: t, ended: t + 10.0, state: RunState::Passed });
+        let mut exported = Vec::new();
+        export(a.conn(), None, &mut exported).unwrap();
+        let honest = String::from_utf8(exported).unwrap();
+
+        // A line that names a directory of the reader instead of a run, as an old run whose log is due to go.
+        let (home_b, mut b) = setup();
+        let victim = home_b.path().join("victim");
+        std::fs::create_dir_all(victim.join("work")).unwrap();
+        for name in ["../victim", "../../victim", victim.to_str().unwrap(), "ñandú"] {
+            let forged = honest.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", name).replace("\"log\":\"none\"", "\"log\":\"kept\"");
+            let refused = import(&mut b, &mut forged.as_bytes()).unwrap_err();
+            assert!(refused.contains("is not a run identifier"), "{refused}");
+            assert!(!logs::remove(home_b.path(), name), "a name that is not a run's has no log to remove");
+            assert_eq!((logs::disk_bytes(home_b.path(), name), logs::summary(home_b.path(), name).is_none()), (0, true));
+        }
+        prune(&b, &Config::default(), home_b.path()).unwrap();
+        assert!(victim.join("work").is_dir(), "nothing outside the logs is ever removed");
+
+        // A line may carry only the records of its own run.
+        let mut line: serde_json::Value = serde_json::from_str(honest.trim()).unwrap();
+        line["incidents"] = serde_json::json!([{ "id": 1, "at": t, "run": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2", "kind": "oom-kill", "detail": {} }]);
+        let refused = import(&mut b, &mut line.to_string().as_bytes()).unwrap_err();
+        assert!(refused.contains("holds records of another run"), "{refused}");
+        assert_eq!(list(b.conn(), &Filter::default()).unwrap().len(), 0, "a refused line leaves nothing behind");
     }
 
     #[test]
@@ -638,17 +700,26 @@ mod tests {
         assert!(explain(store.conn(), &id).unwrap().unknown.iter().any(|line| line.contains("reported by another system")));
         job.source_id.clear();
         assert!(observe(store.conn(), "host-a", &job).is_err());
+        // A run somewhere else is never in this machine's queue: reported as waiting, it would be
+        // ahead of every real run for ever.
+        job.source_id = "run-78/job-1".into();
+        job.ended = None;
+        for waiting in [RunState::Requested, RunState::Queued, RunState::Held] {
+            job.state = waiting;
+            assert!(observe(store.conn(), "host-a", &job).unwrap_err().contains("this engine's own queue"));
+        }
+        assert_eq!(list(store.conn(), &Filter::default()).unwrap().len(), 1);
     }
 
     #[test]
     fn retention_removes_old_logs_first_then_old_history_and_never_an_open_run() {
         let (home, store) = setup();
         let day = |days: f64| now() - days * DAY;
-        ran(&store, &Past { id: "ancient", repo: "api", started: day(400.0), ended: day(400.0) + 5.0, state: RunState::Passed });
-        ran(&store, &Past { id: "lastmonth", repo: "api", started: day(40.0), ended: day(40.0) + 5.0, state: RunState::Passed });
-        ran(&store, &Past { id: "today", repo: "api", started: day(0.1), ended: day(0.1) + 5.0, state: RunState::Passed });
-        store::insert(store.conn(), &RunRow::new("open", "host-a", "t", "heavy")).unwrap();
-        for id in ["ancient", "lastmonth", "today", "open"] {
+        ran(&store, &Past { id: "a1c1e", repo: "api", started: day(400.0), ended: day(400.0) + 5.0, state: RunState::Passed });
+        ran(&store, &Past { id: "1a5730", repo: "api", started: day(40.0), ended: day(40.0) + 5.0, state: RunState::Passed });
+        ran(&store, &Past { id: "70da1", repo: "api", started: day(0.1), ended: day(0.1) + 5.0, state: RunState::Passed });
+        store::insert(store.conn(), &RunRow::new("09e1", "host-a", "t", "heavy")).unwrap();
+        for id in ["a1c1e", "1a5730", "70da1", "09e1"] {
             let mut log = logs::Writer::create(home.path(), id, 4, Redactor::new(&[], std::iter::empty()));
             log.write(0, b"output\n");
             log.close();
@@ -656,13 +727,13 @@ mod tests {
         }
         let done = prune(&store, &Config::default(), home.path()).unwrap();
         assert_eq!(done, Pruned { runs_removed: 1, logs_removed: 1 });
-        assert!(store::get(store.conn(), "ancient").unwrap().is_none());
+        assert!(store::get(store.conn(), "a1c1e").unwrap().is_none());
         let log_of = |id: &str| store::get(store.conn(), id).unwrap().unwrap().view.log;
-        assert_eq!((log_of("lastmonth").as_str(), log_of("today").as_str(), log_of("open").as_str()), ("expired", "kept", "kept"));
+        assert_eq!((log_of("1a5730").as_str(), log_of("70da1").as_str(), log_of("09e1").as_str()), ("expired", "kept", "kept"));
         assert!(
-            logs::read(home.path(), "lastmonth", 0).is_empty()
-                && !logs::read(home.path(), "today", 0).is_empty()
-                && !logs::read(home.path(), "open", 0).is_empty()
+            logs::read(home.path(), "1a5730", 0).is_empty()
+                && !logs::read(home.path(), "70da1", 0).is_empty()
+                && !logs::read(home.path(), "09e1", 0).is_empty()
         );
         let keep_all = Config { history_days: 0, ..Config::default() };
         assert_eq!(prune(&store, &keep_all, home.path()).unwrap(), Pruned::default());
@@ -672,7 +743,7 @@ mod tests {
             1,
             "past the cap the oldest finished logs go; the open run keeps its own"
         );
-        assert_eq!((log_of("today").as_str(), log_of("open").as_str()), ("expired", "kept"));
+        assert_eq!((log_of("70da1").as_str(), log_of("09e1").as_str()), ("expired", "kept"));
     }
 
     #[test]

@@ -40,12 +40,17 @@ root. They need no help.
 | T13 | A malicious pack | Packs are data only: definitions, guides, texts. File names are allow-listed, each file is parsed against its schema, nothing is executed. The lock records each pack's hash | A pack's `stacks` propose commands; they still need consent |
 | T14 | Secrets leak into reports, logs or evidence | Environment values enter keys only as hashes; output tails are bounded and stay local; nothing is sent anywhere | A project command that prints a secret: its tail is stored locally |
 | T15 | FORJEN harms other work on a shared machine | It signals only process groups it created; admission never stops a foreign process; waiting times out into "not run" | A heavy command starved by processes outside FORJEN |
+| T16 | History from another machine, or a report from another system, makes this machine delete, signal or wait | An export names runs by identifier only, and nothing else becomes a path; a line carries only its own run's records; imported and observed runs are never signalled, never hold room and never wait in the queue; a resource of another machine claims nothing here | None known. An export is trusted for what it *says* happened elsewhere: FORJEN cannot check another machine's history |
 
 ## Explicit non-goals
 
 - Sandboxing approved commands.
 - Being a boundary against the user who owns the working tree. **A local hook can always be bypassed.**
   Enforcement belongs where the author of a change has no write access.
+- Telling a script a person wrote from a script an agent wrote. An agent's session is refused by its
+  marker. A script without that marker that reads the fingerprint (`forjen trust --json`) and presents
+  it (`--fingerprint`) approves, exactly as a person's pipeline does: the journal records it, and
+  nothing prevents it. Only a fingerprint pinned where the agent cannot write is a person's approval.
 - Isolation between crates. They are one process.
 - Detecting malicious code. FORJEN measures structure; it is not a malware scanner or a SAST tool, though
   it can ratchet the findings of one.
@@ -54,5 +59,5 @@ root. They need no help.
 
 Every row with a test has it in `crates/forjen-cli/tests/adversarial.rs` (T1, T3, T4, T5, T6, T2),
 `crates/forjen-cli/tests/cli.rs` (T2, T7, T9, T10, T11), `crates/forjen-cli/src/materialize.rs` (T3, T4),
-`conformance/ratchet/` (T7, T8) and `crates/forjen-engine` (T15). A new evasion found in the field is
+`conformance/ratchet/` (T7, T8) and `crates/forjen-engine` (T15, T16). A new evasion found in the field is
 first written as a failing case.

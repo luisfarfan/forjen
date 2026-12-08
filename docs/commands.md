@@ -222,7 +222,10 @@ What a run creates outside its own processes. See [engine.md](engine.md#resource
   it on the books of the run (by default the one this command is inside) and prints the token to
   store on the resource itself.
 - `resource tempdir [--run RUN]`: creates a private directory that is removed with the run.
-- `resource release --kind K --name N`: says you removed it yourself. Believed only if it is gone.
+- `resource release --kind K --name N`: says you removed it yourself. Believed only if its adapter
+  sees it gone: an adapter that cannot look right now (its service is down) has not seen that, and
+  the resource stays on the books. For a kind this machine has no adapter for, your word is all
+  there is, and the record says so.
 - `resource list [--all] [--json]`: what is registered and not released.
 
 ## `forjen doctor`

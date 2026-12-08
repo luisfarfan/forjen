@@ -100,6 +100,8 @@ A CI job or a deploy that FORJEN did not supervise enters the same history as an
 write an `external-run` document (`source`, `source_id`, `label`, `state`, `class`, `reason`,
 `exit_code`, the times, `code`, `requester`) and give it to `forjen runs observe FILE`. The pair
 `source` and `source_id` is its identity: observing it again updates nothing and adds nothing.
+`state` is `running` or a final state; the states of FORJEN's own queue (`requested`, `queued`,
+`held`) are refused, and so is a file larger than 16 MiB.
 Everything FORJEN says about an observed run says that it did not measure it.
 
 ## 9. Who asked: sessions, tasks, plans

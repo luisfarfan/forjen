@@ -14,6 +14,9 @@ use crate::store::{self, RunRow};
 use crate::sys::now;
 use crate::{procs, queue, reconcile};
 
+/// How many runs deep a run may be inside the one that holds the room it uses.
+const NESTING: usize = 8;
+
 /// What one look at the queue says.
 enum Step {
     Go(u32),
@@ -86,15 +89,41 @@ impl<'a> Turn<'a> {
     /// holds a reservation: what it asks for runs inside the room it already has. Waiting for room of
     /// its own would wait for the very run that is waiting for it.
     fn holding_parent(&self) -> Option<RunRow> {
-        let parent = store::get(self.run.store.conn(), self.run.request.parent.as_deref()?).ok()??;
-        let holds = matches!(parent.view.state, RunState::Running | RunState::Admitted) && parent.view.memory_mb.is_some();
-        if !holds || parent.boot != host::boot_id() {
+        let conn = self.run.store.conn();
+        let live = |row: &RunRow| matches!(row.view.state, RunState::Running | RunState::Admitted);
+        let parent = store::get(conn, self.run.request.parent.as_deref()?).ok()??;
+        // The room is held by the nearest run above that was given some: a run inside a run inside a run.
+        let mut holder = parent.clone();
+        for _ in 0..NESTING {
+            if !live(&holder) || holder.view.memory_mb.is_some() {
+                break;
+            }
+            holder = store::get(conn, holder.view.parent.as_deref()?).ok()??;
+        }
+        let holds = live(&parent) && live(&holder) && holder.view.memory_mb.is_some();
+        if !holds || holder.boot != host::boot_id() {
             return None;
         }
         let table = procs::table()?;
         let above = procs::ancestors(&table, std::process::id() as i32);
-        let theirs = |p: &&procs::Proc| p.group == parent.group || parent.members.get(&p.pid).is_some_and(|start| *start == p.start);
+        let theirs = |p: &&procs::Proc| p.group == holder.group || holder.members.get(&p.pid).is_some_and(|start| *start == p.start);
         above.iter().any(theirs).then_some(parent)
+    }
+
+    /// Starts inside the room of the run that asked for it, with the workers that run has left: what
+    /// its other runs took is not given twice. A run that finds none left gets one, so that it never
+    /// waits for the run that is waiting for it.
+    fn inherit(&mut self, parent: &RunRow, widest: u32) -> Result<u32, Verdict> {
+        let (id, total) = (self.run.request.id.clone(), parent.view.workers.unwrap_or(1));
+        let taken = "SELECT COALESCE(SUM(workers), 0) FROM runs WHERE parent = ?1 AND id != ?2 AND ended IS NULL AND memory_mb IS NULL AND state IN ('admitted', 'running')";
+        let admitted = self.run.store.atomically(|conn| {
+            let taken: u32 = conn.query_row(taken, rusqlite::params![parent.view.id, id], |row| row.get(0)).map_err(|e| e.to_string())?;
+            let workers = widest.min(total.saturating_sub(taken)).max(1);
+            store::update(conn, &id, "ended IS NULL", &[("state", &"admitted"), ("admitted", &now()), ("workers", &workers)])?;
+            store::event(conn, &id, "inherited", serde_json::json!({ "parent": parent.view.id, "workers": workers, "of": total }))?;
+            Ok(workers)
+        });
+        admitted.map_err(ledger_failed)
     }
 
     fn admit_without_waiting(&self, workers: u32) -> Result<u32, Verdict> {
@@ -144,8 +173,7 @@ impl<'a> Turn<'a> {
             return self.admit_without_waiting(widest).map(Step::Go);
         }
         if let Some(parent) = self.holding_parent() {
-            self.run.event("inherited", serde_json::json!({ "parent": parent.view.id }));
-            return self.admit_without_waiting(widest.min(parent.view.workers.unwrap_or(1))).map(Step::Go);
+            return self.inherit(&parent, widest).map(Step::Go);
         }
         let host = queue::fresh_host(self.run.store.conn(), self.run.home(), &self.run.options.measure).map_err(ledger_failed)?;
         let outside = queue::peers(self.run.store.conn(), &self.run.config);

@@ -486,26 +486,46 @@ fn a_run_asked_for_from_inside_a_run_uses_the_room_its_parent_holds() {
     let table = procs::table().unwrap();
     let above = procs::ancestors(&table, me);
     assert!(!above.is_empty() && above.iter().all(|p| p.pid != me));
-    let store = bench.store();
     let members: std::collections::BTreeMap<i32, String> = [(above[0].pid, above[0].start.clone())].into();
-    // The outer supervisor writes what it sees of its own processes every few seconds: try again if it
-    // wrote between the two steps.
-    let (mut code, mut run) = (75, None);
-    for _ in 0..5 {
-        store::update(store.conn(), &outer.id, "", &[("members", &serde_json::to_string(&members).unwrap())]).unwrap();
-        let mut child = bench.request("echo child workers=$FORJEN_WORKERS");
-        child.parent = Some(outer.id.clone());
+    let members = serde_json::to_string(&members).unwrap();
+    // The outer supervisor writes what it sees of its own processes every few seconds: a request is
+    // tried again if it wrote between the two steps.
+    let asked_inside = |parent: &str, script: &str| {
+        let mut child = bench.request(script);
+        child.parent = Some(parent.to_string());
         child.queue_timeout = Some(1.0);
-        let (ended, view) = bench.run(&child);
-        (code, run) = (ended, Some(view));
-        if code == 0 {
-            break;
-        }
-    }
-    let run = run.unwrap();
-    assert_eq!((code, run.state, run.memory_mb, run.workers), (0, RunState::Passed, None, Some(4)), "{}", run.reason);
+        store::update(bench.store().conn(), &outer.id, "", &[("members", &members)]).unwrap();
+        child
+    };
+    let quick = |parent: &str| (0..5).map(|_| bench.run(&asked_inside(parent, "echo child workers=$FORJEN_WORKERS"))).find(|(code, _)| *code == 0);
+    let (_, run) = quick(&outer.id).expect("a run asked for from inside the outer one starts");
+    assert_eq!((run.state, run.memory_mb, run.workers), (RunState::Passed, None, Some(4)), "{}", run.reason);
     assert!(bench.events(&run.id).contains(&"inherited".to_string()));
+
+    // One that stays takes the workers of the outer run with it: the next one is not given them again.
+    let staying = (0..5).find_map(|_| {
+        let child = asked_inside(&outer.id, &format!("while [ ! -f {} ]; do sleep 0.05; done", gate.display()));
+        let handle = bench.start(child.clone());
+        let began = Instant::now();
+        loop {
+            match bench.view(&child.id).map(|view| view.state) {
+                Some(RunState::Running) => return Some((child, handle)),
+                Some(state) if state.is_final() => return None,
+                _ => assert!(began.elapsed() < Duration::from_secs(20), "the inner run neither started nor ended"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let (first, first_handle) = staying.expect("an inner run that stays starts");
+    assert_eq!(bench.view(&first.id).unwrap().workers, Some(4));
+    let (_, sibling) = quick(&outer.id).expect("a second inner run starts: it never waits for the run that waits for it");
+    assert_eq!(sibling.workers, Some(1), "the outer run's four workers are already with the first");
+    // A run inside the inner run is still inside the room of the outer one, with the inner one's workers.
+    let (_, inner) = quick(&first.id).expect("a run inside a run inside a run starts");
+    assert_eq!((inner.memory_mb, inner.workers), (None, Some(4)));
+
     std::fs::write(&gate, "").unwrap();
+    assert_eq!(first_handle.join().unwrap().0, 0);
     assert_eq!(handle.join().unwrap().0, 0);
 }
 

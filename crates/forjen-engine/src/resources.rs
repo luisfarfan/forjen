@@ -21,6 +21,8 @@ use crate::store::{self, Store};
 use crate::sys::{new_id, now, run_tool};
 
 pub const TEMPDIR: &str = "tempdir";
+/// The note of a directory the engine made itself.
+const OWN_TEMPDIR: &str = "made by the engine";
 const MARKER: &str = ".forjen-owner";
 /// The exit code with which a probe says "it no longer exists".
 const GONE: i32 = 3;
@@ -59,6 +61,9 @@ pub fn register(conn: &Connection, request: &Request<'_>) -> Result<Lease, Strin
     if request.name.is_empty() || request.name.len() > 300 || request.name.contains('\n') {
         return Err("a resource needs a name of one line".into());
     }
+    if request.kind == TEMPDIR && request.note != OWN_TEMPDIR {
+        return Err(format!("a `{TEMPDIR}` is created by the engine (`forjen resource tempdir`), not registered"));
+    }
     match store::get(conn, request.run)? {
         Some(row) if row.view.ended.is_none() => {}
         Some(_) => return Err(format!("run {} already ended: a resource is registered by the run that creates it", request.run)),
@@ -94,7 +99,7 @@ pub fn tempdir(conn: &Connection, home: &Path, run: &str) -> Result<(PathBuf, Le
     let dir = home.join("tmp").join(format!("{}-{}", &run[..run.len().min(8)], &new_id()[..8]));
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = dir.to_string_lossy().into_owned();
-    let lease = register(conn, &Request { run, kind: TEMPDIR, name: &name, memory_mb: 0, disk_mb: 0, note: "" });
+    let lease = register(conn, &Request { run, kind: TEMPDIR, name: &name, memory_mb: 0, disk_mb: 0, note: OWN_TEMPDIR });
     let lease = lease.and_then(|lease| std::fs::write(dir.join(MARKER), &lease.token).map(|()| lease).map_err(|e| e.to_string()));
     match lease {
         Ok(lease) => Ok((dir, lease)),
@@ -119,7 +124,8 @@ fn limit(adapter: &Adapter) -> Duration {
 
 fn probe_tempdir(home: &Path, view: &ResourceView, token: &str) -> Probe {
     let dir = Path::new(&view.name);
-    if !dir.starts_with(home.join("tmp")) {
+    // Directly inside the engine's own area, by name: a path that climbs out of it is not in it.
+    if dir.parent() != Some(&home.join("tmp")) || dir.file_name().is_none() {
         return Probe::Unproven("the directory is outside this engine's own temporary area".into());
     }
     if !dir.exists() {
@@ -190,10 +196,16 @@ pub fn released_by_owner(conn: &Connection, config: &Config, home: &Path, kind: 
     let Some((view, token)) = found.into_iter().next() else {
         return Err(format!("no {kind} named `{name}` is registered and not released"));
     };
-    if probe(config, home, &view, &token) == Probe::Owned {
-        return Err(format!("the {kind} `{name}` still exists: remove it, or let the run's end release it"));
-    }
-    store::set_resource(conn, &view.id, "released", true, None, "released by its creator")?;
+    // Nothing on this machine can look at a kind without an adapter: its creator's word is all there
+    // will ever be. Where something can look, "could not look" is not "it is gone".
+    let checkable = kind == TEMPDIR || config.resources.get(kind).is_some_and(|adapter| !adapter.probe.is_empty());
+    let note = match probe(config, home, &view, &token) {
+        Probe::Owned => return Err(format!("the {kind} `{name}` still exists: remove it, or let the run's end release it")),
+        Probe::Unproven(why) if checkable => return Err(format!("the {kind} `{name}` is not known to be gone ({why}): it stays on the books")),
+        Probe::Unproven(_) => "released by its creator; nothing on this machine could check",
+        Probe::Gone => "released by its creator",
+    };
+    store::set_resource(conn, &view.id, "released", true, None, note)?;
     Ok("released")
 }
 
@@ -263,8 +275,7 @@ const SWEEP_EVERY: f64 = 60.0;
 /// record the first time it is seen.
 pub fn sweep_when_due(store: &Store, config: &Config, home: &Path) {
     let conn = store.conn();
-    let last = store::meta(conn, "swept_at").and_then(|text| text.parse::<f64>().ok()).unwrap_or(0.0);
-    if now() - last < SWEEP_EVERY || store::set_meta(conn, "swept_at", &now().to_string()).is_err() {
+    if !store::claim_due(conn, "swept_at", SWEEP_EVERY) {
         return;
     }
     reconcile(store, config, home, SETTLED);
@@ -389,8 +400,50 @@ mod tests {
         std::fs::remove_file(dir.path().join("a")).unwrap();
         assert_eq!(released_by_owner(store.conn(), &config, home.path(), "box", "a").unwrap(), "released");
         assert!(released_by_owner(store.conn(), &config, home.path(), "box", "a").is_err());
+        // An adapter that cannot look right now (its service is down) has not seen the thing gone.
+        register(store.conn(), &ask("run1", "box", "c")).unwrap();
+        let mut down = boxes(dir.path());
+        down.resources.get_mut("box").unwrap().probe = vec!["/bin/sh".into(), "-c".into(), "exit 1".into()];
+        let refused = released_by_owner(store.conn(), &down, home.path(), "box", "c").unwrap_err();
+        assert!(refused.contains("not known to be gone"), "{refused}");
+        assert_eq!(state(&store, "box").0, "released", "the first one");
+        assert_eq!(store::resources(store.conn(), "name = 'c' AND released IS NULL", &[]).unwrap().len(), 1, "still on the books");
+        // A kind nothing here can look at: its creator's word is all there is, and the record says so.
+        register(store.conn(), &ask("run1", "cluster", "k")).unwrap();
+        assert_eq!(released_by_owner(store.conn(), &config, home.path(), "cluster", "k").unwrap(), "released");
+        assert!(state(&store, "cluster").2.contains("nothing on this machine could check"));
         end(&store, "run1");
         assert!(register(store.conn(), &ask("run1", "box", "b")).err().unwrap().contains("already ended"));
+    }
+
+    #[test]
+    fn only_the_engine_makes_a_temporary_directory_and_only_inside_its_own_area() {
+        let (home, store) = setup();
+        let victim = home.path().join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        // Registered by hand it would be removed with the run, wherever its name points.
+        let outside = home.path().join("tmp").join("..").join("victim");
+        let by_hand = Request { run: "run1", kind: TEMPDIR, name: outside.to_str().unwrap(), memory_mb: 0, disk_mb: 0, note: "" };
+        assert!(register(store.conn(), &by_hand).err().unwrap().contains("created by the engine"));
+        // And a record that says so anyway proves nothing: the path is not a directory of the area.
+        std::fs::write(victim.join(MARKER), "token").unwrap();
+        let view = |name: &Path| ResourceView {
+            id: "r".into(),
+            run: "run1".into(),
+            kind: TEMPDIR.into(),
+            name: name.to_string_lossy().into_owned(),
+            state: "held".into(),
+            memory_mb: 0,
+            disk_mb: 0,
+            created: 0.0,
+            released: None,
+            usage_mb: None,
+            note: String::new(),
+        };
+        for name in [outside.clone(), home.path().join("tmp"), home.path().join("tmp").join("a").join("b")] {
+            assert!(matches!(probe_tempdir(home.path(), &view(&name), "token"), Probe::Unproven(_)), "{}", name.display());
+        }
+        assert!(victim.join(MARKER).is_file());
     }
 
     #[test]

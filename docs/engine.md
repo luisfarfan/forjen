@@ -161,9 +161,14 @@ is limited by memory alone.
 
 A command that runs under the engine may itself call `forjen run` (a test script that builds first,
 a `verify` inside a supervised session). The inner run is admitted under the room its parent already
-holds, at most as wide as the parent, instead of waiting for room the parent is sitting on. This
+holds instead of waiting for room the parent is sitting on. It is given the workers its parent has
+left: what the parent's other inner runs took is not given twice, and one that finds none left gets a
+single worker, because waiting for a sibling could be waiting for itself. So the parent's width can be
+exceeded by one worker for each inner run beyond what it had to give, and by no more; memory stays
+inside the parent's reservation. A run inside an inner run is in the room of the same outer run. This
 happens only when the kinship is proven: the asking process descends from a process recorded as part
-of the parent run. A stale or forged `FORJEN_RUN_ID` proves nothing and the run queues like any other.
+of the run that holds the room. A stale or forged `FORJEN_RUN_ID` proves nothing and the run queues
+like any other.
 
 ### The same proof, asked twice
 
@@ -291,9 +296,15 @@ their machine of origin, importing twice adds nothing, and logs stay where they 
 imported run says its log is `remote`). That gives one logical history, queryable anywhere, without a
 service in the middle.
 
+An export is read as data from somewhere else, not as this machine's own ledger. Every run it names
+must have a run identifier (nothing else is ever turned into a path under the home), a line may
+carry only the records of its own run, a line is refused past 32 MiB, and a refused line leaves
+nothing behind. What a machine imports can never be signalled, released or waited for here.
+
 Runs another system made (a CI job, a deploy) enter the same history with `forjen runs observe`, as
 runs of kind **observed**: they are listed and explained like the others, and every statement about
-them says that FORJEN did not supervise them.
+them says that FORJEN did not supervise them. An observed run is running or ended: it is never in
+this machine's queue and never holds room in it, so a report cannot delay or block a real run.
 
 ## Sharing a machine with another engine
 

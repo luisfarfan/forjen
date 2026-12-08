@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use forjen_contract::run::{Reservations, RunState};
+use forjen_contract::run::{Reservations, RunKind, RunState};
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
 use serde::{Deserialize, Serialize};
@@ -136,9 +136,13 @@ pub fn peers_seen(conn: &Connection) -> Outside {
     Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
 }
 
-/// Megabytes the processes of a run occupied at its last measurement.
-fn occupied_mb(conn: &Connection, run: &str) -> u64 {
-    let last: Option<String> = conn.query_row("SELECT data FROM samples WHERE run = ?1 ORDER BY at DESC LIMIT 1", [run], |row| row.get(0)).ok();
+/// Megabytes the processes of a run occupied when the machine was measured at `as_of`. A measurement
+/// of the run taken after that one would be subtracted from a figure that does not hold it yet: what
+/// the run took since then would count as free twice. Without one from before, all it reserved is
+/// still promised.
+fn occupied_mb(conn: &Connection, run: &str, as_of: f64) -> u64 {
+    let query = "SELECT data FROM samples WHERE run = ?1 AND at <= ?2 ORDER BY at DESC LIMIT 1";
+    let last: Option<String> = conn.query_row(query, rusqlite::params![run, as_of], |row| row.get(0)).ok();
     last.and_then(|text| serde_json::from_str::<forjen_contract::run::Sample>(&text).ok()).and_then(|sample| sample.rss_mb).unwrap_or(0)
 }
 
@@ -155,14 +159,14 @@ fn profile_of(config: &Config, row: &RunRow) -> Profile {
     config.profile(&row.view.profile).unwrap_or_default()
 }
 
-fn held(conn: &Connection, config: &Config, row: &RunRow) -> Option<Held> {
+fn held(conn: &Connection, config: &Config, row: &RunRow, as_of: f64) -> Option<Held> {
     let memory_mb = row.view.memory_mb?;
     Some(Held {
         run: row.view.id.clone(),
         interactive: profile_of(config, row).interactive,
         workers: row.view.workers.unwrap_or(0),
         memory_mb,
-        occupied_mb: occupied_mb(conn, &row.view.id),
+        occupied_mb: occupied_mb(conn, &row.view.id, as_of),
         exclusive: row.view.exclusive.clone(),
         orphaned: row.view.state == RunState::Orphaned,
     })
@@ -187,10 +191,14 @@ pub fn turn<'a>(conn: &Connection, config: &'a Config, host: &'a HostSample, mut
     let mut running = Vec::new();
     let mut queue = Vec::new();
     for row in store::open_runs(conn)? {
+        // What another system reports is on the record only: it neither waits here nor holds room here.
+        if row.view.kind != RunKind::Supervised {
+            continue;
+        }
         if row.view.state.is_waiting() {
             queue.extend(waiting(config, &row, paused));
         } else {
-            running.extend(held(conn, config, &row));
+            running.extend(held(conn, config, &row, host.at));
         }
     }
     outside.resources_mb = resources_mb(conn);
@@ -238,7 +246,12 @@ pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: O
     if matches!(&glance, Decision::Wait(reason) if *reason == row.view.reason) || matches!(glance, Decision::Reject(_)) {
         return Ok(glance);
     }
+    let asked = std::time::Instant::now();
     store.atomically(|conn| {
+        // The ledger may have been busy for seconds: what was measured before the wait is not now.
+        if asked.elapsed().as_secs_f64() > SAMPLE_TTL {
+            return Ok(Decision::Wait(row.view.reason.clone()));
+        }
         let Some(row) = store::get(conn, me)? else {
             return Err(format!("run {me} left the ledger"));
         };
@@ -252,8 +265,8 @@ pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: O
 /// What this engine holds, for another engine of the machine to count.
 pub fn reservations(conn: &Connection, config: &Config) -> Result<Reservations, String> {
     let mut answer = Reservations { schema: 1, reserved_mb: resources_mb(conn), workers: 0 };
-    for row in store::open_runs(conn)? {
-        if let Some(held) = held(conn, config, &row) {
+    for row in store::open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised) {
+        if let Some(held) = held(conn, config, &row, f64::MAX) {
             answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb);
             answer.workers += held.workers;
         }
@@ -323,6 +336,43 @@ mod tests {
         let ending = store::Ending { state: RunState::Passed, class: None, exit_code: Some(0), signal: None, reason: "" };
         store::finish(store.conn(), "first", &ending).unwrap();
         assert_eq!(attempt(&mut store, &config, &host, Outside::default(), "second").unwrap(), Decision::Start(4));
+    }
+
+    #[test]
+    fn what_another_system_runs_is_neither_ahead_in_this_queue_nor_in_its_room() {
+        let (_dir, mut store) = store();
+        let config = Config { slots: Some(1), ..Config::default() };
+        // Rows of another kind that are open, whatever state they claim, asked before the real run.
+        for (id, state) in [("elsewhere-running", "running"), ("elsewhere-queued", "queued")] {
+            let mut row = RunRow::new(id, "h", "deploy", "heavy");
+            row.view.kind = RunKind::Observed;
+            row.order = 1.0;
+            store::insert(store.conn(), &row).unwrap();
+            store::update(store.conn(), id, "", &[("state", &state), ("workers", &4), ("memory_mb", &4096)]).unwrap();
+        }
+        ask(&store, "ours", "heavy", 100.0);
+        assert_eq!(attempt(&mut store, &config, &host(), Outside::default(), "ours").unwrap(), Decision::Start(4));
+        assert_eq!(reservations(store.conn(), &config).unwrap().workers, 4, "only what this engine admitted is what it holds");
+    }
+
+    #[test]
+    fn what_a_run_took_after_the_machine_was_measured_is_not_counted_as_free_twice() {
+        let (_dir, store) = store();
+        let config = Config::default();
+        ask(&store, "running", "heavy", 1.0);
+        store::update(store.conn(), "running", "", &[("state", &"running"), ("workers", &4), ("memory_mb", &4096)]).unwrap();
+        let measured = host();
+        let sample = |at: f64, rss: u64| forjen_contract::run::Sample { at, rss_mb: Some(rss), ..Default::default() };
+        store::add_sample(store.conn(), "running", &sample(measured.at - 1.0, 500)).unwrap();
+        // It grew by 3 GiB after the machine was measured: that figure still has those 3 GiB as available.
+        store::add_sample(store.conn(), "running", &sample(measured.at + 0.5, 3500)).unwrap();
+        let seen = turn(store.conn(), &config, &measured, Outside::default()).unwrap();
+        assert_eq!(seen.running[0].occupied_mb, 500, "the run as it was when the machine was measured");
+        let later = HostSample { at: measured.at + 1.0, ..measured.clone() };
+        assert_eq!(turn(store.conn(), &config, &later, Outside::default()).unwrap().running[0].occupied_mb, 3500);
+        // A run nobody measured before the machine was: everything it reserved is still promised.
+        let earlier = HostSample { at: measured.at - 5.0, ..measured };
+        assert_eq!(turn(store.conn(), &config, &earlier, Outside::default()).unwrap().running[0].occupied_mb, 0);
     }
 
     #[test]

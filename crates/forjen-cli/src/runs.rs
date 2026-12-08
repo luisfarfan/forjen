@@ -373,10 +373,16 @@ pub fn import(path: &str) -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
+/// The largest report of other systems' runs that is read at once.
+const OBSERVE_MAX: u64 = 16 * 1024 * 1024;
+
 /// Records what another system reports about a run it made: one JSON document, or one per line.
 pub fn observe(path: &str) -> Result<i32, String> {
     let mut text = String::new();
-    input(path)?.read_to_string(&mut text).map_err(|e| format!("{path}: {e}"))?;
+    let read = input(path)?.take(OBSERVE_MAX + 1).read_to_string(&mut text).map_err(|e| format!("{path}: {e}"))?;
+    if read as u64 > OBSERVE_MAX {
+        return Err(format!("{path} is larger than {} MiB: report the runs in several files", OBSERVE_MAX / 1024 / 1024));
+    }
     let reports: Vec<ExternalRun> = match serde_json::from_str::<ExternalRun>(&text) {
         Ok(one) => vec![one],
         Err(whole) => {

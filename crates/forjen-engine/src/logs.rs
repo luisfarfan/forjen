@@ -41,8 +41,11 @@ pub struct Record {
     pub text: String,
 }
 
-pub fn run_dir(root: &Path, run: &str) -> PathBuf {
-    root.join("logs").join(&run[..run.len().min(2)]).join(run)
+/// Where a run's log lives. Only for an identifier that is nothing but hexadecimal digits: what names
+/// a run may come from another machine's export, and must not be able to name anything else on disk.
+pub fn run_dir(root: &Path, run: &str) -> Option<PathBuf> {
+    let plain = run.len() >= 2 && run.bytes().all(|b| b.is_ascii_hexdigit());
+    plain.then(|| root.join("logs").join(&run[..2]).join(run))
 }
 
 fn private_dir(dir: &Path) -> std::io::Result<()> {
@@ -73,7 +76,8 @@ pub struct Writer {
 impl Writer {
     pub fn create(root: &Path, run: &str, cap_mb: u64, redactor: Redactor) -> Writer {
         let mut writer = Writer {
-            dir: run_dir(root, run),
+            // A name that is not a run's gets a directory that cannot be created: its log is reported lost.
+            dir: run_dir(root, run).unwrap_or_else(|| root.join("logs").join("\0")),
             began: Instant::now(),
             redactor,
             cap: cap_mb.max(2) * 1024 * 1024,
@@ -241,7 +245,7 @@ fn parse(line: &str) -> Option<Record> {
 pub fn read(root: &Path, run: &str, skip: usize) -> Vec<Record> {
     let mut records = Vec::new();
     let mut expected = 1;
-    for (number, path) in segments(&run_dir(root, run)) {
+    for (number, path) in run_dir(root, run).map(|dir| segments(&dir)).unwrap_or_default() {
         if number != expected {
             records.push(Record {
                 ms: 0,
@@ -274,12 +278,12 @@ pub fn tail(root: &Path, run: &str, limit: usize) -> String {
 }
 
 pub fn summary(root: &Path, run: &str) -> Option<Summary> {
-    serde_json::from_str(&std::fs::read_to_string(run_dir(root, run).join("summary.json")).ok()?).ok()
+    serde_json::from_str(&std::fs::read_to_string(run_dir(root, run)?.join("summary.json")).ok()?).ok()
 }
 
 /// Bytes a run's log takes on disk.
 pub fn disk_bytes(root: &Path, run: &str) -> u64 {
-    let Ok(entries) = std::fs::read_dir(run_dir(root, run)) else {
+    let Some(Ok(entries)) = run_dir(root, run).map(std::fs::read_dir) else {
         return 0;
     };
     entries.flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum()
@@ -287,8 +291,7 @@ pub fn disk_bytes(root: &Path, run: &str) -> u64 {
 
 /// Removes a run's log. Its record in the ledger stays.
 pub fn remove(root: &Path, run: &str) -> bool {
-    let dir = run_dir(root, run);
-    dir.starts_with(root.join("logs")) && std::fs::remove_dir_all(dir).is_ok()
+    run_dir(root, run).is_some_and(|dir| std::fs::remove_dir_all(dir).is_ok())
 }
 
 #[cfg(test)]
@@ -315,7 +318,7 @@ mod tests {
         assert_eq!(read(root.path(), "ab01", 3).len(), 1, "a follower reads only what is new");
         assert_eq!(tail(root.path(), "ab01", 30), "second\nno newline at the end\n");
         assert_eq!(summary(root.path(), "ab01"), Some(done));
-        assert!(run_dir(root.path(), "ab01").join("000001.log.gz").is_file(), "finished segments are compressed");
+        assert!(run_dir(root.path(), "ab01").unwrap().join("000001.log.gz").is_file(), "finished segments are compressed");
         assert!(disk_bytes(root.path(), "ab01") > 0);
     }
 
@@ -326,10 +329,10 @@ mod tests {
         let mut w = writer(root.path(), "ab02", 4);
         w.write(0, b"x\n");
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&run_dir(root.path(), "ab02")), 0o700);
-        assert_eq!(mode(&run_dir(root.path(), "ab02").join("000001.log")), 0o600);
+        assert_eq!(mode(&run_dir(root.path(), "ab02").unwrap()), 0o700);
+        assert_eq!(mode(&run_dir(root.path(), "ab02").unwrap().join("000001.log")), 0o600);
         w.close();
-        assert_eq!(mode(&run_dir(root.path(), "ab02").join("000001.log.gz")), 0o600);
+        assert_eq!(mode(&run_dir(root.path(), "ab02").unwrap().join("000001.log.gz")), 0o600);
     }
 
     #[test]
