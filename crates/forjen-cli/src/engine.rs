@@ -34,18 +34,21 @@ static WAITING_FOR: AtomicUsize = AtomicUsize::new(0);
 /// first it is the same request, not somebody insisting.
 const SAME_REQUEST: Duration = Duration::from_secs(1);
 
-/// Notes an interrupt. True when nothing is running and the process may end at once; otherwise the
-/// runs in flight are being cancelled and the command ends when they have cleaned up.
+/// Notes an interrupt. True when the process may end at once: the first request with nothing running,
+/// or one that insists, later than an echo of the first would come. Otherwise the runs in flight are
+/// being cancelled and the command ends when they have cleaned up and it has reported; an echo of the
+/// first request changes nothing, also when it arrives after the last run ended and before the report.
 pub fn interrupted() -> bool {
-    ASKED_AT.get_or_init(Instant::now);
+    let mut first = false;
+    let asked = *ASKED_AT.get_or_init(|| {
+        first = true;
+        Instant::now()
+    });
     STOP.store(true, Ordering::Relaxed);
-    WAITING_FOR.load(Ordering::Relaxed) == 0
-}
-
-/// True when FORJEN was already asked to end and is asked again, later than an echo of the first
-/// request would come: whoever asks does not want to wait for the report.
-pub fn insisted() -> bool {
-    ASKED_AT.get().is_some_and(|first| first.elapsed() >= SAME_REQUEST)
+    if first {
+        return WAITING_FOR.load(Ordering::Relaxed) == 0;
+    }
+    asked.elapsed() >= SAME_REQUEST
 }
 
 pub fn stopping() -> bool {

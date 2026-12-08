@@ -567,7 +567,7 @@ fn main() {
     // With a run in flight an interrupt cancels it and lets the command finish its report; one with
     // nothing running ends at once, and so does a second one, unless it is the first heard twice.
     let _ = ctrlc::set_handler(|| {
-        if engine::insisted() || engine::interrupted() {
+        if engine::interrupted() {
             std::process::exit(130);
         }
     });
