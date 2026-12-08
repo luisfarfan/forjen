@@ -1,0 +1,389 @@
+//! The queue as admission sees it: built from the ledger, decided once, written atomically.
+//!
+//! Every supervisor runs the same decision over the same rows, so they agree on whose turn it is
+//! without talking to each other. The write that admits a run happens inside one transaction with the
+//! decision it follows from: two supervisors can never both take the last room.
+
+use std::path::Path;
+use std::time::Duration;
+
+use forjen_contract::run::{Reservations, RunState};
+use rusqlite::Connection;
+use rusqlite::types::ToSql;
+use serde::{Deserialize, Serialize};
+
+use crate::admit::{Decision, Held, Outside, Turn, Waiting};
+use crate::config::{Config, Profile};
+use crate::host::{self, HostSample};
+use crate::store::{self, RunRow, Store};
+use crate::sys::now;
+
+/// A measurement of the machine serves every supervisor for this long.
+pub const SAMPLE_TTL: f64 = 0.75;
+/// What another engine said it holds serves for this long.
+const PEER_TTL: f64 = 2.0;
+const PEER_LIMIT: Duration = Duration::from_secs(3);
+/// Two CPU readings further apart than this do not describe the present.
+const TICKS_MAX_AGE: f64 = 60.0;
+
+/// How the machine is measured. The real one is `host::sample`; a test gives its own machine.
+pub type Sampler = std::sync::Arc<dyn Fn(&Path) -> HostSample + Send + Sync>;
+
+pub fn real_machine() -> Sampler {
+    std::sync::Arc::new(host::sample)
+}
+
+/// The machine now: the shared sample while it is fresh, a new measurement otherwise.
+pub fn fresh_host(conn: &Connection, disk: &Path, measure: &Sampler) -> Result<HostSample, String> {
+    let previous = store::host_sample(conn);
+    let at = now();
+    if let Some(sample) = previous.as_ref().filter(|sample| sample.at <= at && at - sample.at <= SAMPLE_TTL) {
+        return Ok(sample.clone());
+    }
+    let mut host = measure(disk);
+    let comparable = previous.filter(|sample| sample.boot == host.boot && host.at - sample.at <= TICKS_MAX_AGE);
+    if let (Some(before), Some(ticks)) = (comparable.as_ref().and_then(|sample| sample.cpu_ticks.as_ref()), host.cpu_ticks.as_ref()) {
+        host.cpu_busy = host::cpu_busy(before, ticks);
+    }
+    store::put_host_sample(conn, &host)?;
+    Ok(host)
+}
+
+/// The machine as last measured by anyone, without writing: for commands that only look.
+pub fn seen_host(conn: &Connection, disk: &Path) -> HostSample {
+    let at = now();
+    store::host_sample(conn).filter(|sample| sample.at <= at && at - sample.at <= 5.0).unwrap_or_else(|| host::sample(disk))
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct PeerCache {
+    at: f64,
+    reserved_mb: u64,
+    workers: u32,
+    silent: bool,
+}
+
+fn ask_peer(command: &[String]) -> Option<Reservations> {
+    let (program, args) = command.split_first()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let text = crate::sys::capture(program, &args, PEER_LIMIT)?;
+    let answer: Reservations = serde_json::from_str(text.trim()).ok()?;
+    (answer.schema == 1).then_some(answer)
+}
+
+/// What the other engines of this machine hold. One that does not answer is marked silent.
+pub fn peers(conn: &Connection, config: &Config) -> Outside {
+    if config.peers.is_empty() {
+        return Outside::default();
+    }
+    let cached: Option<PeerCache> = store::meta(conn, "peers").and_then(|text| serde_json::from_str(&text).ok());
+    let at = now();
+    let cache = match cached.filter(|cache| cache.at <= at && at - cache.at <= PEER_TTL) {
+        Some(cache) => cache,
+        None => {
+            let mut cache = PeerCache { at, ..PeerCache::default() };
+            for peer in &config.peers {
+                match ask_peer(&peer.reservations) {
+                    Some(answer) => {
+                        cache.reserved_mb += answer.reserved_mb;
+                        cache.workers += answer.workers;
+                    }
+                    None => cache.silent = true,
+                }
+            }
+            let _ = store::set_meta(conn, "peers", &serde_json::to_string(&cache).unwrap_or_default());
+            cache
+        }
+    };
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+}
+
+/// What the other engines said last, whenever that was: for commands that only look.
+pub fn peers_seen(conn: &Connection) -> Outside {
+    let cache: PeerCache = store::meta(conn, "peers").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+}
+
+/// Megabytes the processes of a run occupied at its last measurement.
+fn occupied_mb(conn: &Connection, run: &str) -> u64 {
+    let last: Option<String> = conn.query_row("SELECT data FROM samples WHERE run = ?1 ORDER BY at DESC LIMIT 1", [run], |row| row.get(0)).ok();
+    last.and_then(|text| serde_json::from_str::<forjen_contract::run::Sample>(&text).ok()).and_then(|sample| sample.rss_mb).unwrap_or(0)
+}
+
+/// Memory registered resources still claim beyond what they already occupy.
+pub fn resources_mb(conn: &Connection) -> u64 {
+    conn.query_row("SELECT COALESCE(SUM(MAX(memory_mb - COALESCE(usage_mb, 0), 0)), 0) FROM resources WHERE released IS NULL", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map_or(0, |mb| mb.max(0) as u64)
+}
+
+/// A profile the ledger names and this machine's settings do not know: admitted like the default.
+fn profile_of(config: &Config, row: &RunRow) -> Profile {
+    config.profile(&row.view.profile).unwrap_or_default()
+}
+
+fn held(conn: &Connection, config: &Config, row: &RunRow) -> Option<Held> {
+    let memory_mb = row.view.memory_mb?;
+    Some(Held {
+        run: row.view.id.clone(),
+        interactive: profile_of(config, row).interactive,
+        workers: row.view.workers.unwrap_or(0),
+        memory_mb,
+        occupied_mb: occupied_mb(conn, &row.view.id),
+        exclusive: row.view.exclusive.clone(),
+        orphaned: row.view.state == RunState::Orphaned,
+    })
+}
+
+fn waiting(config: &Config, row: &RunRow, paused: bool) -> Option<Waiting> {
+    let profile = profile_of(config, row);
+    profile.admitted.then(|| Waiting {
+        run: row.view.id.clone(),
+        profile,
+        order: row.order,
+        min_workers: row.min_workers,
+        max_workers: row.max_workers,
+        exclusive: row.view.exclusive.clone(),
+        held: paused,
+    })
+}
+
+/// Who holds what and who waits, from the open runs of the ledger.
+pub fn turn<'a>(conn: &Connection, config: &'a Config, host: &'a HostSample, mut outside: Outside) -> Result<Turn<'a>, String> {
+    let paused = store::pause(conn).is_some();
+    let mut running = Vec::new();
+    let mut queue = Vec::new();
+    for row in store::open_runs(conn)? {
+        if row.view.state.is_waiting() {
+            queue.extend(waiting(config, &row, paused));
+        } else {
+            running.extend(held(conn, config, &row));
+        }
+    }
+    outside.resources_mb = resources_mb(conn);
+    Ok(Turn { host, config, running, queue, outside, slots: config.slots_for(host.cores, host.total_mb), now: now() })
+}
+
+/// Writes what a decision means for a waiting run. True when the run is now admitted.
+fn apply(conn: &Connection, config: &Config, row: &RunRow, decision: &Decision) -> Result<bool, String> {
+    let id = row.view.id.as_str();
+    let waiting = "ended IS NULL AND state IN ('requested', 'queued', 'held')";
+    match decision {
+        Decision::Start(workers) => {
+            let memory = profile_of(config, row).reservation_mb(*workers) as i64;
+            let fields: [(&str, &dyn ToSql); 5] =
+                [("state", &"admitted"), ("admitted", &now()), ("workers", workers), ("memory_mb", &memory), ("reason", &"")];
+            let admitted = store::update(conn, id, waiting, &fields)?;
+            if admitted {
+                store::event(conn, id, "admitted", serde_json::json!({ "workers": workers, "memory_mb": memory }))?;
+            }
+            Ok(admitted)
+        }
+        Decision::Wait(reason) => {
+            let state = if reason.contains("paused by the operator") { "held" } else { "queued" };
+            if row.view.reason != *reason || row.view.state.as_str() != state {
+                store::update(conn, id, waiting, &[("state", &state), ("reason", reason)])?;
+                store::event(conn, id, "waiting", serde_json::json!({ "reason": reason }))?;
+            }
+            Ok(false)
+        }
+        Decision::Reject(_) => Ok(false),
+    }
+}
+
+/// One admission attempt for `me`. Looks first without the write lock; takes it only when the answer
+/// changes something, and decides again inside it.
+pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: Outside, me: &str) -> Result<Decision, String> {
+    let Some(row) = store::get(store.conn(), me)? else {
+        return Err(format!("run {me} is not in the ledger"));
+    };
+    if !row.view.state.is_waiting() {
+        return Ok(Decision::Wait(row.view.reason));
+    }
+    let glance = turn(store.conn(), config, host, outside)?.decide(me);
+    if matches!(&glance, Decision::Wait(reason) if *reason == row.view.reason) || matches!(glance, Decision::Reject(_)) {
+        return Ok(glance);
+    }
+    store.atomically(|conn| {
+        let Some(row) = store::get(conn, me)? else {
+            return Err(format!("run {me} left the ledger"));
+        };
+        let decision = turn(conn, config, host, outside)?.decide(me);
+        apply(conn, config, &row, &decision)?;
+        Ok(decision)
+    })
+}
+
+/// What this engine holds, for another engine of the machine to count.
+pub fn reservations(conn: &Connection, config: &Config) -> Result<Reservations, String> {
+    let mut answer = Reservations { schema: 1, reserved_mb: resources_mb(conn), workers: 0 };
+    for row in store::open_runs(conn)? {
+        if let Some(held) = held(conn, config, &row) {
+            answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb);
+            answer.workers += held.workers;
+        }
+    }
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::RunRow;
+
+    const GIB: u64 = 1024;
+
+    fn host() -> HostSample {
+        HostSample {
+            at: now(),
+            cores: 16,
+            load1: Some(1.0),
+            total_mb: Some(64 * GIB),
+            available_mb: Some(40 * GIB),
+            swap_used_mb: Some(0),
+            disk_free_mb: Some(50 * GIB),
+            ..HostSample::default()
+        }
+    }
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        (dir, store)
+    }
+
+    fn ask(store: &Store, id: &str, profile: &str, order: f64) {
+        let mut row = RunRow::new(id, "h", "t", profile);
+        row.order = order;
+        store::insert(store.conn(), &row).unwrap();
+    }
+
+    fn state(store: &Store, id: &str) -> (RunState, Option<u32>, Option<u64>) {
+        let view = store::get(store.conn(), id).unwrap().unwrap().view;
+        (view.state, view.workers, view.memory_mb)
+    }
+
+    #[test]
+    fn the_last_room_goes_to_one_run_and_the_next_waits_for_it() {
+        let (_dir, mut store) = store();
+        let config = Config { slots: Some(1), ..Config::default() };
+        let host = host();
+        ask(&store, "first", "heavy", 100.0);
+        ask(&store, "second", "heavy", 200.0);
+        assert_eq!(
+            attempt(&mut store, &config, &host, Outside::default(), "second").unwrap(),
+            Decision::Wait("waiting for job first, which is ahead in the queue".into())
+        );
+        assert_eq!(state(&store, "second").0, RunState::Queued);
+        assert_eq!(attempt(&mut store, &config, &host, Outside::default(), "first").unwrap(), Decision::Start(4));
+        assert_eq!(state(&store, "first"), (RunState::Admitted, Some(4), Some(4096)));
+        assert_eq!(attempt(&mut store, &config, &host, Outside::default(), "second").unwrap(), Decision::Wait("heavy slots are reserved".into()));
+        assert_eq!(
+            attempt(&mut store, &config, &host, Outside::default(), "first").unwrap(),
+            Decision::Wait(String::new()),
+            "an admitted run is not admitted twice"
+        );
+        let kinds: Vec<String> = store::events(store.conn(), "second").unwrap().into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, ["waiting", "waiting"], "one event per change of reason, not per poll");
+        let ending = store::Ending { state: RunState::Passed, class: None, exit_code: Some(0), signal: None, reason: "" };
+        store::finish(store.conn(), "first", &ending).unwrap();
+        assert_eq!(attempt(&mut store, &config, &host, Outside::default(), "second").unwrap(), Decision::Start(4));
+    }
+
+    #[test]
+    fn what_a_run_and_a_resource_hold_is_what_the_next_one_cannot_have() {
+        let (_dir, mut store) = store();
+        let config = Config { slots: Some(4), ..Config::default() };
+        let tight = HostSample { available_mb: Some(13 * GIB), ..host() };
+        ask(&store, "suite", "heavy", 100.0);
+        assert_eq!(attempt(&mut store, &config, &tight, Outside::default(), "suite").unwrap(), Decision::Start(4));
+        assert_eq!(reservations(store.conn(), &config).unwrap(), Reservations { schema: 1, reserved_mb: 4096, workers: 4 });
+        let db = forjen_contract::run::ResourceView {
+            id: "res".into(),
+            run: "suite".into(),
+            kind: "database".into(),
+            name: "scratch".into(),
+            state: "held".into(),
+            memory_mb: 2 * GIB,
+            disk_mb: 0,
+            created: now(),
+            released: None,
+            usage_mb: None,
+            note: String::new(),
+        };
+        store::add_resource(store.conn(), &db, "token").unwrap();
+        ask(&store, "next", "heavy", 200.0);
+        // 13 available - 4 promised to the suite - 2 to its database = 7: the floor (4) plus 4 do not fit.
+        assert_eq!(
+            attempt(&mut store, &config, &tight, Outside::default(), "next").unwrap(),
+            Decision::Wait("host memory headroom is below the job reservation".into())
+        );
+        // The suite ends but leaves the database behind: it still counts, which is the point.
+        let ending = store::Ending { state: RunState::Failed, class: None, exit_code: Some(1), signal: None, reason: "" };
+        store::finish(store.conn(), "suite", &ending).unwrap();
+        assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 2 * GIB);
+        assert_eq!(attempt(&mut store, &config, &tight, Outside::default(), "next").unwrap(), Decision::Start(4));
+        store::set_resource(store.conn(), "res", "released", true, None, "").unwrap();
+        assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 4096, "only the run that is now admitted");
+    }
+
+    #[test]
+    fn a_pause_holds_the_queue_and_light_work_never_queues() {
+        let (_dir, mut store) = store();
+        let config = Config::default();
+        let host = host();
+        ask(&store, "heavy1", "heavy", 100.0);
+        ask(&store, "light1", "light", 50.0);
+        let pause = forjen_contract::run::Pause { since: now(), until: now() + 60.0, actor: "ana".into() };
+        store::set_pause(store.conn(), Some(&pause)).unwrap();
+        assert_eq!(
+            attempt(&mut store, &config, &host, Outside::default(), "heavy1").unwrap(),
+            Decision::Wait("new admissions are paused by the operator".into())
+        );
+        assert_eq!(state(&store, "heavy1").0, RunState::Held);
+        store::set_pause(store.conn(), None).unwrap();
+        assert_eq!(
+            attempt(&mut store, &config, &host, Outside::default(), "heavy1").unwrap(),
+            Decision::Start(4),
+            "the light run ahead of it is not in the queue"
+        );
+    }
+
+    #[test]
+    fn the_machine_is_measured_once_for_everyone_and_cpu_use_comes_from_two_readings() {
+        let (dir, store) = store();
+        let first = fresh_host(store.conn(), dir.path(), &real_machine()).unwrap();
+        assert!(first.cores >= 1 && first.total_mb.is_some(), "{first:?}");
+        let again = fresh_host(store.conn(), dir.path(), &real_machine()).unwrap();
+        assert_eq!(again.at, first.at, "a fresh sample is shared, not taken again");
+        let old = HostSample {
+            at: now() - 2.0,
+            cpu_ticks: first.cpu_ticks.clone().map(|mut ticks| {
+                ticks.total = ticks.total.saturating_sub(1000);
+                ticks.idle = ticks.idle.saturating_sub(500);
+                ticks
+            }),
+            ..first.clone()
+        };
+        store::put_host_sample(store.conn(), &old).unwrap();
+        let measured = fresh_host(store.conn(), dir.path(), &real_machine()).unwrap();
+        assert!(measured.at > old.at);
+        assert_eq!(measured.cpu_busy.is_some(), measured.cpu_ticks.is_some(), "known exactly when the platform has the counter");
+    }
+
+    #[test]
+    fn another_engine_is_counted_and_a_silent_one_is_not_taken_for_idle() {
+        let (_dir, store) = store();
+        let peer =
+            |name: &str, script: &str| crate::config::Peer { name: name.into(), reservations: vec!["/bin/sh".into(), "-c".into(), script.into()] };
+        let config = Config { peers: vec![peer("legacy", r#"echo '{"schema":1,"reserved_mb":3000,"workers":4}'"#)], ..Config::default() };
+        let outside = peers(store.conn(), &config);
+        assert_eq!((outside.peers_mb, outside.peer_workers, outside.silent_peer), (3000, 4, false));
+        store::set_meta(store.conn(), "peers", "{}").unwrap();
+        let broken = Config { peers: vec![peer("legacy", "exit 1"), peer("other", "echo not-json")], ..Config::default() };
+        assert!(peers(store.conn(), &broken).silent_peer);
+        assert_eq!(peers(store.conn(), &Config::default()), Outside::default());
+    }
+}

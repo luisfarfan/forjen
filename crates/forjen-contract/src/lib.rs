@@ -12,6 +12,7 @@ pub mod lock;
 pub mod pack;
 pub mod profile;
 pub mod report;
+pub mod run;
 
 /// Version of the on-disk and JSON contracts. A reader refuses a newer schema instead of guessing.
 pub const SCHEMA: u32 = 1;
@@ -54,6 +55,14 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("language", text::<pack::LanguageDef>()),
         ("stack", text::<pack::StackDef>()),
         ("pack", text::<pack::PackManifest>()),
+        ("run-report", text::<run::RunReport>()),
+        ("run-list", text::<run::RunList>()),
+        ("run-detail", text::<run::RunDetail>()),
+        ("run-explanation", text::<run::Explanation>()),
+        ("engine-snapshot", text::<run::Snapshot>()),
+        ("engine-reservations", text::<run::Reservations>()),
+        ("engine-operation", text::<run::Operation>()),
+        ("external-run", text::<run::ExternalRun>()),
     ]
 }
 
