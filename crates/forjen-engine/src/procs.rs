@@ -49,6 +49,37 @@ pub fn table() -> Option<Vec<Proc>> {
     if cfg!(target_os = "linux") { linux::table(Path::new("/proc")) } else { bsd::table() }
 }
 
+/// The supervisor of a run, of whichever FORJEN queue, as the process table shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Supervisor {
+    pub pid: i32,
+    pub user: String,
+    /// The name of its queue ([`crate::authority::queue_id`]). Empty for a FORJEN that did not say.
+    pub queue: String,
+    pub isolated: bool,
+}
+
+/// Reads a supervisor out of a command line: `forjen __supervise --queue NAME [--isolated]`.
+pub fn supervisor_of(pid: i32, user: &str, args: &[&str]) -> Option<Supervisor> {
+    let at = args.iter().skip(1).position(|arg| *arg == "__supervise")? + 1;
+    let rest = &args[at + 1..];
+    let queue = rest.iter().position(|arg| *arg == "--queue").and_then(|flag| rest.get(flag + 1)).map_or(String::new(), |name| (*name).to_string());
+    Some(Supervisor { pid, user: user.to_string(), queue, isolated: rest.contains(&"--isolated") })
+}
+
+/// Every supervisor on the machine, whoever started it.
+pub fn supervisors() -> Vec<Supervisor> {
+    if cfg!(target_os = "linux") { linux::supervisors(Path::new("/proc")) } else { bsd::supervisors() }
+}
+
+/// Supervisors of other queues whose command is running. One that is still waiting holds nothing, and
+/// two queues that waited for each other's waiting would never move. A queue apart is not counted:
+/// it said it would not be.
+pub fn foreign_running(all: Vec<Supervisor>, table: &[Proc], mine: &str) -> Vec<Supervisor> {
+    let started = |supervisor: &Supervisor| table.iter().any(|p| p.parent == supervisor.pid && p.state != 'Z');
+    all.into_iter().filter(|supervisor| !supervisor.isolated && supervisor.queue != mine && started(supervisor)).collect()
+}
+
 /// The processes above `pid`, nearest first.
 pub fn ancestors(procs: &[Proc], pid: i32) -> Vec<&Proc> {
     let mut chain: Vec<&Proc> = Vec::new();
@@ -169,6 +200,22 @@ pub mod linux {
         let pids = entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok());
         Some(pids.filter_map(|pid| stat(proc, pid)).collect())
     }
+
+    pub fn supervisors(proc: &Path) -> Vec<super::Supervisor> {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(entries) = std::fs::read_dir(proc) else {
+            return Vec::new();
+        };
+        let seen = entries.flatten().filter_map(|entry| {
+            let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
+            let line = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let text = String::from_utf8_lossy(&line);
+            let args: Vec<&str> = text.split('\0').collect();
+            let user = entry.metadata().map(|meta| format!("uid {}", meta.uid())).unwrap_or_default();
+            super::supervisor_of(pid, &user, &args)
+        });
+        seen.collect()
+    }
 }
 
 pub mod bsd {
@@ -210,6 +257,17 @@ pub mod bsd {
     pub fn table() -> Option<Vec<Proc>> {
         let text = capture("/bin/ps", &["-A", "-o", "pid=,ppid=,pgid=,stat=,rss=,time=,lstart="], Duration::from_secs(5))?;
         Some(text.lines().filter_map(parse).collect())
+    }
+
+    pub fn supervisors() -> Vec<super::Supervisor> {
+        let Some(text) = capture("/bin/ps", &["-A", "-o", "pid=,user=,args="], Duration::from_secs(5)) else {
+            return Vec::new();
+        };
+        let seen = text.lines().filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            super::supervisor_of(fields.first()?.parse().ok()?, fields.get(1)?, fields.get(2..)?)
+        });
+        seen.collect()
     }
 }
 
@@ -281,5 +339,36 @@ mod tests {
         assert!(still_running(me, &found.start));
         assert!(!still_running(me, "another moment"), "a reused number is not the recorded process");
         assert!(!still_running(me, ""), "no recorded identity proves nothing");
+    }
+
+    #[test]
+    fn a_supervisor_is_read_from_its_command_line_whatever_the_binary_is_called() {
+        let seen = supervisor_of(7, "ana", &["/opt/forjen/0.2.0/forjen", "__supervise", "--queue", "0123456789abcdef"]).unwrap();
+        assert_eq!(seen, Supervisor { pid: 7, user: "ana".into(), queue: "0123456789abcdef".into(), isolated: false });
+        assert!(supervisor_of(8, "ana", &["forjen", "__supervise", "--queue", "aa", "--isolated"]).unwrap().isolated);
+        // A path with spaces, as `ps` prints it; and a FORJEN from before queues had names.
+        assert_eq!(supervisor_of(9, "ana", &["/Users/ana/my", "tools/forjen", "__supervise", "--queue", "bb"]).unwrap().queue, "bb");
+        assert_eq!(supervisor_of(10, "ana", &["forjen", "__supervise"]).unwrap().queue, "");
+        for other in [&["forjen", "run", "--", "make"][..], &["__supervise"], &["sh", "-c", "sleep 1"], &[]] {
+            assert_eq!(supervisor_of(11, "ana", other), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_running_work_of_another_queue_counts_as_foreign() {
+        let supervisor = |pid: i32, queue: &str, isolated: bool| Supervisor { pid, user: "ana".into(), queue: queue.into(), isolated };
+        let child = |pid: i32, parent: i32, state: char| Proc { pid, parent, group: pid, start: "t".into(), state, rss_kb: 0, cpu_seconds: 0.0 };
+        let all = vec![
+            supervisor(10, "mine", false),
+            supervisor(20, "theirs", false),
+            supervisor(30, "theirs", false),
+            supervisor(40, "apart", true),
+            supervisor(50, "", false),
+        ];
+        // 10 is of this queue; 20 runs its command; 30 only waits; 40 asked to be apart; 50 did not say, and runs.
+        let table = [child(11, 10, 'S'), child(21, 20, 'R'), child(41, 40, 'S'), child(51, 50, 'S'), child(31, 30, 'Z')];
+        let foreign: Vec<i32> = foreign_running(all.clone(), &table, "mine").into_iter().map(|seen| seen.pid).collect();
+        assert_eq!(foreign, [20, 50]);
+        assert!(foreign_running(all, &[], "mine").is_empty(), "nobody started anything");
     }
 }

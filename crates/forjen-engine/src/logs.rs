@@ -17,6 +17,7 @@ use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::redact::Redactor;
+use crate::sys::{Modes, append_to, make_dirs};
 
 const SEGMENT_BYTES: u64 = 1024 * 1024;
 /// A line longer than this is stored as several records.
@@ -48,19 +49,10 @@ pub fn run_dir(root: &Path, run: &str) -> Option<PathBuf> {
     plain.then(|| root.join("logs").join(&run[..2]).join(run))
 }
 
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-}
-
-fn private_file(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    File::options().create(true).append(true).mode(0o600).open(path)
-}
-
 pub struct Writer {
     dir: PathBuf,
+    /// For the user alone, or for the group of a queue the machine shares: see [`crate::sys::modes`].
+    modes: Modes,
     began: Instant,
     redactor: Redactor,
     cap: u64,
@@ -78,6 +70,7 @@ impl Writer {
         let mut writer = Writer {
             // A name that is not a run's gets a directory that cannot be created: its log is reported lost.
             dir: run_dir(root, run).unwrap_or_else(|| root.join("logs").join("\0")),
+            modes: crate::sys::modes(root),
             began: Instant::now(),
             redactor,
             cap: cap_mb.max(2) * 1024 * 1024,
@@ -88,7 +81,7 @@ impl Writer {
             partial: [Vec::new(), Vec::new()],
             summary: Summary { state: "none".into(), ..Summary::default() },
         };
-        if let Err(error) = private_dir(&writer.dir) {
+        if let Err(error) = make_dirs(root, &writer.dir, writer.modes.dir) {
             writer.fail(&error);
         }
         writer
@@ -130,7 +123,7 @@ impl Writer {
         }
         self.segment += 1;
         self.segment_bytes = 0;
-        self.current = Some(private_file(&self.segment_path(self.segment))?);
+        self.current = Some(append_to(&self.segment_path(self.segment), self.modes.file)?);
         Ok(())
     }
 
@@ -201,8 +194,11 @@ impl Writer {
 
 /// Replaces a segment by its compressed form. A failure leaves the plain segment, which reads the same.
 fn compress(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let target = path.with_extension("log.gz");
-    let mut encoder = GzEncoder::new(private_file(&target)?, Compression::fast());
+    // Whoever could read the segment can read its compressed form, and nobody else.
+    let mode = std::fs::metadata(path)?.permissions().mode() & 0o660;
+    let mut encoder = GzEncoder::new(append_to(&target, mode)?, Compression::fast());
     std::io::copy(&mut File::open(path)?, &mut encoder)?;
     encoder.finish()?;
     std::fs::remove_file(path)

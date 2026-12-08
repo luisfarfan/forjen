@@ -556,6 +556,27 @@ pub struct Operation {
     pub message: String,
 }
 
+/// A run that another FORJEN queue has going on the same machine: work this queue cannot count.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+pub struct ForeignRun {
+    /// Its supervisor.
+    pub pid: i32,
+    pub user: String,
+}
+
+/// Which queue answered.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct QueueView {
+    pub dir: String,
+    /// `machine` (declared for every user of the machine), `user`, or `isolated` (apart, because the
+    /// process asked: it does not see the machine's other runs).
+    pub scope: String,
+    /// Runs of other queues seen on this machine. While there is one, nothing here is admitted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub foreign: Vec<ForeignRun>,
+}
+
 /// `forjen engine snapshot`: the whole queue of this machine, read without changing anything.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -566,6 +587,8 @@ pub struct Snapshot {
     pub role: String,
     /// False when this machine has no ledger yet.
     pub ledger: bool,
+    #[serde(default)]
+    pub queue: QueueView,
     pub host: HostView,
     pub capacity: Capacity,
     #[serde(default, skip_serializing_if = "Option::is_none")]

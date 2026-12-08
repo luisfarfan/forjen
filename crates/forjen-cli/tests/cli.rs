@@ -116,6 +116,7 @@ impl Sandbox {
             .current_dir(dir)
             .args(args)
             .env("FORJEN_HOME", self.home())
+            .env("FORJEN_ISOLATED_ENGINE", self.home())
             .env("FORJEN_CACHE_DIR", self.home().join("cache"))
             .env("COUNTER", self.counter())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

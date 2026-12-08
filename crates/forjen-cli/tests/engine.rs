@@ -42,7 +42,12 @@ impl Home {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_forjen"));
-        command.current_dir(self.path()).args(args).env("FORJEN_HOME", self.path()).env_remove("FORJEN_RUN_ID");
+        command
+            .current_dir(self.path())
+            .args(args)
+            .env("FORJEN_HOME", self.path())
+            .env("FORJEN_ISOLATED_ENGINE", self.path())
+            .env_remove("FORJEN_RUN_ID");
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         command
     }
@@ -399,7 +404,14 @@ fn a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing() {
     // anything answers a snapshot without creating its ledger.
     let empty = tempfile::tempdir().unwrap();
     let look = |args: &[&str]| {
-        finish(Command::new(env!("CARGO_BIN_EXE_forjen")).args(args).env("FORJEN_HOME", empty.path()).current_dir(empty.path()).output().unwrap())
+        finish(
+            Command::new(env!("CARGO_BIN_EXE_forjen"))
+                .args(args)
+                .env("FORJEN_ISOLATED_ENGINE", empty.path())
+                .current_dir(empty.path())
+                .output()
+                .unwrap(),
+        )
     };
     let snapshot: Value = serde_json::from_str(&look(&["engine", "snapshot"]).out).unwrap();
     assert_eq!((&snapshot["ledger"], snapshot["active"].as_array().map(Vec::len)), (&false.into(), Some(0)));
@@ -413,4 +425,42 @@ fn a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing() {
     assert_eq!(first["state"], "applied", "{first}");
     assert_eq!(first, again);
     assert_eq!(home.forjen(&["run", "--profile", "light", "--", "true"]).code, 0, "light work goes on with nobody watching");
+}
+
+#[test]
+fn the_environment_does_not_move_the_queue() {
+    let home = Home::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    // `FORJEN_HOME`, `HOME` and `XDG_STATE_HOME` place this user's own state. None of them is a queue.
+    let ran = home
+        .command(&["run", "--label", "moved", "--", "true"])
+        .env("FORJEN_HOME", elsewhere.path().join("forjen-home"))
+        .env("HOME", elsewhere.path().join("home"))
+        .env("XDG_STATE_HOME", elsewhere.path().join("xdg"))
+        .output()
+        .map(finish)
+        .unwrap();
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert_eq!(home.runs().len(), 1, "the run is in the queue it was in before");
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "and nothing was created where the environment pointed");
+    // A queue apart is said aloud on every run, and a snapshot says which queue answered.
+    assert!(ran.err.contains("queue apart at") && ran.err.contains("FORJEN_ISOLATED_ENGINE"), "{}", ran.err);
+    let snapshot = home.json(&["engine", "snapshot"]);
+    assert_eq!((&snapshot["queue"]["scope"], snapshot["queue"]["dir"].as_str()), (&"isolated".into(), home.path().to_str()));
+    assert!(home.forjen(&["doctor"]).out.contains("it does not see this machine's other runs"));
+}
+
+#[test]
+fn a_supervisor_serves_the_queue_of_its_machine_and_no_other() {
+    use std::io::Write;
+    let home = Home::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let request = serde_json::json!({ "id": "0123456789abcdef0123456789abcdef", "home": elsewhere.path(), "argv": ["true"], "cwd": home.path() });
+    let mut child = home.command(&["__supervise", "--queue", "whatever"]).stdin(Stdio::piped()).spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let ran = finish(child.wait_with_output().unwrap());
+    assert_eq!(ran.code, 125, "{}", ran.err);
+    assert!(ran.err.contains("nothing was run"), "{}", ran.err);
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "no ledger appeared where the request pointed");
+    assert!(home.runs().is_empty());
 }

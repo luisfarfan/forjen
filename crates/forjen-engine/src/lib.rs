@@ -3,9 +3,11 @@
 //! worktree, and cleaned up after.
 //!
 //! There is no daemon. Each run has a supervisor process of its own; the state they share is one SQLite
-//! file per machine and a directory of logs beside it.
+//! file per machine and a directory of logs beside it. Where that file is, and why a process cannot
+//! choose another one by accident, is in [`authority`].
 
 pub mod admit;
+pub mod authority;
 pub mod classify;
 pub mod client;
 pub mod config;

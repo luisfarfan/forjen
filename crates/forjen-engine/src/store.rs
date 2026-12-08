@@ -265,19 +265,22 @@ pub struct Store {
 impl Store {
     /// Opens the machine's ledger in `dir`, creating it and bringing its tables up to date.
     pub fn open(dir: &Path) -> Result<Store, String> {
+        let fresh = !dir.exists();
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        restrict(dir, 0o700);
+        if fresh {
+            restrict(dir, 0o700);
+        }
         let file = dir.join(FILE);
+        // The file exists with its permissions before SQLite opens it: the journal files SQLite makes
+        // beside it take theirs from it, and in a queue several users share each must be able to write them.
+        crate::sys::append_to(&file, crate::sys::modes(dir).file).map_err(|e| format!("{}: {e}", file.display()))?;
         // Several processes may open a ledger that does not exist yet at the same moment. Creating it
         // and switching its journal need the file to themselves for an instant, and SQLite answers
         // "locked" to the others at once instead of waiting: they try again.
         let deadline = Instant::now() + OPEN_PATIENCE;
         loop {
             match Store::prepare(&file) {
-                Ok(Ok(conn)) => {
-                    restrict(&file, 0o600);
-                    return Ok(Store { conn, dir: dir.to_path_buf() });
-                }
+                Ok(Ok(conn)) => return Ok(Store { conn, dir: dir.to_path_buf() }),
                 Ok(Err(newer)) => {
                     return Err(format!("{}: written by a newer FORJEN (ledger version {newer}); update FORJEN on this machine", file.display()));
                 }
@@ -343,6 +346,46 @@ impl Store {
     pub fn conn(&self) -> &Connection {
         &self.conn
     }
+}
+
+/// Ties the queue to the machine it counts. A directory reached from two machines (a shared or mounted
+/// home) would otherwise be one queue for two memories, each closing the other's runs as dead.
+/// A machine that cannot name itself is not checked.
+pub fn bind_machine(conn: &Connection, machine: &str) -> Result<(), String> {
+    let known = meta(conn, "machine").unwrap_or_default();
+    if machine.is_empty() || known == machine {
+        return Ok(());
+    }
+    if known.is_empty() {
+        return set_meta(conn, "machine", machine);
+    }
+    let open: i64 = sql(conn.query_row("SELECT COUNT(*) FROM runs WHERE ended IS NULL AND kind = 'supervised'", [], |row| row.get(0)))?;
+    if open > 0 {
+        return Err(format!(
+            "this queue belongs to another machine, which has {open} run(s) open in it: two machines cannot share a queue. \
+             If that machine no longer uses this directory, `forjen engine reconcile --adopt` closes them and keeps the queue here"
+        ));
+    }
+    set_meta(conn, "machine", machine)?;
+    incident(conn, None, "queue-moved", serde_json::json!({ "from": known, "to": machine }))
+}
+
+/// Takes a queue over from the machine that left it: its open runs are closed as what they are here,
+/// abandoned. Returns how many. Only for an operator who knows that machine is gone.
+pub fn adopt_machine(conn: &Connection, machine: &str) -> Result<usize, String> {
+    let known = meta(conn, "machine").unwrap_or_default();
+    if machine.is_empty() || known.is_empty() || known == machine {
+        return Ok(0);
+    }
+    let reason = "it was open when this queue was taken over from another machine";
+    let ending = Ending { state: RunState::Abandoned, class: Some(FailureClass::Infrastructure), exit_code: None, signal: None, reason };
+    let mut closed = 0;
+    for row in open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised) {
+        closed += usize::from(finish(conn, &row.view.id, &ending)?);
+    }
+    set_meta(conn, "machine", machine)?;
+    incident(conn, None, "queue-adopted", serde_json::json!({ "from": known, "to": machine, "closed": closed }))?;
+    Ok(closed)
 }
 
 fn restrict(path: &Path, mode: u32) {
@@ -808,5 +851,57 @@ mod tests {
         // The old single figure said megabytes of nobody knows what: it is not read as any dimension.
         assert_eq!((all[0].0.memory_mb, all[0].0.tmpfs_mb, all[0].0.used), (9, 0, Used::default()));
         assert_eq!(store.conn().query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), VERSION);
+    }
+
+    #[test]
+    fn a_queue_is_private_to_its_user_unless_the_machine_shares_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        let parent = tempfile::tempdir().unwrap();
+        let private = parent.path().join("mine");
+        Store::open(&private).unwrap();
+        assert_eq!((mode(&private), mode(&private.join(FILE))), (0o700, 0o600));
+        // A directory the administrator made for a group: what goes in it is the group's.
+        let shared = parent.path().join("everyones");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o2770)).unwrap();
+        let store = Store::open(&shared).unwrap();
+        event(store.conn(), "r", "written", serde_json::Value::Null).unwrap();
+        assert_eq!(mode(&shared), 0o2770, "the administrator's permissions are left as they are");
+        for entry in std::fs::read_dir(&shared).unwrap().flatten() {
+            // The ledger and the journal files SQLite keeps beside it: another user must write all of them.
+            assert_eq!(mode(&entry.path()) & 0o660, 0o660, "{}", entry.path().display());
+        }
+        let logs = shared.join("logs").join("ab").join("abcd");
+        crate::sys::make_dirs(&shared, &logs, crate::sys::modes(&shared).dir).unwrap();
+        assert_eq!((mode(&shared.join("logs")), mode(&logs)), (0o2770, 0o2770), "every level, whatever the umask");
+        crate::sys::append_to(&logs.join("0.log"), crate::sys::modes(&shared).file).unwrap();
+        assert_eq!(mode(&logs.join("0.log")), 0o660);
+        assert!(crate::sys::make_dirs(&shared, parent.path(), 0o700).is_err(), "only inside the queue");
+    }
+
+    #[test]
+    fn a_queue_belongs_to_one_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let conn = store.conn();
+        bind_machine(conn, "").unwrap();
+        assert_eq!(meta(conn, "machine"), None, "a machine without a name is not written down");
+        bind_machine(conn, "machine-a").unwrap();
+        bind_machine(conn, "machine-a").unwrap();
+        bind_machine(conn, "").unwrap();
+        // With nothing open the directory was moved or restored: it is this machine's from now on.
+        bind_machine(conn, "machine-b").unwrap();
+        assert_eq!(incidents(conn, "kind = 'queue-moved'", &[]).unwrap().len(), 1);
+        // With a run open, the other machine may well be running it right now.
+        insert(conn, &RunRow::new("r1", "machine-b", "build", "heavy")).unwrap();
+        let refused = bind_machine(conn, "machine-c").unwrap_err();
+        assert!(refused.contains("another machine") && refused.contains("1 run(s) open") && refused.contains("--adopt"), "{refused}");
+        assert_eq!(meta(conn, "machine").as_deref(), Some("machine-b"));
+        // An operator who knows it is gone takes the queue over, and its runs are closed as what they are.
+        assert_eq!(adopt_machine(conn, "machine-c").unwrap(), 1);
+        assert_eq!(get(conn, "r1").unwrap().unwrap().view.state, RunState::Abandoned);
+        assert_eq!(adopt_machine(conn, "machine-c").unwrap(), 0, "nothing to take over twice");
+        bind_machine(conn, "machine-c").unwrap();
     }
 }

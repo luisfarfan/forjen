@@ -219,7 +219,13 @@ enum Command {
     Hook { agent: String, event: String },
     /// The supervisor of one run. Started by `forjen run`; reads its request from standard input.
     #[command(name = "__supervise", hide = true)]
-    Supervise,
+    Supervise {
+        /// The name of the queue it serves. Read by the supervisors of other queues, from the process table.
+        #[arg(long, default_value = "")]
+        queue: String,
+        #[arg(long)]
+        isolated: bool,
+    },
     /// What a supervised command starts as: waits to be released, then becomes the command.
     #[command(name = "__payload", hide = true)]
     Payload {
@@ -378,6 +384,10 @@ enum EngineCommand {
     Reconcile {
         #[arg(long)]
         json: bool,
+        /// Take over a queue that another machine left with runs open: they are closed as abandoned.
+        /// Only when that machine no longer uses this directory.
+        #[arg(long)]
+        adopt: bool,
     },
     /// Hold new admissions for a while. Runs already going continue.
     Pause {
@@ -465,7 +475,7 @@ enum PackCommand {
 fn main() {
     let cli = Cli::parse();
     match &cli.command {
-        Command::Supervise => {
+        Command::Supervise { .. } => {
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let asked = stop.clone();
             let _ = ctrlc::set_handler(move || asked.store(true, std::sync::atomic::Ordering::Relaxed));
@@ -588,7 +598,7 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
         EngineCommand::Snapshot { history } => runs::snapshot(history),
         EngineCommand::Reservations => runs::reservations(),
         EngineCommand::Profiles => runs::profiles(),
-        EngineCommand::Reconcile { json } => runs::reconcile(json),
+        EngineCommand::Reconcile { json, adopt } => runs::reconcile(json, adopt),
         EngineCommand::Pause { minutes } => runs::operate(ctx, None, "pause", "", serde_json::json!({ "minutes": minutes }), false),
         EngineCommand::Resume => runs::operate(ctx, None, "resume", "", serde_json::Value::Null, false),
         EngineCommand::Operate { action, run, id, params, json } => {

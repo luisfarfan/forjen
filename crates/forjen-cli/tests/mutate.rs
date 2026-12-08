@@ -90,6 +90,7 @@ impl Lab {
             .current_dir(self.repo())
             .args(args)
             .env("FORJEN_HOME", self.dir.path().join("home"))
+            .env("FORJEN_ISOLATED_ENGINE", self.dir.path().join("home"))
             .env("COUNTER", self.dir.path().join("counter"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             // The tests may themselves run in a pipeline: what they start is not in one unless it says so.

@@ -7,11 +7,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use forjen_contract::run::{Admits, Capacity, HostView, Operation, Pause, RunState, Snapshot};
+use forjen_contract::run::{Admits, Capacity, HostView, Operation, Pause, QueueView, RunState, Snapshot};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
 use crate::admit::{self, Ask, Decision, PRIORITY_STEP};
+use crate::authority::Authority;
 use crate::config::Config;
 use crate::host::HostSample;
 use crate::store::{self, RunRow, Store};
@@ -241,8 +242,10 @@ fn capacity(conn: &Connection, config: &Config, host: &HostSample) -> Result<Cap
 }
 
 /// The whole queue of this machine, read without changing anything on it.
-pub fn snapshot(home: &Path, config: &Config, history: u32) -> Result<Snapshot, String> {
+pub fn snapshot(queue: &Authority, config: &Config, history: u32) -> Result<Snapshot, String> {
+    let home = queue.dir.as_path();
     let mut picture = Snapshot {
+        queue: QueueView { dir: home.to_string_lossy().into_owned(), scope: queue.scope.as_str().into(), foreign: Vec::new() },
         schema: 1,
         tool: format!("forjen {}", env!("CARGO_PKG_VERSION")),
         captured: now(),
@@ -265,6 +268,7 @@ pub fn snapshot(home: &Path, config: &Config, history: u32) -> Result<Snapshot, 
     let sample = queue::seen_host(conn, home);
     let boot = crate::host::boot_id();
     picture.ledger = true;
+    picture.queue.foreign = queue::foreign_seen(conn);
     picture.host = host_view(&sample);
     picture.capacity = capacity(conn, config, &sample)?;
     picture.pause = store::pause(conn);
@@ -387,7 +391,8 @@ mod tests {
     fn the_snapshot_reads_everything_and_writes_nothing() {
         let (home, mut store) = setup();
         let empty = tempfile::tempdir().unwrap();
-        let none = snapshot(empty.path(), &Config::default(), 5).unwrap();
+        let queue = |dir: &Path| Authority { dir: dir.to_path_buf(), scope: crate::authority::Scope::User };
+        let none = snapshot(&queue(empty.path()), &Config::default(), 5).unwrap();
         assert!(!none.ledger && none.host.cores >= 1 && none.active.is_empty());
         assert_eq!(std::fs::read_dir(empty.path()).unwrap().count(), 0);
 
@@ -397,7 +402,8 @@ mod tests {
         run(&mut store, ask(1, "pause", "", serde_json::json!({ "minutes": 5 })));
         drop(store);
         let before = std::fs::read(home.path().join(store::FILE)).unwrap();
-        let picture = snapshot(home.path(), &Config { slots: Some(1), ..Config::default() }, 5).unwrap();
+        let picture = snapshot(&queue(home.path()), &Config { slots: Some(1), ..Config::default() }, 5).unwrap();
+        assert_eq!((picture.queue.dir.as_str(), picture.queue.scope.as_str()), (home.path().to_str().unwrap(), "user"));
         assert_eq!(std::fs::read(home.path().join(store::FILE)).unwrap(), before, "looking changes nothing");
         assert!(picture.ledger && picture.pause.is_some());
         assert_eq!(

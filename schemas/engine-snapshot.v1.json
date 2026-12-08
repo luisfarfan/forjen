@@ -196,6 +196,24 @@
         }
       ]
     },
+    "ForeignRun": {
+      "description": "A run that another FORJEN queue has going on the same machine: work this queue cannot count.",
+      "properties": {
+        "pid": {
+          "description": "Its supervisor.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pid",
+        "user"
+      ],
+      "type": "object"
+    },
     "HostView": {
       "description": "The machine as admission sees it.",
       "properties": {
@@ -360,6 +378,28 @@
         "until",
         "actor"
       ],
+      "type": "object"
+    },
+    "QueueView": {
+      "description": "Which queue answered.",
+      "properties": {
+        "dir": {
+          "default": "",
+          "type": "string"
+        },
+        "foreign": {
+          "description": "Runs of other queues seen on this machine. While there is one, nothing here is admitted.",
+          "items": {
+            "$ref": "#/$defs/ForeignRun"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "default": "",
+          "description": "`machine` (declared for every user of the machine), `user`, or `isolated` (apart, because the\nprocess asked: it does not see the machine's other runs).",
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "Requester": {
@@ -897,6 +937,13 @@
           "type": "null"
         }
       ]
+    },
+    "queue": {
+      "$ref": "#/$defs/QueueView",
+      "default": {
+        "dir": "",
+        "scope": ""
+      }
     },
     "recent": {
       "items": {

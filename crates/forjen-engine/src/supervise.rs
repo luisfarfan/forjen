@@ -16,6 +16,7 @@ use forjen_contract::run::{Cleanup, FailureClass, RunState, Sample, exit};
 use nix::fcntl::{Flock, FlockArg};
 use rusqlite::types::ToSql;
 
+use crate::authority::Scope;
 use crate::classify::{self, Facts, OomWatch, Stop, Verdict};
 use crate::config::{Config, PeerSlots, Profile};
 use crate::host;
@@ -52,6 +53,8 @@ pub struct Options {
     pub adopts: bool,
     /// How the machine is measured.
     pub measure: queue::Sampler,
+    /// Whose queue this is: the machine's, the user's, or one apart.
+    pub scope: Scope,
 }
 
 struct Supervisor {
@@ -176,7 +179,10 @@ impl Supervisor {
             ("FORJEN_RUN_ID".to_string(), self.request.id.clone()),
             ("FORJEN_WORKERS".to_string(), workers.to_string()),
         ]);
-        env.push(("FORJEN_HOME".to_string(), self.home().to_string_lossy().into_owned()));
+        if self.options.scope == Scope::Isolated {
+            // What the command starts queues where the command itself does.
+            env.push((crate::authority::ISOLATED_ENV.to_string(), self.home().to_string_lossy().into_owned()));
+        }
         env.extend(self.profile.worker_env.iter().map(|name| (name.clone(), workers.to_string())));
         env
     }
@@ -470,6 +476,10 @@ pub fn supervise(request: Request, options: Options) -> i32 {
             return exit::REJECTED;
         }
     };
+    if let Err(error) = store::bind_machine(store.conn(), &host::machine_id()) {
+        eprintln!("forjen: {error}");
+        return exit::REJECTED;
+    }
     let known = config.profile(&request.profile);
     let unknown =
         known.is_none().then(|| format!("`{}` is not a profile of this machine: it knows {}", request.profile, config.profile_names().join(", ")));

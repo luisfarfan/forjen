@@ -108,7 +108,9 @@ pub fn register(conn: &Connection, request: &Request<'_>) -> Result<Lease, Strin
 pub fn tempdir(conn: &Connection, home: &Path, run: &str) -> Result<(PathBuf, Lease), String> {
     use std::os::unix::fs::DirBuilderExt;
     let dir = home.join("tmp").join(format!("{}-{}", &run[..run.len().min(8)], &new_id()[..8]));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // The area is of whoever may use the queue; each run's directory is of its own user alone.
+    crate::sys::make_dirs(home, &home.join("tmp"), crate::sys::modes(home).dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = dir.to_string_lossy().into_owned();
     let lease = register(conn, &Request { note: OWN_TEMPDIR, ..Request::named(run, TEMPDIR, &name) });
     let lease = lease.and_then(|lease| std::fs::write(dir.join(MARKER), &lease.token).map(|()| lease).map_err(|e| e.to_string()));

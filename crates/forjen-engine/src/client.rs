@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use forjen_contract::run::{RunView, exit};
 
+use crate::authority::{self, Scope, queue_id};
 use crate::config::Config;
 use crate::request::Request;
 use crate::store::{self, Store};
@@ -25,7 +26,9 @@ use crate::{classify, logs, payload, queue, reconcile};
 const STOP_PATIENCE: Duration = Duration::from_secs(20);
 
 pub struct Engine {
+    /// The directory of the queue: see [`crate::authority`].
     pub home: PathBuf,
+    pub scope: Scope,
     /// The FORJEN binary, which is also the supervisor and the payload shim.
     pub exe: PathBuf,
 }
@@ -54,7 +57,11 @@ impl Engine {
     /// Runs a request under a supervisor process and waits for it. `stop` asks for the run to be cancelled.
     pub fn run(&self, request: &Request, stop: &AtomicBool) -> Finished {
         let mut command = Command::new(&self.exe);
-        command.arg("__supervise").stdin(Stdio::piped()).stderr(Stdio::inherit());
+        // Its queue is on its command line: the supervisors of another queue tell it apart by it.
+        command.args(["__supervise", "--queue", &queue_id(&self.home)]).stdin(Stdio::piped()).stderr(Stdio::inherit());
+        if self.scope == Scope::Isolated {
+            command.arg("--isolated");
+        }
         command.stdout(if request.echo { Stdio::inherit() } else { Stdio::null() });
         let mut child = match command.spawn() {
             Ok(child) => child,
@@ -98,7 +105,8 @@ impl Engine {
     /// Runs a request with the supervisor inside this process. For a caller that is itself a
     /// dedicated process and has no FORJEN binary to start.
     pub fn run_inline(&self, request: &Request, stop: Arc<AtomicBool>, measure: queue::Sampler) -> Finished {
-        let options = Options { shim: payload::shell_shim(), stop, client_gone: Arc::new(AtomicBool::new(false)), adopts: false, measure };
+        let options =
+            Options { shim: payload::shell_shim(), stop, client_gone: Arc::new(AtomicBool::new(false)), adopts: false, measure, scope: self.scope };
         let code = supervise(request.clone(), options);
         self.finished(&request.id, code)
     }
@@ -123,6 +131,18 @@ pub fn supervisor_main(stop: Arc<AtomicBool>) -> i32 {
             return exit::REJECTED;
         }
     };
+    // The supervisor finds the machine's queue itself: a request cannot name another one.
+    let queue = match authority::resolve() {
+        Ok(queue) if queue.dir == request.home => queue,
+        Ok(queue) => {
+            eprintln!("forjen: the request names {} and this machine's queue is {}: nothing was run", request.home.display(), queue.dir.display());
+            return exit::REJECTED;
+        }
+        Err(error) => {
+            eprintln!("forjen: {error}");
+            return exit::REJECTED;
+        }
+    };
     let client_gone = Arc::new(AtomicBool::new(false));
     let gone = client_gone.clone();
     std::thread::spawn(move || {
@@ -137,7 +157,7 @@ pub fn supervisor_main(stop: Arc<AtomicBool>) -> i32 {
         shim.push("--die-with-supervisor".into());
     }
     shim.push("--".into());
-    supervise(request, Options { shim, stop, client_gone, adopts: adopt_orphans(), measure: queue::real_machine() })
+    supervise(request, Options { shim, stop, client_gone, adopts: adopt_orphans(), measure: queue::real_machine(), scope: queue.scope })
 }
 
 /// Asks the system to hand this process the orphans of its descendants. Only Linux can.

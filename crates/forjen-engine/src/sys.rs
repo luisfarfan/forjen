@@ -1,7 +1,9 @@
 //! Small pieces every part of the engine needs: time, identifiers, digests and running a system tool
 //! with a deadline.
 
+use std::fs::File;
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,6 +29,46 @@ pub fn new_id() -> String {
         return sha256_hex(seed.as_bytes())[..32].to_string();
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The permissions of what the engine creates in a queue's directory: for its user alone, or for the
+/// group of a queue the machine's users share.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Modes {
+    pub file: u32,
+    pub dir: u32,
+}
+
+pub fn modes(queue: &Path) -> Modes {
+    if crate::authority::is_shared(queue) { Modes { file: 0o660, dir: 0o2770 } } else { Modes { file: 0o600, dir: 0o700 } }
+}
+
+/// Creates `path` and every directory missing between it and `base`, each with `mode` whatever the
+/// umask of the process says. What already exists keeps the permissions it has.
+pub fn make_dirs(base: &Path, path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let rest = path.strip_prefix(base).map_err(|_| std::io::Error::other("not inside the queue's directory"))?;
+    let mut dir = base.to_path_buf();
+    for part in rest.components() {
+        dir.push(part);
+        match std::fs::DirBuilder::new().mode(mode).create(&dir) {
+            Ok(()) => std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Opens a file to add to, creating it with `mode` whatever the umask says.
+pub fn append_to(path: &Path, mode: u32) -> std::io::Result<File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let fresh = !path.exists();
+    let file = File::options().create(true).append(true).mode(mode).open(path)?;
+    if fresh {
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(file)
 }
 
 pub fn is_id(text: &str) -> bool {

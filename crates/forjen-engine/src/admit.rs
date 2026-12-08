@@ -49,6 +49,8 @@ pub struct Outside {
     pub resources_mb: u64,
     pub resources_disk_mb: u64,
     pub resources_tmpfs_mb: u64,
+    /// The supervisor of a run that another FORJEN queue has going on this machine, when there is one.
+    pub foreign_pid: i32,
     pub peers_mb: u64,
     pub peer_workers: u32,
     /// Another engine of this machine that did not say what it holds. Its share is unknown, and an
@@ -246,6 +248,13 @@ pub fn capacity(host: &HostSample, config: &Config, running: &[Held], outside: O
     }
     if outside.silent_peer {
         return Decision::Wait("another engine on this machine did not report its reservations".into());
+    }
+    if outside.foreign_pid != 0 {
+        // What it holds is on another queue's books: nothing here can count it, so nothing starts beside it.
+        return Decision::Wait(format!(
+            "another FORJEN queue has a run going on this machine (supervisor {}): two queues cannot count each other; `forjen doctor` says how to make them one",
+            outside.foreign_pid
+        ));
     }
     // What is in tmpfs and shared segments, what is promised to go there and what this run would add.
     let shared_full =
@@ -536,6 +545,17 @@ mod tests {
         assert!(reason.starts_with("tmpfs and shared memory are above the admission limit"), "{reason}");
         let below = HostSample { shared_mb: Some(16 * GIB), ..host() };
         assert!(matches!(decide(&below, &config, &[one], "heavy"), Decision::Start(_)));
+    }
+
+    #[test]
+    fn nothing_starts_beside_a_run_of_a_queue_this_one_cannot_count() {
+        let config = Config::default();
+        let other = Outside { foreign_pid: 4242, ..Outside::default() };
+        for name in ["heavy", "interactive", "test-suite"] {
+            let Decision::Wait(reason) = capacity(&host(), &config, &[], other, &ask(&profile(name))) else { panic!("{name} started beside it") };
+            assert!(reason.starts_with("another FORJEN queue has a run going on this machine (supervisor 4242)"), "{reason}");
+        }
+        assert_eq!(decide(&host(), &config, &[], "heavy"), Decision::Start(4));
     }
 
     #[test]

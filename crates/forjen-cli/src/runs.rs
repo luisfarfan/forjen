@@ -179,7 +179,7 @@ pub fn list(args: ListArgs) -> Result<i32, String> {
         open: args.open,
         limit: args.limit,
     };
-    let home = context::home();
+    let home = context::queue()?.dir;
     let runs = match Store::read_only(&home)? {
         Some(store) => ledger::list(store.conn(), &filter)?,
         None => Vec::new(),
@@ -238,7 +238,7 @@ fn describe(run: &RunView) {
 }
 
 pub fn show(id: &str, as_json: bool) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let detail = ledger::show(store.conn(), &store::resolve(store.conn(), id)?)?;
     if as_json {
         print_json(&detail)?;
@@ -263,7 +263,7 @@ pub fn show(id: &str, as_json: bool) -> Result<i32, String> {
 }
 
 pub fn explain(id: &str, as_json: bool) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let explanation = ledger::explain(store.conn(), &store::resolve(store.conn(), id)?)?;
     if as_json {
         print_json(&explanation)?;
@@ -315,7 +315,7 @@ fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<us
 }
 
 pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let store = reading(&home)?;
     let id = store::resolve(store.conn(), id)?;
     let ended = |store: &Store| store::get(store.conn(), &id).ok().flatten().is_none_or(|row| row.view.state.is_final());
@@ -353,7 +353,7 @@ fn input(path: &str) -> Result<Box<dyn BufRead>, String> {
 }
 
 pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, String> {
-    let store = reading(&context::home())?;
+    let store = reading(&context::queue()?.dir)?;
     let since = since_hours.map(|hours| sys::now() - hours * 3600.0);
     let written = match out {
         Some(path) => {
@@ -367,7 +367,7 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
 }
 
 pub fn import(path: &str) -> Result<i32, String> {
-    let mut store = Store::open(&context::home())?;
+    let mut store = Store::open(&context::queue()?.dir)?;
     let done = ledger::import(&mut store, &mut input(path)?)?;
     println!("imported {} run(s); {} were already here or not finished where they came from", done.added, done.skipped);
     Ok(exit::PASS)
@@ -390,7 +390,7 @@ pub fn observe(path: &str) -> Result<i32, String> {
             lines.map_err(|_| format!("{path} is not a run report (forjen schema external-run): {whole}"))?
         }
     };
-    let store = Store::open(&context::home())?;
+    let store = Store::open(&context::queue()?.dir)?;
     let origin = sys::hostname();
     for report in &reports {
         println!("{}", ledger::observe(store.conn(), &origin, report)?);
@@ -399,7 +399,7 @@ pub fn observe(path: &str) -> Result<i32, String> {
 }
 
 pub fn prune() -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
     let done = ledger::prune(&store, &config, &home)?;
     println!("removed {} run(s) past {} days and the logs of {} run(s)", done.runs_removed, config.history_days, done.logs_removed);
@@ -423,15 +423,15 @@ pub fn operate(ctx: &Ctx, id: Option<String>, action: &str, target: &str, params
 }
 
 pub fn snapshot(history: u32) -> Result<i32, String> {
-    let home = context::home();
-    print_json(&control::snapshot(&home, &Config::load(&home)?, history)?)?;
+    let queue = context::queue()?;
+    print_json(&control::snapshot(&queue, &Config::load(&queue.dir)?, history)?)?;
     Ok(exit::PASS)
 }
 
 pub fn status() -> Result<i32, String> {
-    let home = context::home();
-    let config = Config::load(&home)?;
-    let picture = control::snapshot(&home, &config, 5)?;
+    let queue = context::queue()?;
+    let config = Config::load(&queue.dir)?;
+    let picture = control::snapshot(&queue, &config, 5)?;
     let host = &picture.host;
     let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
     println!(
@@ -482,7 +482,7 @@ pub fn status() -> Result<i32, String> {
 }
 
 pub fn reservations() -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let config = Config::load(&home)?;
     let held = match Store::read_only(&home)? {
         Some(store) => queue::reservations(store.conn(), &config)?,
@@ -493,9 +493,13 @@ pub fn reservations() -> Result<i32, String> {
 }
 
 /// Closes the runs whose supervisors died and releases what they provably left behind.
-pub fn reconcile(as_json: bool) -> Result<i32, String> {
-    let home = context::home();
+pub fn reconcile(as_json: bool, adopt: bool) -> Result<i32, String> {
+    let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
+    if adopt {
+        let closed = forjen_engine::store::adopt_machine(store.conn(), &forjen_engine::host::machine_id())?;
+        eprintln!("forjen: this queue is now this machine's; {closed} run(s) the other machine left open were closed as abandoned");
+    }
     let report = reconcile::everything(&store, &config, &home)?;
     if as_json {
         print_json(&report)?;
@@ -520,7 +524,7 @@ pub fn reconcile(as_json: bool) -> Result<i32, String> {
 }
 
 pub fn profiles() -> Result<i32, String> {
-    let config = Config::load(&context::home())?;
+    let config = Config::load(&context::queue()?.dir)?;
     for name in config.profile_names() {
         let Some(profile) = config.profile(&name) else { continue };
         let room = if profile.admitted {
@@ -562,7 +566,7 @@ fn owner(run: Option<String>) -> Result<String, String> {
 }
 
 pub fn resource_register(args: ResourceArgs) -> Result<i32, String> {
-    let store = Store::open(&context::home())?;
+    let store = Store::open(&context::queue()?.dir)?;
     let run = store::resolve(store.conn(), &owner(args.run)?)?;
     let request = resources::Request {
         run: &run,
@@ -579,7 +583,7 @@ pub fn resource_register(args: ResourceArgs) -> Result<i32, String> {
 }
 
 pub fn resource_tempdir(run: Option<String>) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let store = Store::open(&home)?;
     let run = store::resolve(store.conn(), &owner(run)?)?;
     println!("{}", resources::tempdir(store.conn(), &home, &run)?.0.display());
@@ -587,14 +591,14 @@ pub fn resource_tempdir(run: Option<String>) -> Result<i32, String> {
 }
 
 pub fn resource_release(kind: &str, name: &str) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
     println!("{}", resources::released_by_owner(store.conn(), &config, &home, kind, name)?);
     Ok(exit::PASS)
 }
 
 pub fn resource_list(all: bool, as_json: bool) -> Result<i32, String> {
-    let home = context::home();
+    let home = context::queue()?.dir;
     let found = match Store::read_only(&home)? {
         Some(store) => store::resources(store.conn(), if all { "1 = 1" } else { "released IS NULL" }, &[])?,
         None => Vec::new(),

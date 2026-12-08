@@ -17,7 +17,8 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
 server="forjen-ev-pg-$$"
 stranger="forjen-ev-other-$$"
-export FORJEN_HOME="$work/home" FORJEN_DOCKER="$docker" FORJEN_PG_PREFIX="ev_$$_"
+# A queue apart: this evidence must not hold, or be held by, the real work of the machine it runs on.
+export FORJEN_ISOLATED_ENGINE="$work/home" FORJEN_DOCKER="$docker" FORJEN_PG_PREFIX="ev_$$_"
 unset FORJEN_RUN_ID || true
 
 cleanup() {
@@ -32,7 +33,7 @@ databases() { psql -qtA -c "SELECT datname FROM pg_database WHERE datname LIKE '
 
 # The adapters reach the server through `psql`. Here it is the one inside the server's own container:
 # no port is published and no password exists.
-mkdir -p "$work/bin" "$FORJEN_HOME"
+mkdir -p "$work/bin" "$FORJEN_ISOLATED_ENGINE"
 cat > "$work/bin/psql" <<WRAP
 #!/bin/sh
 exec "$docker" exec -i -e PGDATABASE -e PGCONNECT_TIMEOUT "$server" psql -U postgres "\$@"
@@ -41,7 +42,7 @@ chmod +x "$work/bin/psql"
 PATH="$work/bin:$(dirname "$forjen"):$PATH"
 export PATH
 
-cat > "$FORJEN_HOME/config.toml" <<TOML
+cat > "$FORJEN_ISOLATED_ENGINE/config.toml" <<TOML
 [engine.profiles.service]
 memory_mb = 256
 

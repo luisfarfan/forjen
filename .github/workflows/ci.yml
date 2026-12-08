@@ -54,6 +54,14 @@ jobs:
             -v "$PWD/target/debug/forjen:/usr/local/bin/forjen:ro" \
             -v "$PWD/scripts/evidence:/evidence:ro" \
             ubuntu:24.04 sh /evidence/linux-memory-limit.sh
+      - name: two users, one queue, isolated in a container
+        run: |
+          # Two users of one machine: without a declaration neither starts work beside the other's, and
+          # with one they share a ledger, an order of arrival and the right to stop each other's runs.
+          docker run --rm \
+            -v "$PWD/target/debug/forjen:/usr/local/bin/forjen:ro" \
+            -v "$PWD/scripts/evidence:/evidence:ro" \
+            ubuntu:24.04 sh /evidence/shared-queue.sh
       - name: real services, a database server, a suite and a build sharing the machine
         run: |
           # A throwaway PostgreSQL server in a container, a database created inside a nested run, and a

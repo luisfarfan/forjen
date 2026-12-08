@@ -7,17 +7,21 @@
 use std::path::Path;
 use std::time::Duration;
 
-use forjen_contract::run::{Reservations, RunKind, RunState};
+use forjen_contract::run::{ForeignRun, Reservations, RunKind, RunState};
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
 use serde::{Deserialize, Serialize};
 
 use crate::admit::{Decision, Held, Outside, Turn, Waiting};
+use crate::authority::{Authority, Scope};
 use crate::config::{Config, Profile};
 use crate::host::{self, HostSample};
+use crate::procs;
 use crate::store::{self, RunRow, Store};
 use crate::sys::now;
 
+/// A look at the process table for runs of other queues serves every supervisor for this long.
+const FOREIGN_TTL: f64 = 5.0;
 /// A measurement of the machine serves every supervisor for this long.
 pub const SAMPLE_TTL: f64 = 0.75;
 /// What another engine said it holds serves for this long.
@@ -128,6 +132,48 @@ pub fn peers(conn: &Connection, config: &Config) -> Outside {
         }
     };
     Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, ..Outside::default() }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct ForeignCache {
+    at: f64,
+    seen: Vec<ForeignRun>,
+}
+
+fn foreign_cache(conn: &Connection, within: f64) -> Option<ForeignCache> {
+    let cache: ForeignCache = store::meta(conn, "foreign").and_then(|text| serde_json::from_str(&text).ok())?;
+    let at = now();
+    (cache.at <= at && at - cache.at <= within).then_some(cache)
+}
+
+/// Runs that another FORJEN queue has going on this machine: two users each with a queue of their
+/// own, where the machine never declared one. Looked for in the process table at most every few
+/// seconds, by whichever supervisor asks first.
+///
+/// A queue apart does not look (it asked to be blind), and neither does one that declares its peers:
+/// it has said how the others are counted.
+pub fn foreign(conn: &Connection, config: &Config, queue: &Authority) -> Vec<ForeignRun> {
+    if queue.scope == Scope::Isolated || !config.peers.is_empty() {
+        return Vec::new();
+    }
+    if let Some(cache) = foreign_cache(conn, FOREIGN_TTL) {
+        return cache.seen;
+    }
+    let all = procs::supervisors();
+    let mine = queue.id();
+    // The table of every process is read only when there is someone else's supervisor to ask about.
+    let others = all.iter().any(|supervisor| !supervisor.isolated && supervisor.queue != mine);
+    let running = if others { procs::foreign_running(all, &procs::table().unwrap_or_default(), &mine) } else { Vec::new() };
+    let seen: Vec<ForeignRun> = running.into_iter().map(|supervisor| ForeignRun { pid: supervisor.pid, user: supervisor.user }).collect();
+    let cache = ForeignCache { at: now(), seen };
+    let _ = store::set_meta(conn, "foreign", &serde_json::to_string(&cache).unwrap_or_default());
+    cache.seen
+}
+
+/// What was last seen of other queues, if anyone looked in the last minute: for commands that only look.
+pub fn foreign_seen(conn: &Connection) -> Vec<ForeignRun> {
+    foreign_cache(conn, 60.0).map(|cache| cache.seen).unwrap_or_default()
 }
 
 /// What the other engines said last, whenever that was: for commands that only look.

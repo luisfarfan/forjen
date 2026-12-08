@@ -88,6 +88,15 @@ pub fn disk_free_mb(path: &Path) -> Option<u64> {
 }
 
 /// What changes when the machine restarts, or nothing when it cannot be read.
+/// What names this machine across restarts, or nothing where it has no such name (many containers).
+pub fn machine_id() -> String {
+    if cfg!(target_os = "linux") {
+        let read = |file: &str| std::fs::read_to_string(file).ok().map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
+        return read("/etc/machine-id").or_else(|| read("/var/lib/dbus/machine-id")).unwrap_or_default();
+    }
+    macos::machine_id()
+}
+
 pub fn boot_id() -> String {
     if cfg!(target_os = "linux") {
         return std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|id| id.trim().to_string()).unwrap_or_default();
@@ -330,6 +339,10 @@ pub mod macos {
 
     fn sysctl(name: &str) -> Option<String> {
         capture("/usr/sbin/sysctl", &["-n", name], TOOL_LIMIT).map(|text| text.trim().to_string())
+    }
+
+    pub fn machine_id() -> String {
+        sysctl("kern.uuid").unwrap_or_default()
     }
 
     pub fn boot_id() -> String {

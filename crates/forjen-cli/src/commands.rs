@@ -475,14 +475,32 @@ impl Doctor<'_> {
     fn machine(&mut self) {
         let home = context::home();
         self.say(std::fs::create_dir_all(&home).is_ok(), format!("state directory {}", home.display()));
-        let config = match forjen_engine::config::Config::load(&home) {
+        let queue = match context::queue() {
+            Err(why) => return self.say(false, why),
+            Ok(queue) => queue,
+        };
+        let whose = match queue.scope {
+            forjen_engine::authority::Scope::Machine => format!("of every user of this machine ({})", forjen_engine::authority::SYSTEM_FILE),
+            forjen_engine::authority::Scope::User => "of this user".to_string(),
+            forjen_engine::authority::Scope::Isolated => {
+                format!("apart ({}): it does not see this machine's other runs", forjen_engine::authority::ISOLATED_ENV)
+            }
+        };
+        self.say(true, format!("queue {}, {whose}", queue.dir.display()));
+        let config = match forjen_engine::config::Config::load(&queue.dir) {
             Err(why) => return self.say(false, why),
             Ok(config) => config,
         };
-        let picture = match forjen_engine::control::snapshot(&home, &config, 0) {
+        let picture = match forjen_engine::control::snapshot(&queue, &config, 0) {
             Err(why) => return self.say(false, format!("engine state: {why}")),
             Ok(picture) => picture,
         };
+        for other in &picture.queue.foreign {
+            // Two queues on one machine admit without counting each other. Runs wait for one another, and
+            // the cure is one queue for the machine.
+            let how = format!("declare one in {} for every user", forjen_engine::authority::SYSTEM_FILE);
+            self.say(false, format!("another FORJEN queue runs work on this machine (supervisor {}, {}): {how}", other.pid, other.user));
+        }
         let host = &picture.host;
         let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
         let limits = if host.limited_by.is_empty() { String::new() } else { format!(" (limited by {})", host.limited_by) };

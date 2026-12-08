@@ -74,7 +74,7 @@ impl Bench {
     }
 
     fn engine(&self) -> Engine {
-        Engine { home: self.path(), exe: PathBuf::from("/nonexistent/forjen") }
+        Engine { home: self.path(), scope: forjen_engine::authority::Scope::Isolated, exe: PathBuf::from("/nonexistent/forjen") }
     }
 
     fn run(&self, request: &Request) -> (i32, RunView) {
@@ -614,7 +614,7 @@ fn client_process() {
         ..Request::default()
     };
     request.code.repo = word("repo");
-    let engine = Engine { home, exe: PathBuf::from("/nonexistent/forjen") };
+    let engine = Engine { home, scope: forjen_engine::authority::Scope::Isolated, exe: PathBuf::from("/nonexistent/forjen") };
     let finished = engine.run_inline(&request, Arc::new(AtomicBool::new(false)), machine.sampler());
     std::process::exit(finished.exit_code);
 }
