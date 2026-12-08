@@ -24,7 +24,21 @@ behaviour; the `schema` number of each document is the compatibility contract.
   another language; Rust declares none. One deliberate difference: an unused variable in a nested
   function is reported once, not once per enclosing function as the reference does (a known bug of it).
   Names in findings are cut at 80 characters, like every entity name of FORJEN.
-- 75 conformance cases for them; a case may state the `value` a finding reports.
+- Coverage ingestion: `forjen verify --coverage FILE [--base-coverage FILE] [--only-coverage]` reads a
+  coverage.py JSON or an LCOV report (told from the first character, paths made relative to the
+  repository root) and judges `crap` (`cc² (1 − coverage)³ + cc`, limit 30 for Python and TypeScript in
+  the packs) and `diff-coverage` (one finding for the whole change; minimum 0.8 over at least 10 lines,
+  advisory until a profile declares it). The profile may name the reports under `[coverage]`. With the
+  base's own report, a function whose coverage fell is judged too. Entities now carry `body_line`, where
+  a function's executable lines begin. Deliberate differences from the reference: the CRAP limit is that
+  of each file's own language (the reference used the first changed file's for all); exceptions apply to
+  `crap` (the reference never applied them); a report that cannot be read or is not coverage data makes
+  the verdict unable to judge, exit 126 (the reference exited with its internal-error code, 2); a report
+  that names no file of the repository is reported under "Not seen" instead of passing quietly; a report
+  path is matched by directory components, so a sibling directory sharing a prefix with the repository is
+  not mistaken for it.
+- 75 conformance cases for the counted rules and 44 for coverage; a case may state the `value` a finding
+  reports, and coverage cases carry their reports.
 
 ### Fixed
 

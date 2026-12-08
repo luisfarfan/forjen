@@ -11,6 +11,15 @@ exclude = [
 window_min_lines = 6
 window_min_nodes = 40
 
+# Coverage of the lines a change wrote, judged as a whole over every changed source file the coverage
+# report names. It reports without blocking until a profile declares the rule (and then blocks unless it
+# says `blocking = false`).
+[rules.diff-coverage]
+min = 0.8
+min_lines = 10
+blocking = false
+why = "reports without blocking until coverage reports are calibrated; CRAP already blocks untested complex functions"
+
 # Settings that loosen a tool wherever they are written. In a configuration file the change touches,
 # none of them may match more often than in the base (comments do not count). To accept one, declare an
 # exception for `protected-setting` on that file.

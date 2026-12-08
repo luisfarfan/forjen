@@ -223,6 +223,44 @@ fn a_change_that_makes_code_worse_fails_with_its_remedy() {
 }
 
 #[test]
+fn coverage_reports_are_judged_and_an_unreadable_one_is_not_a_pass() {
+    let s = Sandbox::new();
+    s.git(&["init", "-q"]);
+    s.write("src/app.py", SIMPLE);
+    s.commit("chore: start");
+    s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
+    s.commit("feat: pick");
+    let profile = s.dir.path().join("outside.toml");
+    fs::write(&profile, "schema = 1\n[limits.python.source]\ncrap = 8\ncyclomatic = 20\n").unwrap();
+    let profile = profile.to_str().unwrap();
+    let report = s.dir.path().join("coverage.json");
+    let root = s.repo().canonicalize().unwrap();
+    // `pick` starts on line 5; its body runs to line 15 and nothing of it ran.
+    let missing: Vec<u32> = (6..=15).collect();
+    let json = format!(r#"{{"files": {{"{}/src/app.py": {{"executed_lines": [2], "missing_lines": {missing:?}}}}}}}"#, root.display());
+    fs::write(&report, json).unwrap();
+    let report = report.to_str().unwrap();
+    let args = ["verify", "--static", "--base", "HEAD~1", "--profile", profile];
+
+    let plain = s.forjen(&args);
+    assert_eq!(plain.code, 0, "without a report coverage is not judged: {}", plain.out);
+    let judged = s.forjen(&[&args[..], &["--coverage", report, "--json"]].concat());
+    assert_eq!(judged.code, 1, "{}{}", judged.out, judged.err);
+    let findings = judged.json()["quality"]["findings"].clone();
+    let rules: Vec<&str> = findings.as_array().unwrap().iter().map(|f| f["rule"].as_str().unwrap()).collect();
+    assert_eq!(rules, ["crap", "diff-coverage"], "{findings}");
+    assert_eq!(findings[0]["entity"], "pick");
+    assert!(findings[1]["allowed"].is_object(), "diff-coverage reports without blocking until a profile declares it");
+    let only = s.forjen(&[&args[..], &["--coverage", report, "--only-coverage"]].concat());
+    assert_eq!(only.code, 1, "{}", only.out);
+    // A report that cannot be read is not a pass, and neither is asking for coverage without one.
+    let unable = s.forjen(&[&args[..], &["--coverage", "nope.json"]].concat());
+    assert_eq!(unable.code, 126, "{}", unable.out);
+    assert!(unable.out.contains("coverage report nope.json"), "{}", unable.out);
+    assert_eq!(s.forjen(&[&args[..], &["--only-coverage"]].concat()).code, 126);
+}
+
+#[test]
 fn a_commit_of_the_history_is_judged_without_checking_it_out() {
     // A repository that knows nothing of FORJEN: the profile comes from outside and nothing is written.
     let s = Sandbox::new();

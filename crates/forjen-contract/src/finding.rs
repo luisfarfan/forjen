@@ -44,6 +44,12 @@ pub struct Finding {
     /// For a split: the sum of the parts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_total: Option<f64>,
+    /// Coverage rules: the share of the function's executable lines the report says ran, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f64>,
+    /// Coverage rules: the same share in the base's own report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_before: Option<f64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub detail: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +69,8 @@ impl Finding {
             before: None,
             origin: None,
             group_total: None,
+            coverage: None,
+            coverage_before: None,
             detail: String::new(),
             allowed: None,
         }

@@ -464,3 +464,14 @@ fn hostile_input_is_bounded() {
     let binary = analyze(lang, "c.py", "\u{0}\u{1}\u{2}\u{fffd}\u{fffd}", &Limits::default());
     assert_eq!(binary.error, None);
 }
+
+#[test]
+fn a_function_knows_where_its_body_begins() {
+    let python = run("a.py", "@decorator\ndef f(\n    a: int,\n) -> int:\n    \"\"\"Docs.\"\"\"\n    return a\n");
+    assert_eq!(entity(&python, "f").body_line, 5, "the first line of the body, a docstring included");
+    let typescript = run("a.ts", "export function f(\n  a: number,\n): number {\n  return a;\n}\nexport const g = (a: number) => a;\n");
+    assert_eq!(entity(&typescript, "f").body_line, 3, "the line the body block opens on");
+    assert_eq!(entity(&typescript, "g").body_line, 6, "an expression body");
+    let class = run("b.py", "class C:\n    x = 1\n");
+    assert!(class.entities.iter().all(|e| e.body_line == 0), "only functions have one");
+}

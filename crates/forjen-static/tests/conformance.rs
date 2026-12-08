@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
+use forjen_contract::finding::Finding;
 use forjen_contract::profile::Profile;
+use forjen_static::coverage::{self, Coverage};
 use forjen_static::policy::Policy;
-use forjen_static::quality::judge;
+use forjen_static::quality::judge_covered;
 use forjen_static::{ratchet, settings};
 use serde::Deserialize;
 
@@ -34,6 +36,15 @@ struct Case {
     base: BTreeMap<String, String>,
     #[serde(default)]
     head: BTreeMap<String, String>,
+    /// The head's coverage report (coverage.py JSON or LCOV). Without it coverage is not judged.
+    #[serde(default)]
+    coverage: String,
+    /// The report the base's own run produced.
+    #[serde(default)]
+    base_coverage: String,
+    /// Judge only `crap` and `diff-coverage`.
+    #[serde(default)]
+    only_coverage: bool,
     #[serde(default)]
     expect: Vec<Expect>,
 }
@@ -54,6 +65,14 @@ struct Expect {
     /// The value the finding reports (the count, for a counted rule).
     #[serde(default)]
     value: Option<f64>,
+    /// The share of the function the report says ran, and the same in the base's report.
+    #[serde(default)]
+    coverage: Option<f64>,
+    #[serde(default)]
+    coverage_before: Option<f64>,
+    /// What the base had (the CRAP score, for a `crap` finding from the base's report).
+    #[serde(default)]
+    before: Option<f64>,
     /// The finding is reported but does not block (exception in force, advisory rule).
     #[serde(default)]
     allowed: bool,
@@ -79,6 +98,29 @@ fn expand(text: &str) -> String {
     out
 }
 
+/// The reports of a case, read as if the repository were at `/repo`.
+fn reports(case: &Case) -> Result<Option<Coverage>, String> {
+    if case.coverage.is_empty() {
+        return Ok(None);
+    }
+    let read = |text: &str| coverage::parse(&expand(text), "/repo");
+    let base = if case.base_coverage.is_empty() { None } else { Some(read(&case.base_coverage)?) };
+    Ok(Some(Coverage { head: read(&case.coverage)?, base, only: case.only_coverage }))
+}
+
+/// The finding says what the expectation says (the fields it names).
+fn reports_what(f: &Finding, e: &Expect) -> bool {
+    let state = |x: &String| serde_json::to_value(f.state).unwrap().as_str() == Some(x.as_str());
+    f.rule == e.rule
+        && f.path == e.path
+        && e.entity.as_ref().is_none_or(|x| &f.entity == x)
+        && e.state.as_ref().is_none_or(state)
+        && e.value.is_none_or(|x| f.value == Some(x))
+        && e.coverage.is_none_or(|x| f.coverage == Some(x))
+        && e.coverage_before.is_none_or(|x| f.coverage_before == Some(x))
+        && e.before.is_none_or(|x| f.before == Some(x))
+}
+
 fn run(case: &Case) -> Result<(), String> {
     let profile = if case.profile.is_empty() { "schema = 1\n".to_string() } else { case.profile.clone() };
     let parsed = Profile::from_toml(&profile);
@@ -91,7 +133,8 @@ fn run(case: &Case) -> Result<(), String> {
     let policy = Policy::new(parsed?, &case.today)?;
     let tree = |files: &BTreeMap<String, String>| files.iter().map(|(p, t)| (p.clone(), expand(t))).collect();
     let (base, head): (BTreeMap<String, String>, BTreeMap<String, String>) = (tree(&case.base), tree(&case.head));
-    let mut findings = judge(&policy, &base, &head)?.findings;
+    let reports = reports(case)?;
+    let mut findings = judge_covered(&policy, &base, &head, reports.as_ref())?.findings;
     // What the change loosened outside the profile, as `forjen verify` judges it.
     let touched: BTreeMap<String, String> = head
         .iter()
@@ -133,14 +176,7 @@ fn run(case: &Case) -> Result<(), String> {
         }
     }
     for e in &case.expect {
-        let hit = findings.iter().any(|f| {
-            f.rule == e.rule
-                && f.path == e.path
-                && e.entity.as_ref().is_none_or(|x| &f.entity == x)
-                && e.state.as_ref().is_none_or(|x| serde_json::to_value(f.state).unwrap().as_str() == Some(x.as_str()))
-                && e.value.is_none_or(|x| f.value == Some(x))
-        });
-        if !hit {
+        if !findings.iter().any(|f| reports_what(f, e)) {
             return Err(format!("no finding {} {} entity={:?} state={:?} value={:?}\n{}", e.rule, e.path, e.entity, e.state, e.value, shown()));
         }
     }

@@ -1,0 +1,45 @@
+description = "Two files below the minimum together produce a single change-level finding, not one per file."
+coverage = '''
+{"files": {"app/m.py": {"executed_lines": [], "missing_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10]}, "app/n.py": {"executed_lines": [2, 3, 4], "missing_lines": [5, 6, 7, 8, 9, 10]}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    return x
+'''
+"app/n.py" = '''
+def g() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    return x
+'''
+
+[[expect]]
+rule = "diff-coverage"
+path = ""
+value = 0.167

@@ -1,0 +1,102 @@
+description = "A function copied to another file while the original stays is new code in the copy."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_moved_function_keeps_its_complexity (13)"
+coverage = '''
+{"files": {"app/moved.py": {"executed_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], "missing_lines": []}}}'''
+profile = '''
+schema = 1
+
+[limits.python.source]
+cyclomatic = 20
+cognitive = 60
+function_code_lines = 40
+file_code_lines = 80
+crap = 8
+
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/__init__.py" = '''
+'''
+"app/rules.py" = '''
+def triage(x: int) -> str:
+    if x == 1:
+        return "v1"
+    if x == 2:
+        return "v2"
+    if x == 3:
+        return "v3"
+    if x == 4:
+        return "v4"
+    if x == 5:
+        return "v5"
+    if x == 6:
+        return "v6"
+    if x == 7:
+        return "v7"
+    if x == 8:
+        return "v8"
+    if x == 9:
+        return "v9"
+    return "other"
+'''
+
+[head]
+"app/__init__.py" = '''
+'''
+"app/rules.py" = '''
+def triage(x: int) -> str:
+    if x == 1:
+        return "v1"
+    if x == 2:
+        return "v2"
+    if x == 3:
+        return "v3"
+    if x == 4:
+        return "v4"
+    if x == 5:
+        return "v5"
+    if x == 6:
+        return "v6"
+    if x == 7:
+        return "v7"
+    if x == 8:
+        return "v8"
+    if x == 9:
+        return "v9"
+    return "other"
+'''
+"app/moved.py" = '''
+def triage(x: int) -> str:
+    if x == 1:
+        return "v1"
+    if x == 2:
+        return "v2"
+    if x == 3:
+        return "v3"
+    if x == 4:
+        return "v4"
+    if x == 5:
+        return "v5"
+    if x == 6:
+        return "v6"
+    if x == 7:
+        return "v7"
+    if x == 8:
+        return "v8"
+    if x == 9:
+        return "v9"
+    return "other"
+'''
+
+[[expect]]
+rule = "crap"
+path = "app/moved.py"
+entity = "triage"
+state = "new"
+value = 10.0

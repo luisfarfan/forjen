@@ -122,8 +122,21 @@ impl Policy {
         declared.or_else(|| def.def.limits.get(kind.as_str()).and_then(|l| l.get(metric))).copied()
     }
 
+    /// What the profile says about a rule; where it says nothing, the pack's default. A rule the profile
+    /// declares takes its thresholds from the default when it names none.
     pub fn rule(&self, name: &str) -> Rule {
-        self.profile.rule(name)
+        let default = self.defaults.rules.get(name);
+        match self.profile.rules.get(name) {
+            None => default.cloned().unwrap_or_default(),
+            Some(declared) => {
+                let mut rule = declared.clone();
+                if let Some(default) = default {
+                    rule.min = rule.min.or(default.min);
+                    rule.min_lines = rule.min_lines.or(default.min_lines);
+                }
+                rule
+            }
+        }
     }
 
     /// The exception in force for a finding, if any: same rule, matching path and entity, not expired,
@@ -176,6 +189,18 @@ mod tests {
         assert!(!p.measured("src/gen/a.py"));
         assert_eq!(p.limit("python", Kind::Source, "cyclomatic"), Some(10.0));
         assert_eq!(p.limit("python", Kind::Source, "nesting"), Some(4.0));
+    }
+
+    #[test]
+    fn diff_coverage_reports_until_declared_and_keeps_its_default_thresholds() {
+        let undeclared = Policy::default_for("2026-06-01").rule("diff-coverage");
+        assert!((undeclared.min, undeclared.min_lines, undeclared.blocking) == (Some(0.8), Some(10), false));
+        let declared = policy("schema = 1\n[rules.diff-coverage]\nmin_lines = 20\n").rule("diff-coverage");
+        assert!((declared.min, declared.min_lines, declared.blocking) == (Some(0.8), Some(20), true), "declaring the rule makes it block");
+        let quiet = policy("schema = 1\n[rules.diff-coverage]\nblocking = false\n").rule("diff-coverage");
+        assert!((quiet.min, quiet.min_lines, quiet.blocking) == (Some(0.8), Some(10), false));
+        assert_eq!(Policy::default_for("2026-06-01").limit("python", Kind::Source, "crap"), Some(30.0));
+        assert_eq!(Policy::default_for("2026-06-01").limit("rust", Kind::Source, "crap"), None);
     }
 
     #[test]

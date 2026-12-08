@@ -235,7 +235,7 @@ impl Lang {
             fields.extend(self.def.names.callback_of.values());
             fields.extend(self.def.mutation.iter().flat_map(|m| m.fields()));
             fields.extend(counted_fields);
-            for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {
+            for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field, &self.def.body_field]) {
                 if !field.is_empty() && language.field_id_for_name(field).is_none() {
                     return Err(format!("language {}: grammar {name} has no field {field:?}", self.def.name));
                 }

@@ -166,3 +166,23 @@ a reader does not know which of the two is meant.
 Fix: delete the dead declaration, or give the two different names. Overloads, property setters and
 registered implementations are versions of one name and are not counted.
 """
+
+crap = """
+A function that is both complex and poorly covered: its CRAP score, cyclomatic complexity squared times
+the untested share cubed, plus the complexity, is over the limit. Complex code is only as risky as it is
+untested. It is reported for a function the change wrote that is new or more complex, and for one whose
+coverage fell from what the base's own report measured.
+Fix: add the tests that run the branches of the function, or make it simpler (guard clauses, a lookup
+table, smaller functions) so that less of it needs testing. Run the test suite again and pass the new
+coverage report to `forjen verify --coverage`.
+Not a fix: tests that call the function without asserting anything, or marking lines as not to be measured.
+"""
+
+diff-coverage = """
+Of the executable lines this change wrote, too few ran in the test suite: the finding is one for the whole
+change, with how many of how many were covered. The rule reports without blocking until the project
+declares it in its profile.
+Fix: test the behaviour the new lines add, then pass the new coverage report to `forjen verify --coverage`.
+Lines the report does not list (comments, signatures, code excluded from measurement) are not counted.
+Not a fix: adding the files to the coverage tool's omit list; that is a protected setting.
+"""

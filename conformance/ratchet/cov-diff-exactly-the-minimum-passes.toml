@@ -1,0 +1,24 @@
+description = "The comparison is strict: a share equal to the minimum is not a finding."
+coverage = '''
+{"files": {"app/m.py": {"executed_lines": [2, 3, 4, 5], "missing_lines": [6]}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.8
+min_lines = 5
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    return x
+'''

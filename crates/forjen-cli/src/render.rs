@@ -17,7 +17,8 @@ fn short(rev: &str) -> &str {
 }
 
 pub fn finding_line(f: &Finding) -> String {
-    let mut line = format!("{}:{}", f.path, f.line);
+    let place = if f.path.is_empty() { "(change)" } else { f.path.as_str() };
+    let mut line = format!("{place}:{}", f.line);
     if !f.entity.is_empty() {
         let _ = write!(line, "  {}", f.entity);
     }

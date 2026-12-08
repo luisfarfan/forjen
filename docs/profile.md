@@ -26,6 +26,7 @@ generated = ["**/*_pb2.py"]     # generated code: not measured
 [limits.python.source]          # overrides the language pack; kinds: source, test
 cyclomatic = 12
 function_code_lines = 60
+crap = 30                       # needs a coverage report; the pack's default for Python and TypeScript
 
 [rules.duplication]
 enabled = true
@@ -34,6 +35,14 @@ min_lines = 8
 
 [rules.unused-import]           # unannotated, unused-import, unused-variable, redefinition, suppression
 enabled = false                 # the counted rules can be switched off one by one
+
+[coverage]                      # where the reports are, when --coverage is not given
+report = "coverage.json"        # coverage.py JSON or LCOV, relative to the root, never through a link
+base_report = "base-coverage.json"   # what the base's own run produced
+
+[rules.diff-coverage]
+min = 0.8                       # the share of changed executable lines that must run
+min_lines = 10                  # fewer changed executable lines than this are not judged
 
 [[check]]
 id = "test"
@@ -155,6 +164,29 @@ function is reported once.
 An `[[exception]]` for a counted rule needs `max`, the highest count it allows in that file; `entity`
 may name one item. A language whose definition has no section for a rule has none of these findings
 (Rust leaves them to its compiler).
+
+## Coverage
+
+With a coverage report FORJEN judges two more rules (`forjen verify --coverage FILE`, or
+`[coverage] report` in the profile; the flags win):
+
+- `crap`: the change-risk score of a function, `cc² × (1 − coverage)³ + cc`, where `cc` is its cyclomatic
+  complexity and `coverage` the share of the executable lines of its body that the report says ran. The
+  limit is `limits.<lang>.source.crap` of the file's own language, 30 for Python and TypeScript; Rust has
+  none and tests are never judged. It is reported for a function the change wrote or edited that is
+  **new or more complex** than before (a function that only moved, unchanged, is not new). With
+  `--base-coverage` it is also reported for any function whose coverage fell from what the base's run
+  measured and crossed the limit: by ten points or more, or by any amount when the function moved or was
+  edited. An `[[exception]]` for `crap` needs `entity` and `max`, the highest score it allows.
+- `diff-coverage`: of the executable lines the change wrote in source files the report names, the share
+  that ran, as **one** finding for the whole change. It needs `min` (default 0.8) and at least
+  `min_lines` changed executable lines (default 10). It reports without blocking until the profile
+  declares `[rules.diff-coverage]`; a declared rule blocks unless it says `blocking = false`, and takes
+  `min` and `min_lines` from the default where it names none.
+
+Only the lines a report lists as executed or missing are used. A file the report does not name is skipped,
+not scored as uncovered: leaving a file out of coverage is a setting of the coverage tool, so protect it
+with a `[[protected]]` entry. `[coverage]` paths are never read through a link or outside the repository.
 
 ## Which profile applies
 

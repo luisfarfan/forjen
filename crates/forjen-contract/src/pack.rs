@@ -53,6 +53,9 @@ pub struct LanguageDef {
     pub names: Names,
     #[serde(default)]
     pub params: Params,
+    /// Field of a function node that holds its body: where its executable lines begin.
+    #[serde(default = "body")]
+    pub body_field: String,
     #[serde(default)]
     pub shape: Shape,
     #[serde(default)]
@@ -208,6 +211,10 @@ impl MutationDef {
         }
         fields
     }
+}
+
+fn body() -> String {
+    "body".into()
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.

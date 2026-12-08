@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::finding::{Finding, State};
-use forjen_contract::profile::Profile;
+use forjen_contract::profile::{Profile, Rule};
 use forjen_contract::report::{PolicyDelta, PolicyDirection};
 
 use crate::lang::Languages;
@@ -114,13 +114,22 @@ fn rules(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile) {
                 out.push(delta(&what, if after { Tightens } else { Loosens }, format!("{label}: {before} → {after}")));
             }
         }
-        if old.min_lines != new.min_lines {
-            let looser = new.min_lines.unwrap_or(0) > old.min_lines.unwrap_or(0);
-            out.push(delta(&what, if looser { Loosens } else { Tightens }, format!("min_lines: {:?} → {:?}", old.min_lines, new.min_lines)));
-        }
+        thresholds(out, &what, &old, &new);
         if old.tests != new.tests {
             out.push(delta(&what, if new.tests == Some(true) { Tightens } else { Loosens }, format!("tests: {:?} → {:?}", old.tests, new.tests)));
         }
+    }
+}
+
+/// The numbers a rule asks for: more lines before it looks, or a lower share, is a looser rule.
+fn thresholds(out: &mut Vec<PolicyDelta>, what: &str, old: &Rule, new: &Rule) {
+    if old.min_lines != new.min_lines {
+        let looser = new.min_lines.unwrap_or(0) > old.min_lines.unwrap_or(0);
+        out.push(delta(what, if looser { Loosens } else { Tightens }, format!("min_lines: {:?} → {:?}", old.min_lines, new.min_lines)));
+    }
+    if old.min != new.min {
+        let looser = new.min.unwrap_or(0.0) < old.min.unwrap_or(0.0);
+        out.push(delta(what, if looser { Loosens } else { Tightens }, format!("min: {:?} → {:?}", old.min, new.min)));
     }
 }
 

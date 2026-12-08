@@ -25,6 +25,9 @@ pub struct Profile {
     pub limits: BTreeMap<String, LangLimits>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rules: BTreeMap<String, Rule>,
+    /// Where the coverage reports are, when `--coverage` is not given.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub coverage: CoverageFiles,
     #[serde(default, rename = "check", skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<CheckDecl>,
     /// Linters whose findings are ratcheted: only the new ones block.
@@ -138,6 +141,19 @@ fn default_packs() -> Vec<String> {
     vec!["core".into()]
 }
 
+/// The coverage reports of a project, relative to the repository root. The flags of `forjen verify`
+/// take precedence.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CoverageFiles {
+    /// The report of the head: coverage.py JSON or LCOV.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub report: String,
+    /// The report the base's own run produced, to ratchet coverage that fell.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base_report: String,
+}
+
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Sources {
@@ -164,6 +180,9 @@ pub struct Rule {
     pub blocking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_lines: Option<u32>,
+    /// The lowest share a rule about shares accepts (`diff-coverage`), from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<bool>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -172,7 +191,7 @@ pub struct Rule {
 
 impl Default for Rule {
     fn default() -> Self {
-        Rule { enabled: true, blocking: true, min_lines: None, tests: None, why: String::new() }
+        Rule { enabled: true, blocking: true, min_lines: None, min: None, tests: None, why: String::new() }
     }
 }
 
@@ -488,7 +507,7 @@ pub struct Exception {
 }
 
 /// Rules whose findings are about one function or class.
-const ENTITY_RULES: [&str; 7] = ["function_code_lines", "class_code_lines", "class_methods", "cyclomatic", "cognitive", "nesting", "params"];
+const ENTITY_RULES: [&str; 8] = ["function_code_lines", "class_code_lines", "class_methods", "cyclomatic", "cognitive", "nesting", "params", "crap"];
 /// Rules whose findings carry a number an exception must cap.
 const MEASURED_RULES: [&str; 7] =
     ["file_code_lines", "data_file_code_lines", "suppression", "unannotated", "unused-import", "unused-variable", "redefinition"];

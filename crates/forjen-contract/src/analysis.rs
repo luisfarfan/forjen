@@ -19,6 +19,10 @@ pub struct Entity {
     pub name: String,
     pub line: u32,
     pub end: u32,
+    /// First line of the body, where the code that runs begins (zero for a class or a function without
+    /// a body field). Coverage is measured from here: the signature is not executable code.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub body_line: u32,
     /// Code lines judged against the size limit. Where a language builds members inside a function (an
     /// object of methods returned by a factory), the members are measured on their own and not here.
     pub code_lines: u32,

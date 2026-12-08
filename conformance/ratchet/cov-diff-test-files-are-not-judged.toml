@@ -1,0 +1,28 @@
+description = "Changed lines in test files do not count towards diff-coverage."
+coverage = '''
+{"files": {"tests/test_m.py": {"executed_lines": [], "missing_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10]}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"tests/test_m.py" = '''
+def test_it() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    return x
+'''

@@ -14,6 +14,7 @@ mod harness;
 mod materialize;
 mod mutate;
 mod render;
+mod reports;
 mod runs;
 mod trust;
 mod verify;
@@ -80,6 +81,15 @@ enum Command {
         /// Use this profile where the repository has none.
         #[arg(long, value_name = "FILE")]
         profile: Option<PathBuf>,
+        /// Judge CRAP and the coverage of the changed lines with this report (coverage.py JSON or LCOV).
+        #[arg(long, value_name = "FILE")]
+        coverage: Option<PathBuf>,
+        /// The report the base's own run produced: coverage that fell is judged too.
+        #[arg(long = "base-coverage", value_name = "FILE")]
+        base_coverage: Option<PathBuf>,
+        /// Judge only the coverage rules; run nothing of the project.
+        #[arg(long = "only-coverage")]
+        only_coverage: bool,
         #[arg(long)]
         json: bool,
     },
@@ -444,8 +454,9 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     match cli.command {
         Command::Check { json } => commands::check(&ctx, json),
         command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
-        Command::Verify { base, only, static_only, fresh, head, profile, json } => {
-            commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, json })
+        Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
+            let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };
+            commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, coverage, json })
         }
         Command::Mutate { base, json } => mutate::run(&ctx, mutate::Args { base, json }),
         Command::Measure { files, json } => commands::measure(&ctx, &files, json),

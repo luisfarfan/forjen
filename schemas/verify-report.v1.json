@@ -232,6 +232,22 @@
             "null"
           ]
         },
+        "coverage": {
+          "description": "Coverage rules: the share of the function's executable lines the report says ran, 0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "coverage_before": {
+          "description": "Coverage rules: the same share in the base's own report.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "detail": {
           "type": "string"
         },
