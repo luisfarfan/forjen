@@ -16,10 +16,11 @@ a real kernel run inside a container with its own limits.
 | Kernel | A real memory limit and a real kernel kill | not available on this system | every commit, in a container with `--memory=256m` |
 | Services | A real PostgreSQL server in a container, real databases | on demand (`scripts/evidence/adapters.sh`) | every commit |
 
-A binary that compiles for a platform is not counted as proof of anything there. Linux on arm64 has
-been run once, by hand, in a container capped at 4 CPUs and 8 GiB (the whole test suite, 274 tests at
-the time); it is not part of the pipeline, and the release builds for it are therefore marked as
-built, not as verified. Windows is not supported.
+A binary that compiles for a platform is not counted as proof of anything there. The release pipeline
+runs the whole test suite on each platform it publishes for (macOS arm64, Linux x86_64, Linux arm64,
+each on a native runner) before it builds that platform's binary, and a platform whose tests fail gets
+no binary. Linux on arm64 is so tested at every release and not at every commit; the kernel and
+services scenarios run on Linux x86_64 only. Windows is not supported.
 
 ## The scenarios
 

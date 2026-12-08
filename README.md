@@ -29,7 +29,7 @@ How to fix:
     Fix: return early for the cases that end the function (guard clauses); replace a chain of …
 ```
 
-Status: **0.1.0, pre-release.** The engine and the CLI are implemented and tested (see
+Status: **0.2.0-rc.1, a release candidate.** The engine and the CLI are implemented and tested (see
 [What is proven](#what-is-proven)). Use in real projects is just starting; nothing here claims field
 maturity it does not have.
 
@@ -80,7 +80,7 @@ FORJEN is one static binary with no runtime dependencies (no Python, no Node). I
 cargo install --locked --path crates/forjen-cli
 
 # or a pinned release asset, verified against its checksum
-scripts/install.sh v0.1.0
+scripts/install.sh v0.2.0-rc.1
 ```
 
 macOS and Linux are supported. Windows is not yet: see [docs/limitations.md](docs/limitations.md).
