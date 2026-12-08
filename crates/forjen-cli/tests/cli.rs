@@ -288,6 +288,9 @@ fn a_pass_is_certified_and_not_repeated() {
     let again = s.forjen(&["verify", "--json"]).json();
     assert!(again["reasons"][0].as_str().unwrap().contains("certified"));
     assert_eq!(s.runs(), 1);
+    // As of another day the certification is not the answer: the change is judged again, for that day.
+    let dated = s.forjen_with(&s.repo(), &["verify", "--json"], "", &[("FORJEN_TODAY", "2020-01-01")]).json();
+    assert!(dated["certification"].is_null() && dated["reasons"].to_string().contains("FORJEN_TODAY"), "{dated}");
     // A change outside what the check depends on: the pass is reused.
     s.write("docs/notes.md", "more notes\n");
     s.commit("docs: notes");

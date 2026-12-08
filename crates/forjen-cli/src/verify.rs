@@ -644,7 +644,8 @@ impl Verifier<'_> {
     fn certified_already(&self, repo: &Repo, store: &Store, head: &Rev, base: &str, covered: bool) -> Option<Certification> {
         let Rev::Commit(commit) = head else { return None };
         // A certification knows nothing of a coverage report: one that is asked for is judged again.
-        if covered || self.opts.fresh || self.statically() || !self.opts.only.is_empty() {
+        // Nor of another day: with a given date the change is judged again, as of that date.
+        if covered || self.opts.fresh || self.statically() || !self.opts.only.is_empty() || context::today_is_given() {
             return None;
         }
         repo.tree_of(commit).and_then(|tree| store.certification(&tree)).filter(|c| c.base == base)

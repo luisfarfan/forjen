@@ -45,8 +45,8 @@ Stated plainly, so that nobody has to discover them.
   findings through `[[findings]]`.
 - `session-load` counts what the agents FORJEN knows load when a session starts (Claude Code, Codex,
   Gemini, Cursor, Copilot), read from the repository: instructions a person keeps outside it (a home
-  directory, an organization's settings) are carried too and are not seen, and an import that leaves
-  the directory of its file upwards (`@../shared.md`) is not followed.
+  directory, an organization's settings) are carried too and are not seen, and so is what an import
+  brings from outside the repository.
 - In an Astro component the frontmatter and the scripts are analyzed; expressions inside the markup are
   not (the markup counts for the size of the file and for the names it uses). A script tag that shares
   its line with other markup is read as markup.

@@ -112,6 +112,45 @@ pub fn describes_itself(text: &str) -> bool {
     front_matter(text).is_some_and(|front| ["name", "description"].iter().all(|key| field(front, key).is_some_and(|value| !value.is_empty())))
 }
 
+/// The file of the repository an import names, from the file that imports it: `..` and `.` are walked,
+/// and what leaves the repository or is not a path names nothing.
+fn imported(raw: &str, from: &str) -> Option<String> {
+    let raw = raw.split(':').next().unwrap_or(raw);
+    if raw.is_empty() || raw.starts_with(['/', '~', '-']) || raw.contains("://") || raw.contains(['<', '>', '{', '}', '*', '$', '\\']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for part in raw.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// A rule's front matter ties it to some paths: it names at least one, none of them is every file, and
+/// it does not ask to be applied always. Anything else is read in every session.
+fn tied_to_paths(text: &str) -> bool {
+    let Some(front) = front_matter(text) else {
+        return false;
+    };
+    if field(front, "alwaysApply").is_some_and(|value| value.trim() == "true") {
+        return false;
+    }
+    let Some(value) = field(front, "paths").or_else(|| field(front, "globs")) else {
+        return false;
+    };
+    let everything = ["**", "*", "**/*", "**/**"];
+    let mut patterns =
+        value.split([',', ' ', '\t', '[', ']']).map(|part| part.trim_matches(['"', '\'', '-'])).filter(|part| !part.is_empty()).peekable();
+    patterns.peek().is_some() && patterns.all(|pattern| !everything.contains(&pattern))
+}
+
 /// The files `text` imports (`@path`), as paths of the repository.
 fn imports(path: &str, text: &str) -> Vec<String> {
     let mut fenced = false;
@@ -121,7 +160,7 @@ fn imports(path: &str, text: &str) -> Vec<String> {
             fenced = !fenced;
         }
         if !fenced {
-            out.extend(POINTER.captures_iter(line).filter_map(|found| target(found.get(3)?.as_str(), path, true)));
+            out.extend(POINTER.captures_iter(line).filter_map(|found| imported(found.get(3)?.as_str(), path)));
         }
     }
     out
@@ -135,8 +174,7 @@ pub fn session_load(paths: &[String], read: &dyn Fn(&str) -> Option<String>) -> 
     let mut out: BTreeMap<String, u64> = BTreeMap::new();
     let mut waiting: Vec<(String, usize)> = paths.iter().filter(|p| ALWAYS.contains(&p.as_str())).map(|p| (p.clone(), 0)).collect();
     for path in paths.iter().filter(|p| RULE_DIRS.iter().any(|dir| p.starts_with(dir))) {
-        let tied = read(path).is_some_and(|text| front_matter(&text).is_some_and(|front| field(front, "paths").or(field(front, "globs")).is_some()));
-        if !tied {
+        if !read(path).is_some_and(|text| tied_to_paths(&text)) {
             waiting.push((path.clone(), 0));
         }
     }
@@ -144,7 +182,13 @@ pub fn session_load(paths: &[String], read: &dyn Fn(&str) -> Option<String>) -> 
         if out.contains_key(&path) {
             continue;
         }
-        let Some(text) = read(&path) else { continue };
+        let Some(text) = read(&path) else {
+            // A file that is there and too large to read is carried all the same: at least this much.
+            if paths.contains(&path) {
+                out.insert(path, crate::safe::MAX_FILE_BYTES);
+            }
+            continue;
+        };
         out.insert(path.clone(), text.len() as u64);
         if hops < IMPORT_HOPS {
             waiting.extend(imports(&path, &text).into_iter().map(|target| (target, hops + 1)));
@@ -217,6 +261,12 @@ mod tests {
             ("pkg/AGENTS.md", "read when working in pkg".to_string()),
             (".claude/rules/10-always.md", "a".repeat(30)),
             (".claude/rules/20-api.md", format!("---\npaths:\n  - src/api/**\n---\n{}", "b".repeat(500))),
+            (".claude/rules/30-all.md", format!("---\npaths: \"**\"\n---\n{}", "e".repeat(20))),
+            (".cursor/rules/always.mdc", format!("---\nglobs:\nalwaysApply: true\n---\n{}", "f".repeat(20))),
+            (".cursor/rules/ui.mdc", format!("---\nglobs: src/ui/**, *.css\nalwaysApply: false\n---\n{}", "g".repeat(20))),
+            (".claude/rules/40-more.md", "@../../docs/deep.md\n@./beside.md\n@../../../outside.md\n".to_string()),
+            ("docs/deep.md", "h".repeat(70)),
+            (".claude/rules/beside.md", "i".repeat(11)),
             (".claude/commands/ship.md", "c".repeat(700)),
             (".claude/skills/deploy/SKILL.md", format!("---\nname: deploy\ndescription: Ships it.\n  When asked to.\n---\n{}", "d".repeat(900))),
         ]
@@ -235,7 +285,14 @@ mod tests {
             "of a skill, what lists it"
         );
         assert_eq!(of("pkg/AGENTS.md").or(of(".claude/commands/ship.md")), None);
-        assert_eq!(load.len(), 5);
+        // A rule "tied" to every file, or to none while it asks to be applied always, is carried.
+        assert_eq!((of(".claude/rules/30-all.md"), of(".cursor/rules/always.mdc"), of(".cursor/rules/ui.mdc")), (Some(40), Some(53), None));
+        // An import is walked from the file that holds it, up and down, and never out of the repository.
+        assert_eq!((of("docs/deep.md"), of(".claude/rules/beside.md")), (Some(70), Some(11)));
+        assert_eq!(load.len(), 10);
+        // A file too large to read is still carried: it counts for at least what could not be read.
+        let unread = session_load(&["AGENTS.md".to_string()], &|_| None);
+        assert_eq!(unread, vec![("AGENTS.md".to_string(), crate::safe::MAX_FILE_BYTES)]);
     }
 
     #[test]
