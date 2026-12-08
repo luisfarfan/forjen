@@ -127,6 +127,28 @@ pub struct Hotspot {
     pub limit: f64,
 }
 
+/// How one measure is spread over all the code that has it: where the limits stand against the code.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct Spread {
+    pub metric: String,
+    /// How many functions, classes or files were measured.
+    pub count: u32,
+    pub p50: u32,
+    pub p90: u32,
+    pub p99: u32,
+    pub max: u32,
+}
+
+/// The same logic written twice: where each copy is.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct Repeated {
+    pub path: String,
+    pub line: u32,
+    pub other_path: String,
+    pub other_line: u32,
+    pub lines: u32,
+}
+
 /// Something over a limit today (debt). Reported by `check`, never blocking by itself.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Debt {
@@ -173,6 +195,19 @@ pub struct CheckReport {
     pub debt: Vec<Debt>,
     pub hotspots: Vec<Hotspot>,
     pub duplication_groups: u32,
+    /// The longest groups of repeated logic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeated: Vec<Repeated>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spread: Vec<Spread>,
+    /// How many groups of files import each other in a circle, and the first of them.
+    #[serde(default)]
+    pub cycle_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cycles: Vec<Vec<String>>,
+    /// The commit that was read, when it was not the working tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     pub harness: HarnessState,
     pub limitations: Vec<String>,
 }

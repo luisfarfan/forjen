@@ -740,6 +740,37 @@ fn check_names_the_files_an_agent_is_sent_to_that_are_not_there() {
 }
 
 #[test]
+fn check_says_how_the_code_is_spread_what_repeats_and_what_goes_in_circles_at_any_commit() {
+    let s = Sandbox::project(PROFILE);
+    let first = s.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let repeated = "def settle(order, rate):\n    total = order.amount * rate\n    if total > order.limit:\n        total = order.limit\n    order.total = total\n    order.settled = True\n    order.audit.append(total)\n    order.notify(total)\n    return total\n";
+    s.write("src/billing.py", &format!("import src.ledger\n\n\n{repeated}"));
+    s.write("src/ledger.py", &format!("import src.billing\n\n\n{}", repeated.replace("def settle", "def close")));
+    s.commit("feat: bill");
+    let report = s.forjen(&["check", "--json"]).json();
+    let spread = |metric: &str| report["spread"].as_array().unwrap().iter().find(|row| row["metric"] == metric).cloned().unwrap();
+    let cyclomatic = spread("cyclomatic");
+    assert!(cyclomatic["count"].as_u64().unwrap() >= 2 && cyclomatic["max"].as_u64() >= cyclomatic["p50"].as_u64(), "{cyclomatic}");
+    assert_eq!(spread("file_code_lines")["count"], report["files"]["python"]);
+    assert_eq!(report["cycle_count"], 1, "{report}");
+    let cycle: Vec<&str> = report["cycles"][0].as_array().unwrap().iter().filter_map(|file| file.as_str()).collect();
+    assert!(cycle.contains(&"src/billing.py") && cycle.contains(&"src/ledger.py"), "{cycle:?}");
+    assert_eq!(report["duplication_groups"], 1);
+    let again = &report["repeated"][0];
+    assert_eq!((&again["path"], &again["other_path"]), (&"src/billing.py".into(), &"src/ledger.py".into()), "{again}");
+    assert!(again["lines"].as_u64().unwrap() >= 6, "{again}");
+    let text = s.forjen(&["check"]).out;
+    assert!(text.contains("Spread") && text.contains("import each other in a circle") && text.contains("again ("), "{text}");
+
+    // The same reading of the commit before, from git: the working tree is not what is read.
+    let before = s.forjen(&["check", "--json", "--head", &first]).json();
+    assert_eq!((&before["head"], &before["cycle_count"], &before["duplication_groups"]), (&first.as_str().into(), &0.into(), &0.into()));
+    assert!(report["head"].is_null());
+    let unknown = s.forjen(&["check", "--head", "no-such-commit"]);
+    assert_eq!(unknown.code, 126, "{}", unknown.err);
+}
+
+#[test]
 fn backtest_says_what_the_gate_would_have_said_about_each_commit_without_touching_the_tree() {
     let s = Sandbox::project(PROFILE);
     s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));

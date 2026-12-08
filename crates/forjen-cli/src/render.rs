@@ -153,9 +153,45 @@ pub fn verify(report: &VerifyReport, remediation: &Remediation) -> String {
     out
 }
 
+/// The shape of the code as a whole: how its measures are spread, what repeats and what goes in circles.
+fn check_shape(report: &CheckReport, out: &mut String) {
+    for (i, spread) in report.spread.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "{:<12}{:<20} half within {}, nine in ten within {}, 99 in 100 within {}, the largest {}  ({} measured)",
+            if i == 0 { "Spread" } else { "" },
+            spread.metric,
+            spread.p50,
+            spread.p90,
+            spread.p99,
+            spread.max,
+            spread.count
+        );
+    }
+    if report.duplication_groups > 0 {
+        let _ = writeln!(out, "{:<12}{} group(s) of repeated logic", "Duplication", report.duplication_groups);
+    }
+    for repeated in &report.repeated {
+        let _ = writeln!(
+            out,
+            "{:<12}{}:{} is {}:{} again ({} lines)",
+            "", repeated.path, repeated.line, repeated.other_path, repeated.other_line, repeated.lines
+        );
+    }
+    if report.cycle_count > 0 {
+        let _ = writeln!(out, "{:<12}{} group(s) of files that import each other in a circle", "Cycles", report.cycle_count);
+    }
+    for cycle in &report.cycles {
+        let _ = writeln!(out, "{:<12}{}", "", cycle.join(" → "));
+    }
+}
+
 pub fn check(report: &CheckReport) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "forjen check: {}", report.root);
+    if let Some(head) = &report.head {
+        let _ = writeln!(out, "  as it was at commit {}", head.get(..9).unwrap_or(head));
+    }
     let _ = writeln!(out, "  read-only: nothing of this repository was executed\n");
     if report.stacks.is_empty() {
         let _ = writeln!(out, "Stacks      none recognized");
@@ -205,9 +241,7 @@ pub fn check(report: &CheckReport) -> String {
             spot.changes
         );
     }
-    if report.duplication_groups > 0 {
-        let _ = writeln!(out, "{:<12}{} group(s) of repeated logic", "Duplication", report.duplication_groups);
-    }
+    check_shape(report, &mut out);
     let harness = if report.harness.installed {
         "installed".to_string()
     } else {

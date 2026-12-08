@@ -46,6 +46,9 @@ enum Command {
         /// Analyze every file again instead of reusing the analysis cache.
         #[arg(long)]
         fresh: bool,
+        /// Read the repository as it was at this commit, from git, instead of the working tree.
+        #[arg(long)]
+        head: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -485,7 +488,7 @@ fn main() {
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
     match cli.command {
-        Command::Check { fresh, json } => commands::check(&ctx, json, fresh),
+        Command::Check { fresh, head, json } => commands::check(&ctx, json, fresh, head.as_deref()),
         command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
         Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
             let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };

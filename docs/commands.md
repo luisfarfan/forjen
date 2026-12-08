@@ -10,13 +10,19 @@ Every command accepts `-C DIR`. Exit codes are the contract:
 
 `forjen run` returns the exit code of the command it ran.
 
-## `forjen check [--fresh] [--json]`
+## `forjen check [--fresh] [--head REV] [--json]`
 
 Reads the repository and reports: stacks, the commands it found (none is run), the kinds of
 verification that are missing, code size per language, debt (what is over its limits today), hotspots
-(over the limits *and* changing often), duplication, the state of the harness and what it could not
-see. Works outside git. Always exits `0` unless it cannot read the directory. `--fresh` analyzes every
-file again instead of reusing the analysis cache.
+(over the limits *and* changing often), how each measure is spread over the product code (the value
+half of it, nine tenths and 99 in 100 stay within, and the largest: what a limit would cost before it
+is set), the longest groups of repeated logic, the files that import each other in a circle, the
+state of the harness and what it could not see. Works outside git. Always exits `0` unless it cannot
+read the directory. `--fresh` analyzes every file again instead of reusing the analysis cache.
+
+`--head REV` reads the repository as it was at that commit, from git, without checking it out: the
+same report for any point of the history (how recent the changes of a hotspot are is still counted
+from the current history).
 
 ## `forjen init [--mode versioned|local] [--agents a,b] [--dry-run] [--yes]`
 

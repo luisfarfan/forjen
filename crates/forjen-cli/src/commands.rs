@@ -68,6 +68,22 @@ pub fn locked_packs(names: &[String]) -> Result<Vec<forjen_contract::lock::Locke
 }
 
 pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckReport, String> {
+    diagnose_at(ctx, extra_packs, fresh, None)
+}
+
+/// The commit `rev` names, to read the repository as it was there instead of as it is on disk.
+fn commit_to_read(ctx: &Ctx, rev: Option<&str>) -> Result<Option<String>, String> {
+    let Some(rev) = rev else {
+        return Ok(None);
+    };
+    let repo = ctx.repo.as_ref().ok_or("--head needs a git repository")?;
+    repo.resolve(rev).map(Some).ok_or_else(|| format!("{rev:?} is not a commit in this repository"))
+}
+
+/// The diagnosis of the working tree, or of a commit of the history read from git without checking it out.
+fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, rev: Option<&str>) -> Result<CheckReport, String> {
+    let head = commit_to_read(ctx, rev)?;
+    let at = head.clone().map_or(Rev::Worktree, Rev::Commit);
     let stacks = stacks_for(&packs_in_use(ctx, extra_packs))?;
     let mut policy = match ctx.profile()? {
         Some(profile) => Policy::new(profile, &context::today())?,
@@ -75,13 +91,19 @@ pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckR
     };
     policy.cache = Cache::from_env(fresh);
     let paths = match &ctx.repo {
-        Some(repo) => repo.paths(&Rev::Worktree)?,
+        Some(repo) => repo.paths(&at)?,
         None => safe::walk(&ctx.root, &|path| !policy.outside_dependencies(path)),
     };
-    let wanted: Vec<&String> = paths.iter().filter(|p| policy.language(p).is_some() && policy.measured(p)).collect();
-    let files = wanted.into_iter().filter_map(|p| safe::read_text(&ctx.root, p, safe::MAX_FILE_BYTES).map(|text| (p.clone(), text))).collect();
+    let wanted: Vec<String> = paths.iter().filter(|p| policy.language(p).is_some() && policy.measured(p)).cloned().collect();
+    let read = |path: &str| match (&ctx.repo, &head) {
+        (Some(repo), Some(_)) => repo.read(&at, &[path.to_string()]).ok()?.remove(path),
+        _ => safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES),
+    };
+    let files = match (&ctx.repo, &head) {
+        (Some(repo), Some(_)) => repo.read(&at, &wanted)?,
+        _ => wanted.iter().filter_map(|p| read(p).map(|text| (p.clone(), text))).collect(),
+    };
     let churn = ctx.repo.as_ref().map(|repo| repo.churn(300)).unwrap_or_default();
-    let read = |path: &str| safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES);
     diagnose::diagnose(&diagnose::Input {
         policy: &policy,
         paths: &paths,
@@ -90,13 +112,14 @@ pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckR
         churn: &churn,
         root: ctx.root.to_string_lossy().into_owned(),
         git: ctx.repo.is_some(),
+        head: head.clone(),
         version: VERSION,
         stacks: &stacks,
     })
 }
 
-pub fn check(ctx: &Ctx, json: bool, fresh: bool) -> Result<i32, String> {
-    let report = diagnose(ctx, &[], fresh)?;
+pub fn check(ctx: &Ctx, json: bool, fresh: bool, head: Option<&str>) -> Result<i32, String> {
+    let report = diagnose_at(ctx, &[], fresh, head)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
