@@ -70,11 +70,15 @@ Stated plainly, so that nobody has to discover them.
 - It costs one process per mutant (the project's test command, started again each time), so it is much
   slower than mutating in memory inside one test session. A function with 30 mutants and a 20 s test
   command takes about ten minutes; declare the narrowest test command that exercises the function.
-- **Helpers are followed only inside the file.** With `--base`, a changed function that a declared one
-  calls is mutated too, but only when it is in the same file and reached by a bare name, `self.f()`,
-  `Class.f()` (and the equivalents of each language) within three calls. Calls through another module,
-  an import, a re-export, a callback or an instance are not followed: a critical function that delegates
-  to a helper in another file must have that helper declared.
+- **Helpers are followed by name, not by type.** With `--base`, a changed function that a declared one
+  calls is mutated too, within three calls: in its own file (a bare name, `self.f()`, `Class.f()` and
+  the equivalents of each language) and in the other files of the repository its file imports (a bare
+  `f()` defined there, `Class.f()` of a class defined there, `module.f()` of a file named `module`),
+  through up to three files that only hand the name on (a package index, a re-export). With components
+  declared, a file of another component is shared code and is not followed. What is not followed: a
+  name imported under another name (`import x as y`, `import { f as g }`), a method called on an
+  instance, a callback, anything a framework calls. A critical function that delegates that way must
+  have the helper declared. Two imported files that define the same name are both followed.
 - A changed function is found by the lines the change edits; a rename of the function counts as the
   function leaving its path.
 - Mutants are text edits checked only for syntax (the file must parse as before). Equivalent mutants

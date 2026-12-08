@@ -299,6 +299,27 @@ fn a_helper_the_declared_function_calls_is_judged_with_its_tests() {
 }
 
 #[test]
+fn a_helper_moved_to_another_file_is_still_judged_with_the_tests_of_its_caller() {
+    if !python3() {
+        return;
+    }
+    let lab = Lab::new(STOCK, PARTIAL, &["take"]);
+    // The change takes the guard out of the declared function, and out of its file.
+    lab.write("rules.py", "def guard(stock: int, qty: int, allowed: bool) -> None:\n    if qty <= 0:\n        raise ValueError(\"qty\")\n    if qty > stock and not allowed:\n        raise ValueError(\"short\")\n");
+    lab.write("stock.py", "from rules import guard\n\nAUDIT = []\n\n\ndef allow() -> bool:\n    return False\n\n\ndef take(stock: int, qty: int) -> int:\n    guard(stock, qty, allow())\n    AUDIT.append(qty)\n    return stock - qty\n");
+    let partial = lab.mutate(&["--base", "main"]);
+    assert_eq!(partial.code, 1, "{}{}", partial.out, partial.err);
+    let report = partial.json();
+    let guard = row(&report, "guard");
+    assert_eq!((&guard["path"], &guard["via"]), (&"rules.py".into(), &"take".into()), "{report}");
+    assert!(guard["mutants"].as_u64().unwrap() > 0 && guard["score"].as_f64().unwrap() < 0.8, "{report}");
+    lab.write("tests/check.py", &format!("{PRELUDE}{STRONG}"));
+    let strong = lab.mutate(&["--base", "main"]);
+    assert_eq!(strong.code, 0, "{}{}", strong.out, strong.err);
+    assert_eq!(fs::read_to_string(lab.repo().join("rules.py")).unwrap().matches("qty > stock and not allowed").count(), 1, "put back as it was");
+}
+
+#[test]
 fn a_helper_with_nothing_to_mutate_is_a_note_not_a_failure() {
     if !python3() {
         return;

@@ -22,6 +22,7 @@ pub mod policy;
 pub mod policy_delta;
 pub mod quality;
 pub mod ratchet;
+pub mod reach;
 mod read;
 pub mod safe;
 pub mod settings;

@@ -19,6 +19,8 @@ use forjen_contract::report::{Tool, Verdict};
 use forjen_static::diff::Tree as Files;
 use forjen_static::lang::Languages;
 use forjen_static::mutate::{self, Declared, Generated, Planned, Source};
+use forjen_static::policy::Policy;
+use forjen_static::reach::World;
 use forjen_static::safe;
 use forjen_static::vcs::Rev;
 
@@ -109,7 +111,7 @@ fn execute(ctx: &Ctx, profile: &Profile, mutation: &Mutation, report: &mut Mutat
         return Err(NOT_APPROVED.into());
     }
     let declared = declared(mutation);
-    let plan = plan_for(ctx, &declared, &report.base)?;
+    let plan = plan_for(ctx, profile, &declared, &report.base)?;
     report.missing =
         plan.missing.into_iter().map(|m| MissingFunction { path: m.path, entity: m.entity, invariant: m.invariant, message: m.message }).collect();
     if plan.run.is_empty() {
@@ -121,16 +123,22 @@ fn execute(ctx: &Ctx, profile: &Profile, mutation: &Mutation, report: &mut Mutat
     session.run(&Supervised(Origin::locate(ctx)?), &plan.run, &mut report.targets)
 }
 
-fn plan_for(ctx: &Ctx, declared: &[Declared], base: &str) -> Result<mutate::Plan, String> {
+fn plan_for(ctx: &Ctx, profile: &Profile, declared: &[Declared], base: &str) -> Result<mutate::Plan, String> {
     let mut paths: Vec<String> = declared.iter().map(|d| d.path.clone()).collect();
     paths.sort();
     paths.dedup();
-    let head: Files = paths.iter().filter_map(|p| Some((p.clone(), safe::read_text(&ctx.root, p, safe::MAX_FILE_BYTES)?))).collect();
-    let base_files = match (&ctx.repo, base) {
-        (Some(repo), id) if !id.is_empty() => Some(repo.read(&Rev::Commit(id.to_string()), &paths)?),
-        _ => None,
+    let read_head = |path: &str| safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES);
+    let head: Files = paths.iter().filter_map(|p| Some((p.clone(), read_head(p)?))).collect();
+    let (Some(repo), false) = (&ctx.repo, base.is_empty()) else {
+        return Ok(mutate::plan(&Languages::core(), declared, &head, None));
     };
-    Ok(mutate::plan(&Languages::core(), declared, &head, base_files.as_ref()))
+    let commit = Rev::Commit(base.to_string());
+    let base_files = repo.read(&commit, &paths)?;
+    // With a base, the calls of the declared functions are followed into the other files too.
+    let policy = Policy::new(profile.clone(), &context::today())?;
+    let read_base = |path: &str| repo.read(&commit, &[path.to_string()]).ok()?.remove(path);
+    let world = World::new(&policy, &read_head, &read_base)?;
+    Ok(mutate::plan_across(&world, declared, &head, &base_files))
 }
 
 /// Where the mutants run: a copy of the working tree that nobody else looks at.

@@ -29,6 +29,7 @@ impl Graph {
     pub fn build(snapshot: &Snapshot, policy: &Policy) -> Result<Graph, String> {
         let mut graph = Graph::default();
         let boundaries = policy.profile.boundaries.clone().unwrap_or_default();
+        let exists = |path: &str| snapshot.contains_key(path);
         let components: Vec<(String, GlobSet)> =
             boundaries.components.iter().map(|c| globs(&c.paths).map(|set| (c.name.clone(), set))).collect::<Result<_, _>>()?;
         for (path, analysis) in snapshot {
@@ -38,18 +39,11 @@ impl Graph {
             let Some(lang) = policy.language(path) else {
                 continue;
             };
-            let declared = boundaries.roots.get(&lang.def.name);
-            let roots = declared.unwrap_or(&lang.def.imports.roots);
             for import in &analysis.imports {
-                let aliased = boundaries.aliases.iter().find_map(|(alias, target)| {
-                    import.module.strip_prefix(alias.as_str()).map(|rest| Import { module: format!("/{target}{rest}"), ..import.clone() })
-                });
-                for target in resolve(lang, roots, path, aliased.as_ref().unwrap_or(import), snapshot) {
-                    if &target != path {
-                        let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.type_only };
-                        let slot = graph.edges.entry((path.clone(), target)).or_insert(edge);
-                        slot.loads |= edge.loads;
-                    }
+                for target in targets(policy, path, import, &exists) {
+                    let edge = Edge { line: import.line, loads: lang.def.imports.cycles && !import.type_only };
+                    let slot = graph.edges.entry((path.clone(), target)).or_insert(edge);
+                    slot.loads |= edge.loads;
                 }
             }
         }
@@ -88,14 +82,31 @@ impl Graph {
     }
 }
 
-fn resolve(lang: &Lang, roots: &[String], importer: &str, import: &Import, files: &Snapshot) -> Vec<String> {
+/// The other files of the repository an import written in `importer` names, with the import roots and
+/// the aliases the profile declares. `exists` says which paths are files of the repository.
+pub fn targets(policy: &Policy, importer: &str, import: &Import, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let Some(lang) = policy.language(importer) else {
+        return Vec::new();
+    };
+    let boundaries = policy.profile.boundaries.as_ref();
+    let roots = boundaries.and_then(|b| b.roots.get(&lang.def.name)).unwrap_or(&lang.def.imports.roots);
+    let aliased = boundaries.and_then(|b| {
+        b.aliases.iter().find_map(|(alias, target)| {
+            import.module.strip_prefix(alias.as_str()).map(|rest| Import { module: format!("/{target}{rest}"), ..import.clone() })
+        })
+    });
+    let found = resolve(lang, roots, importer, aliased.as_ref().unwrap_or(import), exists);
+    found.into_iter().filter(|target| target != importer).collect()
+}
+
+fn resolve(lang: &Lang, roots: &[String], importer: &str, import: &Import, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
     let candidates = match lang.def.imports.style.as_str() {
         "dotted" => dotted(roots, importer, &import.module),
         "path" => pathlike(roots, importer, &import.module),
         "rust" => rust(importer, &import.module),
         _ => Vec::new(),
     };
-    let find = |stem: &str| lang.def.imports.suffixes.iter().map(|suffix| format!("{stem}{suffix}")).find(|p| files.contains_key(p));
+    let find = |stem: &str| lang.def.imports.suffixes.iter().map(|suffix| format!("{stem}{suffix}")).find(|p| exists(p));
     let mut named = Vec::new();
     for candidate in &candidates {
         for name in &import.names {

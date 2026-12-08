@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use forjen_static::diff::Tree;
 use forjen_static::lang::Languages;
-use forjen_static::mutate::{Declared, Mutant, Source, plan as make_plan};
+use forjen_static::mutate::{Declared, Mutant, Source, plan as make_plan, plan_across};
+use forjen_static::policy::Policy;
+use forjen_static::reach::World;
 
 const STOCK: &str = "AUDIT = []\n\n\ndef allow() -> bool:\n    return False\n\n\ndef take(stock: int, qty: int) -> int:\n    if qty <= 0:\n        raise ValueError(\"qty\")\n    if qty > stock and not allow():\n        raise ValueError(\"short\")\n    AUDIT.append(qty)\n    return stock - qty\n";
 
@@ -246,4 +248,117 @@ fn calls_resolve_through_receivers_of_each_language() {
     let ts = "class K {\n  a() { this.b(); K.c(); helper(); obj.b(); }\n  b() {}\n  static c() {}\n}\nfunction helper() {}\n";
     assert_eq!(callees("m.ts", ts, "K.a"), ["K.b", "K.c", "helper"]);
     assert!(callees("m.ts", ts, "nope").is_empty());
+}
+
+// --- calls that leave the file -------------------------------------------------------------------------
+
+/// The plan of the change from `base` to `head`, following calls into the other files.
+fn across(profile: &str, declared_in: (&str, &[&str]), base: &[(&str, &str)], head: &[(&str, &str)]) -> BTreeSet<String> {
+    let policy = Policy::new(toml::from_str(&format!("schema = 1\n{profile}")).unwrap(), "2026-06-01").unwrap();
+    let (base, head) = (tree(base), tree(head));
+    let (read_head, read_base) = (|path: &str| head.get(path).cloned(), |path: &str| base.get(path).cloned());
+    let world = World::new(&policy, &read_head, &read_base).unwrap();
+    let declared = declared(declared_in.0, declared_in.1);
+    let only = |files: &Tree| files.iter().filter(|(path, _)| *path == declared_in.0).map(|(p, t)| (p.clone(), t.clone())).collect::<Tree>();
+    let plan = plan_across(&world, &declared, &only(&head), &only(&base));
+    plan.run.iter().map(|p| format!("{}:{}{}", p.path, p.entity, p.via.as_ref().map(|v| format!(" via {v}")).unwrap_or_default())).collect()
+}
+
+fn set(rows: &[&str]) -> BTreeSet<String> {
+    rows.iter().map(|row| row.to_string()).collect()
+}
+
+const SERVICE: &str = "from stock.rules import guard\nfrom stock import audit\nfrom stock.model import Stock\n\n\ndef take(stock, qty):\n    guard(stock, qty)\n    audit.note(qty)\n    return Stock.left(stock, qty)\n";
+const RULES: &str = "from stock.limits import ceiling\n\n\ndef guard(stock, qty):\n    if qty > ceiling(stock):\n        raise ValueError('short')\n\n\ndef unrelated():\n    return 1\n";
+const LIMITS: &str = "def ceiling(stock):\n    return stock\n";
+const AUDIT: &str = "def note(qty):\n    return qty\n";
+const MODEL: &str = "class Stock:\n    @staticmethod\n    def left(stock, qty):\n        return stock - qty\n";
+
+fn stock(rules: &str, limits: &str, audit: &str, model: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("stock/service.py", SERVICE.to_string()),
+        ("stock/rules.py", rules.to_string()),
+        ("stock/limits.py", limits.to_string()),
+        ("stock/audit.py", audit.to_string()),
+        ("stock/model.py", model.to_string()),
+        ("stock/__init__.py", String::new()),
+    ]
+}
+
+fn borrowed<'a>(files: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
+    files.iter().map(|(path, text)| (*path, text.as_str())).collect()
+}
+
+#[test]
+fn a_changed_helper_in_another_file_runs_with_the_tests_of_the_function_that_calls_it() {
+    let base = stock(RULES, LIMITS, AUDIT, MODEL);
+    let take = ("stock/service.py", &["take"][..]);
+    // The guard, imported by name: weakened in its own file, with the declared function untouched.
+    let head = stock(&RULES.replace("qty > ceiling", "qty >= ceiling"), LIMITS, AUDIT, MODEL);
+    assert_eq!(across("", take, &borrowed(&base), &borrowed(&head)), set(&["stock/rules.py:guard via take"]));
+    // A helper of the helper, two files away, walked to through an unchanged one.
+    let head = stock(RULES, &LIMITS.replace("return stock", "return stock + 1"), AUDIT, MODEL);
+    assert_eq!(across("", take, &borrowed(&base), &borrowed(&head)), set(&["stock/limits.py:ceiling via take"]));
+    // Through the module (`audit.note`) and through a class of another file (`Stock.left`).
+    let head = stock(RULES, LIMITS, &AUDIT.replace("return qty", "return qty + 0"), &MODEL.replace("stock - qty", "stock - qty - 0"));
+    assert_eq!(across("", take, &borrowed(&base), &borrowed(&head)), set(&["stock/audit.py:note via take", "stock/model.py:Stock.left via take"]));
+    // What the declared function does not reach, and what nobody changed, stays out.
+    let head = stock(&RULES.replace("return 1", "return 2"), LIMITS, AUDIT, MODEL);
+    assert!(across("", take, &borrowed(&base), &borrowed(&head)).is_empty());
+    assert!(across("", take, &borrowed(&base), &borrowed(&base)).is_empty());
+}
+
+#[test]
+fn a_helper_moved_out_in_the_same_change_is_new_and_runs() {
+    let alone = "def take(stock, qty):\n    if qty > stock:\n        raise ValueError('short')\n    return stock - qty\n";
+    let split = "from rules import guard\n\n\ndef take(stock, qty):\n    guard(stock, qty)\n    return stock - qty\n";
+    let rules = "def guard(stock, qty):\n    if qty > stock:\n        raise ValueError('short')\n";
+    let found = across("", ("service.py", &["take"]), &[("service.py", alone)], &[("service.py", split), ("rules.py", rules)]);
+    assert_eq!(found, set(&["service.py:take", "rules.py:guard via take"]), "extracting the logic does not take it out of the judgement");
+}
+
+#[test]
+fn a_name_handed_on_by_a_package_is_followed_to_where_it_is_defined() {
+    let service = "from stock import guard\n\n\ndef take(stock, qty):\n    guard(stock, qty)\n    return stock - qty\n";
+    let index = "from stock.rules import guard\n";
+    let rules = "def guard(stock, qty):\n    if qty > stock:\n        raise ValueError('short')\n";
+    let base = [("service.py", service), ("stock/__init__.py", index), ("stock/rules.py", rules)];
+    let weaker = rules.replace("qty > stock", "qty > stock + 1");
+    let head = [("service.py", service), ("stock/__init__.py", index), ("stock/rules.py", weaker.as_str())];
+    assert_eq!(across("", ("service.py", &["take"]), &base, &head), set(&["stock/rules.py:guard via take"]));
+}
+
+#[test]
+fn typescript_follows_an_import_into_its_file_and_through_an_index() {
+    let service = "import { guard } from './rules';\nimport { ceiling } from './limits';\n\nexport function take(stock: number, qty: number): number {\n  guard(stock, qty);\n  return Math.min(stock - qty, ceiling(stock));\n}\n";
+    let rules = "export function guard(stock: number, qty: number): void {\n  if (qty > stock) {\n    throw new Error('short');\n  }\n}\n";
+    let index = "export { ceiling } from './ceiling';\n";
+    let ceiling = "export function ceiling(stock: number): number {\n  return stock;\n}\n";
+    let files = |rules: &'static str, ceiling: &'static str| {
+        vec![("src/service.ts", service), ("src/rules.ts", rules), ("src/limits/index.ts", index), ("src/limits/ceiling.ts", ceiling)]
+    };
+    let base = files(rules, ceiling);
+    let weaker: &'static str = Box::leak(rules.replace("qty > stock", "qty >= stock").into_boxed_str());
+    let higher: &'static str = Box::leak(ceiling.replace("return stock", "return stock + 1").into_boxed_str());
+    let take = ("src/service.ts", &["take"][..]);
+    assert_eq!(across("", take, &base, &files(weaker, ceiling)), set(&["src/rules.ts:guard via take"]));
+    assert_eq!(across("", take, &base, &files(rules, higher)), set(&["src/limits/ceiling.ts:ceiling via take"]));
+}
+
+#[test]
+fn the_shared_code_of_another_component_is_not_the_logic_of_this_one() {
+    let service = "from shared.log import note\nfrom stock.rules import guard\n\n\ndef take(stock, qty):\n    note(qty)\n    guard(stock, qty)\n    return stock - qty\n";
+    let log = "def note(qty):\n    return qty\n";
+    let rules = "def guard(stock, qty):\n    return qty <= stock\n";
+    let base = [("stock/service.py", service), ("shared/log.py", log), ("stock/rules.py", rules)];
+    let head = [
+        ("stock/service.py", service),
+        ("shared/log.py", "def note(qty):\n    return qty + 0\n"),
+        ("stock/rules.py", "def guard(stock, qty):\n    return qty < stock\n"),
+    ];
+    let components = "[[boundaries.component]]\nname = \"stock\"\npaths = [\"stock/**\"]\n\n[[boundaries.component]]\nname = \"shared\"\npaths = [\"shared/**\"]\n";
+    let take = ("stock/service.py", &["take"][..]);
+    assert_eq!(across(components, take, &base, &head), set(&["stock/rules.py:guard via take"]));
+    // Without declared components every file of the repository is the project's own logic.
+    assert_eq!(across("", take, &base, &head), set(&["shared/log.py:note via take", "stock/rules.py:guard via take"]));
 }

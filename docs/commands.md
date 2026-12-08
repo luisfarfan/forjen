@@ -66,9 +66,11 @@ time, in a disposable copy of the working tree, and runs the target's `test` com
 passes, the tests did not notice the break (the mutant *survived*).
 
 - Without `--base`, every declared function is mutated. With `--base REV`, only the declared functions
-  whose lines the change edits (uncommitted work included), plus the functions **of the same file** that
-  a declared one calls directly or through up to three calls (`f()`, `self.f()`, `Class.f()`) and that
-  the change edits. A declared function that `REV` had at its path and the head no longer has is a
+  whose lines the change edits (uncommitted work included), plus the functions that a declared one
+  calls directly or through up to three calls and that the change edits: in its own file (`f()`,
+  `self.f()`, `Class.f()`) and in the files of the repository its file imports, so a helper extracted
+  to another module stays under the tests of the function that calls it ([what is followed and what is
+  not](limitations.md)). A declared function that `REV` had at its path and the head no longer has is a
   finding (`critical function … left …`): the declaration must move with the code.
 - The commands are the repository's own, so `forjen mutate` refuses (exit `126`, nothing runs) until
   they are approved, like `verify`. The `test` of each target is part of what `forjen trust` shows and

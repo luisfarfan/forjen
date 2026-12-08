@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forjen_contract::analysis::{Entity, EntityKind};
+use forjen_contract::analysis::{Entity, EntityKind, Import};
 use forjen_contract::pack::{MutationDef, MutationOperator};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -18,6 +18,7 @@ use crate::analyze::{self, Limits, MODULE};
 use crate::change::Change;
 use crate::diff::{self, Tree as Files};
 use crate::lang::{Lang, Languages, extension, grammar, role};
+use crate::reach::{Foreign, World};
 use crate::read::Reader;
 
 /// How many calls away from a declared function a helper is still followed.
@@ -66,6 +67,7 @@ pub struct Source<'l> {
     text: String,
     tree: Tree,
     entities: Vec<Entity>,
+    imports: Vec<Import>,
 }
 
 impl<'l> Source<'l> {
@@ -76,7 +78,7 @@ impl<'l> Source<'l> {
             return Err(format!("{path}: {error}"));
         }
         let tree = parser(lang, path)?.parse(text, None).ok_or_else(|| format!("{path}: did not parse"))?;
-        Ok(Source { lang, def, text: text.to_string(), tree, entities: analysis.entities })
+        Ok(Source { lang, def, text: text.to_string(), tree, entities: analysis.entities, imports: analysis.imports })
     }
 
     fn functions(&self) -> impl Iterator<Item = &Entity> {
@@ -85,6 +87,10 @@ impl<'l> Source<'l> {
 
     pub fn has(&self, name: &str) -> bool {
         self.functions().any(|e| e.name == name)
+    }
+
+    pub fn imports(&self) -> &[Import] {
+        &self.imports
     }
 
     /// The functions whose lines the change edits. The caller says whether the file is touched at all.
@@ -125,18 +131,52 @@ impl<'l> Source<'l> {
     /// The functions of this file that `name` calls directly: `f()`, `self.f()`, `Class.f()`. A call
     /// through anything else (a result, an index, another module) is not followed.
     pub fn callees(&self, name: &str) -> Vec<String> {
+        let owner = name.rsplit_once('.').map_or("", |(owner, _)| owner);
+        let mut found: Vec<String> = Vec::new();
+        for text in self.called(name) {
+            if let Some(target) = self.resolve(&text, owner).filter(|t| self.has(t) && !found.contains(t)) {
+                found.push(target);
+            }
+        }
+        found
+    }
+
+    /// What `name` calls that this file does not define: `f()` and `Q.f()`, where `Q` is not the
+    /// function's own object. Where they land is for whoever knows the other files.
+    pub fn foreign(&self, name: &str) -> Vec<Foreign> {
+        let owner = name.rsplit_once('.').map_or("", |(owner, _)| owner);
+        let mut found: Vec<Foreign> = Vec::new();
+        for text in self.called(name) {
+            if self.resolve(&text, owner).is_none_or(|target| self.has(&target)) {
+                continue;
+            }
+            let dotted = text.replace("::", ".");
+            let call = match dotted.split('.').collect::<Vec<_>>().as_slice() {
+                [bare] => Foreign { qualifier: None, name: (*bare).to_string() },
+                [qualifier, method] if !self.def.receivers.iter().any(|r| r == qualifier) => {
+                    Foreign { qualifier: Some((*qualifier).to_string()), name: (*method).to_string() }
+                }
+                _ => continue,
+            };
+            if !found.contains(&call) {
+                found.push(call);
+            }
+        }
+        found
+    }
+
+    /// The text of what each call inside `name` calls, in document order.
+    fn called(&self, name: &str) -> Vec<String> {
         let Some(function) = self.node_of(name) else {
             return Vec::new();
         };
-        let owner = name.rsplit_once('.').map_or("", |(owner, _)| owner);
-        let mut found: Vec<String> = Vec::new();
+        let mut found = Vec::new();
         for node in descendants(function) {
             let Some(call) = self.def.calls.iter().find(|c| node.is_named() && c.kind == node.kind()) else {
                 continue;
             };
-            let target = node.child_by_field_name(&call.field).and_then(|callee| self.resolve(&compact(self.text_of(callee)), owner));
-            if let Some(target) = target.filter(|t| self.has(t) && !found.contains(t)) {
-                found.push(target);
+            if let Some(callee) = node.child_by_field_name(&call.field) {
+                found.push(compact(self.text_of(callee)));
             }
         }
         found
@@ -415,12 +455,18 @@ pub fn plan(langs: &Languages, declared: &[Declared], head: &Files, base: Option
     let Some(base) = base else {
         return Plan { run: declared.iter().map(|d| planned(d, None, &d.function)).collect(), missing: Vec::new() };
     };
+    planner(langs, declared, head, base).rows(None)
+}
+
+/// The plan of a change, following the calls of the declared functions into the other files of the
+/// repository as well (`reach`): a helper that the change edited is mutated wherever it lives.
+pub fn plan_across(world: &World<'_>, declared: &[Declared], head: &Files, base: &Files) -> Plan {
+    planner(&world.policy.languages, declared, head, base).rows(Some(world))
+}
+
+fn planner<'a, 'l>(langs: &'l Languages, declared: &'a [Declared], head: &Files, base: &'a Files) -> Planner<'a, 'l> {
     let heads = declared.iter().map(|d| (d.path.as_str(), read(langs, head, &d.path))).collect();
-    let planner = Planner { langs, declared, base, change: diff::compare(base, head), heads };
-    let mut plan = Plan::default();
-    planner.declared_rows(&mut plan);
-    planner.helper_rows(&mut plan);
-    plan
+    Planner { langs, declared, base, change: diff::compare(base, head), heads }
 }
 
 fn read<'l>(langs: &'l Languages, files: &Files, path: &str) -> Option<Source<'l>> {
@@ -436,6 +482,13 @@ struct Planner<'a, 'l> {
 }
 
 impl Planner<'_, '_> {
+    fn rows(&self, world: Option<&World<'_>>) -> Plan {
+        let mut plan = Plan::default();
+        self.declared_rows(&mut plan);
+        self.helper_rows(world, &mut plan);
+        plan
+    }
+
     /// The head file of a declared function, when it still has the function.
     fn source(&self, declared: &Declared) -> Option<&Source<'_>> {
         self.heads.get(declared.path.as_str())?.as_ref().filter(|s| s.has(&declared.function))
@@ -459,19 +512,59 @@ impl Planner<'_, '_> {
         }
     }
 
-    fn helper_rows(&self, plan: &mut Plan) {
-        let mut seen: BTreeSet<(String, String)> = self.declared.iter().map(|d| (d.path.clone(), d.function.clone())).collect();
+    /// The functions a declared one reaches, up to `DEPTH` calls away, that no other declared one
+    /// reached first. Unchanged ones are walked through, so a changed one behind them is found.
+    fn helper_rows(&self, world: Option<&World<'_>>, plan: &mut Plan) {
+        let mut seen: BTreeSet<Place> = self.declared.iter().map(|d| (d.path.clone(), d.function.clone())).collect();
         for d in self.declared {
             let Some(source) = self.source(d) else {
                 continue;
             };
-            let changed = self.edited(&d.path, source);
-            for helper in helpers(source, &d.function, &d.path, &mut seen) {
-                if changed.contains(&helper) {
-                    plan.run.push(planned(d, Some(&d.function), &helper));
+            let home = Home { declared: d, source, changed: self.edited(&d.path, source), world };
+            let mut frontier = vec![(d.path.clone(), d.function.clone())];
+            for _ in 0..DEPTH {
+                let reached: Vec<Place> = frontier.iter().flat_map(|place| home.calls(place)).collect();
+                frontier = reached.into_iter().filter(|place| seen.insert(place.clone())).collect();
+                for (path, entity) in frontier.iter().filter(|place| home.edited(place)) {
+                    plan.run.push(Planned { path: path.clone(), ..planned(d, Some(&d.function), entity) });
                 }
             }
         }
+    }
+}
+
+/// A function and the file it is in.
+type Place = (String, String);
+
+/// A declared function, its file, and the rest of the repository when calls are followed into it.
+struct Home<'p, 'l, 'w> {
+    declared: &'p Declared,
+    source: &'p Source<'l>,
+    changed: BTreeSet<String>,
+    world: Option<&'p World<'w>>,
+}
+
+impl Home<'_, '_, '_> {
+    /// What the function at `place` calls: in its own file, and in the files that one imports.
+    fn calls(&self, (path, function): &Place) -> Vec<Place> {
+        let elsewhere = (*path != self.declared.path).then(|| self.world.and_then(|world| world.file(path)));
+        let source = match &elsewhere {
+            None => self.source,
+            Some(Some(seen)) => &seen.source,
+            Some(None) => return Vec::new(),
+        };
+        let mut out: Vec<Place> = source.callees(function).into_iter().map(|callee| (path.clone(), callee)).collect();
+        if let Some(world) = self.world {
+            out.extend(source.foreign(function).iter().flat_map(|call| world.land(path, source, call)));
+        }
+        out
+    }
+
+    fn edited(&self, (path, function): &Place) -> bool {
+        if *path == self.declared.path {
+            return self.changed.contains(function);
+        }
+        self.world.and_then(|world| world.file(path)).is_some_and(|seen| seen.edited.contains(function))
     }
 }
 
@@ -485,22 +578,4 @@ fn left(declared: &Declared) -> Missing {
             declared.function, declared.path
         ),
     }
-}
-
-/// The functions a function reaches through calls inside its file, up to `DEPTH` calls away, that no
-/// other root reached first. Unchanged ones are walked through, so a changed one behind them is found.
-fn helpers(source: &Source<'_>, root: &str, path: &str, seen: &mut BTreeSet<(String, String)>) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut frontier = vec![root.to_string()];
-    for _ in 0..DEPTH {
-        let mut next = Vec::new();
-        for callee in frontier.iter().flat_map(|from| source.callees(from)) {
-            if seen.insert((path.to_string(), callee.clone())) {
-                next.push(callee);
-            }
-        }
-        found.extend(next.iter().cloned());
-        frontier = next;
-    }
-    found
 }
