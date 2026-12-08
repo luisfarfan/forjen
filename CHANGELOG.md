@@ -18,7 +18,7 @@ optional field.
 - **`forjen mutate --profile FILE [--profile-sha256 HEX]`** and the same two options on **`forjen trust`**,
   for a repository that keeps no profile of its own. The file is read once and it alone declares the
   functions, the scores and the tests: the profile local mode keeps beside the git data is not looked at,
-  and a `forjen.toml` in the working tree, committed or not, stops the command (exit `126`, nothing runs)
+  nor one the base commit had, and a `forjen.toml` in the working tree, committed or not, stops the command (exit `126`, nothing runs)
   instead of being obeyed or silently ignored. With `--profile-sha256` a file that does not hash to the
   value is refused. This closes the window a pipeline had between writing a profile where `mutate` would
   find it and running `mutate`: whatever rewrites a file on the runner meanwhile, with the same commands
@@ -34,8 +34,9 @@ optional field.
 - **A request to stop that reaches `forjen` twice within a second counts once.** A signal sent to a whole
   process group reaches `forjen run` directly and again through a parent that hands on what it receives;
   the second used to end the client at once, with the run cancelled and no report written. Now the run is
-  cancelled, cleaned up and reported as with one signal (exit `130`, `state: cancelled` in the report). A
-  second request more than a second after the first still ends at once.
+  cancelled, cleaned up and reported as with one signal (exit `130`, `state: cancelled` in the report),
+  also when the echo arrives after the run ended and before the report is written. A second request more
+  than a second after the first still ends at once.
 
 ## [0.2.1] - 2026-12-08
 
