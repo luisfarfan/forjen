@@ -233,7 +233,10 @@ forjen mutate --profile "$profile" --profile-sha256 "$sha" --base "$base" --json
 ```
 
 `mutate` and `trust` read nothing else: not the profile local mode keeps, and a `forjen.toml` that appears
-in the working tree stops them (exit `126`) instead of being obeyed. Approving a fingerprint the pipeline
+in the working tree stops them (exit `126`) instead of being obeyed. `verify` is different: there a
+repository's own `forjen.toml` wins over the file given, in the commits and in a working tree that differs
+from them. A pipeline that owns the policy refuses a repository that has one before it judges
+(`git cat-file -e "$rev:forjen.toml"` for the base and the head, and the file in the working tree). Approving a fingerprint the pipeline
 computed itself is a decision of whoever owns the pipeline: what a person reviewed is then the generator
 and its inputs, not each command.
 

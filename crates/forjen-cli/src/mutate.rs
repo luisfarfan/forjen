@@ -51,8 +51,9 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32, String> {
     let context::Chosen { profile, used } = ctx.chosen(&args.given)?.ok_or("no profile here: forjen init")?;
     let mut mutation = profile.mutation.clone().unwrap_or_default();
     let mut report = skeleton(ctx, args.base.as_deref())?;
+    // A profile named from outside is not the change's to lower: what the base committed does not govern it.
+    let dropped = if used.source == "given" { Vec::new() } else { govern(ctx, &report.base, &mut mutation)? };
     report.profile = Some(used);
-    let dropped = govern(ctx, &report.base, &mut mutation)?;
     if let Err(why) = execute(ctx, &profile, &mutation, &mut report) {
         report.error = Some(why);
     }

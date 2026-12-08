@@ -428,6 +428,27 @@ fn a_profile_named_on_the_command_line_judges_alone_and_the_report_says_which() 
     assert_eq!(lenient.json()["profile"]["source"], "local");
 }
 
+/// What a base committed governs the repository's own profile, which a change can lower. A profile named
+/// from outside is not the change's: the base's is not read beside it, and nothing is blamed on the change.
+#[test]
+fn a_profile_named_on_the_command_line_is_not_governed_by_the_one_the_base_committed() {
+    if !python3() {
+        return;
+    }
+    let (lab, _) = lab_judged_from_outside();
+    // The base (`main`) committed a profile that calls `take` critical; the one given declares another function.
+    let given = lab.dir.path().join("other.toml");
+    fs::write(&given, profile("stock.py", &["absent_from_the_base"])).unwrap();
+    let given = given.to_string_lossy().into_owned();
+    let sha = approve_given(&lab, &given);
+    let ran = lab.forjen(&["mutate", "--json", "--base", "main", "--profile", &given, "--profile-sha256", &sha]);
+    let report = ran.json();
+    assert_eq!(report["profile"]["source"], "given", "{}{}", ran.out, ran.err);
+    let blamed: Vec<&str> =
+        report["missing"].as_array().map(|rows| rows.iter().filter_map(|row| row["entity"].as_str()).collect()).unwrap_or_default();
+    assert!(!blamed.contains(&"take"), "the base's profile governed: {report}");
+}
+
 #[test]
 fn a_given_profile_that_is_not_the_bytes_asked_for_is_refused_before_anything_runs() {
     if !python3() {

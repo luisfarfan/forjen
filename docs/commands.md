@@ -54,7 +54,8 @@ merge-base with the integration branch.
   local mode keeps. A repository's own `forjen.toml` always wins.
 - `--profile-sha256 HEX` (with `--profile`): the SHA-256 the file must have. A file with other bytes is
   not read as a profile: the verdict is *unable to judge* (exit `126`). For a pipeline that generates the
-  profile and must be sure the one judged is the one it wrote.
+  profile and must be sure the one judged is the one it wrote. The file is checked whenever it is named,
+  also where the repository's own profile is the one that judges.
 - `--base REV`: compare with this commit.
 - `--coverage FILE`: also judge `crap` and `diff-coverage` with this coverage report (coverage.py JSON,
   or LCOV; the format is told from the first character). Without a report coverage is not judged.
@@ -101,7 +102,9 @@ passes, the tests did not notice the break (the mutant *survived*).
   fingerprints.
 - Which profile judges: the repository's own `forjen.toml`, else the one local mode keeps beside the git
   data. `--profile FILE` names it instead, for a repository that keeps none of its own: the file is read
-  once and it alone declares the functions, the scores and the tests; the local profile is not looked at.
+  once and it alone declares the functions, the scores and the tests; the local profile is not looked at,
+  and neither is a `forjen.toml` the base commit had (what a base declared governs a repository's own
+  profile, which a change can lower; a profile named from outside is not the change's to lower).
   A repository that has a `forjen.toml` in its working tree, committed or not, is not judged by another:
   with `--profile` the command refuses (exit `126`, nothing runs) instead of choosing between the two.
   `--profile-sha256 HEX` also requires the file to have exactly those bytes, so a file rewritten after

@@ -38,6 +38,10 @@ fn sha256_of(text: &str) -> String {
 /// Reads the profile a caller named. With `sha256`, the file must be exactly those bytes: one that was
 /// rewritten after its caller wrote it is refused, not obeyed.
 pub fn read_given(path: &Path, sha256: Option<&str>) -> Result<Chosen, String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > forjen_static::safe::MAX_FILE_BYTES {
+        return Err(format!("{} is {size} bytes: too large to be a profile", path.display()));
+    }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let found = sha256_of(&text);
     if let Some(wanted) = sha256.filter(|wanted| !wanted.eq_ignore_ascii_case(&found)) {
