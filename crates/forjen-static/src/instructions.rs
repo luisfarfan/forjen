@@ -107,6 +107,11 @@ fn field(front: &str, key: &str) -> Option<String> {
     Some(value)
 }
 
+/// The text is a skill an agent can list: it opens with a front matter that names and describes it.
+pub fn describes_itself(text: &str) -> bool {
+    front_matter(text).is_some_and(|front| ["name", "description"].iter().all(|key| field(front, key).is_some_and(|value| !value.is_empty())))
+}
+
 /// The files `text` imports (`@path`), as paths of the repository.
 fn imports(path: &str, text: &str) -> Vec<String> {
     let mut fenced = false;

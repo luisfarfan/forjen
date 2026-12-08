@@ -11,6 +11,7 @@ use forjen_static::packs::Pack;
 use forjen_static::policy_delta::PROFILE_FILE;
 use forjen_static::vcs::Rev;
 
+use crate::commands::AgentFile;
 use crate::context::{Ctx, LOCK_FILE, VERSION};
 use crate::materialize::{self, Action, Item, Plan, Planner};
 
@@ -36,9 +37,16 @@ fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
     Ok(Item { path, kind: ManagedKind::File, content: content.clone(), source: format!("{}/{source}", pack.name), key: String::new() })
 }
 
+/// A skill or a rule of a local pack, as a file FORJEN manages at `path`.
+fn from_pack(path: String, (pack, kind, name, text): &crate::commands::FromPack) -> Item {
+    let source = if *kind == AgentFile::Skill { format!("{pack}/skills/{name}/SKILL.md") } else { format!("{pack}/rules/{name}.md") };
+    Item { path, kind: ManagedKind::File, content: text.clone(), source, key: String::new() }
+}
+
 /// Everything FORJEN wants in this repository for this profile.
 pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
+    let given = crate::commands::agent_files(&profile.harness.packs)?;
     let block = pack.files.get("agents/block.md").ok_or("pack core: agents/block.md is missing")?;
     items.push(Item {
         path: "AGENTS.md".into(),
@@ -72,6 +80,15 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
         };
         for guide in GUIDES {
             items.push(file(format!("{skills}/forjen-{guide}/SKILL.md"), pack, &format!("agents/skill-{guide}.md"))?);
+        }
+        for skill in given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Skill) {
+            items.push(from_pack(format!("{skills}/{}/SKILL.md", skill.2), skill));
+        }
+        // Only Claude Code has a directory of rules. Other agents are sent to a rule from AGENTS.md.
+        if agent == "claude" {
+            items.extend(
+                given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Rule).map(|rule| from_pack(format!(".claude/rules/{}.md", rule.2), rule)),
+            );
         }
         if profile.harness.hooks {
             items.push(hook(hooks, agent, "SessionStart", "session-start", 10));

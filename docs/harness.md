@@ -51,14 +51,27 @@ harness. Its policy is not reviewed by anyone but you.
 ## Packs
 
 A pack is a directory of **data**: language definitions, stack definitions (how to recognize a project
-and its usual commands), remediation texts and guides. Nothing in a pack is executed.
+and its usual commands), remediation texts, guides, and the skills and rules a team wants the agents of
+its repositories to have. Nothing in a pack is executed.
 
 - `core` is embedded in the binary. Its provenance is in `pack.toml`.
 - Local packs live in `$FORJEN_HOME/packs/`. `forjen pack add DIR` validates and copies one;
   `forjen pack save NAME` writes one from the commands the current repository declares, so that the
   next project of the same kind starts from them.
-- A local pack may hold `pack.toml`, `remediation.toml`, `stacks/*.toml` and `guides/*.md`. Any other
-  file is refused.
+- A local pack may hold `pack.toml`, `remediation.toml`, `stacks/*.toml`, `guides/*.md`,
+  `skills/<name>/SKILL.md` and `rules/<name>.md`. Any other file is refused.
+- A skill of a pack is written where each agent of the profile reads skills
+  (`.claude/skills/<name>/SKILL.md`, `.agents/skills/<name>/SKILL.md`) and a rule in `.claude/rules/`,
+  the only such directory an agent has: send other agents to a rule from `AGENTS.md`. They are managed
+  like every other file of the harness: shown in the plan before they are written, owned by hash,
+  brought up to date by `forjen update` (in every working tree with `--worktrees`), removed when the
+  pack no longer holds them and by `forjen uninstall`, and kept as yours once you edit them. A skill
+  has to open with a front matter that gives its `name` and `description`; a file with characters a
+  reviewer cannot see is refused; names beginning with `forjen-` are the tool's; two packs cannot hold
+  the same name. A repository takes the packs its profile lists: which repositories get which
+  knowledge is decided by listing packs, not by a registry.
+- Rules are read in every session unless their front matter ties them to paths: `session-load`
+  measures what that costs (`forjen check`) and can hold its growth.
 - Saved packs carry commands and their proofs only: no limits, exceptions, paths or environment. They
   stay on the machine; there is no registry.
 - A command proposed by a pack is still only a proposal: it needs review, consent and its proof.

@@ -649,6 +649,48 @@ fn pack_file_allowed(path: &str) -> bool {
         || path == "remediation.toml"
         || (path.starts_with("stacks/") && path.ends_with(".toml"))
         || (path.starts_with("guides/") && path.ends_with(".md"))
+        || agent_file(path).is_some()
+}
+
+/// What a pack gives the agents of a repository that uses it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AgentFile {
+    /// `skills/<name>/SKILL.md`: listed in every session, read when it applies.
+    Skill,
+    /// `rules/<name>.md`: read in every session, or when one of the paths it names is touched.
+    Rule,
+}
+
+/// The skill or the rule a path of a pack is, with its name. Names are plain (`a-z`, digits, `-`,
+/// `_`), and `forjen-` is kept for what the tool itself installs.
+fn agent_file(path: &str) -> Option<(AgentFile, &str)> {
+    let (kind, name) = match path.split('/').collect::<Vec<_>>()[..] {
+        ["skills", name, "SKILL.md"] => (AgentFile::Skill, name),
+        ["rules", file] => (AgentFile::Rule, file.strip_suffix(".md")?),
+        _ => return None,
+    };
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    (plain && !name.starts_with("forjen-")).then_some((kind, name))
+}
+
+/// One skill or rule of a local pack in use: `(pack, kind, name, text)`.
+pub type FromPack = (String, AgentFile, String, String);
+
+/// The skills and rules of the local packs named, to be written where each agent reads them.
+pub fn agent_files(names: &[String]) -> Result<Vec<FromPack>, String> {
+    let mut out: Vec<FromPack> = Vec::new();
+    for pack in names.iter().filter(|n| n.as_str() != "core") {
+        let files = local_pack(pack)?;
+        validate_pack(&files)?;
+        for (path, text) in &files {
+            let Some((kind, name)) = agent_file(path) else { continue };
+            if let Some((other, ..)) = out.iter().find(|(_, k, n, _)| *k == kind && n == name) {
+                return Err(format!("packs {other} and {pack} both hold {path}: one name, one owner"));
+            }
+            out.push((pack.clone(), kind, name.to_string(), text.clone()));
+        }
+    }
+    Ok(out)
 }
 
 fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
@@ -659,7 +701,19 @@ fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pa
     }
     for (path, text) in files {
         if !pack_file_allowed(path) {
-            return Err(format!("{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml and guides/*.md"));
+            return Err(format!(
+                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md and rules/<name>.md"
+            ));
+        }
+        // What an agent will read as instructions has nothing a reviewer cannot see, and a skill says
+        // what it is for: its description is all an agent knows of it until it opens it.
+        if let Some((kind, _)) = agent_file(path) {
+            if let Some(hidden) = forjen_static::instructions::scan(path, text).first() {
+                return Err(hidden.clone());
+            }
+            if kind == AgentFile::Skill && !forjen_static::instructions::describes_itself(text) {
+                return Err(format!("{path}: a skill starts with a front matter that gives its `name` and its `description`"));
+            }
         }
         if path.starts_with("stacks/") {
             toml::from_str::<forjen_contract::pack::StackDef>(text).map_err(|e| format!("{path}: {e}"))?;
