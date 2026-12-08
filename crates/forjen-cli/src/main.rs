@@ -399,8 +399,16 @@ enum ScheduleCommand {
         user: Option<String>,
     },
     /// Whether the unit is there and when maintenance last ran.
-    Status,
-    Remove,
+    Status {
+        /// As root: the user whose maintenance is asked about.
+        #[arg(long)]
+        user: Option<String>,
+    },
+    Remove {
+        /// As root: the user whose maintenance is removed.
+        #[arg(long)]
+        user: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -690,8 +698,8 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
         EngineCommand::Maintain { json, quiet, every } => runs::maintain(json, quiet, every),
         EngineCommand::Schedule { command } => match command {
             ScheduleCommand::Install { every, binary, user } => schedule::install(&schedule::Install { every, binary, user }),
-            ScheduleCommand::Status => schedule::status(),
-            ScheduleCommand::Remove => schedule::remove(),
+            ScheduleCommand::Status { user } => schedule::status(user.as_deref()),
+            ScheduleCommand::Remove { user } => schedule::remove(user.as_deref()),
         },
         EngineCommand::Operate { action, run, id, params, json } => {
             let params = serde_json::from_str(&params).map_err(|e| format!("--params is not JSON: {e}"))?;
