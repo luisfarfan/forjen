@@ -49,6 +49,20 @@ pub fn table() -> Option<Vec<Proc>> {
     if cfg!(target_os = "linux") { linux::table(Path::new("/proc")) } else { bsd::table() }
 }
 
+/// The processes above `pid`, nearest first.
+pub fn ancestors(procs: &[Proc], pid: i32) -> Vec<&Proc> {
+    let mut chain: Vec<&Proc> = Vec::new();
+    let mut at = pid;
+    while let Some(parent) = procs.iter().find(|p| p.pid == at).and_then(|me| procs.iter().find(|p| p.pid == me.parent)) {
+        if parent.pid == at || chain.len() >= 64 {
+            break;
+        }
+        at = parent.pid;
+        chain.push(parent);
+    }
+    chain
+}
+
 /// The start moment of one process, or nothing if it is gone or cannot be read.
 pub fn identity(pid: i32) -> Option<String> {
     if cfg!(target_os = "linux") {

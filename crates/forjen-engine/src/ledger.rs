@@ -43,7 +43,8 @@ pub fn list(conn: &Connection, filter: &Filter) -> Result<Vec<RunView>, String> 
     let class = filter.class.map(FailureClass::as_str);
     let limit = i64::from(if filter.limit == 0 { 50 } else { filter.limit });
     let wanted: [(&str, Option<&dyn ToSql>); 7] = [
-        ("json_extract(code, '$.repo') = ?", filter.repo.as_ref().map(|v| v as &dyn ToSql)),
+        // A repository is named by its path or by the end of it.
+        ("('/' || json_extract(code, '$.repo')) LIKE ('%/' || ltrim(?, '/'))", filter.repo.as_ref().map(|v| v as &dyn ToSql)),
         ("state = ?", state.as_ref().map(|v| v as &dyn ToSql)),
         ("class = ?", class.as_ref().map(|v| v as &dyn ToSql)),
         ("requested >= ?", filter.since.as_ref().map(|v| v as &dyn ToSql)),
@@ -368,11 +369,6 @@ pub fn record_reused(conn: &Connection, origin: &str, template: &RunRow, from: O
     Ok(row.view.id)
 }
 
-/// True while another open run of this ledger is proving `key`. A second identical run waits for it.
-pub fn twin_running(conn: &Connection, key: &str, me: &str) -> Result<bool, String> {
-    Ok(!key.is_empty() && !store::select(conn, "ended IS NULL AND dedup_key = ?1 AND id != ?2 LIMIT 1", &[&key, &me])?.is_empty())
-}
-
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pruned {
     pub runs_removed: u32,
@@ -610,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reused_proof_and_a_twin_are_on_the_record() {
+    fn a_reused_proof_is_on_the_record() {
         let (_home, store) = setup();
         let mut template = RunRow::new("template", "h", "test", "test-suite");
         template.view.check = "test".into();
@@ -618,11 +614,5 @@ mod tests {
         let id = record_reused(store.conn(), "host-a", &template, Some("earlier-run")).unwrap();
         let run = show(store.conn(), &id).unwrap().run;
         assert_eq!((run.state, run.reused_from.as_deref(), run.exit_code), (RunState::Reused, Some("earlier-run"), Some(0)));
-        assert!(!twin_running(store.conn(), "api\0key1", "me").unwrap(), "a reused run is final");
-        let mut open = RunRow::new("open1", "h", "test", "test-suite");
-        open.dedup_key = "api\0key1".into();
-        store::insert(store.conn(), &open).unwrap();
-        assert!(twin_running(store.conn(), "api\0key1", "me").unwrap());
-        assert!(!twin_running(store.conn(), "api\0key1", "open1").unwrap() && !twin_running(store.conn(), "", "me").unwrap());
     }
 }

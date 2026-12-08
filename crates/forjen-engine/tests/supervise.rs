@@ -2,6 +2,7 @@
 //! test controls: admission is exercised deterministically, without loading the machine the tests run on.
 
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -465,4 +466,174 @@ fn a_full_disk_for_logs_is_said_and_does_not_stop_the_run() {
     assert_eq!(incidents.iter().map(|i| i.kind.as_str()).collect::<Vec<_>>(), ["log-lost"]);
     let explained = ledger::explain(bench.store().conn(), &run.id).unwrap();
     assert!(explained.unknown.iter().any(|line| line.contains("the log could not be written")));
+}
+
+#[test]
+fn a_run_asked_for_from_inside_a_run_uses_the_room_its_parent_holds() {
+    let bench = Arc::new(Bench::new(ONE_SLOT));
+    let gate = bench.home.path().join("go");
+    let outer = bench.request(&format!("while [ ! -f {} ]; do sleep 0.05; done", gate.display()));
+    let handle = bench.start(outer.clone());
+    bench.until(&outer.id, RunState::Running);
+    // This test process is not a process of the outer run: naming it as the parent proves nothing.
+    let mut stranger = bench.request("echo stranger");
+    stranger.parent = Some(outer.id.clone());
+    stranger.queue_timeout = Some(0.5);
+    let (code, run) = bench.run(&stranger);
+    assert_eq!((code, run.state), (75, RunState::Expired), "the only slot is taken and nothing proves the kinship");
+    // The same request with the outer run's group recorded as an ancestor of this process is its child.
+    let me = std::process::id() as i32;
+    let table = procs::table().unwrap();
+    let above = procs::ancestors(&table, me);
+    assert!(!above.is_empty() && above.iter().all(|p| p.pid != me));
+    let store = bench.store();
+    let members: std::collections::BTreeMap<i32, String> = [(above[0].pid, above[0].start.clone())].into();
+    // The outer supervisor writes what it sees of its own processes every few seconds: try again if it
+    // wrote between the two steps.
+    let (mut code, mut run) = (75, None);
+    for _ in 0..5 {
+        store::update(store.conn(), &outer.id, "", &[("members", &serde_json::to_string(&members).unwrap())]).unwrap();
+        let mut child = bench.request("echo child workers=$FORJEN_WORKERS");
+        child.parent = Some(outer.id.clone());
+        child.queue_timeout = Some(1.0);
+        let (ended, view) = bench.run(&child);
+        (code, run) = (ended, Some(view));
+        if code == 0 {
+            break;
+        }
+    }
+    let run = run.unwrap();
+    assert_eq!((code, run.state, run.memory_mb, run.workers), (0, RunState::Passed, None, Some(4)), "{}", run.reason);
+    assert!(bench.events(&run.id).contains(&"inherited".to_string()));
+    std::fs::write(&gate, "").unwrap();
+    assert_eq!(handle.join().unwrap().0, 0);
+}
+
+#[test]
+fn an_identical_run_waits_for_the_first_and_does_not_repeat_what_it_proved() {
+    let bench = Arc::new(Bench::new(""));
+    let count = bench.home.path().join("count");
+    let proof = |seconds: &str, code: &str| {
+        let mut request = bench.request(&format!("echo x >> {}; sleep {seconds}; echo 3 passed; exit {code}", count.display()));
+        request.key = "repo:check:abc".into();
+        request
+    };
+    let (first, second) = (proof("1", "0"), proof("0", "0"));
+    let one = bench.start(first.clone());
+    bench.until(&first.id, RunState::Running);
+    let two = bench.start(second.clone());
+    let waiting = bench.until(&second.id, RunState::Queued);
+    assert_eq!(waiting.reason, format!("the same proof is already running (job {})", &first.id[..8]));
+    assert_eq!(one.join().unwrap().0, 0);
+    let (code, twin) = two.join().unwrap();
+    assert_eq!((code, twin.state, twin.reused_from.as_deref(), twin.started), (0, RunState::Reused, Some(first.id.as_str()), None));
+    assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\n", "the work was done once");
+    assert_eq!(logs::tail(bench.home.path(), &first.id, 100), "3 passed\n", "and its output is where the proof is read from");
+
+    // A first run that fails proves nothing: the one that waited for it runs.
+    let (failing, after) = (proof("1", "1"), proof("0", "0"));
+    let one = bench.start(failing.clone());
+    bench.until(&failing.id, RunState::Running);
+    let two = bench.start(after.clone());
+    bench.until(&after.id, RunState::Queued);
+    assert_eq!(one.join().unwrap().0, 1);
+    let (code, own) = two.join().unwrap();
+    assert_eq!((code, own.state, own.reused_from), (0, RunState::Passed, None));
+    assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 3);
+}
+
+/// Not a test of its own: the body of a client process. The tests below start this same executable
+/// with `FORJEN_TEST_CLIENT` set, so that runs compete from separate processes over one ledger, on a
+/// machine the test describes.
+#[test]
+fn client_process() {
+    let Ok(text) = std::env::var("FORJEN_TEST_CLIENT") else {
+        return;
+    };
+    let spec: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let word = |name: &str| spec[name].as_str().unwrap_or_default().to_string();
+    let home = PathBuf::from(word("home"));
+    let machine = Machine::new();
+    machine.available_mb.store(spec["available_mb"].as_u64().unwrap_or(40 * GIB), Ordering::Relaxed);
+    let mut request = Request {
+        id: word("id"),
+        home: home.clone(),
+        label: word("label"),
+        argv: vec!["/bin/sh".into(), "-c".into(), word("script")],
+        cwd: home.clone(),
+        profile: "heavy".into(),
+        attempt: 1,
+        ..Request::default()
+    };
+    request.code.repo = word("repo");
+    let engine = Engine { home, exe: PathBuf::from("/nonexistent/forjen") };
+    let finished = engine.run_inline(&request, Arc::new(AtomicBool::new(false)), machine.sampler());
+    std::process::exit(finished.exit_code);
+}
+
+fn client(home: &Path, id: &str, repo: &str, script: &str) -> Child {
+    let spec = serde_json::json!({ "home": home, "id": id, "label": repo, "repo": repo, "script": script });
+    Command::new(std::env::current_exe().unwrap())
+        .args(["client_process", "--exact", "--nocapture", "--test-threads=1"])
+        .env("FORJEN_TEST_CLIENT", spec.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn processes_of_several_repositories_share_one_queue_and_never_exceed_its_slots() {
+    let bench = Bench::new("[engine]\nslots = 2\n");
+    let trace = bench.home.path().join("trace");
+    let script = format!("echo in >> {0}; sleep 0.4; echo out >> {0}", trace.display());
+    let clients: Vec<(String, Child)> = (0..6)
+        .map(|n| {
+            let id = sys::new_id();
+            let child = client(bench.home.path(), &id, &format!("/repos/project-{}", n % 3), &script);
+            (id, child)
+        })
+        .collect();
+    for (_, mut child) in clients {
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+    }
+    let (mut inside, mut most) = (0, 0);
+    for line in std::fs::read_to_string(&trace).unwrap().lines() {
+        inside += if line == "in" { 1 } else { -1 };
+        most = most.max(inside);
+    }
+    assert_eq!((inside, most), (0, 2), "six runs from three repositories, never more than two at once");
+    let runs = ledger::list(bench.store().conn(), &ledger::Filter { limit: 50, ..ledger::Filter::default() }).unwrap();
+    assert_eq!(runs.iter().filter(|run| run.state == RunState::Passed).count(), 6);
+    assert!(runs.iter().filter(|run| run.queue_seconds > 0.3).count() >= 4, "the others waited their turn");
+    let repos: std::collections::BTreeSet<&str> = runs.iter().map(|run| run.code.repo.as_str()).collect();
+    assert_eq!(repos.len(), 3);
+    let project = ledger::Filter { repo: Some("project-1".into()), limit: 50, ..ledger::Filter::default() };
+    assert_eq!(ledger::list(bench.store().conn(), &project).unwrap().len(), 2, "and the history can be read per repository");
+}
+
+#[test]
+fn a_supervisor_process_that_dies_frees_its_place_for_the_next_run_and_its_processes_are_stopped() {
+    let bench = Arc::new(Bench::new(ONE_SLOT));
+    let pids = pids_file(bench.home.path());
+    let doomed = sys::new_id();
+    let mut process = client(bench.home.path(), &doomed, "/repos/a", &format!("echo $$ >> {}; sleep 300", pids.display()));
+    bench.until(&doomed, RunState::Running);
+    // Long enough for the supervisor to have written down which processes are the run's.
+    std::thread::sleep(Duration::from_millis(1500));
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(process.id() as i32), nix::sys::signal::Signal::SIGKILL).unwrap();
+    process.wait().unwrap();
+    let recorded = recorded_pids(&pids);
+    assert_eq!(recorded.len(), 1);
+    assert!(!none_alive(&recorded), "the command outlived its supervisor");
+    // Nobody runs a repair command: the next run in the queue finds the dead one and closes it.
+    let began = Instant::now();
+    let (code, next) = bench.run(&bench.request("echo next"));
+    assert_eq!((code, next.state), (0, RunState::Passed));
+    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    let dead = bench.view(&doomed).unwrap();
+    assert_eq!((dead.state, dead.class, dead.cleanup), (RunState::Abandoned, Some(FailureClass::Infrastructure), Cleanup::Cleaned));
+    assert!(dead.reason.contains("its supervisor"), "{}", dead.reason);
+    assert!(none_alive(&recorded), "its processes were its own beyond doubt, and were stopped");
+    assert!(next.queue_seconds > 0.0);
 }

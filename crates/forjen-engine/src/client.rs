@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::request::Request;
 use crate::store::{self, Store};
 use crate::supervise::{Options, supervise};
-use crate::{classify, ledger, logs, payload, queue, reconcile};
+use crate::{classify, logs, payload, queue, reconcile};
 
 /// How long a client waits for its supervisor to finish cleaning up after asking it to stop.
 const STOP_PATIENCE: Duration = Duration::from_secs(20);
@@ -69,11 +69,12 @@ impl Engine {
             pipe = None;
         }
         let mut asked_at: Option<Instant> = None;
-        let code = loop {
+        // Whether the supervisor is known to have ended, and with what code (none if a signal ended it).
+        let (ended, code) = loop {
             match child.try_wait() {
-                Ok(Some(status)) => break status.code(),
+                Ok(Some(status)) => break (true, status.code()),
                 Ok(None) => {}
-                Err(_) => break None,
+                Err(_) => break (false, None),
             }
             if stop.load(Ordering::Relaxed) && asked_at.is_none() {
                 // Closing the pipe is the request to cancel.
@@ -81,13 +82,13 @@ impl Engine {
                 asked_at = Some(Instant::now());
             }
             if asked_at.is_some_and(|at| at.elapsed() >= STOP_PATIENCE) {
-                break None;
+                break (false, None);
             }
             std::thread::sleep(Duration::from_millis(50));
         };
         drop(pipe);
         let mut finished = self.finished(&request.id, code.unwrap_or(exit::REJECTED));
-        if code.is_some() && finished.run.as_ref().is_some_and(|run| !run.state.is_final()) {
+        if ended && finished.run.as_ref().is_some_and(|run| !run.state.is_final()) {
             self.close_abandoned(&request.id);
             finished = self.finished(&request.id, exit::REJECTED);
         }
@@ -105,24 +106,6 @@ impl Engine {
     /// The end of a run's output, at most `limit` bytes.
     pub fn tail(&self, run: &str, limit: usize) -> String {
         logs::tail(&self.home, run, limit)
-    }
-
-    /// Waits while another run is proving `key`. True if it waited at all: the caller then looks again
-    /// at what is proven before deciding to run.
-    pub fn wait_for_twin(&self, key: &str, limit: Duration, stop: &AtomicBool) -> bool {
-        let began = Instant::now();
-        let mut waited = false;
-        while began.elapsed() < limit && !stop.load(Ordering::Relaxed) {
-            let Some(store) = Store::read_only(&self.home).ok().flatten() else {
-                break;
-            };
-            if !ledger::twin_running(store.conn(), key, "").unwrap_or(false) {
-                break;
-            }
-            waited = true;
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        waited
     }
 }
 
