@@ -219,7 +219,10 @@ as they are.
 Exit code: the command's own when it ran; `75` no room within the wait (also: stopped to give way to
 memory pressure, when the machine's `under_pressure` is `"shed"`), `124` time limit, `125` rejected or
 lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
-is printed once each time it changes. Ctrl-C cancels the run and stops everything it started.
+is printed once each time it changes. Ctrl-C, `SIGTERM` or `SIGHUP` cancels the run and stops everything
+it started; `forjen run` still waits for that and writes its report (exit `130`). Asked again, it leaves at
+once without the report, and the run is cancelled all the same. The same request heard twice within a
+second (a signal sent to the whole process group and handed on by a parent) counts once.
 
 ## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune|sync|current`
 

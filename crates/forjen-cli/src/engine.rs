@@ -3,8 +3,9 @@
 
 use std::io::IsTerminal;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use forjen_contract::evidence::CheckResult;
 use forjen_contract::exec::{ExecOutcome, ExecSpec, ExecStatus, Executor};
@@ -24,14 +25,27 @@ const TAIL_BYTES: usize = 64 * 1024;
 
 /// Set when FORJEN is asked to end: the runs it waits for are cancelled and it starts no other.
 pub static STOP: AtomicBool = AtomicBool::new(false);
+/// When it was first asked.
+static ASKED_AT: OnceLock<Instant> = OnceLock::new();
 /// Runs this process is waiting for.
 static WAITING_FOR: AtomicUsize = AtomicUsize::new(0);
+/// One request to end can arrive more than once: a signal sent to the whole process group reaches
+/// FORJEN directly and again through a parent that hands on what it receives. Within this long of the
+/// first it is the same request, not somebody insisting.
+const SAME_REQUEST: Duration = Duration::from_secs(1);
 
 /// Notes an interrupt. True when nothing is running and the process may end at once; otherwise the
 /// runs in flight are being cancelled and the command ends when they have cleaned up.
 pub fn interrupted() -> bool {
+    ASKED_AT.get_or_init(Instant::now);
     STOP.store(true, Ordering::Relaxed);
     WAITING_FOR.load(Ordering::Relaxed) == 0
+}
+
+/// True when FORJEN was already asked to end and is asked again, later than an echo of the first
+/// request would come: whoever asks does not want to wait for the report.
+pub fn insisted() -> bool {
+    ASKED_AT.get().is_some_and(|first| first.elapsed() >= SAME_REQUEST)
 }
 
 pub fn stopping() -> bool {

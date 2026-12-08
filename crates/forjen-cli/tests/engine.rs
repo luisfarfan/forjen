@@ -167,6 +167,28 @@ fn a_time_limit_and_an_interrupt_stop_everything_the_command_started() {
     assert_eq!((&cancelled["class"], &cancelled["cleanup"]), (&"cancellation".into(), &"cleaned".into()));
 }
 
+/// A signal to the whole process group reaches `forjen run` twice when its parent hands on what it
+/// receives: that is one request to stop, and the run still ends with its report.
+#[test]
+fn a_request_to_stop_heard_twice_still_cancels_the_run_and_writes_its_report() {
+    let home = Home::new();
+    let (list, report) = (home.file("pids"), home.file("report.json"));
+    let script = format!("echo $$ >> {}; sleep 300", list.display());
+    let client = home.start(&["run", "--report", report.to_str().unwrap(), "--", &script]);
+    home.until("running");
+    while pids(&list).is_empty() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    signal(client.id(), "TERM");
+    signal(client.id(), "TERM");
+    let ended = ran_child(client);
+    assert_eq!(ended.code, 130, "{}", ended.err);
+    assert!(gone_within(&pids(&list), Duration::from_secs(1)));
+    let written: Value = serde_json::from_str(&fs::read_to_string(&report).expect("the report was written")).unwrap();
+    assert_eq!((&written["run"]["state"], &written["run"]["class"]), (&"cancelled".into(), &"cancellation".into()), "{written}");
+    assert_eq!(home.until("cancelled")["cleanup"], "cleaned");
+}
+
 fn ran_child(child: Child) -> Ran {
     finish(child.wait_with_output().unwrap())
 }

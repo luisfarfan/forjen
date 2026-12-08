@@ -564,10 +564,10 @@ fn main() {
         Command::Hook { agent, event } => std::process::exit(commands::hook(agent, event)),
         _ => {}
     }
-    // With a run in flight an interrupt cancels it and lets the command finish its report; a second
-    // one, or one with nothing running, ends at once.
+    // With a run in flight an interrupt cancels it and lets the command finish its report; one with
+    // nothing running ends at once, and so does a second one, unless it is the first heard twice.
     let _ = ctrlc::set_handler(|| {
-        if engine::stopping() || engine::interrupted() {
+        if engine::insisted() || engine::interrupted() {
             std::process::exit(130);
         }
     });
