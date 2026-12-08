@@ -72,8 +72,9 @@ installed version enforces.
 
 ## Install
 
-FORJEN is one static binary with no runtime dependencies (no Python, no Node). It needs `git` on the
-`PATH`.
+FORJEN is one binary with no runtime to install beside it (no Python, no Node). It needs `git` on the
+`PATH`. The Linux release assets are linked against the system's C library and need glibc 2.39 or later
+(Ubuntu 24.04, Debian 13); on an older system, build from a checkout.
 
 ```sh
 # from a checkout (Rust toolchain pinned in rust-toolchain.toml)
