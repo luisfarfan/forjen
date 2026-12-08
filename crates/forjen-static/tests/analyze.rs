@@ -2,6 +2,7 @@
 
 use forjen_contract::analysis::{Analysis, Entity, EntityKind};
 use forjen_static::analyze::{Limits, MODULE, analyze, analyze_many};
+use forjen_static::cache::Cache;
 use forjen_static::lang::Languages;
 
 fn run(path: &str, text: &str) -> Analysis {
@@ -457,7 +458,7 @@ fn hostile_input_is_bounded() {
     let big = "x = 1\n".repeat(600_000);
     assert!(analyze(lang, "a.py", &big, &Limits::default()).error.unwrap().contains("larger"));
     let deep = format!("x = {}1{}\n", "(".repeat(5000), ")".repeat(5000));
-    let out = analyze_many(&langs, &[("deep.py".into(), deep)], &Limits::default());
+    let out = analyze_many(&langs, &[("deep.py".into(), deep)], &Limits::default(), &Cache::off());
     assert!(out["deep.py"].error.as_ref().unwrap().contains("deeper"));
     let broken = run("b.py", "def f(:\n   retur 3 +\nclass (\n");
     assert!(broken.code_lines > 0, "a file that does not parse cleanly is still measured");

@@ -39,11 +39,11 @@ pub fn judge_covered(policy: &Policy, base: &Tree, head: &Tree, coverage: Option
     // Outside the measured code only what the change touched is read: code that escaped the scope.
     let head_files: Vec<(String, String)> =
         head.iter().filter(|(p, _)| policy.measured(p) || touched.contains(*p)).map(|(p, t)| (p.clone(), t.clone())).collect();
-    let head_all = analyze_many(&policy.languages, &head_files, &limits);
+    let head_all = analyze_many(&policy.languages, &head_files, &limits, &policy.cache);
     let differing = change.differing();
     let base_files: Vec<(String, String)> =
         base.iter().filter(|(p, _)| differing.contains(*p) && policy.measured(p)).map(|(p, t)| (p.clone(), t.clone())).collect();
-    let mut base_all = analyze_many(&policy.languages, &base_files, &limits);
+    let mut base_all = analyze_many(&policy.languages, &base_files, &limits, &policy.cache);
     for (path, analysis) in &head_all {
         if base.contains_key(path) && !differing.contains(path) {
             base_all.insert(path.clone(), analysis.clone());

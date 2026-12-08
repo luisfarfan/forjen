@@ -41,6 +41,9 @@ enum ModeArg {
 enum Command {
     /// Describe a repository without running anything of it: stacks, commands, debt, hotspots.
     Check {
+        /// Analyze every file again instead of reusing the analysis cache.
+        #[arg(long)]
+        fresh: bool,
         #[arg(long)]
         json: bool,
     },
@@ -72,7 +75,8 @@ enum Command {
         /// Judge quality and policy only; run none of the project's commands.
         #[arg(long = "static")]
         static_only: bool,
-        /// Run every check again instead of reusing earlier passes.
+        /// Run every check again instead of reusing earlier passes, and analyze every file again instead
+        /// of reusing the analysis cache.
         #[arg(long)]
         fresh: bool,
         /// Judge this commit instead of what is checked out (with --static).
@@ -452,7 +456,7 @@ fn main() {
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
     match cli.command {
-        Command::Check { json } => commands::check(&ctx, json),
+        Command::Check { fresh, json } => commands::check(&ctx, json, fresh),
         command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
         Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
             let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };
@@ -552,7 +556,7 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
                 ModeArg::Versioned => Mode::Versioned,
                 ModeArg::Local => Mode::Local,
             });
-            let report = commands::diagnose(ctx, &packs)?;
+            let report = commands::diagnose(ctx, &packs, false)?;
             harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
         }
         Command::Update { dry_run, yes } => harness::Apply { ctx, dry_run, yes }.update(),

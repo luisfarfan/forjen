@@ -37,6 +37,14 @@ behaviour; the `schema` number of each document is the compatibility contract.
   that names no file of the repository is reported under "Not seen" instead of passing quietly; a report
   path is matched by directory components, so a sibling directory sharing a prefix with the repository is
   not mistaken for it.
+- An analysis cache: what the analyzer finds in a file is kept under
+  `${FORJEN_CACHE_DIR:-${XDG_CACHE_HOME:-~/.cache}/forjen}/analysis/v1/`, keyed by the language
+  definition and the version of FORJEN, the facts of the path that change the result (the grammar an
+  extension selects, whether the file is an `__init__.py`), the analyzer's limits and the bytes. Entries
+  are written atomically, any problem with the cache is a miss, and a file that failed to analyze is not
+  kept. It is bounded (512 MiB; oldest first by modification time, at most once per process). `--fresh`
+  on `verify` and `check` bypasses reading it, `FORJEN_CACHE=off` disables it. Without a cache a
+  verification of an unchanged repository is no faster; with a warm one it skips parsing.
 - 75 conformance cases for the counted rules and 44 for coverage; a case may state the `value` a finding
   reports, and coverage cases carry their reports.
 

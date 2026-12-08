@@ -54,6 +54,8 @@ pub struct Lang {
     pub import_calls: Vec<Regex>,
     pub type_only_under: Option<Regex>,
     pub type_only: Option<Regex>,
+    /// Identifies this definition, and the analyzer that reads it, for the analysis cache.
+    pub digest: String,
 }
 
 impl Lang {
@@ -109,7 +111,22 @@ impl Lang {
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
         let same_level = def.nodes.cognitive_same_level.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, same_level, suppressions, justified, unjustifiable, imports, import_calls, type_only_under, type_only })
+        let digest = digest(&def);
+        Ok(Lang {
+            def,
+            roles,
+            booleans,
+            keep,
+            same_level,
+            suppressions,
+            justified,
+            unjustifiable,
+            imports,
+            import_calls,
+            type_only_under,
+            type_only,
+            digest,
+        })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {
@@ -148,6 +165,19 @@ impl Lang {
             Some(parent) if self.def.nodes.wrapper.iter().any(|kind| kind == parent.kind()) => parent,
             _ => node,
         }
+    }
+
+    /// What in a path changes what the analyzer finds in the bytes of a file: the grammar its extension
+    /// selects, and whether the file is one a rule skips by name. Everything the analyzer reads from a
+    /// path goes through here, so that a cache keyed by these facts and the bytes is exact.
+    pub fn path_facts(&self, path: &str) -> String {
+        format!("{}|{}", self.grammar_for(extension(path).unwrap_or("")), self.skips_unused_imports(path))
+    }
+
+    /// The unused-import rule never judges this file (a package's `__init__.py`: it only re-exports).
+    pub fn skips_unused_imports(&self, path: &str) -> bool {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        self.def.counts.unused_import.as_ref().is_some_and(|rule| rule.skip_files.iter().any(|name| name == file))
     }
 
     pub fn grammar_for(&self, extension: &str) -> &str {
@@ -243,6 +273,50 @@ impl Lang {
         }
         Ok(())
     }
+}
+
+/// A fingerprint of a language definition and of what reads it: the definition with its keys in a fixed
+/// order, the version of this crate, and the shape of each grammar it is used with.
+fn digest(def: &LanguageDef) -> String {
+    fn canonical(value: &serde_json::Value, out: &mut String) {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                for key in keys {
+                    out.push_str(&format!("{key:?}:"));
+                    canonical(&map[key], out);
+                    out.push(',');
+                }
+                out.push('}');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for item in items {
+                    canonical(item, out);
+                    out.push(',');
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut text = format!("{}\0", env!("CARGO_PKG_VERSION"));
+    let mut grammars: Vec<&str> = std::iter::once(def.grammar.as_str()).chain(def.grammars.values().map(String::as_str)).collect();
+    grammars.sort_unstable();
+    grammars.dedup();
+    for name in grammars {
+        match grammar(name) {
+            Some(language) => {
+                text.push_str(&format!("{name}:{}:{}:{}\0", language.abi_version(), language.node_kind_count(), language.field_count()))
+            }
+            None => text.push_str(&format!("{name}:none\0")),
+        }
+    }
+    canonical(&serde_json::to_value(def).unwrap_or_default(), &mut text);
+    crate::packs::sha256_hex(text.as_bytes())
 }
 
 /// The languages FORJEN can analyze structurally, by file extension.

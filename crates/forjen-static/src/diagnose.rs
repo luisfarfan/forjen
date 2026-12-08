@@ -66,7 +66,7 @@ fn over_limits(policy: &Policy, snapshot: &Snapshot) -> Vec<Hotspot> {
 pub fn diagnose(input: &Input<'_>) -> Result<CheckReport, String> {
     let policy = input.policy;
     let files: Vec<(String, String)> = input.files.iter().filter(|(p, _)| policy.measured(p)).map(|(p, t)| (p.clone(), t.clone())).collect();
-    let all = analyze_many(&policy.languages, &files, &policy.analysis_limits());
+    let all = analyze_many(&policy.languages, &files, &policy.analysis_limits(), &policy.cache);
     let mut limitations = Vec::new();
     let mut snapshot = Snapshot::new();
     let (mut generated, mut failed) = (0, Vec::new());

@@ -108,10 +108,16 @@ impl Sandbox {
     }
 
     fn forjen_in(&self, dir: &Path, args: &[&str], stdin: &str) -> Ran {
+        self.forjen_with(dir, args, stdin, &[])
+    }
+
+    fn forjen_with(&self, dir: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Ran {
         let mut child = Command::new(env!("CARGO_BIN_EXE_forjen"))
             .current_dir(dir)
             .args(args)
+            .envs(env.iter().copied())
             .env("FORJEN_HOME", self.home())
+            .env("FORJEN_CACHE_DIR", self.home().join("cache"))
             .env("COUNTER", self.counter())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -258,6 +264,29 @@ fn coverage_reports_are_judged_and_an_unreadable_one_is_not_a_pass() {
     assert_eq!(unable.code, 126, "{}", unable.out);
     assert!(unable.out.contains("coverage report nope.json"), "{}", unable.out);
     assert_eq!(s.forjen(&[&args[..], &["--only-coverage"]].concat()).code, 126);
+}
+
+#[test]
+fn analyses_are_cached_unless_told_otherwise() {
+    let s = Sandbox::new();
+    s.git(&["init", "-q"]);
+    s.write("src/app.py", SIMPLE);
+    s.commit("chore: start");
+    s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
+    s.commit("feat: pick");
+    let args = ["verify", "--static", "--base", "HEAD~1", "--json"];
+    let kept = || s.home().join("cache/analysis/v1");
+    let cold = s.forjen(&args);
+    assert!(kept().is_dir(), "a verification keeps what it analyzed");
+    let warm = s.forjen(&args);
+    let fresh = s.forjen(&[&args[..], &["--fresh"]].concat());
+    assert!(cold.out == warm.out && warm.out == fresh.out, "the cache changes no result");
+    fs::remove_dir_all(s.home().join("cache")).unwrap();
+    let off = s.forjen_with(&s.repo(), &args, "", &[("FORJEN_CACHE", "off")]);
+    assert_eq!(off.out, cold.out);
+    assert!(!kept().exists(), "FORJEN_CACHE=off keeps nothing");
+    let checked = s.forjen(&["check", "--fresh"]);
+    assert_eq!(checked.code, 0, "{}", checked.err);
 }
 
 #[test]

@@ -12,6 +12,7 @@ use forjen_contract::analysis::{Analysis, Entity, EntityKind, Import, Spot, Supp
 use sha2::{Digest, Sha256};
 use tree_sitter::{Node, Parser};
 
+use crate::cache::Cache;
 use crate::lang::{Lang, Languages, extension, grammar, role};
 use crate::packs::hex;
 use crate::read::{Measure, Reader};
@@ -44,8 +45,24 @@ pub fn analyze(lang: &Lang, path: &str, text: &str, limits: &Limits) -> Analysis
     }
 }
 
-/// Analyzes many files in parallel. Files of unknown languages are skipped.
-pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limits) -> BTreeMap<String, Analysis> {
+/// Analyzes one file, from the cache when it holds exactly this analysis.
+fn analyze_cached(lang: &Lang, path: &str, text: &str, limits: &Limits, cache: &Cache) -> Analysis {
+    let Some(key) = cache.key(lang, path, text, limits) else {
+        return analyze(lang, path, text, limits);
+    };
+    if let Some(mut hit) = cache.get(&key) {
+        // The same bytes under another name: the analysis is the same, the path is not.
+        hit.path = path.into();
+        return hit;
+    }
+    let found = analyze(lang, path, text, limits);
+    cache.put(&key, &found);
+    found
+}
+
+/// Analyzes many files in parallel. Files of unknown languages are skipped. What the cache holds is not
+/// analyzed again; what is analyzed is kept.
+pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limits, cache: &Cache) -> BTreeMap<String, Analysis> {
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(2, usize::from).min(8).min(files.len().max(1));
     let mut out = BTreeMap::new();
@@ -63,7 +80,7 @@ pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limi
                                 break;
                             };
                             if let Some(lang) = langs.for_path(path) {
-                                done.push(analyze(lang, path, text, limits));
+                                done.push(analyze_cached(lang, path, text, limits, cache));
                             }
                         }
                         done
@@ -77,6 +94,7 @@ pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limi
             }
         }
     });
+    cache.trim();
     out
 }
 

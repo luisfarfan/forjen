@@ -56,6 +56,7 @@ impl Sandbox {
             .current_dir(self.repo())
             .args(args)
             .env("FORJEN_HOME", self.outside("home"))
+            .env("FORJEN_CACHE_DIR", self.outside("cache"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .output()

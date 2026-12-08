@@ -42,8 +42,11 @@ Stated plainly, so that nobody has to discover them.
   identifier of the file repeats it. A project that wants the strict reading ratchets its linter's
   findings through `[[findings]]`. `.astro` files are not analyzed.
 - Mutation testing exists only for declared critical functions (`forjen mutate`).
-- Every verification measures the whole measured code of the head again; there is no cache of analyses
-  between runs. On a repository of 5,000 Python files that is about two seconds.
+- A verification reads every measured file of the head, and every file the change differs in on the base;
+  unchanged analyses come from the analysis cache ([commands.md](commands.md#the-analysis-cache)), so only
+  the first run, or a run after FORJEN itself changed, parses everything. The cache is per user and per
+  machine, is not shared between machines and is estimated, not measured, between scans: its size can
+  briefly exceed the cap. On a repository of 5,000 Python files a cold run is about two seconds.
 
 ## Verification
 

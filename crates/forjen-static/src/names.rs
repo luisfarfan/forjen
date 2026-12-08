@@ -249,8 +249,7 @@ impl<'a, 't> Pass<'a, 't> {
     // --- imports --------------------------------------------------------------------------------------
 
     fn unused_imports(&self, rule: &UnusedImport, root: Node<'_>, path: &str) -> Vec<Spot> {
-        let file = path.rsplit('/').next().unwrap_or(path);
-        if rule.skip_files.iter().any(|name| name == file) {
+        if self.lang.skips_unused_imports(path) {
             return Vec::new();
         }
         let exported = self.exports(rule, root);
