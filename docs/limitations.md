@@ -99,8 +99,9 @@ Stated plainly, so that nobody has to discover them.
   times of the mutated file are set into the future so that build caches see each mutant as new.
 - A function is followed from one profile to the next by its path and name, and by its `invariant` when it
   moved or was renamed in the same change: a renamed critical function is followed only when it is shown to
-  have left the code and the change declares a function that is shown to be in the code now and not before,
-  under the same invariant and with the same test command. That is a judgement of the profile's text and of whether the names
+  have left the code and the change declares a function whose body is the one that left, under the same
+  invariant and with the same test command. A function renamed and rewritten at once, or one that calls
+  itself by name, is not recognised: its change needs the decision a loosening needs. That is a judgement of the profile's text and of whether the names
   exist, not of what the new function does; what cannot be read counts as not shown. `min_score` is compared
   only when both profiles declare functions.
 
@@ -127,6 +128,9 @@ The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short
   logs, cancel and pause each other's runs, misreport them and withhold history. They cannot change the
   queue's settings, which are `/etc/forjen/config.toml`, root's. They cannot make another user's FORJEN
   run a command, write or remove outside the queue, or signal a process that does not name the run.
+- One queue for several users needs a Linux with `fs.protected_hardlinks = 1`. On macOS, and on a Linux
+  without it, a machine file is refused and each user has a queue of their own: two users of one Mac are
+  kept apart only by the net that makes one queue wait for another's run.
 - A shared queue is laid out by root (`ledger/`, `logs/` and `tmp/` in a directory only root writes in):
   FORJEN has no command that does it, and a queue made any other way is refused with the commands that
   make it right.

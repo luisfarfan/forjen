@@ -221,10 +221,11 @@ The three that protect evidence and critical code, in detail:
   measured code, with a `[[policy_change]]` entry. The exception is a function that moved or was renamed
   in the same change. It is followed, and the difference is neutral and shown in the report as
   `… is now …`, only when all of these are shown: the function is no longer in its file in the code of
-  the change, the change declares another function that is in the code of the change and was not in the
-  code it started from, and that function has the same `invariant` and the same `test` command as the
-  one it replaces. A function that was already there is another function named in its place, not the
-  one that left. Anything that cannot be
+  the change, the change declares another function that is in the code of the change with the same
+  body the one that left had (as written, whatever its indentation), and that function has the same
+  `invariant` and the same `test` command as the one it replaces. A function with another body is
+  another function named in its place, not the one that left: renaming a critical function and
+  rewriting it are two changes. Anything that cannot be
   read (a file that does not parse, one that cannot be fetched, a language the profile does not know)
   counts as not shown, on either side. A function that is still in its file and is dropped from the
   profile is a loosening even if another is added, and so is a successor that is not in the code or that

@@ -85,6 +85,14 @@ process's environment, in this order:
   command instead of root, they are a queue for that user alone (FORJEN's own tests do this). A user's
   own queue (case 3) is created private to the user (directory `700`, files `600`), with the ledger
   directly in it.
+- **A queue is shared only where the system refuses a second name for another user's file.** The
+  ledger is a file every user of the queue opens to write, in a directory they all write. A hard link
+  is not a symbolic link, and refusing links does not stop it: a user could remove a ledger file and
+  give its name to a file of somebody else's, for whoever opens the ledger next to write in. Linux
+  refuses such a link with `fs.protected_hardlinks = 1` (the setting of the common distributions), and
+  FORJEN follows a machine file only there: on a Linux without it, and on macOS, the declaration stops
+  every command that needs the queue and says why, and without the declaration each user has a queue
+  of their own. A ledger file that has a second name anyway is not opened.
 - **What is in a shared queue, and with which permissions**, whatever the umask of the process:
 
   | What | Mode | Why |
@@ -371,8 +379,9 @@ the user's alone (a queue apart placed in a directory a group writes). There a r
 signalled only if the process itself names the run: its environment contains `FORJEN_RUN_ID` with that run's identifier, which only its user
 (or root) can read, in `/proc/<pid>/environ`. A process that does not, or whose environment cannot be
 read, is reported as an `unproven-processes` incident and left running, and the run is left `orphaned`
-instead of closed. On macOS there is no such file to read, so a shared queue never signals a process
-there: it only reports. The consequence is that each user's own maintenance (or root's) closes that
+instead of closed. On macOS there is no such file to read, so a queue whose ledger others may write
+never signals a process there: it only reports (and no queue is shared there at all, see [One queue
+per machine](#one-queue-per-machine)). The consequence is that each user's own maintenance (or root's) closes that
 user's orphans; another user's maintenance reports them and leaves them alone.
 
 ### Pressure while runs are going
@@ -745,6 +754,7 @@ format is the stable one.
 | Memory pressure | pressure stall information, when the kernel has it: the worse of the machine's and the memory cgroup's own | the system's level |
 | Machine identifier (a queue belongs to one machine) | `/etc/machine-id`, else `/var/lib/dbus/machine-id`; none in many containers | `kern.uuid` |
 | Supervisors of other queues | read from `/proc/*/cmdline` | read from `ps` |
+| One queue for several users | with `fs.protected_hardlinks = 1` | **not available: each user has a queue** |
 | Periodic maintenance | systemd service and timer | launchd LaunchAgent |
 | tmpfs and shared memory | measured | **not reported: the rule does not apply** |
 | Kills for memory | cgroup and kernel counters, kernel log | **no evidence available** |

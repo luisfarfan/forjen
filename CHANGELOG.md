@@ -59,7 +59,9 @@ baseline. Anything that read the output of 0.2.0-rc.1 has to follow the changes 
     logs or a run's temporary files are; `ledger/` is the group's and not sticky (Linux refuses a ledger
     several users write in a sticky directory), `logs/` and `tmp/` are sticky. Any other layout is
     refused with those commands in the message. A user's own queue keeps its ledger directly in its
-    directory, as before.
+    directory, as before. A machine file is followed only where the system refuses a hard link to
+    another user's file (Linux with `fs.protected_hardlinks = 1`): elsewhere, macOS included, it stops
+    every command that needs the queue, and each user has a queue of their own without it.
   - The settings of the machine's queue are read only from `/etc/forjen/config.toml`, beside the
     declaration: root's, not writable by others, in a directory that is root's, opened without following a
     link. Nothing inside the shared queue is read as settings, because settings name commands each of
@@ -153,8 +155,8 @@ baseline. Anything that read the output of 0.2.0-rc.1 has to follow the changes 
   measured code, with a `[[policy_change]]` entry. So is changing a mutation target's `test` command,
   because another command may be one that no mutant survives. A critical function renamed or moved in the
   same change is followed (and neutral) only when it is shown to have left the code and the change
-  declares a function shown to be in the code now and not before, under the same invariant and with the
-  same test command; anything that cannot be read counts as not shown. `forjen mutate --base`
+  declares a function whose body is the one that left, under the same invariant and with the same test
+  command; anything that cannot be read counts as not shown. `forjen mutate --base`
   judges with the higher of the base's and the head's `min_score`, and fails a change that stops
   declaring a function it still has, without running a command nobody approved. A report the profile
   names is owed by every verification: one that is absent gives exit `126` and no verdict.
