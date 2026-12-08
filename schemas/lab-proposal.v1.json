@@ -50,6 +50,71 @@
       ],
       "type": "object"
     },
+    "Distribution": {
+      "additionalProperties": false,
+      "description": "How one item of a pack is distributed.",
+      "properties": {
+        "agents": {
+          "description": "The agents it is written for (`claude`, `codex`). Empty: every agent of the profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "consumers": {
+          "default": [
+            "_all"
+          ],
+          "description": "Repository names or tags that receive it; `_all` for every repository.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "critical": {
+          "description": "A capability the team cannot go without: never retired by a proposal, whatever its use says.",
+          "type": "boolean"
+        },
+        "decision": {
+          "description": "The decision that placed or retired it.",
+          "type": "string"
+        },
+        "excludes": {
+          "description": "Tags a receiving repository must not have, with the same rule.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "origin": {
+          "description": "Where it comes from: `engineering` (written here), `vendored` or `third-party` (changed upstream,\nso the lab proposes no change to it), `repo`.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "Who answers for it, when not the pack's owner.",
+          "type": "string"
+        },
+        "requires": {
+          "description": "Tags a receiving repository must have. A repository that receives it without them is an error,\nnever a silent skip: the tags or the entry are wrong.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "active"
+        },
+        "used_by": {
+          "description": "Other items of the pack, of the same kind, that rely on it: it cannot be retired while one of\nthem is active.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Opportunity": {
       "additionalProperties": false,
       "description": "An opportunity: what the records suggest about the skills, before anyone writes a candidate.",
@@ -129,6 +194,27 @@
           "type": "string"
         }
       ]
+    },
+    "Status": {
+      "description": "Where in its life an item of a pack is. Only an active one is written into repositories.",
+      "oneOf": [
+        {
+          "enum": [
+            "active"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "under-review",
+          "description": "Being judged: kept in the pack, not distributed.",
+          "type": "string"
+        },
+        {
+          "const": "retired",
+          "description": "No longer distributed; a copy FORJEN wrote is removed by the next `update`.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -149,6 +235,13 @@
     },
     "created": {
       "type": "string"
+    },
+    "entries": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Distribution"
+      },
+      "description": "The entries of `pack.toml` the publication writes for its skills: who receives a new skill, the\nconsumers a consolidation keeps, a retirement. Part of the candidate: reviewed with its files.",
+      "type": "object"
     },
     "files": {
       "default": [],
@@ -195,6 +288,10 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "source": {
+      "description": "The pack's source directory it was drafted against, when not the pack installed on this machine:\na pack, or a skill, need not be installed to be judged.",
+      "type": "string"
     },
     "state": {
       "$ref": "#/$defs/ProposalState"

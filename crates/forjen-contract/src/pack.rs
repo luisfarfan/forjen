@@ -91,6 +91,24 @@ pub struct Distribution {
     /// The decision that placed or retired it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub decision: String,
+    /// Where it comes from: `engineering` (written here), `vendored` or `third-party` (changed upstream,
+    /// so the lab proposes no change to it), `repo`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    /// Other items of the pack, of the same kind, that rely on it: it cannot be retired while one of
+    /// them is active.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+    /// A capability the team cannot go without: never retired by a proposal, whatever its use says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub critical: bool,
+}
+
+impl Distribution {
+    /// Changed upstream: a local change would be lost or would fork it.
+    pub fn foreign(&self) -> bool {
+        matches!(self.origin.as_str(), "vendored" | "third-party")
+    }
 }
 
 impl Default for Distribution {
@@ -103,6 +121,9 @@ impl Default for Distribution {
             agents: Vec::new(),
             owner: String::new(),
             decision: String::new(),
+            origin: String::new(),
+            used_by: Vec::new(),
+            critical: false,
         }
     }
 }

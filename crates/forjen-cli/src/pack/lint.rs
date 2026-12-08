@@ -10,7 +10,6 @@ use forjen_contract::pack::{Level, LintFinding, LintReport, PackManifest, Receiv
 use forjen_engine::redact::Redactor;
 use forjen_lab::evaluate::{MAX_DESCRIPTION, front_matter};
 use forjen_lab::similarity;
-use forjen_static::safe;
 
 use super::items::{self, AgentFile, PackFile};
 
@@ -33,10 +32,7 @@ fn finding(level: Level, path: &str, message: impl Into<String>) -> LintFinding 
 fn read(target: &str) -> Result<BTreeMap<String, String>, String> {
     let dir = Path::new(target);
     if dir.is_dir() {
-        return Ok(safe::walk(dir, &|_| false)
-            .into_iter()
-            .filter_map(|path| safe::read_text(dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text)))
-            .collect());
+        return super::source::read(dir);
     }
     super::local_pack(target)
 }

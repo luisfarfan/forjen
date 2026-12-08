@@ -46,6 +46,10 @@
           },
           "type": "array"
         },
+        "critical": {
+          "description": "A capability the team cannot go without: never retired by a proposal, whatever its use says.",
+          "type": "boolean"
+        },
         "decision": {
           "description": "The decision that placed or retired it.",
           "type": "string"
@@ -56,6 +60,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "origin": {
+          "description": "Where it comes from: `engineering` (written here), `vendored` or `third-party` (changed upstream,\nso the lab proposes no change to it), `repo`.",
+          "type": "string"
         },
         "owner": {
           "description": "Who answers for it, when not the pack's owner.",
@@ -71,6 +79,13 @@
         "status": {
           "$ref": "#/$defs/Status",
           "default": "active"
+        },
+        "used_by": {
+          "description": "Other items of the pack, of the same kind, that rely on it: it cannot be retired while one of\nthem is active.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

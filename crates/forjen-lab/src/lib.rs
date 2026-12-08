@@ -11,6 +11,7 @@ pub mod analyze;
 pub mod collect;
 pub mod evaluate;
 pub mod extension;
+pub mod governance;
 pub mod opportunity;
 pub mod proposal;
 pub mod shape;

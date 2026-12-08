@@ -7,6 +7,31 @@
         "reject"
       ],
       "type": "string"
+    },
+    "EvalLevel": {
+      "description": "How much an evaluation shows, each level including the ones before it.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "Not even its form holds.",
+          "type": "string"
+        },
+        {
+          "const": "structural",
+          "description": "It is well formed, in scope, within budget and hides nothing: no case judged its behaviour.",
+          "type": "string"
+        },
+        {
+          "const": "no-regression",
+          "description": "Cases of its skills were judged and none got worse, nor did any case of the other skills.",
+          "type": "string"
+        },
+        {
+          "const": "improvement",
+          "description": "Besides, it does better: more cases hold than before, or replayed answers score higher with an\ninterval above zero and a sign test under 0.05.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -25,6 +50,16 @@
     "evaluation": {
       "description": "Digest of the evaluation the reviewer saw.",
       "type": "string"
+    },
+    "how": {
+      "default": "",
+      "description": "How the reviewer was known to be a person: at a terminal of their own, or by the fingerprint of\nthe evaluation they pinned where the command runs.",
+      "type": "string"
+    },
+    "level": {
+      "$ref": "#/$defs/EvalLevel",
+      "default": "none",
+      "description": "What that evaluation showed."
     },
     "proposal": {
       "type": "string"

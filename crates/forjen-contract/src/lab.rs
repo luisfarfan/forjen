@@ -357,6 +357,14 @@ pub struct Proposal {
     /// skills changed since is refused: the change would undo someone else's.
     #[serde(default)]
     pub base: String,
+    /// The pack's source directory it was drafted against, when not the pack installed on this machine:
+    /// a pack, or a skill, need not be installed to be judged.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// The entries of `pack.toml` the publication writes for its skills: who receives a new skill, the
+    /// consumers a consolidation keeps, a retirement. Part of the candidate: reviewed with its files.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub entries: BTreeMap<String, crate::pack::Distribution>,
 }
 
 /// The verdict of an evaluation or of one of its checks: a failure outranks "unable", which outranks a pass.
@@ -401,11 +409,50 @@ pub struct Evaluation {
     pub suite: String,
     pub evaluator: String,
     pub at: String,
+    /// Digest of every file of the pack the candidate was judged against: budgets, duplicates and routes
+    /// depend on the other skills too.
+    #[serde(default)]
+    pub pack: String,
+    /// Digest of the answers to replayed cases it judged (kept beside the proposal); empty without any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub evidence: String,
     pub checks: Vec<EvalCheck>,
     /// The paired comparison of baseline and candidate over the replayed cases, when there were any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison>,
+    /// What the evidence shows, and what this kind of change needs it to show before it is approved.
+    #[serde(default)]
+    pub level: EvalLevel,
+    #[serde(default)]
+    pub required: EvalLevel,
     pub verdict: EvalVerdict,
+}
+
+/// How much an evaluation shows, each level including the ones before it.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum EvalLevel {
+    /// Not even its form holds.
+    #[default]
+    None,
+    /// It is well formed, in scope, within budget and hides nothing: no case judged its behaviour.
+    Structural,
+    /// Cases of its skills were judged and none got worse, nor did any case of the other skills.
+    NoRegression,
+    /// Besides, it does better: more cases hold than before, or replayed answers score higher with an
+    /// interval above zero and a sign test under 0.05.
+    Improvement,
+}
+
+impl EvalLevel {
+    pub fn name(self) -> &'static str {
+        match self {
+            EvalLevel::None => "none",
+            EvalLevel::Structural => "structural",
+            EvalLevel::NoRegression => "no-regression",
+            EvalLevel::Improvement => "improvement",
+        }
+    }
 }
 
 /// Each replayed case scored with the baseline and with the candidate. Descriptive: the interval is a
@@ -443,8 +490,15 @@ pub struct Review {
     pub candidate: String,
     /// Digest of the evaluation the reviewer saw.
     pub evaluation: String,
+    /// What that evaluation showed.
+    #[serde(default)]
+    pub level: EvalLevel,
     pub decision: Decision,
     pub reviewer: String,
+    /// How the reviewer was known to be a person: at a terminal of their own, or by the fingerprint of
+    /// the evaluation they pinned where the command runs.
+    #[serde(default)]
+    pub how: String,
     pub at: String,
     pub reason: String,
 }

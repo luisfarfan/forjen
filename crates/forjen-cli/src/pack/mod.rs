@@ -15,6 +15,8 @@ use crate::context::{self, Ctx};
 pub mod history;
 pub mod items;
 pub mod lint;
+pub mod manifest;
+pub mod source;
 
 pub use items::{AgentFile, PackFile};
 
@@ -75,7 +77,7 @@ pub fn show(name: &str) -> Result<i32, String> {
 }
 
 /// File names a pack may hold. Packs are data: nothing in one is ever executed.
-fn pack_file_allowed(path: &str) -> bool {
+pub(crate) fn pack_file_allowed(path: &str) -> bool {
     path == "pack.toml"
         || path == "remediation.toml"
         || (path.starts_with("stacks/") && path.ends_with(".toml"))
@@ -157,10 +159,7 @@ pub(crate) fn replace(name: &str, files: &BTreeMap<String, String>) -> Result<()
 /// Copies a pack from a directory into this machine's packs, after checking that it is only data.
 pub fn add(dir: &Path) -> Result<i32, String> {
     let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
-    let files: BTreeMap<String, String> = safe::walk(&dir, &|_| false)
-        .into_iter()
-        .filter_map(|path| safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text)))
-        .collect();
+    let files = source::read(&dir)?;
     let name = install_pack(&files)?;
     println!("Added pack {name} ({} file(s)). List it under [harness] packs in a profile to use it.", files.len());
     Ok(exit::PASS)

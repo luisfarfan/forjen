@@ -30,6 +30,16 @@ pub fn digest(files: &BTreeMap<String, String>, removes: &[String]) -> String {
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Digest of a whole candidate: its files, its removals, and the entries of `pack.toml` it writes. A
+/// candidate without entries keeps the digest of its files.
+pub fn candidate(files: &BTreeMap<String, String>, removes: &[String], entries: &BTreeMap<String, forjen_contract::pack::Distribution>) -> String {
+    let files = digest(files, removes);
+    if entries.is_empty() {
+        return files;
+    }
+    sha256(&format!("{files}\0entries\0{}", serde_json::to_string(entries).unwrap_or_default()))
+}
+
 pub fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }

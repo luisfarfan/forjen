@@ -31,11 +31,14 @@ fn plain_part(part: &str) -> bool {
 
 /// The item a path of a pack is: its kind, its name, and its path inside the item (`SKILL.md`,
 /// `references/api.md`, or the file of a rule or a command).
+/// How deep the files beside a skill's `SKILL.md` may go (`references/a/b/c/d/e.md` is six).
+pub const MAX_SKILL_DEPTH: usize = 6;
+
 pub fn agent_file(path: &str) -> Option<(AgentFile, &str, &str)> {
     let parts: Vec<&str> = path.split('/').collect();
     let (kind, name, rel) = match parts.as_slice() {
         ["skills", name, "SKILL.md"] => (AgentFile::Skill, *name, "SKILL.md"),
-        ["skills", name, rest @ ..] if (1..=3).contains(&rest.len()) && rest.iter().all(|p| plain_part(p)) => {
+        ["skills", name, rest @ ..] if (1..=MAX_SKILL_DEPTH).contains(&rest.len()) && rest.iter().all(|p| plain_part(p)) => {
             (AgentFile::SkillFile, *name, &path["skills/".len() + name.len() + 1..])
         }
         ["rules", file] => (AgentFile::Rule, file.strip_suffix(".md")?, *file),
@@ -114,12 +117,8 @@ pub fn validate(manifest: &PackManifest, files: &BTreeMap<String, String>) -> Re
             if !has(kind, name) && entry.status != Status::Retired {
                 return Err(format!("pack.toml: [{group}.{name}] names nothing the pack holds"));
             }
-            if let Some(tag) = entry.requires.iter().find(|t| entry.excludes.contains(t)) {
-                return Err(format!("pack.toml: [{group}.{name}] requires and excludes {tag:?}"));
-            }
-            if entry.consumers.is_empty() {
-                return Err(format!("pack.toml: [{group}.{name}] has no consumers (`_all` for every repository)"));
-            }
+            entry_holds(group, name, entry)?;
+            dependents_hold(group, name, entry, entries, &|n| has(kind, n))?;
         }
     }
     for path in files.keys() {
@@ -127,6 +126,40 @@ pub fn validate(manifest: &PackManifest, files: &BTreeMap<String, String>) -> Re
             && !files.contains_key(&format!("skills/{name}/SKILL.md"))
         {
             return Err(format!("{path}: a file of a skill sits beside its SKILL.md, and skills/{name}/SKILL.md is not there"));
+        }
+    }
+    Ok(())
+}
+
+/// What one entry says is coherent on its own.
+fn entry_holds(group: &str, name: &str, entry: &Distribution) -> Result<(), String> {
+    if let Some(tag) = entry.requires.iter().find(|t| entry.excludes.contains(t)) {
+        return Err(format!("pack.toml: [{group}.{name}] requires and excludes {tag:?}"));
+    }
+    if entry.consumers.is_empty() {
+        return Err(format!("pack.toml: [{group}.{name}] has no consumers (`_all` for every repository)"));
+    }
+    if entry.critical && entry.status == Status::Retired {
+        return Err(format!("pack.toml: [{group}.{name}] is critical and retired: a person decides one or the other"));
+    }
+    Ok(())
+}
+
+/// The items that rely on this one exist, and none of them is left active without it.
+fn dependents_hold(
+    group: &str,
+    name: &str,
+    entry: &Distribution,
+    entries: &BTreeMap<String, Distribution>,
+    held: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    for user in &entry.used_by {
+        let status = entries.get(user).map(|e| e.status);
+        if status.is_none() && !held(user) {
+            return Err(format!("pack.toml: [{group}.{name}] is used by {user:?}, which the pack does not have"));
+        }
+        if entry.status == Status::Retired && status != Some(Status::Retired) {
+            return Err(format!("pack.toml: [{group}.{name}] is retired while {user:?}, which uses it, is not"));
         }
     }
     Ok(())
@@ -142,9 +175,16 @@ mod tests {
         assert_eq!(agent_file("skills/release/references/api.md"), Some((AgentFile::SkillFile, "release", "references/api.md")));
         assert_eq!(agent_file("rules/10-commits.md"), Some((AgentFile::Rule, "10-commits", "10-commits.md")));
         assert_eq!(agent_file("commands/ship.md"), Some((AgentFile::Command, "ship", "ship.md")));
-        for refused in
-            ["skills/forjen-start/SKILL.md", "skills/Release/SKILL.md", "skills/a/.env", "skills/a/../b.md", "skills/a/b/c/d/e.md", "rules/x.txt"]
-        {
+        // As deep as the files of Engineering's skills go (scripts/data/fonts/…), and no deeper.
+        assert_eq!(agent_file("skills/a/b/c/d/e/f/g.md").map(|(k, ..)| k), Some(AgentFile::SkillFile));
+        for refused in [
+            "skills/forjen-start/SKILL.md",
+            "skills/Release/SKILL.md",
+            "skills/a/.env",
+            "skills/a/../b.md",
+            "skills/a/b/c/d/e/f/g/h.md",
+            "rules/x.txt",
+        ] {
             assert_eq!(agent_file(refused), None, "{refused}");
         }
     }
@@ -159,5 +199,18 @@ mod tests {
         assert!(validate(&manifest("[skills.gone]\nstatus = \"retired\"\n"), &only_a).is_ok(), "a retired skill may have left the pack");
         assert!(validate(&manifest("[skills.a]\nrequires = [\"x\"]\nexcludes = [\"x\"]\n"), &only_a).is_err());
         assert!(validate(&manifest("[skills.a]\nconsumers = []\n"), &only_a).is_err());
+    }
+
+    #[test]
+    fn what_other_items_rely_on_or_the_team_cannot_lose_stays() {
+        let files = BTreeMap::from([("skills/a/SKILL.md".to_string(), String::new()), ("skills/b/SKILL.md".to_string(), String::new())]);
+        let manifest = |extra: &str| toml::from_str::<PackManifest>(&format!("name = \"p\"\nversion = \"1\"\nlicense = \"x\"\n{extra}")).unwrap();
+        assert!(validate(&manifest("[skills.a]\nused_by = [\"b\"]\n"), &files).is_ok());
+        assert!(validate(&manifest("[skills.a]\nused_by = [\"nobody\"]\n"), &files).unwrap_err().contains("does not have"));
+        let orphaned = validate(&manifest("[skills.a]\nstatus = \"retired\"\nused_by = [\"b\"]\n"), &files).unwrap_err();
+        assert!(orphaned.contains("retired while \"b\""), "{orphaned}");
+        let both = "[skills.a]\nstatus = \"retired\"\nused_by = [\"b\"]\n[skills.b]\nstatus = \"retired\"\n";
+        assert!(validate(&manifest(both), &files).is_ok(), "retired together");
+        assert!(validate(&manifest("[skills.a]\nstatus = \"retired\"\ncritical = true\n"), &files).unwrap_err().contains("critical"));
     }
 }

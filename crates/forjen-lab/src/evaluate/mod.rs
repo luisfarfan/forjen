@@ -8,7 +8,7 @@ pub mod suite;
 
 use std::collections::BTreeMap;
 
-use forjen_contract::lab::{Comparison, EvalCheck, EvalVerdict, ProposalKind};
+use forjen_contract::lab::{Comparison, EvalCheck, EvalLevel, EvalVerdict, ProposalKind};
 
 use crate::opportunity::SkillInfo;
 use suite::{CaseKind, Expect, Suite};
@@ -105,47 +105,72 @@ fn documents(subject: &Subject) -> EvalCheck {
     pass_or_fail("document", problems)
 }
 
-/// The skill's text before and after: today's, and the candidate's (none when it is retired).
+/// Where a skill's requests go once the candidate is in: to itself, or for a skill a consolidation folds
+/// in, to the skill that stays.
+fn home<'a>(subject: &'a Subject, skill: &'a str) -> &'a str {
+    match subject.skills.split_first() {
+        Some((target, merged)) if subject.kind == ProposalKind::Consolidate && merged.iter().any(|m| m == skill) => target,
+        _ => skill,
+    }
+}
+
+/// The skill's text before and after: today's, and the candidate's (none when it is retired; the text of
+/// the skill that stays when it is folded into another).
 fn texts<'a>(subject: &'a Subject, skill: &str) -> (Option<&'a str>, Option<&'a str>) {
-    let path = format!("skills/{skill}/SKILL.md");
-    let before = subject.inventory.iter().find(|s| s.name == skill).map(|s| s.text.as_str());
+    let now = |name: &str| subject.inventory.iter().find(|s| s.name == name).map(|s| s.text.as_str());
+    let home = home(subject, skill);
+    let path = format!("skills/{home}/SKILL.md");
     let after = match subject.files.get(&path) {
         Some(text) => Some(text.as_str()),
         None if subject.removes.contains(&path) => None,
-        None => before,
+        None => now(home),
     };
-    (before, after)
+    (now(skill), after)
+}
+
+/// What the cases of one suite showed: the check, and how many cases hold now that did not before.
+struct Judged {
+    check: EvalCheck,
+    cases: usize,
+    gained: usize,
 }
 
 /// Cases on the skill's own text: the candidate must satisfy each, and every case today's skill satisfies.
-fn document_cases(subject: &Subject, suite: &Suite) -> EvalCheck {
+fn document_cases(subject: &Subject, suite: &Suite) -> Judged {
     let (before, after) = texts(subject, &suite.skill);
-    let mut problems = Vec::new();
+    let (mut problems, mut cases, mut gained) = (Vec::new(), 0, 0);
     for case in suite.cases.iter().filter(|c| c.kind == CaseKind::Document) {
+        cases += 1;
         let now = after.map_or(0.0, |text| judge::score(&case.checks, text));
         let was = before.map_or(0.0, |text| judge::score(&case.checks, text));
         if now < 1.0 && (subject.kind != ProposalKind::Retire || was >= 1.0) {
             problems.push(format!("{}: {:.0}% of its checks hold (today: {:.0}%)", case.id, now * 100.0, was * 100.0));
         }
+        gained += usize::from(now >= 1.0 && was < 1.0 && before.is_some());
     }
-    pass_or_fail(&format!("document-cases:{}", suite.skill), problems)
+    Judged { check: pass_or_fail(&format!("document-cases:{}", suite.skill), problems), cases, gained }
 }
 
 /// Cases of requests: where the words of every description lead them, today and with the candidate.
-fn trigger_cases(subject: &Subject, suite: &Suite) -> EvalCheck {
+fn trigger_cases(subject: &Subject, suite: &Suite) -> Judged {
     let after = route::inventory_after(subject);
-    let mut problems = Vec::new();
+    let home = home(subject, &suite.skill);
+    let exists = subject.inventory.iter().any(|s| s.name == suite.skill);
+    let (mut problems, mut cases, mut gained) = (Vec::new(), 0, 0);
     for case in suite.cases.iter().filter(|c| c.kind == CaseKind::Trigger) {
-        let chosen = route::route(&case.query, &after);
-        let right = match case.expect {
-            Expect::Select => chosen.as_deref() == Some(suite.skill.as_str()),
-            Expect::Avoid => chosen.as_deref() != Some(suite.skill.as_str()),
+        cases += 1;
+        let right = |chosen: Option<&str>, owner: &str| match case.expect {
+            Expect::Select => chosen == Some(owner),
+            Expect::Avoid => chosen != Some(owner),
         };
-        if !right {
+        let chosen = route::route(&case.query, &after);
+        if !right(chosen.as_deref(), home) {
             problems.push(format!("{}: {:?} leads to {}", case.id, case.query, chosen.unwrap_or_else(|| "no skill".into())));
+        } else if exists && !right(route::route(&case.query, subject.inventory).as_deref(), &suite.skill) {
+            gained += 1;
         }
     }
-    pass_or_fail(&format!("trigger-cases:{}", suite.skill), problems)
+    Judged { check: pass_or_fail(&format!("trigger-cases:{}", suite.skill), problems), cases, gained }
 }
 
 /// Replayed cases: each answered with today's skill and with the candidate. No case may get worse, and
@@ -189,33 +214,75 @@ fn replay_cases(suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Opt
     (check("replay-cases", verdict, detail), Some(comparison))
 }
 
-/// Every check of an evaluation, the comparison if cases were replayed, and the verdict.
+/// The significance a replayed comparison needs to count as an improvement.
+pub const IMPROVEMENT_P: f64 = 0.05;
+
+/// What an evaluation of this kind of change must show before a person may approve it: a change to what
+/// agents read must not make any case worse; a retirement, that the skills which stay still hold.
+pub fn required(kind: ProposalKind) -> EvalLevel {
+    if kind == ProposalKind::Retire { EvalLevel::Structural } else { EvalLevel::NoRegression }
+}
+
+/// The whole of an evaluation.
+pub struct Outcome {
+    pub checks: Vec<EvalCheck>,
+    pub comparison: Option<Comparison>,
+    pub level: EvalLevel,
+    pub required: EvalLevel,
+    pub verdict: EvalVerdict,
+}
+
+/// Every check of an evaluation, the comparison if cases were replayed, the level the evidence reaches
+/// and the verdict.
 ///
 /// The suites judged are those of the skills that stay: a retirement is judged by what it leaves to the
-/// other skills, never by the cases of the skill it removes. `extra` are the checks only the caller can
-/// make (characters a reviewer cannot see, the pack's budgets).
-pub fn evaluate(
-    subject: &Subject,
-    suites: &[Suite],
-    answers: Option<&Answers>,
-    extra: Vec<EvalCheck>,
-) -> (Vec<EvalCheck>, Option<Comparison>, EvalVerdict) {
+/// other skills, never by the cases of the skill it removes, and a consolidation judges the cases of the
+/// skills it folds in against the one that stays. `extra` are the checks only the caller can make
+/// (characters a reviewer cannot see, the pack's budgets).
+pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, extra: Vec<EvalCheck>) -> Outcome {
     let mut checks = vec![scope(subject), documents(subject)];
+    checks.extend(extra);
+    let form = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);
     let retired = |skill: &str| subject.kind == ProposalKind::Retire && subject.skills.iter().any(|s| s == skill);
     let judged: Vec<&Suite> = suites.iter().filter(|s| !retired(&s.skill)).collect();
+    let (mut own_cases, mut other_cases, mut gained) = (0, 0, 0);
     for suite in &judged {
-        checks.push(document_cases(subject, suite));
-        checks.push(trigger_cases(subject, suite));
-    }
-    let own = judged.iter().any(|s| subject.skills.contains(&s.skill));
-    if !own && subject.kind != ProposalKind::Retire {
-        checks.push(check("suite", EvalVerdict::Unable, "no suite of cases for the skills of this proposal: only their form was judged"));
+        for result in [document_cases(subject, suite), trigger_cases(subject, suite)] {
+            if subject.skills.contains(&suite.skill) {
+                own_cases += result.cases
+            } else {
+                other_cases += result.cases
+            }
+            gained += result.gained;
+            checks.push(result.check);
+        }
     }
     let (replay, comparison) = replay_cases(&judged, answers);
+    own_cases += comparison.as_ref().map_or(0, |c| c.cases as usize);
     checks.push(replay);
-    checks.extend(extra);
+    let cases_hold = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);
+    let judged_behaviour = if subject.kind == ProposalKind::Retire { other_cases > 0 } else { own_cases > 0 };
+    let better = comparison.as_ref().is_some_and(|c| c.delta > 0.0 && c.low > 0.0 && c.sign_p < IMPROVEMENT_P);
+    let level = match () {
+        _ if !form => EvalLevel::None,
+        _ if !cases_hold || !judged_behaviour => EvalLevel::Structural,
+        _ if (gained > 0 && subject.kind != ProposalKind::Create) || better => EvalLevel::Improvement,
+        _ => EvalLevel::NoRegression,
+    };
+    let required = required(subject.kind);
+    if cases_hold && level < required {
+        checks.push(check(
+            "level",
+            EvalVerdict::Unable,
+            format!(
+                "the evidence shows {} and a change of this kind needs {}: add cases of its skills (forjen lab suite) and judge it again",
+                level.name(),
+                required.name()
+            ),
+        ));
+    }
     let verdict = EvalVerdict::of(checks.iter().map(|c| c.verdict));
-    (checks, comparison, verdict)
+    Outcome { checks, comparison, level, required, verdict }
 }
 
 #[cfg(test)]

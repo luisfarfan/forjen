@@ -122,7 +122,18 @@ fn answers(lab: &Lab, baseline: &str, candidate: &str) -> String {
 }
 
 fn proposal_id(out: &str) -> String {
-    out.split_whitespace().find(|w| w.contains("-modify-")).unwrap().trim_end_matches(['.', ':']).to_string()
+    let kinds = ["-modify-", "-create-", "-retire-", "-consolidate-"];
+    out.split_whitespace().find(|w| kinds.iter().any(|k| w.contains(k))).unwrap().trim_end_matches(['.', ':']).to_string()
+}
+
+/// A person who reads an evaluation without a terminal pins its fingerprint where the command runs; the
+/// refusal says which.
+fn review_pinned(lab: &Lab, id: &str, reason: &str) -> String {
+    let refused = lab.forjen(&["lab", "review", id, "--approve", "--reason", reason], &[("USER", "reviewer")]);
+    assert!(refused.code != 0 && refused.err.contains("no terminal"), "a review needs a person at a terminal: {}", refused.err);
+    let fingerprint = refused.err.split("--fingerprint ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    assert!(lab.forjen(&["lab", "review", id, "--approve", "--reason", reason, "--fingerprint", "0000"], &[("USER", "reviewer")]).code != 0);
+    lab.ok(&["lab", "review", id, "--approve", "--reason", reason, "--fingerprint", &fingerprint], &[("USER", "reviewer")])
 }
 
 #[test]
@@ -178,7 +189,8 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     // Changed where it is kept, it is judged again; the answers it gives are compared with the skill's.
     let file = format!("home/lab/proposals/{id}/files/skills/api/SKILL.md");
     lab.put(&file, &(lab.read(&file) + "\n## Errors\n\nEach code, what it means and what to do.\n"));
-    assert!(lab.forjen(&["lab", "evaluate", &id], &[]).code == 126, "replayed cases without answers cannot be judged");
+    let evaluate = lab.forjen(&["lab", "evaluate", &id], &[]);
+    assert_eq!(evaluate.code, 0, "the answers kept beside it are judged again: {}", evaluate.out);
     let evaluate = lab.forjen(&["lab", "evaluate", &id, "--answers", &good], &[]);
     assert_eq!(evaluate.code, 0, "{}", evaluate.out);
     assert!(evaluate.out.contains("replayed 1 case(s)"), "{}", evaluate.out);
@@ -188,9 +200,17 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     assert!(agent.code != 0 && agent.err.contains("person"), "{}", agent.err);
     let author = lab.forjen(&["lab", "review", &id, "--approve", "--reason", "good"], &[]);
     assert!(author.code != 0 && author.err.contains("another person"), "{}", author.err);
-    lab.ok(&["lab", "review", &id, "--approve", "--reason", "keeps the errors and explains codes"], &[("USER", "reviewer")]);
+    assert!(review_pinned(&lab, &id, "keeps the errors and explains codes").contains("no-regression evidence"));
+    let review: serde_json::Value = serde_json::from_str(&lab.read(&format!("home/lab/proposals/{id}/review.json"))).unwrap();
+    assert_eq!((review["how"].as_str(), review["level"].as_str()), (Some("pinned"), Some("no-regression")));
 
-    // What was approved is what is published: an edit after the review, or a changed suite, is refused.
+    // What was approved is what is published: an edit after the review, other answers, or a changed suite,
+    // is refused.
+    let kept = format!("home/lab/proposals/{id}/evidence/candidate/api/explains-a-code.md");
+    let answered = lab.read(&kept);
+    lab.put(&kept, "Something else.");
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &lab.path("source").to_string_lossy()], &[]).err.contains("answers it judged"));
+    lab.put(&kept, &answered);
     let approved = lab.read(&file);
     lab.put(&file, &(approved.clone() + "\nOne more line.\n"));
     let to = lab.path("source").to_string_lossy().into_owned();
@@ -244,4 +264,75 @@ printf '{"accepted": true, "gate_action": "accept", "baseline": 0.5, "candidate"
     let good = answers(&lab, "An error.", "Error 42: the quota is spent.");
     assert_eq!(lab.forjen(&["lab", "evaluate", &id, "--answers", &good], &[]).code, 0, "FORJEN judges it again");
     assert!(Path::new(&lab.path("home/lab/proposals").join(&id)).is_dir());
+}
+
+/// A skill created for the repositories a person named, folded with another, and retired, in a pack that
+/// is not installed on this machine: each publication writes the entries of `pack.toml` reviewed with it.
+#[test]
+fn the_life_of_a_skill_respects_who_receives_it() {
+    let lab = Lab::new();
+    lab.put(
+        "source/pack.toml",
+        "# House rules.\nname = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\n\n[skills.api]\nconsumers = [\"backend\"]\ncritical = true\n",
+    );
+    lab.put("source/skills/api/SKILL.md", "---\nname: api\ndescription: Work on the api and its errors.\n---\n\n# api\n");
+    lab.put("source/skills/web/SKILL.md", "---\nname: web\ndescription: Build screens of the web.\n---\n\n# web\n");
+    let source = lab.path("source").to_string_lossy().into_owned();
+    lab.put("suite.toml", "schema = 1\nskill = \"release\"\n[[case]]\nid = \"r\"\nkind = \"trigger\"\nquery = \"prepare a release and tag it\"\n");
+    let suite = lab.path("suite.toml").to_string_lossy().into_owned();
+    assert!(lab.forjen(&["lab", "suite", &suite, "--pack", "house", "--source", &source], &[]).err.contains("--new"));
+    lab.ok(&["lab", "suite", &suite, "--pack", "house", "--source", &source, "--new"], &[]);
+
+    // Created: for the repositories named, never for every repository by default.
+    lab.put("new/skills/release/SKILL.md", "---\nname: release\ndescription: Prepare a release and tag it.\n---\n\n# release\n");
+    let new = lab.path("new").to_string_lossy().into_owned();
+    let propose = ["lab", "propose", "--from", &new, "--pack", "house", "--source", &source, "--kind", "create", "--skill", "release"];
+    assert!(lab.forjen(&propose, &[]).err.contains("reaches nobody by default"));
+    assert!(lab.forjen(&[&propose[..], &["--consumers", "_all"]].concat(), &[]).err.contains("change of its own"));
+    let id = proposal_id(&lab.ok(&[&propose[..], &["--consumers", "backend,proxima-api"]].concat(), &[]));
+    let evaluate = lab.forjen(&["lab", "evaluate", &id], &[]);
+    assert_eq!(evaluate.code, 0, "{}", evaluate.out);
+    assert!(evaluate.out.contains("evidence: no-regression"), "{}", evaluate.out);
+    review_pinned(&lab, &id, "named consumers only");
+    lab.ok(&["lab", "publish", &id], &[]);
+    let manifest = lab.read("source/pack.toml");
+    assert!(manifest.starts_with("# House rules.\nname = \"house\"\nversion = \"1.1.0\"\n"), "{manifest}");
+    assert!(manifest.contains("[skills.release]\nstatus = \"active\"\nconsumers = [\"backend\", \"proxima-api\"]"), "{manifest}");
+    let lint = |tags: &str| lab.ok(&["pack", "lint", &source, "--repo", "web-app", "--tags", tags, "--json"], &[]);
+    assert!(!lint("frontend").contains("skills/release/SKILL.md"), "a repository nobody named does not receive it");
+    assert!(lint("backend").contains("skills/release/SKILL.md"));
+
+    // Folded together: the skill that stays keeps every repository either reached.
+    lab.put(
+        "both/skills/release/SKILL.md",
+        "---\nname: release\ndescription: Prepare a release and tag it; build screens of the web.\n---\n\n# release\n",
+    );
+    let both = lab.path("both").to_string_lossy().into_owned();
+    let consolidate = ["lab", "propose", "--from", &both, "--pack", "house", "--source", &source, "--kind", "consolidate", "--skill", "release,web"];
+    let id = proposal_id(&lab.ok(&consolidate, &[]));
+    assert_eq!(lab.forjen(&["lab", "evaluate", &id], &[]).code, 0);
+    review_pinned(&lab, &id, "one skill for both");
+    lab.ok(&["lab", "publish", &id], &[]);
+    let manifest = lab.read("source/pack.toml");
+    assert!(
+        manifest.contains("[skills.release]\nstatus = \"active\"\nconsumers = [\"_all\"]") && manifest.contains("[skills.web]\nstatus = \"retired\""),
+        "{manifest}"
+    );
+    assert!(!lab.path("source/skills/web").exists());
+
+    // Retired: never a critical skill.
+    fs::create_dir_all(lab.path("empty")).unwrap();
+    let empty = lab.path("empty").to_string_lossy().into_owned();
+    let retire = ["lab", "propose", "--from", &empty, "--pack", "house", "--source", &source, "--kind", "retire", "--skill", "api"];
+    let critical = lab.forjen(&retire, &[]);
+    assert!(critical.err.contains("critical"), "{}", critical.err);
+    lab.put("source/pack.toml", &lab.read("source/pack.toml").replace("critical = true\n", ""));
+    let id = proposal_id(&lab.ok(&retire, &[]));
+    let evaluate = lab.forjen(&["lab", "evaluate", &id], &[]);
+    assert_eq!(evaluate.code, 0, "{}", evaluate.out);
+    review_pinned(&lab, &id, "nobody uses it");
+    lab.ok(&["lab", "publish", &id], &[]);
+    assert!(lab.read("source/pack.toml").contains("[skills.api]\nstatus = \"retired\"\nconsumers = [\"backend\"]"));
+    lab.ok(&["pack", "add", &source], &[]);
+    assert!(lab.ok(&["pack", "show", "house"], &[]).contains("1.3.0"));
 }

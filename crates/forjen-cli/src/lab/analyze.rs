@@ -87,8 +87,11 @@ pub(crate) struct Found {
     pub list: Vec<Opportunity>,
 }
 
-pub fn opportunities(pack: &str, since_days: f64, json: bool) -> Result<i32, String> {
-    let files = crate::pack::local_pack(pack)?;
+pub fn opportunities(pack: &str, source: Option<&std::path::Path>, since_days: f64, json: bool) -> Result<i32, String> {
+    let files = match source {
+        Some(dir) => crate::pack::source::read(dir)?,
+        None => crate::pack::local_pack(pack)?,
+    };
     let skills = super::skills_of(pack, &files);
     let report = report(since_days)?;
     let list = opportunity::find(&super::recent(since_days), &skills, &report.insights, &Thresholds::default());

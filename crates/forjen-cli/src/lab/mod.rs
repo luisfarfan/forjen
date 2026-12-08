@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use forjen_contract::lab::Session;
 use forjen_lab::evaluate::suite::Suite;
 use forjen_lab::opportunity::SkillInfo;
@@ -21,6 +21,46 @@ mod analyze;
 mod extend;
 mod ingest;
 mod proposals;
+
+/// Who receives a skill a proposal creates. Nobody by default: a new skill reaches the repositories a
+/// person names, never every repository.
+#[derive(Args, Default)]
+pub struct Give {
+    /// Repository names or tags that receive the new skill.
+    #[arg(long, value_delimiter = ',')]
+    consumers: Vec<String>,
+    /// Tags a receiving repository must have.
+    #[arg(long, value_delimiter = ',')]
+    requires: Vec<String>,
+    /// Tags a receiving repository must not have.
+    #[arg(long, value_delimiter = ',')]
+    excludes: Vec<String>,
+    /// The agents it is written for (claude, codex); default every agent of a profile.
+    #[arg(long, value_delimiter = ',')]
+    agents: Vec<String>,
+    /// Who answers for it.
+    #[arg(long, default_value = "")]
+    owner: String,
+    /// Publish it kept in the pack but not distributed (`under-review`), for a person to activate.
+    #[arg(long)]
+    staged: bool,
+}
+
+impl Give {
+    fn distribution(self) -> Option<forjen_contract::pack::Distribution> {
+        use forjen_contract::pack::{Distribution, Status};
+        (!self.consumers.is_empty()).then(|| Distribution {
+            status: if self.staged { Status::UnderReview } else { Status::Active },
+            consumers: self.consumers,
+            requires: self.requires,
+            excludes: self.excludes,
+            agents: self.agents,
+            owner: self.owner,
+            origin: "engineering".into(),
+            ..Distribution::default()
+        })
+    }
+}
 
 #[derive(Subcommand)]
 pub enum LabCommand {
@@ -60,6 +100,9 @@ pub enum LabCommand {
     Opportunities {
         #[arg(long)]
         pack: String,
+        /// The pack's source directory, when it is not installed here.
+        #[arg(long)]
+        source: Option<PathBuf>,
         #[arg(long, default_value_t = 90.0)]
         since_days: f64,
         #[arg(long)]
@@ -81,6 +124,11 @@ pub enum LabCommand {
         skill: Option<Vec<String>>,
         #[arg(long)]
         summary: Option<String>,
+        /// Draft it against the pack's source directory instead of the pack installed here.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[command(flatten)]
+        give: Give,
     },
     /// The proposals, or one of them.
     Proposals {
@@ -104,19 +152,29 @@ pub enum LabCommand {
         reject: bool,
         #[arg(long)]
         reason: String,
+        /// Without a terminal: the fingerprint of the evaluation a person read, pinned where this runs.
+        #[arg(long)]
+        fingerprint: Option<String>,
     },
     /// Write an approved proposal into the source directory of its pack, under a new version. Nothing
     /// installed changes.
     Publish {
         id: String,
+        /// The pack's source directory; default the one the proposal was drafted against.
         #[arg(long)]
-        to: PathBuf,
+        to: Option<PathBuf>,
     },
     /// Keep a suite of cases for a skill of a pack, outside every pack.
     Suite {
         file: PathBuf,
         #[arg(long)]
         pack: String,
+        /// The pack's source directory, when it is not installed here.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// For a skill a proposal would create: the pack does not have it yet.
+        #[arg(long)]
+        new: bool,
     },
     /// Run an extension declared in `$FORJEN_HOME/lab/extensions.toml` (SkillOpt-Sleep, SkillLens), under
     /// the engine, its timeout and its budget; what it proposes becomes proposals.
@@ -130,6 +188,9 @@ pub enum LabCommand {
         /// What the extension reads (stage `create`/`consolidate`): a directory of its input.
         #[arg(long)]
         input: Option<PathBuf>,
+        /// Who receives the skills it proposes to create.
+        #[command(flatten)]
+        give: Give,
     },
 }
 
@@ -145,18 +206,21 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
             skill_log,
         }),
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
-        LabCommand::Opportunities { pack, since_days, json } => analyze::opportunities(&pack, since_days, json),
-        LabCommand::Propose { number, from, pack, kind, skill, summary } => match (number, from) {
-            (Some(number), None) => proposals::from_opportunity(number),
-            (None, Some(dir)) => proposals::from_dir(&dir, &pack.unwrap_or_default(), &kind.unwrap_or_default(), skill.unwrap_or_default(), summary),
-            _ => Err("give the number of an opportunity, or --from DIR with --pack, --kind and --skill".into()),
-        },
+        LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
+        LabCommand::Propose { number, from, pack, kind, skill, summary, source, give } => {
+            let origin = proposals::Origin { pack: pack.unwrap_or_default(), source, given: give.distribution() };
+            match (number, from) {
+                (Some(number), None) => proposals::from_opportunity(number, origin),
+                (None, Some(dir)) => proposals::from_dir(&dir, &kind.unwrap_or_default(), skill.unwrap_or_default(), summary, origin),
+                _ => Err("give the number of an opportunity, or --from DIR with --pack, --kind and --skill".into()),
+            }
+        }
         LabCommand::Proposals { id, json } => proposals::list(id.as_deref(), json),
         LabCommand::Evaluate { id, answers } => proposals::evaluate(&id, answers.as_deref()),
-        LabCommand::Review { id, approve, reject: _, reason } => proposals::review(&id, approve, &reason),
-        LabCommand::Publish { id, to } => proposals::publish(&id, &to),
-        LabCommand::Suite { file, pack } => add_suite(&file, &pack),
-        LabCommand::Extend { name, pack, skill, input } => extend::run(&name, &pack, skill.as_deref(), input.as_deref()),
+        LabCommand::Review { id, approve, reject: _, reason, fingerprint } => proposals::review(&id, approve, &reason, fingerprint.as_deref()),
+        LabCommand::Publish { id, to } => proposals::publish(&id, to.as_deref()),
+        LabCommand::Suite { file, pack, source, new } => add_suite(&file, &pack, source.as_deref(), new),
+        LabCommand::Extend { name, pack, skill, input, give } => extend::run(&name, &pack, skill.as_deref(), input.as_deref(), give.distribution()),
     }
 }
 
@@ -230,14 +294,23 @@ pub(crate) fn suites(pack: &str) -> Result<(Vec<Suite>, String), String> {
     Ok((out, digest))
 }
 
-fn add_suite(file: &Path, pack: &str) -> Result<i32, String> {
+fn add_suite(file: &Path, pack: &str, source: Option<&Path>, new: bool) -> Result<i32, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let (suite, warnings) = Suite::parse(&text).map_err(|why| format!("{}: {why}", file.display()))?;
     for warning in &warnings {
         println!("warning: {warning}");
     }
-    if !crate::pack::local_pack(pack)?.contains_key(&format!("skills/{}/SKILL.md", suite.skill)) {
-        return Err(format!("pack {pack} has no skill {:?}", suite.skill));
+    let files = match source {
+        Some(dir) => crate::pack::source::read(dir)?,
+        None => crate::pack::local_pack(pack)?,
+    };
+    let has = files.contains_key(&format!("skills/{}/SKILL.md", suite.skill));
+    if has == new {
+        return Err(if new {
+            format!("pack {pack} already has a skill {:?}: its cases are kept without --new", suite.skill)
+        } else {
+            format!("pack {pack} has no skill {:?} (for a skill a proposal would create, pass --new)", suite.skill)
+        });
     }
     if suite.reviewed_by.is_empty() {
         println!("Nobody reviewed these cases (reviewed_by): they judge proposals, but are not handed to an extension.");

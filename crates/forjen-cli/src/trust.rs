@@ -137,35 +137,56 @@ impl Way {
     }
 }
 
-/// How these commands may be approved by whoever asks, or why they may not.
-///
-/// The approval is a person's. An agent never gives it, whatever it passes; without a terminal there is
-/// nobody to ask, so the only approval is the fingerprint of exactly these commands, which a person
-/// wrote where the command is started (a pipeline under review) after reading them.
-pub fn way(asker: &Asker, yes: bool, pinned: Option<&str>, fingerprint: &str) -> Result<Way, String> {
+/// What a person is asked to decide, as the refusals say it.
+pub struct Matter<'a> {
+    /// What is decided: "approve commands", "review a proposal".
+    pub act: &'a str,
+    /// What the fingerprint is of: "these commands", "this evaluation".
+    pub of: &'a str,
+    /// Where a person does it instead: "Run `forjen trust` in a terminal of your own".
+    pub here: &'a str,
+    /// The command that pins what a person read, given the fingerprint.
+    pub pin: &'a dyn Fn(&str) -> String,
+}
+
+/// Whether a person decides here, and how: never an agent, whatever it passes; at a terminal; or,
+/// without one, by the fingerprint of exactly what they read, written where the command is started (a
+/// pipeline under review).
+pub fn person(asker: &Asker, pinned: Option<&str>, fingerprint: &str, matter: &Matter) -> Result<Way, String> {
+    let pin = (matter.pin)(fingerprint);
     if let Some(agent) = asker.agent {
         return Err(format!(
-            "not approved: {agent} is driving this session, and an agent does not approve commands for a person. \
-             Run `forjen trust` in a terminal of your own; in a pipeline, a person pins `forjen trust --fingerprint {fingerprint}`"
+            "not approved: {agent} is driving this session, and an agent does not {} for a person. {}; in a pipeline, a person pins `{pin}`",
+            matter.act, matter.here
         ));
     }
     match pinned {
         Some(given) if given == fingerprint => return Ok(Way::Pinned),
         Some(_) => {
             return Err(format!(
-                "not approved: that is not the fingerprint of these commands, so they changed since it was written. \
-                 Read them and pin {fingerprint}"
+                "not approved: that is not the fingerprint of {}, so it changed since it was written. Read it again and pin {fingerprint}",
+                matter.of
             ));
         }
         None => {}
     }
     if !asker.terminal {
         return Err(format!(
-            "not approved: there is no terminal to ask at, and `--yes` is a person's answer. \
-             Run `forjen trust` in a terminal, or pin what you read: `forjen trust --fingerprint {fingerprint}`"
+            "not approved: there is no terminal to ask at, and `--yes` is a person's answer. {}, or pin what you read: `{pin}`",
+            matter.here
         ));
     }
-    Ok(if yes { Way::Yes } else { Way::Ask })
+    Ok(Way::Ask)
+}
+
+/// How these commands may be approved by whoever asks, or why they may not.
+pub fn way(asker: &Asker, yes: bool, pinned: Option<&str>, fingerprint: &str) -> Result<Way, String> {
+    let pin = |fingerprint: &str| format!("forjen trust --fingerprint {fingerprint}");
+    let matter = Matter { act: "approve commands", of: "these commands", here: "Run `forjen trust` in a terminal of your own", pin: &pin };
+    Ok(match person(asker, pinned, fingerprint, &matter)? {
+        Way::Ask if yes => Way::Yes,
+        way => way,
+    })
 }
 
 /// What a person agrees to, shown before they agree.

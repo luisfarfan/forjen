@@ -4,6 +4,7 @@
 //! was given. It works on copies: the skill it reads is the pack's, copied into a directory of its own.
 //! What it proposes becomes proposals like any other, judged by FORJEN again and reviewed by a person.
 
+use forjen_contract::pack::Distribution;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -122,13 +123,15 @@ fn sleep(ext: &Extension, pack: &str, skill: &str, work: &Path) -> Result<i32, S
         author: origin(ext),
         files: BTreeMap::from([(format!("skills/{skill}/SKILL.md"), proposed)]),
         removes: Vec::new(),
+        source: String::new(),
+        given: None,
     })?;
     println!("{} proposed a change: proposal {id}. Next: forjen lab evaluate {id}", ext.name);
     Ok(exit::PASS)
 }
 
 /// SkillLens: whatever it was given in, a set of new skills out, each one proposal.
-fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path) -> Result<i32, String> {
+fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path, given: Option<Distribution>) -> Result<i32, String> {
     let existing = crate::pack::local_pack(pack)?;
     let places = BTreeMap::from([
         ("project", input.to_string_lossy().to_string()),
@@ -158,6 +161,8 @@ fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path) -> Result<i32, S
             author: origin(ext),
             files,
             removes: Vec::new(),
+            source: String::new(),
+            given: given.clone(),
         })?;
         println!("  proposal {id}");
         made += 1;
@@ -166,12 +171,12 @@ fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path) -> Result<i32, S
     Ok(exit::PASS)
 }
 
-pub fn run(name: &str, pack: &str, skill: Option<&str>, input: Option<&Path>) -> Result<i32, String> {
+pub fn run(name: &str, pack: &str, skill: Option<&str>, input: Option<&Path>, given: Option<Distribution>) -> Result<i32, String> {
     let ext = declared(name)?;
     let work = super::dir().join("extend").join(format!("{}-{name}", crate::context::now().replace([':', '-'], "")));
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     match ext.format.as_str() {
         "skillopt-sleep" => sleep(&ext, pack, skill.ok_or("which skill? --skill NAME")?, &work),
-        _ => lens(&ext, pack, input.ok_or("what does it read? --input DIR")?, &work),
+        _ => lens(&ext, pack, input.ok_or("what does it read? --input DIR")?, &work, given),
     }
 }
