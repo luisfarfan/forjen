@@ -10,7 +10,8 @@ This repository is verified by `forjen`. The CLI verifies; you investigate; the 
 - Do not raise limits, add exclusions, add suppressions or edit `forjen.toml` to get a pass. Rules
   change in their own change, decided by a person.
 - New project or empty area: `forjen guide start`. Changing existing code: `forjen guide improve`.
-  Dependencies, flaky checks, rules: `forjen guide maintain`.
+  Dependencies, flaky checks, rules: `forjen guide maintain`. By topic: `forjen guide architecture`,
+  `design`, `testing`, `security`, `observability`, `regressions`.
 - Heavy commands (test suites, builds): `forjen run -- <command>`, so they take turns with other work
   on this machine.
 <!-- forjen:end -->
