@@ -33,21 +33,34 @@ plain() {
     esac
 }
 
-# The megabytes in a figure like `12.5MiB`, `1.2GiB` or `800KiB`.
+# The megabytes in a figure like `12.5MiB`, `1.2GiB` or `800KiB` (docker), or `1.2GB`, `350MB` or
+# `800kB` (podman). A figure in a unit this does not know is no figure: nothing is printed.
 megabytes() {
     awk -v figure="$1" 'BEGIN {
         value = figure + 0
-        if (figure ~ /GiB/) value *= 1024
-        else if (figure ~ /KiB/) value /= 1024
-        else if (figure ~ /[0-9]B$/ && figure !~ /MiB/) value /= 1048576
+        unit = figure
+        sub(/^[0-9.]+/, "", unit)
+        if (unit == "GiB") value *= 1024
+        else if (unit == "MiB") value *= 1
+        else if (unit == "KiB") value /= 1024
+        else if (unit == "GB") value *= 953.674
+        else if (unit == "MB") value *= 0.953674
+        else if (unit == "kB" || unit == "KB") value /= 1048.576
+        else if (unit == "B") value /= 1048576
+        else exit 1
         printf "%d\n", value
     }'
+}
+
+# The label that says which run registered the container, or failure when it is not there.
+label_of() {
+    "$docker" inspect --type container --format '{{ index .Config.Labels "forjen.token" }}' "$1" 2>/dev/null
 }
 
 case "${1:-}" in
     probe)
         plain "$name"
-        label="$("$docker" inspect --type container --format '{{ index .Config.Labels "forjen.token" }}' "$name" 2>/dev/null)" || {
+        label="$(label_of "$name")" || {
             # Not there, or the daemon did not answer: only the first is "gone".
             "$docker" version >/dev/null 2>&1 || exit 1
             exit 3
@@ -56,7 +69,13 @@ case "${1:-}" in
         ;;
     release)
         plain "$name"
-        "$docker" rm --force --volumes "$name" >/dev/null
+        # Looked at again here, by its identifier: a container that took the name since the probe is not removed.
+        id="$("$docker" inspect --type container --format '{{ .Id }}' "$name" 2>/dev/null)" || exit 1
+        [ -n "$token" ] && [ "$(label_of "$id")" = "$token" ] || {
+            echo "docker-container: '$name' does not carry this run's token: left alone" >&2
+            exit 1
+        }
+        "$docker" rm --force --volumes "$id" >/dev/null
         ;;
     usage)
         plain "$name"

@@ -58,9 +58,12 @@ case "${1:-}" in
         ;;
     release)
         plain "$name"
-        # No FORCE: a database someone is connected to is in use, and stays until they leave.
-        sql --set name="$name" <<'SQL'
-DROP DATABASE :"name";
+        [ -n "$token" ] || exit 1
+        # The statement is written by the server only for a database that carries this run's token at
+        # this moment: one that took the name since the probe is not dropped. No FORCE: a database
+        # someone is connected to is in use, and stays until they leave.
+        sql --set name="$name" --set mark="forjen:$token" <<'SQL'
+SELECT format('DROP DATABASE %I', datname) FROM pg_database WHERE datname = :'name' AND shobj_description(oid, 'pg_database') = :'mark' \gexec
 SQL
         ;;
     usage)
