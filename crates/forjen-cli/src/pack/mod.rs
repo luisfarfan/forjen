@@ -32,12 +32,19 @@ pub(crate) fn local_pack(name: &str) -> Result<BTreeMap<String, String>, String>
     Ok(files.into_iter().filter_map(|path| safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))).collect())
 }
 
+/// The names of the local packs of this machine.
+pub fn list_names() -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(packs_dir()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
 pub fn list() -> Result<i32, String> {
     let core = packs::core();
     let manifest = core.manifest()?;
     println!("{:<16}{:<10}{:<10}{}", manifest.name, manifest.version, "embedded", manifest.description);
-    for entry in std::fs::read_dir(packs_dir()).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for name in list_names() {
         let Ok(files) = local_pack(&name) else {
             continue;
         };

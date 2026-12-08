@@ -138,6 +138,11 @@
     "author": {
       "$ref": "#/$defs/Author"
     },
+    "base": {
+      "default": "",
+      "description": "Digest of the files of its skills in the pack it was drafted against. Publishing into a pack whose\nskills changed since is refused: the change would undo someone else's.",
+      "type": "string"
+    },
     "candidate": {
       "description": "Digest of the whole candidate (files and removals): what is evaluated, reviewed and published.",
       "type": "string"

@@ -381,6 +381,15 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
     Ok(exit::PASS)
 }
 
+/// The runs of this machine's ledger since a moment, as `runs export` writes them. A machine with no
+/// ledger has none.
+pub fn since(at: f64) -> Result<Vec<RunView>, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    ledger::export(store.conn(), Some(at), &mut out)?;
+    Ok(String::from_utf8_lossy(&out).lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+}
+
 pub fn import(path: &str) -> Result<i32, String> {
     let mut store = Store::open(&context::queue()?.dir)?;
     let done = ledger::import(&mut store, &mut input(path)?, None)?;

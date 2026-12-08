@@ -14,6 +14,7 @@ mod engine;
 mod evidence;
 mod fleet;
 mod harness;
+mod lab;
 mod materialize;
 mod mutate;
 mod pack;
@@ -235,6 +236,12 @@ enum Command {
     Pack {
         #[command(subcommand)]
         command: PackCommand,
+    },
+    /// What the agents of this machine did, what it says about the work and the skills, and proposals to
+    /// change the skills: judged, reviewed by a person, published into a pack's source.
+    Lab {
+        #[command(subcommand)]
+        command: lab::LabCommand,
     },
     /// The repositories a team distributes its packs to (`fleet.toml`): where each stands, and bringing
     /// those that lag behind up to date.
@@ -696,6 +703,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor => commands::doctor(&ctx),
         Command::Pack { command } => pack_command(&ctx, command),
+        Command::Lab { command } => lab::command(command),
         Command::Fleet { command } => match command {
             FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
             FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),

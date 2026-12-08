@@ -1,0 +1,245 @@
+//! `forjen lab` from end to end, as a person and an agent use it: transcripts in, a report out, a change to
+//! a skill proposed, judged, refused to the wrong reviewer, approved by a person and published into the
+//! pack's source, never into what is installed. And an extension that proposes through the same path.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const CLAUDE: &str = include_str!("../../forjen-lab/tests/fixtures/claude-session.jsonl");
+const CODEX: &str = include_str!("../../forjen-lab/tests/fixtures/codex-rollout.jsonl");
+
+struct Lab {
+    dir: tempfile::TempDir,
+}
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+impl Lab {
+    fn new() -> Lab {
+        let lab = Lab { dir: tempfile::tempdir().unwrap() };
+        fs::create_dir_all(lab.home()).unwrap();
+        fs::write(lab.home().join("config.toml"), "[engine]\nenabled = false\n").unwrap();
+        lab
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.dir.path().join(rel)
+    }
+
+    fn home(&self) -> PathBuf {
+        self.path("home")
+    }
+
+    fn put(&self, rel: &str, text: &str) {
+        let path = self.path(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> String {
+        fs::read_to_string(self.path(rel)).unwrap_or_default()
+    }
+
+    fn forjen(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
+        let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+            .current_dir(self.dir.path())
+            .args(args)
+            .env("FORJEN_HOME", self.home())
+            .env("FORJEN_ISOLATED_ENGINE", self.home())
+            .env("FORJEN_CACHE_DIR", self.home().join("cache"))
+            .env("USER", "author")
+            .env_remove("CLAUDECODE")
+            .env_remove("CODEX_THREAD_ID")
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        Ran {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into(),
+            err: String::from_utf8_lossy(&out.stderr).into(),
+        }
+    }
+
+    fn ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        let ran = self.forjen(args, env);
+        assert_eq!(ran.code, 0, "forjen {}: {}{}", args.join(" "), ran.out, ran.err);
+        ran.out
+    }
+
+    /// A pack with one skill, from a source directory, installed on this machine.
+    fn pack(&self) {
+        self.put("source/pack.toml", "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\nowner = \"platform\"\n");
+        self.put(
+            "source/skills/api/SKILL.md",
+            "---\nname: api\ndescription: Work on the api. Use when asked about the api or its errors.\n---\n\n# api\n\n## Errors\n\nEach code and what it means.\n",
+        );
+        self.ok(&["pack", "add", self.path("source").to_str().unwrap()], &[]);
+    }
+
+    /// Six sessions of Claude Code and one of Codex, where each agent keeps them.
+    fn transcripts(&self) {
+        for n in 1..=6 {
+            self.put(&format!("claude/projects/-work-api/S{n}.jsonl"), &CLAUDE.replace("\"S1\"", &format!("\"S{n}\"")));
+        }
+        self.put("codex/sessions/2026/12/02/rollout-2026-12-02T09-00-00-019a.jsonl", CODEX);
+    }
+}
+
+const SUITE: &str = r#"schema = 1
+skill = "api"
+reviewed_by = "platform"
+
+[[case]]
+id = "keeps-the-errors"
+kind = "document"
+[[case.check]]
+op = "section_present"
+arg = "Errors"
+
+[[case]]
+id = "asked-about-errors"
+kind = "trigger"
+query = "what does this api error mean"
+
+[[case]]
+id = "explains-a-code"
+kind = "replay"
+query = "what does error 42 mean"
+[[case.check]]
+op = "contains"
+arg = "42"
+"#;
+
+fn answers(lab: &Lab, baseline: &str, candidate: &str) -> String {
+    lab.put("answers/baseline/api/explains-a-code.md", baseline);
+    lab.put("answers/candidate/api/explains-a-code.md", candidate);
+    lab.path("answers").to_string_lossy().into_owned()
+}
+
+fn proposal_id(out: &str) -> String {
+    out.split_whitespace().find(|w| w.contains("-modify-")).unwrap().trim_end_matches(['.', ':']).to_string()
+}
+
+#[test]
+fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
+    let lab = Lab::new();
+    lab.pack();
+    lab.transcripts();
+    let (claude, codex) = (lab.path("claude").to_string_lossy().into_owned(), lab.path("codex").to_string_lossy().into_owned());
+    let dirs = ["--claude-dir", claude.as_str(), "--codex-dir", codex.as_str()];
+    let ingest = |lab: &Lab| {
+        let mut args = vec!["lab", "ingest", "--since-days", "100000"];
+        args.extend(dirs);
+        lab.ok(&args, &[])
+    };
+    assert!(ingest(&lab).contains("Read 7 transcript(s)"));
+    assert!(ingest(&lab).contains("Read 0 transcript(s)") && ingest(&lab).contains("7 unchanged"), "a transcript is read once");
+    let kept = lab.read("home/lab/sessions.jsonl");
+    assert_eq!(kept.lines().count(), 7);
+    assert!(!kept.contains("hunter2") && !kept.contains("retry_backoff") && !kept.contains("/work/"), "{kept}");
+
+    let report: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "analyze", "--since-days", "100000", "--json"], &[])).unwrap();
+    assert_eq!(report["totals"]["sessions"], 7);
+    let redundant = report["insights"].as_array().unwrap().iter().find(|i| i["kind"] == "redundant-verification").expect("a repeated verification");
+    assert_eq!(redundant["basis"], "measured");
+    assert!(redundant["next"].as_str().unwrap().contains("forjen verify"), "{redundant}");
+    assert!(lab.ok(&["lab", "analyze", "--since-days", "100000"], &[]).contains("next:"));
+    assert_eq!(lab.forjen(&["lab", "opportunities", "--pack", "house", "--since-days", "100000"], &[]).code, 0);
+}
+
+#[test]
+fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_source() {
+    let lab = Lab::new();
+    lab.pack();
+    lab.put("suite.toml", SUITE);
+    assert!(lab.ok(&["lab", "suite", lab.path("suite.toml").to_str().unwrap(), "--pack", "house"], &[]).contains("3 case(s)"));
+
+    // A rewrite that drops the section the cases rely on fails its evaluation.
+    lab.put(
+        "candidate/skills/api/SKILL.md",
+        "---\nname: api\ndescription: Work on the api and its error codes. Use when asked about the api.\n---\n\n# api\n\nShort.\n",
+    );
+    let from = lab.path("candidate").to_string_lossy().into_owned();
+    let out = lab.ok(&["lab", "propose", "--from", &from, "--pack", "house", "--kind", "modify", "--skill", "api"], &[]);
+    let id = proposal_id(&out);
+    let good = answers(&lab, "It is an error.", "Error 42 means the quota is spent.");
+    let evaluate = lab.forjen(&["lab", "evaluate", &id, "--answers", &good], &[]);
+    assert_eq!(evaluate.code, 1, "{}", evaluate.out);
+    assert!(evaluate.out.contains("keeps-the-errors"), "{}", evaluate.out);
+    assert!(lab.forjen(&["lab", "review", &id, "--approve", "--reason", "fine"], &[("USER", "reviewer")]).err.contains("did not pass"));
+
+    // Changed where it is kept, it is judged again; the answers it gives are compared with the skill's.
+    let file = format!("home/lab/proposals/{id}/files/skills/api/SKILL.md");
+    lab.put(&file, &(lab.read(&file) + "\n## Errors\n\nEach code, what it means and what to do.\n"));
+    assert!(lab.forjen(&["lab", "evaluate", &id], &[]).code == 126, "replayed cases without answers cannot be judged");
+    let evaluate = lab.forjen(&["lab", "evaluate", &id, "--answers", &good], &[]);
+    assert_eq!(evaluate.code, 0, "{}", evaluate.out);
+    assert!(evaluate.out.contains("replayed 1 case(s)"), "{}", evaluate.out);
+
+    // Only a person reviews, and not the one who wrote it.
+    let agent = lab.forjen(&["lab", "review", &id, "--approve", "--reason", "good"], &[("USER", "reviewer"), ("CLAUDECODE", "1")]);
+    assert!(agent.code != 0 && agent.err.contains("person"), "{}", agent.err);
+    let author = lab.forjen(&["lab", "review", &id, "--approve", "--reason", "good"], &[]);
+    assert!(author.code != 0 && author.err.contains("another person"), "{}", author.err);
+    lab.ok(&["lab", "review", &id, "--approve", "--reason", "keeps the errors and explains codes"], &[("USER", "reviewer")]);
+
+    // What was approved is what is published: an edit after the review, or a changed suite, is refused.
+    let approved = lab.read(&file);
+    lab.put(&file, &(approved.clone() + "\nOne more line.\n"));
+    let to = lab.path("source").to_string_lossy().into_owned();
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).err.contains("changed since"));
+    lab.put(&file, &approved);
+    let installed = lab.home().join("packs/house").to_string_lossy().into_owned();
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &installed], &[]).err.contains("installed"), "never into what agents use");
+    lab.ok(&["lab", "publish", &id, "--to", &to], &[]);
+    assert_eq!(lab.read("source/skills/api/SKILL.md"), approved);
+    assert!(lab.read("source/pack.toml").contains("version = \"1.0.1\""));
+    assert!(
+        lab.read("home/packs/house/skills/api/SKILL.md").contains("## Errors\n\nEach code and what it means."),
+        "the installed pack is as it was"
+    );
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).code != 0, "published once");
+    let listed: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "proposals", "--json"], &[])).unwrap();
+    assert_eq!(listed[0]["state"], "published");
+}
+
+#[test]
+fn an_extension_proposes_through_the_same_path_with_nothing_but_what_it_was_given() {
+    let lab = Lab::new();
+    lab.pack();
+    lab.put("suite.toml", SUITE);
+    lab.ok(&["lab", "suite", lab.path("suite.toml").to_str().unwrap(), "--pack", "house"], &[]);
+    // A stand-in for SkillOpt-Sleep: it rewrites the copy it was given, stages it with its digest, and
+    // reports that its own gate accepted the change. It fails if it sees what it was not given.
+    lab.put(
+        "sleep.sh",
+        r#"[ -z "$NOT_GIVEN" ] || exit 9
+[ "$GIVEN" = "yes" ] || exit 8
+out="$1"; skill="$2"; mkdir -p "$out/staging"
+sed 's/Work on the api\./Work on the api and its error codes./' "$skill" > "$out/staging/SKILL.md"
+sum=$( (sha256sum "$out/staging/SKILL.md" 2>/dev/null || shasum -a 256 "$out/staging/SKILL.md") | cut -d' ' -f1)
+printf '{"skills":[{"proposed_file":"staging/SKILL.md","sha256":"%s"}]}' "$sum" > "$out/staging/manifest.json"
+printf '{"accepted": true, "gate_action": "accept", "baseline": 0.5, "candidate": 0.75, "staging_dir": "%s"}\n' "$out/staging"
+"#,
+    );
+    let script = lab.path("sleep.sh").to_string_lossy().into_owned();
+    lab.put(
+        "home/lab/extensions.toml",
+        &format!("[[extension]]\nname = \"sleep\"\nstage = \"modify\"\nformat = \"skillopt-sleep\"\ncommand = [\"sh\", {script:?}, \"{{out}}\", \"{{skill}}\"]\ntimeout = 60\nenv = [\"GIVEN\"]\n"),
+    );
+    let env = [("NOT_GIVEN", "secret"), ("GIVEN", "yes")];
+    let out = lab.ok(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &env);
+    let id = proposal_id(&out);
+    let proposal: serde_json::Value = serde_json::from_str(&lab.read(&format!("home/lab/proposals/{id}/proposal.json"))).unwrap();
+    assert_eq!(proposal["author"]["kind"], "extension");
+    assert!(lab.read(&format!("home/lab/proposals/{id}/files/skills/api/SKILL.md")).contains("its error codes"));
+    assert!(lab.read("home/packs/house/skills/api/SKILL.md").contains("Work on the api."), "the extension worked on a copy");
+    let good = answers(&lab, "An error.", "Error 42: the quota is spent.");
+    assert_eq!(lab.forjen(&["lab", "evaluate", &id, "--answers", &good], &[]).code, 0, "FORJEN judges it again");
+    assert!(Path::new(&lab.path("home/lab/proposals").join(&id)).is_dir());
+}

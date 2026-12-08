@@ -352,6 +352,10 @@ pub struct Proposal {
     pub removes: Vec<String>,
     /// Digest of the whole candidate (files and removals): what is evaluated, reviewed and published.
     pub candidate: String,
+    /// Digest of the files of its skills in the pack it was drafted against. Publishing into a pack whose
+    /// skills changed since is refused: the change would undo someone else's.
+    #[serde(default)]
+    pub base: String,
 }
 
 /// The verdict of an evaluation or of one of its checks: a failure outranks "unable", which outranks a pass.
