@@ -91,7 +91,8 @@ say "a container nobody registers, started before anything else"
 "$docker" run -d --name "$stranger" --label forjen.token=not-on-any-book "$image" sleep 600 >/dev/null
 
 say "the session (server, suite, what each leaves) while a build runs beside it"
-# The build ends when the suite has run, so that the two are certain to have shared the machine.
+# The build ends when the suite has run: where the machine has room for both, they are certain to
+# have run together. Where it has room for one, the build waits for the session in the queue.
 forjen run --profile bundle --label frontend-build --report "$work/build.json" -- \
     sh -c "n=0; until [ -e '$work/after-suite' ] || [ \$n -ge 300 ]; do n=\$((n + 1)); sleep 1; done; echo 'bundle: built'" &
 build_client=$!
@@ -115,5 +116,13 @@ grep -q '"cleanup": *"cleaned"' "$work/session.json" || fail "the session is not
 build="$(sed -n 's/.*"id": *"\([0-9a-f]\{8\}\).*/\1/p' "$work/build.json" | head -1)"
 forjen runs explain "$build" > "$work/build-explained"
 cat "$work/build-explained"
-grep -q "session" "$work/build-explained" || fail "the build's record does not show the session it shared the machine with"
+# One admission decided for both. Where there is room for two, the record of the build names the session
+# it ran beside; on a machine of two cores there is room for one, and the record says what it waited for.
+if grep -q "at the same time: .* session " "$work/build-explained"; then
+    echo "the build ran beside the session"
+elif grep -q "waited .* because CPU reservations are full" "$work/build-explained"; then
+    echo "the build waited for the session: this machine has room for one"
+else
+    fail "the build's record shows neither the session it ran beside nor the wait for it"
+fi
 echo "adapters: OK"
