@@ -169,6 +169,9 @@ The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short
 
 ## Distribution
 
+- **The Linux release assets need glibc 2.39 or later.** They are built on Ubuntu 24.04 and linked against
+  the system's C library (`libc`, `libm`, `libgcc_s`): on Debian 12 or Ubuntu 22.04 the binary does not
+  start (`GLIBC_2.39 not found`). There is no musl build. Building from a checkout on that system works.
 - Before 1.0: no package-manager formulas, no signed binaries. Release assets carry SHA-256 checksums, and
   the installer and the action can pin the exact archive (`FORJEN_SHA256`, `sha256`), which a checksum
   published beside the archive cannot do on its own.
