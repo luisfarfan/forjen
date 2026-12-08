@@ -6,6 +6,19 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+
+0.2.0 was tagged but its release was never completed: the tests of one platform failed on the defect
+below, so no binary was published for that platform. 0.2.1 is the release to install. The documents and
+their `schema` numbers are those of 0.2.0.
+
+### Fixed
+
+- Looking at a queue at the moment its ledger was being created (`forjen runs list` beside the first
+  `forjen run` of a machine) failed with "ledger version 0, this FORJEN reads version 2". A ledger whose
+  tables are not committed yet now reads as a machine with no ledger so far, and the instant in which
+  SQLite answers "locked" while the journal is switched is waited for instead of reported.
+
 ## [0.2.0] - 2026-12-08
 
 The first stable release of the execution engine that 0.2.0-rc.1 introduced. It counts memory, disk and tmpfs

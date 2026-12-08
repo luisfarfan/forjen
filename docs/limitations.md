@@ -1,4 +1,4 @@
-# Limitations and known gaps (0.2.0)
+# Limitations and known gaps (0.2.1)
 
 Stated plainly, so that nobody has to discover them.
 
