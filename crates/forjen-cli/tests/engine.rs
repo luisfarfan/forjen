@@ -345,3 +345,72 @@ fn an_operator_pauses_and_the_engine_tells_other_tools_what_it_holds() {
         assert!(profiles.contains(name), "{name} is a profile of every machine: {profiles}");
     }
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let done = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+}
+
+#[test]
+fn the_history_and_the_output_of_a_run_outlive_the_working_tree_it_ran_in() {
+    let home = Home::new();
+    let repo = home.file("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "chore: start"]);
+    let tree = home.file("task-tree");
+    git(&repo, &["worktree", "add", "-q", "-b", "task", tree.to_str().unwrap()]);
+    fs::write(tree.join("a.txt"), "edited, never committed\n").unwrap();
+
+    let ran = finish(home.command(&["run", "--label", "in-the-tree", "--", "echo proof-from-the-tree; exit 3"]).current_dir(&tree).output().unwrap());
+    assert_eq!(ran.code, 3, "{}", ran.err);
+    let before = home.runs().remove(0);
+    assert_eq!(before["code"]["branch"], "task");
+    assert_eq!(before["code"]["dirty"], true, "the state of the code is recorded even without a commit");
+    assert!(before["code"]["snapshot"].as_str().is_some_and(|s| !s.is_empty()), "{before}");
+
+    // The task ends and its working tree is deleted, branch and all.
+    git(&repo, &["worktree", "remove", "--force", tree.to_str().unwrap()]);
+    git(&repo, &["branch", "-D", "task"]);
+    assert!(!tree.exists());
+
+    let id = before["id"].as_str().unwrap();
+    let after = home.json(&["runs", "show", id, "--json"]);
+    assert_eq!((&after["run"]["state"], &after["run"]["exit_code"], &after["run"]["code"]), (&"failed".into(), &3.into(), &before["code"]));
+    assert!(home.forjen(&["runs", "logs", id]).out.contains("proof-from-the-tree"));
+    let by_repo = home.json(&["runs", "list", "--json", "--repo", "repo"]);
+    assert_eq!(by_repo["runs"].as_array().unwrap().len(), 1, "it is still found by the repository it belonged to: {by_repo}");
+    assert!(home.forjen(&["runs", "explain", id]).out.contains("exit"), "and it can still be explained");
+}
+
+#[test]
+fn a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing() {
+    // No panel, no service: the engine is the processes of its runs and a file. A machine that never ran
+    // anything answers a snapshot without creating its ledger.
+    let empty = tempfile::tempdir().unwrap();
+    let look = |args: &[&str]| {
+        finish(Command::new(env!("CARGO_BIN_EXE_forjen")).args(args).env("FORJEN_HOME", empty.path()).current_dir(empty.path()).output().unwrap())
+    };
+    let snapshot: Value = serde_json::from_str(&look(&["engine", "snapshot"]).out).unwrap();
+    assert_eq!((&snapshot["ledger"], snapshot["active"].as_array().map(Vec::len)), (&false.into(), Some(0)));
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0, "looking at a machine writes nothing on it");
+
+    // A panel that lost the answer to an order asks again with the same identifier and gets the same answer.
+    let home = Home::new();
+    let order =
+        ["engine", "operate", "pause", "--id", "0123456789abcdef0123456789abcdef", "--params", r#"{"minutes":1,"reason":"maintenance"}"#, "--json"];
+    let (first, again) = (home.json(&order), home.json(&order));
+    assert_eq!(first["state"], "applied", "{first}");
+    assert_eq!(first, again);
+    assert_eq!(home.forjen(&["run", "--profile", "light", "--", "true"]).code, 0, "light work goes on with nobody watching");
+}
