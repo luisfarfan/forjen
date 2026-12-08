@@ -1,7 +1,7 @@
 //! The commands, one function each.
 
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use forjen_contract::exit;
@@ -215,49 +215,110 @@ pub fn guide(ctx: &Ctx, name: &str) -> Result<i32, String> {
     }
 }
 
-pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
-    let home = context::home();
-    let repo = ctx.repo_id();
-    if revoke {
-        println!("{}", if trust::revoke(&home, &repo)? { "Approval withdrawn." } else { "There was no approval to withdraw." });
-        return Ok(exit::PASS);
+pub struct TrustArgs {
+    pub yes: bool,
+    pub revoke: bool,
+    pub fingerprint: Option<String>,
+    pub json: bool,
+}
+
+/// Asks at the terminal. Anything but a yes is a no.
+fn asked_and_agreed() -> Result<bool, String> {
+    print!("Approve them? The approval ends when any of them changes. [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+fn approval_status(home: &Path, repo: &str, profile: &Profile) -> forjen_contract::evidence::Approval {
+    let given = trust::given(home, repo, profile);
+    forjen_contract::evidence::Approval {
+        schema: forjen_contract::SCHEMA,
+        fingerprint: trust::fingerprint(profile),
+        approved: given.is_some(),
+        how: given.as_ref().map(|g| g.how.clone()).unwrap_or_default(),
+        approved_at: given.map(|g| g.at).unwrap_or_default(),
+        commands: trust::describe(profile),
     }
-    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
-    let commands = trust::describe(&profile);
-    if commands.is_empty() {
-        println!("This profile declares no commands: there is nothing to approve.");
-        return Ok(exit::PASS);
-    }
-    if trust::is_trusted(&home, &repo, &profile) {
+}
+
+/// Shows what would be approved and returns whether it already is.
+fn show_commands(ctx: &Ctx, status: &forjen_contract::evidence::Approval) {
+    if status.approved {
         println!("These commands are already approved on this machine:");
     } else {
         println!("`forjen verify` and `forjen mutate` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
     }
-    for command in &commands {
+    for command in &status.commands {
         println!("  {command}");
     }
-    if trust::is_trusted(&home, &repo, &profile) {
-        return Ok(exit::PASS);
+    println!("Fingerprint of exactly these commands: {}", status.fingerprint);
+}
+
+type ApprovalState = forjen_contract::evidence::Approval;
+
+fn print_state(ctx: &Ctx, status: &ApprovalState, json: bool) -> Result<(), String> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(status).map_err(|e| e.to_string())?);
+    } else if status.commands.is_empty() {
+        println!("This profile declares no commands: there is nothing to approve.");
+    } else {
+        show_commands(ctx, status);
     }
-    let agreed = if yes {
-        true
-    } else if std::io::stdin().is_terminal() {
-        print!("Approve them? The approval ends when any of them changes. [y/N] ");
-        let _ = std::io::stdout().flush();
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
-        matches!(answer.trim(), "y" | "Y" | "yes")
-    } else {
-        return Err("not approved: run `forjen trust` in a terminal, or `forjen trust --yes` once you have read them".into());
-    };
-    if agreed {
-        trust::grant(&home, &repo, &profile)?;
-        println!("Approved.");
-        Ok(exit::PASS)
-    } else {
+    Ok(())
+}
+
+/// The way these commands may be approved by whoever asks. A refusal is written down before it is told.
+fn open_way(home: &Path, repo: &str, args: &TrustArgs, asker: &trust::Asker, fingerprint: &str) -> Result<trust::Way, String> {
+    trust::way(asker, args.yes, args.fingerprint.as_deref(), fingerprint).inspect_err(|_| {
+        let asked = match (&args.fingerprint, args.yes) {
+            (Some(_), _) => "pinned",
+            (None, true) => "yes",
+            (None, false) => "terminal",
+        };
+        trust::journal(home, repo, "refused", asked, asker, fingerprint);
+    })
+}
+
+fn withdraw_approval(home: &Path, repo: &str, asker: &trust::Asker) -> Result<i32, String> {
+    let had = trust::revoke(home, repo)?;
+    trust::journal(home, repo, "revoked", "", asker, "");
+    println!("{}", if had { "Approval withdrawn." } else { "There was no approval to withdraw." });
+    Ok(exit::PASS)
+}
+
+pub fn trust_cmd(ctx: &Ctx, args: TrustArgs) -> Result<i32, String> {
+    let home = context::home();
+    let repo = ctx.repo_id();
+    let asker = trust::Asker::here();
+    if args.revoke {
+        return withdraw_approval(&home, &repo, &asker);
+    }
+    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
+    let status = approval_status(&home, &repo, &profile);
+    let settled = status.approved || status.commands.is_empty();
+    let only_asks = args.json && !args.yes && args.fingerprint.is_none();
+    if settled || only_asks {
+        print_state(ctx, &status, args.json)?;
+        return Ok(if settled { exit::PASS } else { exit::FAIL });
+    }
+    if !args.json {
+        show_commands(ctx, &status);
+    }
+    let way = open_way(&home, &repo, &args, &asker, &status.fingerprint)?;
+    if way == trust::Way::Ask && !asked_and_agreed()? {
         println!("Not approved.");
-        Ok(exit::FAIL)
+        return Ok(exit::FAIL);
     }
+    trust::grant(&home, &repo, &profile, way.name())?;
+    trust::journal(&home, &repo, "approved", way.name(), &asker, &status.fingerprint);
+    if args.json {
+        print_state(ctx, &approval_status(&home, &repo, &profile), true)?;
+    } else {
+        println!("Approved.");
+    }
+    Ok(exit::PASS)
 }
 
 pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String> {

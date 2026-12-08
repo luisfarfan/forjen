@@ -49,7 +49,9 @@ jobs:
             base="$BEFORE"
           fi
           ./target/debug/forjen doctor || true
-          ./target/debug/forjen trust --yes
+          # The fingerprint of the commands in forjen.toml, as `forjen trust` shows it. A change to
+          # those commands stops this job until a person reads them and updates this line.
+          ./target/debug/forjen trust --fingerprint 4d86470a786647a2bad4c0b5621deb5ceeccc3b617ac583b20bb9c543a7e6f36
           if [ -n "$base" ]; then
             ./target/debug/forjen verify --fresh --base "$base"
           else

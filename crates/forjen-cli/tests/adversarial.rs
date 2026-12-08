@@ -59,9 +59,19 @@ impl Sandbox {
             .env("FORJEN_CACHE_DIR", self.outside("cache"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("CLAUDECODE")
+            .env_remove("CODEX_THREAD_ID")
             .output()
             .unwrap();
         (out.status.code().unwrap_or(-1), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+
+    /// Approves the declared commands by the fingerprint of what `forjen trust` shows.
+    fn approve(&self) {
+        let (_, shown) = self.forjen(&["trust", "--json"]);
+        let status: serde_json::Value = serde_json::from_str(&shown).unwrap_or_else(|e| panic!("{e}: {shown}"));
+        let (code, said) = self.forjen(&["trust", "--fingerprint", status["fingerprint"].as_str().unwrap()]);
+        assert_eq!(code, 0, "{said}");
     }
 }
 
@@ -153,7 +163,7 @@ direction = "present"
     s.write("forjen.toml", profile);
     s.write("src/app.py", "def f():\n    return 1\n");
     s.commit();
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     let (code, out) = s.forjen(&["verify"]);
     assert_eq!(code, 126, "{out}");
     assert!(!exists(&s.outside("planted.txt")) && !exists(&s.outside("home/planted.txt")), "{out}");
@@ -164,7 +174,7 @@ direction = "present"
         "schema = 1\n[[check]]\nid = \"test\"\nkind = \"test\"\nrun = \"touch here\"\ncwd = \"..\"\naccept_exit_code = \"a smoke command\"\n",
     );
     s.commit();
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     let (code, out) = s.forjen(&["verify"]);
     assert_eq!(code, 126, "{out}");
     assert!(!exists(&s.outside("here")), "{out}");

@@ -137,11 +137,22 @@ enum Command {
         yes: bool,
     },
     /// Read and approve the commands this repository asks FORJEN to run on this machine.
+    ///
+    /// The approval is a person's: an agent cannot give it, and without a terminal the only way is the
+    /// fingerprint of exactly the commands shown.
     Trust {
+        /// Approve without being asked. Only at a terminal.
         #[arg(long, short)]
         yes: bool,
         #[arg(long)]
         revoke: bool,
+        /// Approve exactly the commands with this fingerprint, as `forjen trust` shows it: for a
+        /// pipeline, where a person wrote it after reading them.
+        #[arg(long, value_name = "ID", conflicts_with = "revoke")]
+        fingerprint: Option<String>,
+        /// The state of the approval as JSON. Alone, it approves nothing: exit 0 when approved, 1 when not.
+        #[arg(long)]
+        json: bool,
     },
     /// Whether a commit's exact tree has a full passing verification on record. Exit 0 if so.
     Certified {
@@ -466,7 +477,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Measure { files, json } => commands::measure(&ctx, &files, json),
         Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
         Command::Guide { name } => commands::guide(&ctx, &name),
-        Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),
+        Command::Trust { yes, revoke, fingerprint, json } => commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, json }),
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor => commands::doctor(&ctx),
         Command::Schema { name } => commands::schema(name.as_deref()),

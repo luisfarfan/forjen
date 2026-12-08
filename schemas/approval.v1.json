@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Whether the commands a profile declares are approved on this machine: `forjen trust --json`.",
+  "properties": {
+    "approved": {
+      "type": "boolean"
+    },
+    "approved_at": {
+      "type": "string"
+    },
+    "commands": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "fingerprint": {
+      "description": "Identifies exactly the commands shown. It changes when any of them does.",
+      "type": "string"
+    },
+    "how": {
+      "description": "How the approval in force was given: `terminal`, `yes` or `pinned`. Empty when there is none or\nwhen it predates this record.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "fingerprint",
+    "approved",
+    "how",
+    "approved_at",
+    "commands"
+  ],
+  "title": "Approval",
+  "type": "object"
+}

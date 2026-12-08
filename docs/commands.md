@@ -95,10 +95,29 @@ document order, and on each node the operators in the order the definition lists
 Exit `0` if the tree of `REV` (default `HEAD`) has a certification on record, `1` if not. The same tree
 reached through a rebase or a merge is the same certification.
 
-## `forjen trust [--yes] [--revoke]`
+## `forjen trust [--yes] [--fingerprint ID] [--revoke] [--json]`
 
-Lists the commands the profile would run and records your approval for this repository on this
-machine. The approval ends when any command, working directory or canary changes.
+Lists the commands the profile would run, with the fingerprint that identifies exactly those commands,
+and records your approval for this repository on this machine. The approval ends when any command,
+working directory or canary changes.
+
+The approval is a person's, and who may give it depends on who asks:
+
+| Who runs it | `forjen trust` | `--yes` | `--fingerprint ID` |
+| --- | --- | --- | --- |
+| A person at a terminal | asks, and takes the answer | approves | approves if `ID` is the fingerprint shown |
+| A script or a pipeline (no terminal) | refused | refused | approves if `ID` is the fingerprint shown |
+| An agent (Claude Code, Codex) | refused | refused | refused |
+
+- In a pipeline, a person reads the commands once and writes the fingerprint into the pipeline's
+  definition. When a command changes, the fingerprint no longer matches and the job stops until a person
+  reads the new commands and updates it, in a change that goes through review like any other.
+- An agent is recognised by the marker it sets in its environment. A person who works through an agent
+  approves in a terminal of their own.
+- `--json` alone approves nothing: it prints the state (`approval` schema: fingerprint, whether it is
+  approved, how and when, the commands) and exits 0 when approved, 1 when not.
+- Every approval, withdrawal and refused attempt is appended to `approvals.jsonl` in FORJEN's home, with
+  who asked and how. See the [threat model](threat-model.md) for what this does and does not prevent.
 
 ## `forjen measure FILE… [--json]`
 

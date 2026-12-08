@@ -92,6 +92,8 @@ impl Lab {
             .env("FORJEN_HOME", self.dir.path().join("home"))
             .env("COUNTER", self.dir.path().join("counter"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("CLAUDECODE")
+            .env_remove("CODEX_THREAD_ID")
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -102,8 +104,15 @@ impl Lab {
         }
     }
 
+    /// Approves the test commands by the fingerprint of what `forjen trust` shows.
+    fn approve(&self) -> Ran {
+        let shown = self.forjen(&["trust", "--json"]);
+        let status: serde_json::Value = serde_json::from_str(&shown.out).unwrap_or_else(|e| panic!("{e}: {}{}", shown.out, shown.err));
+        self.forjen(&["trust", "--fingerprint", status["fingerprint"].as_str().unwrap()])
+    }
+
     fn mutate(&self, args: &[&str]) -> Ran {
-        assert_eq!(self.forjen(&["trust", "--yes"]).code, 0);
+        assert_eq!(self.approve().code, 0);
         let mut all = vec!["mutate", "--json"];
         all.extend(args);
         self.forjen(&all)
@@ -156,7 +165,7 @@ fn a_weak_test_fails_and_lists_every_survivor() {
     }
     let lab = Lab::new(STOCK, WEAK, &["take"]);
     let before = lab.snapshot();
-    let text = lab.forjen(&["trust", "--yes"]);
+    let text = lab.approve();
     assert_eq!(text.code, 0);
     let ran = lab.forjen(&["mutate"]);
     assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
@@ -204,7 +213,7 @@ fn commands_nobody_approved_do_not_run() {
     assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
     assert!(ran.err.contains("forjen trust"), "{}", ran.err);
     assert_eq!(lab.runs(), 0);
-    assert_eq!(lab.forjen(&["trust", "--yes"]).code, 0);
+    assert_eq!(lab.approve().code, 0);
     lab.write("forjen.toml", &profile("stock.py", &["take"]).replace("check.py", "other.py"));
     assert_eq!(lab.forjen(&["mutate"]).code, 126, "a changed test command is asked about again");
     assert_eq!(lab.runs(), 0);

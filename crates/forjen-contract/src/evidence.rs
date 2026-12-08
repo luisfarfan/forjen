@@ -88,6 +88,20 @@ pub enum Scope {
     Selected,
 }
 
+/// Whether the commands a profile declares are approved on this machine: `forjen trust --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct Approval {
+    pub schema: u32,
+    /// Identifies exactly the commands shown. It changes when any of them does.
+    pub fingerprint: String,
+    pub approved: bool,
+    /// How the approval in force was given: `terminal`, `yes` or `pinned`. Empty when there is none or
+    /// when it predates this record.
+    pub how: String,
+    pub approved_at: String,
+    pub commands: Vec<String>,
+}
+
 /// A record that a full verification passed for an exact tree.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Certification {

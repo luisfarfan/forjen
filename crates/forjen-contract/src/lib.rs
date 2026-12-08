@@ -54,6 +54,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("check-report", text::<report::CheckReport>()),
         ("mutation-report", text::<mutation::MutationReport>()),
         ("certification", text::<evidence::Certification>()),
+        ("approval", text::<evidence::Approval>()),
         ("language", text::<pack::LanguageDef>()),
         ("stack", text::<pack::StackDef>()),
         ("pack", text::<pack::PackManifest>()),

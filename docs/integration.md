@@ -57,7 +57,7 @@ debt, hotspots. Safe to call on any checkout, including untrusted ones.
 
 ```sh
 git fetch --no-tags origin main          # the base must be present: no shallow clone of the branch alone
-forjen trust --yes                       # CI is where the repository's own commands are meant to run
+forjen trust --fingerprint 4d86470a…     # what a person read with `forjen trust`; a changed command stops the job
 forjen verify --base origin/main
 ```
 

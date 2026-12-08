@@ -115,12 +115,15 @@ impl Sandbox {
         let mut child = Command::new(env!("CARGO_BIN_EXE_forjen"))
             .current_dir(dir)
             .args(args)
-            .envs(env.iter().copied())
             .env("FORJEN_HOME", self.home())
             .env("FORJEN_CACHE_DIR", self.home().join("cache"))
             .env("COUNTER", self.counter())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            // Whoever runs the tests, the commands under test are run by nobody in particular.
+            .env_remove("CLAUDECODE")
+            .env_remove("CODEX_THREAD_ID")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -138,6 +141,12 @@ impl Sandbox {
 
     fn forjen(&self, args: &[&str]) -> Ran {
         self.forjen_in(&self.repo(), args, "")
+    }
+
+    /// Approves the commands of the profile the way a pipeline does: by the fingerprint of what was read.
+    fn approve(&self) -> Ran {
+        let fingerprint = self.forjen(&["trust", "--json"]).json()["fingerprint"].as_str().unwrap().to_string();
+        self.forjen(&["trust", "--fingerprint", &fingerprint])
     }
 
     /// A repository with one commit on main holding the profile and a check, and a branch `work`.
@@ -163,8 +172,38 @@ fn commands_run_only_once_approved() {
     assert_eq!(first.code, 126, "{}", first.out);
     assert!(first.json()["reasons"][0].as_str().unwrap().contains("forjen trust"));
     assert_eq!(s.runs(), 0, "nothing ran");
-    assert_eq!(s.forjen(&["trust"]).code, 126, "no terminal, no --yes: not approved");
-    assert_eq!(s.forjen(&["trust", "--yes"]).code, 0);
+    assert_eq!(s.forjen(&["trust"]).code, 126, "no terminal: nobody to ask");
+    let yes = s.forjen(&["trust", "--yes"]);
+    assert_eq!(yes.code, 126, "`--yes` is a person's answer, and there is no person here");
+    assert!(yes.err.contains("no terminal"), "{}", yes.err);
+    let status = s.forjen(&["trust", "--json"]);
+    assert_eq!((status.code, status.json()["approved"].as_bool()), (1, Some(false)), "asking for the state approves nothing");
+    let fingerprint = status.json()["fingerprint"].as_str().unwrap().to_string();
+    assert_eq!(s.forjen(&["trust", "--fingerprint", "0000"]).code, 126, "the fingerprint of other commands approves nothing");
+    // An agent cannot approve, whatever it passes; what it tried stays on record.
+    for attempt in [vec!["trust", "--yes"], vec!["trust", "--fingerprint", &fingerprint]] {
+        let agent = s.forjen_with(&s.repo(), &attempt, "", &[("CLAUDECODE", "1")]);
+        assert_eq!(agent.code, 126, "{}", agent.out);
+        assert!(agent.err.contains("an agent does not approve"), "{}", agent.err);
+    }
+    assert_eq!(s.forjen(&["verify"]).code, 126, "still not approved");
+    assert_eq!(s.runs(), 0);
+    let pinned = s.forjen(&["trust", "--fingerprint", &fingerprint, "--json"]);
+    assert_eq!((pinned.code, pinned.json()["how"].as_str()), (0, Some("pinned")), "{}{}", pinned.out, pinned.err);
+    let journal = fs::read_to_string(s.home().join("approvals.jsonl")).unwrap();
+    let said: Vec<Value> = journal.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let told: Vec<(&str, &str)> = said.iter().map(|entry| (entry["action"].as_str().unwrap(), entry["by"].as_str().unwrap())).collect();
+    assert_eq!(
+        told,
+        [
+            ("refused", "no terminal"),
+            ("refused", "no terminal"),
+            ("refused", "no terminal"),
+            ("refused", "claude-code"),
+            ("refused", "claude-code"),
+            ("approved", "no terminal")
+        ]
+    );
     let ok = s.forjen(&["verify", "--json"]);
     assert_eq!(ok.code, 0, "{}{}", ok.out, ok.err);
     // A changed command needs a new approval.
@@ -176,7 +215,7 @@ fn commands_run_only_once_approved() {
 #[test]
 fn a_pass_is_certified_and_not_repeated() {
     let s = Sandbox::project(PROFILE);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"));
     s.commit("feat: sub");
     assert_eq!(s.forjen(&["certified"]).code, 1);
@@ -214,7 +253,7 @@ fn a_pass_is_certified_and_not_repeated() {
 #[test]
 fn a_change_that_makes_code_worse_fails_with_its_remedy() {
     let s = Sandbox::project(PROFILE);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
     let dirty = s.forjen(&["verify"]);
     assert_eq!(dirty.code, 1, "{}", dirty.out);
@@ -361,7 +400,7 @@ fn a_change_cannot_loosen_the_settings_around_the_profile() {
 #[test]
 fn a_change_cannot_loosen_the_rules_it_is_judged_by() {
     let s = Sandbox::project(PROFILE);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
     s.write("forjen.toml", &PROFILE.replace("cyclomatic = 4", "cyclomatic = 40"));
     s.commit("feat: pick, and a higher limit");
@@ -379,7 +418,7 @@ fn a_pass_that_proves_nothing_is_not_a_pass() {
         .replace("[check.signature]\npattern = '(\\d+) passed'\n", "")
         .replace("[check.canary]\npath = \"canary.flag\"\ncontent = \"x\"\nexpect = \"canary.flag\"\n", "");
     let s = Sandbox::project(&vacuous);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     let report = s.forjen(&["verify", "--json"]);
     assert_eq!(report.code, 126, "{}", report.out);
     assert_eq!(report.json()["checks"][0]["status"], "insufficient");
@@ -388,7 +427,7 @@ fn a_pass_that_proves_nothing_is_not_a_pass() {
     let blind = Sandbox::project(PROFILE);
     blind.write("check.sh", "echo '3 passed'\n");
     blind.commit("chore: a check that checks nothing");
-    blind.forjen(&["trust", "--yes"]);
+    blind.approve();
     let report = blind.forjen(&["verify", "--json"]);
     assert_eq!(report.code, 126);
     let check = &report.json()["checks"][0];
@@ -397,14 +436,14 @@ fn a_pass_that_proves_nothing_is_not_a_pass() {
 
     // Accepting the exit code is a decision someone writes down.
     let accepted = Sandbox::project(&format!("{vacuous}accept_exit_code = \"smoke command with no output\"\n"));
-    accepted.forjen(&["trust", "--yes"]);
+    accepted.approve();
     assert_eq!(accepted.forjen(&["verify"]).code, 0);
 }
 
 #[test]
 fn a_failing_check_fails_and_a_missing_tool_is_not_a_failure() {
     let s = Sandbox::project(PROFILE);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     s.write("broken", "");
     let failed = s.forjen(&["verify", "--json"]);
     assert_eq!(failed.code, 1);
@@ -413,7 +452,7 @@ fn a_failing_check_fails_and_a_missing_tool_is_not_a_failure() {
     assert!(check["output_tail"].as_str().unwrap().contains("boom"));
 
     let missing = Sandbox::project(&PROFILE.replace("sh check.sh", "forjen-no-such-tool-xyz"));
-    missing.forjen(&["trust", "--yes"]);
+    missing.approve();
     let report = missing.forjen(&["verify", "--json"]);
     assert_eq!(report.code, 126, "{}", report.out);
     assert_eq!(report.json()["checks"][0]["status"], "unable");
@@ -424,11 +463,11 @@ fn a_quarantined_check_does_not_block_until_it_expires() {
     let quarantined =
         format!("{PROFILE}\n[check.quarantine]\nreason = \"flaky on shared runners\"\nowner = \"maintainer\"\nexpires = \"2999-01-01\"\n");
     let s = Sandbox::project(&quarantined);
-    s.forjen(&["trust", "--yes"]);
+    s.approve();
     s.write("broken", "");
     assert_eq!(s.forjen(&["verify"]).code, 0);
     let expired = Sandbox::project(&quarantined.replace("2999-01-01", "2001-01-01"));
-    expired.forjen(&["trust", "--yes"]);
+    expired.approve();
     expired.write("broken", "");
     assert_eq!(expired.forjen(&["verify"]).code, 1);
 }
