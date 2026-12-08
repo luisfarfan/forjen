@@ -785,11 +785,16 @@ impl Verifier<'_> {
             if partial {
                 report.reasons.push("partial run: nothing is certified".into());
             }
+            if context::today_is_given() {
+                // An exception that ended is alive again on an earlier day.
+                report.reasons.push(format!("judged as of {} (FORJEN_TODAY), not today: nothing is certified", run.today));
+            }
             if !report.absent.is_empty() {
                 report.reasons.push(format!("this project declares no {} command: that part is not verified", report.absent.join(", ")));
             }
         }
         if let (Verdict::Pass, Scope::Full, Rev::Commit(commit)) = (report.verdict, report.scope, &head)
+            && !context::today_is_given()
             && let Some(tree) = repo.tree_of(commit)
         {
             let certification = Certification {

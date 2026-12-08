@@ -266,7 +266,15 @@ fn a_pass_is_certified_and_not_repeated() {
     s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"));
     s.commit("feat: sub");
     assert_eq!(s.forjen(&["certified"]).code, 1);
-    let first = s.forjen(&["verify", "--json"]);
+    // Judged as of another day, a pass is a reproduction: an exception that ended would be alive again.
+    let another_day = s.forjen_with(&s.repo(), &["verify", "--static", "--json"], "", &[("FORJEN_TODAY", "2020-01-01")]);
+    assert_eq!(another_day.code, 0, "{}", another_day.out);
+    let dated = s.forjen_with(&s.repo(), &["verify", "--fresh", "--json"], "", &[("FORJEN_TODAY", "2020-01-01")]).json();
+    assert_eq!((dated["verdict"].as_str(), dated["certification"].is_null()), (Some("pass"), true), "{dated}");
+    assert!(dated["reasons"].to_string().contains("judged as of 2020-01-01 (FORJEN_TODAY), not today: nothing is certified"), "{dated}");
+    assert_eq!(s.forjen(&["certified"]).code, 1);
+    std::fs::write(s.counter(), "").unwrap();
+    let first = s.forjen(&["verify", "--fresh", "--json"]);
     let report = first.json();
     assert_eq!(first.code, 0, "{}", first.out);
     assert_eq!(report["verdict"], "pass");

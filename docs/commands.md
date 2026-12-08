@@ -259,7 +259,9 @@ The `[engine]` table and everything under it is described in [engine.md](engine.
 The `[admission]` table of the first version (`enabled`, `heavy_slots`, `min_free_mb`,
 `max_wait_secs`) is still read and means the same.
 
-`FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs.
+`FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs. A verification
+judged as of a given day says so and certifies nothing: on an earlier day an exception that ended is
+alive again.
 
 ## The analysis cache
 

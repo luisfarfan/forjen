@@ -106,6 +106,12 @@ fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 /// Today in UTC, as `YYYY-MM-DD`. `FORJEN_TODAY` overrides it, for reproducible runs.
+/// The date was given from outside (`FORJEN_TODAY`): what is judged with it is a reproduction, not a
+/// verification of today.
+pub fn today_is_given() -> bool {
+    std::env::var_os("FORJEN_TODAY").is_some()
+}
+
 pub fn today() -> String {
     if let Ok(fixed) = std::env::var("FORJEN_TODAY") {
         return fixed;
