@@ -65,3 +65,8 @@ jobs:
             -v "$PWD/target/debug/forjen:/usr/local/bin/forjen:ro" \
             -v "$PWD/scripts/evidence:/evidence:ro" \
             ubuntu:24.04 sh /evidence/linux-memory-limit.sh
+      - name: real services, a database server, a suite and a build sharing the machine
+        run: |
+          # A throwaway PostgreSQL server in a container, a database created inside a nested run, and a
+          # build beside them: what was registered is removed, what nobody registered is named and left.
+          FORJEN="$PWD/target/debug/forjen" sh scripts/evidence/adapters.sh

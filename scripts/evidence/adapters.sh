@@ -2,6 +2,7 @@
 # Evidence with real services: a run starts a throwaway PostgreSQL server in a container, a run
 # inside it creates a database, and FORJEN removes exactly what was registered when each run ends.
 # What nobody registered (another database on the same server, another container) is named and left.
+# A build of another kind runs at the same time on the same machine, admitted beside them.
 #
 # Needs a container client (FORJEN_DOCKER, default `docker`) and the forjen binary (FORJEN, default
 # `forjen`). Everything it creates carries this process's number in its name and is removed at the end.
@@ -42,6 +43,9 @@ export PATH
 
 cat > "$FORJEN_HOME/config.toml" <<TOML
 [engine.profiles.service]
+memory_mb = 256
+
+[engine.profiles.bundle]
 memory_mb = 256
 
 [engine.resources.container]
@@ -86,8 +90,13 @@ SESSION
 say "a container nobody registers, started before anything else"
 "$docker" run -d --name "$stranger" --label forjen.token=not-on-any-book "$image" sleep 600 >/dev/null
 
-say "the session: server, suite, and what each leaves"
+say "the session (server, suite, what each leaves) while a build runs beside it"
+# The build ends when the suite has run, so that the two are certain to have shared the machine.
+forjen run --profile bundle --label frontend-build --report "$work/build.json" -- \
+    sh -c "n=0; until [ -e '$work/after-suite' ] || [ \$n -ge 300 ]; do n=\$((n + 1)); sleep 1; done; echo 'bundle: built'" &
+build_client=$!
 forjen run --profile service --label session --report "$work/session.json" -- sh "$work/session.sh"
+wait "$build_client" || fail "the build that ran beside the session did not pass"
 
 cat "$work/after-suite"
 grep -q "after the suite: ev_$$_someone_elses\$" "$work/after-suite" || fail "the suite's database was not dropped when it ended, or another one was"
@@ -103,4 +112,8 @@ forjen runs list
 session="$(sed -n 's/.*"id": *"\([0-9a-f]\{8\}\).*/\1/p' "$work/session.json" | head -1)"
 forjen runs show "$session" | sed -n '1,40p'
 grep -q '"cleanup": *"cleaned"' "$work/session.json" || fail "the session is not recorded as cleaned"
+build="$(sed -n 's/.*"id": *"\([0-9a-f]\{8\}\).*/\1/p' "$work/build.json" | head -1)"
+forjen runs explain "$build" > "$work/build-explained"
+cat "$work/build-explained"
+grep -q "session" "$work/build-explained" || fail "the build's record does not show the session it shared the machine with"
 echo "adapters: OK"
