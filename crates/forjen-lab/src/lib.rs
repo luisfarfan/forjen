@@ -13,6 +13,7 @@ pub mod evaluate;
 pub mod extension;
 pub mod governance;
 pub mod opportunity;
+pub mod perf;
 pub mod proposal;
 pub mod shape;
 pub mod similarity;

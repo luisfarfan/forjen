@@ -325,6 +325,10 @@
     "id": {
       "type": "string"
     },
+    "machine": {
+      "description": "A digest of the name of the machine it ran on: sessions of several machines are told apart without\nnaming them.",
+      "type": "string"
+    },
     "models": {
       "default": [],
       "items": {

@@ -1,0 +1,172 @@
+//! The performance lab: how the work of agents, people and CI uses the machines, observed from the runs
+//! the engine recorded and the sessions the lab read, across machines, repositories, worktrees, sessions
+//! and namespaces. It observes and compares; it changes nothing (no limit, no pipeline).
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The runs of one group, measured. A measure no run of the group reported is absent, never zero.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    pub key: String,
+    pub runs: u32,
+    pub failed: u32,
+    /// Ended by a lack of memory, as the engine classified it.
+    pub oom: u32,
+    /// Stopped for running past their time.
+    pub timed_out: u32,
+    /// Not run: the evidence of an earlier pass of the same code was reused.
+    pub reused: u32,
+    pub queue_p50: f64,
+    pub queue_p95: f64,
+    pub run_p50: f64,
+    pub run_p95: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_seconds: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_mb: Option<u64>,
+    /// The least memory the machine had left while one of them ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_host_available_mb: Option<u64>,
+    /// Seconds some task waited for memory while they ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_seconds: Option<f64>,
+}
+
+/// One step of a critical path: a run, and what it spent waiting and running.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PathStep {
+    pub run: String,
+    pub label: String,
+    pub queue_seconds: f64,
+    pub run_seconds: f64,
+}
+
+/// The chain of runs that decided how long a run with children took: from it, the child that ended
+/// last, and so on.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CriticalPath {
+    pub root: String,
+    pub label: String,
+    /// From the request of the first run to the end of the last.
+    pub seconds: f64,
+    /// Of those, spent waiting in the queue along the chain.
+    pub queued: f64,
+    pub steps: Vec<PathStep>,
+}
+
+/// What sessions did that runs do not show, per group (a repository, a namespace of skills).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionGroup {
+    pub key: String,
+    pub sessions: u32,
+    pub seconds: f64,
+    pub tokens: u64,
+    pub verifications: u32,
+    pub rebases: u32,
+    pub rebase_seconds: f64,
+    /// Commands whose output spoke of a lack of memory.
+    pub oom: u32,
+}
+
+/// `forjen lab perf --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PerfReport {
+    pub schema: u32,
+    pub forjen: String,
+    pub from: f64,
+    pub to: f64,
+    /// Digests of the machines the runs and sessions came from.
+    pub machines: Vec<String>,
+    /// Runs by `machine`, `repo`, `worktree`, `requester` (`agent:claude-code`, `ci:github-actions`),
+    /// `namespace` and `check`.
+    pub runs: BTreeMap<String, Vec<Group>>,
+    /// Sessions by `repo`, `worktree`, `machine` and `namespace` (of the skills they invoked).
+    pub sessions: BTreeMap<String, Vec<SessionGroup>>,
+    pub critical: Vec<CriticalPath>,
+}
+
+/// Which runs a side of an experiment is made of. Every field given must match; none given matches all.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Selector {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub machine: String,
+    /// `agent:claude-code`, `ci:github-actions`, or a kind alone (`ci`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub requester: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub namespace: String,
+    /// Unix seconds: runs requested from, and before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+}
+
+/// An experiment written down before it is read: what is compared, by which measure, and how many runs a
+/// side needs before anything is said.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Experiment {
+    pub schema: u32,
+    pub name: String,
+    pub hypothesis: String,
+    /// `run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.
+    pub metric: String,
+    pub baseline: Selector,
+    pub candidate: Selector,
+    #[serde(default = "min_runs")]
+    pub min_runs: u32,
+}
+
+fn min_runs() -> u32 {
+    10
+}
+
+/// What an experiment's runs say.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExperimentVerdict {
+    /// A side has fewer runs than the experiment asked for: nothing is said.
+    InsufficientEvidence,
+    /// No difference the runs can tell from chance.
+    NoDifference,
+    Lower,
+    Higher,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentResult {
+    pub schema: u32,
+    pub forjen: String,
+    pub experiment: Experiment,
+    /// Digest of the experiment as written: the result is about that one.
+    pub digest: String,
+    pub baseline_runs: u32,
+    pub candidate_runs: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_median: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_median: Option<f64>,
+    /// Two-sided, by the rank-sum test (normal approximation, ties corrected).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p: Option<f64>,
+    pub verdict: ExperimentVerdict,
+    /// The runs read, each side, at most twenty: enough to check by hand.
+    pub evidence: Vec<String>,
+}

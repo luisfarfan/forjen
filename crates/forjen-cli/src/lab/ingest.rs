@@ -112,6 +112,7 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
         looked.borrow_mut().entry(key).or_insert_with(|| super::available::skills(cwd, source, &homes)).clone()
     };
     let ctx = Context { repo_of: &repo_of, max_steps: 4000, available: &available };
+    let machine = forjen_lab::perf::machine(&forjen_engine::sys::hostname());
     let mut redactor = super::redactor();
     let mut tally = Tally { read: 0, unchanged: 0, left: 0, bytes: 0, sessions: 0, unreadable: 0 };
     for found in transcripts(args) {
@@ -132,6 +133,10 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
         };
         let session = if found.source == collect::claude::SOURCE { collect::claude::read(&text, &ctx) } else { collect::codex::read(&text, &ctx) };
         seen.insert(key, (found.len, found.modified));
+        let session = session.map(|mut s| {
+            s.machine.clone_from(&machine);
+            s
+        });
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;

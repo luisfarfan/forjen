@@ -179,6 +179,49 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
 }
 
 #[test]
+fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_runs() {
+    let lab = Lab::new();
+    lab.transcripts();
+    let (claude, codex) = (lab.path("claude").to_string_lossy().into_owned(), lab.path("codex").to_string_lossy().into_owned());
+    lab.ok(&["lab", "ingest", "--since-days", "100000", "--claude-dir", &claude, "--codex-dir", &codex], &[]);
+    for label in ["rein:verify", "rein:verify", "build"] {
+        lab.ok(&["run", "--label", label, "--", "true"], &[]);
+    }
+    let report: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "perf", "--since-days", "100000", "--json"], &[])).unwrap();
+    assert_eq!(report["machines"].as_array().unwrap().len(), 1, "{report}");
+    let rein = report["runs"]["namespace"].as_array().unwrap().iter().find(|g| g["key"] == "rein").expect("runs by namespace");
+    assert_eq!(rein["runs"], 2);
+    assert_eq!(report["sessions"]["repo"].as_array().unwrap().iter().map(|g| g["sessions"].as_u64().unwrap()).sum::<u64>(), 7);
+    assert!(lab.ok(&["lab", "perf", "--since-days", "100000"], &[]).contains("changes a limit or a pipeline"));
+
+    let experiment = |min: u32| {
+        lab.put(
+            "exp.toml",
+            &format!("schema = 1\nname = \"split\"\nhypothesis = \"build is faster\"\nmetric = \"run_seconds\"\nmin_runs = {min}\n[baseline]\nlabel = \"rein:verify\"\n[candidate]\nlabel = \"build\"\n"),
+        );
+        lab.forjen(&["lab", "experiment", lab.path("exp.toml").to_str().unwrap(), "--json"], &[])
+    };
+    let few = experiment(10);
+    assert_eq!(few.code, 126, "too few runs is no result: {}{}", few.out, few.err);
+    assert!(few.out.contains("insufficient-evidence"));
+    let read = experiment(1);
+    assert_eq!(read.code, 0, "{}", read.err);
+    assert!(read.out.contains("no-difference"), "one run a side tells nothing from chance: {}", read.out);
+
+    // Another machine's sessions: exported, imported once, told apart by machine.
+    let out = lab.path("sessions.jsonl").to_string_lossy().into_owned();
+    lab.ok(&["lab", "export", "--since-days", "100000", "--out", &out], &[]);
+    let other = Lab::new();
+    let moved = lab.read("sessions.jsonl").replace(report["machines"][0].as_str().unwrap(), "0123456789ab");
+    other.put("in.jsonl", &moved);
+    let file = other.path("in.jsonl").to_string_lossy().into_owned();
+    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 7 session(s)"));
+    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 0 session(s); 7 were already here"));
+    other.put("bad.jsonl", &moved.replace("0123456789ab", ""));
+    assert!(other.forjen(&["lab", "import", other.path("bad.jsonl").to_str().unwrap()], &[]).err.contains("machine"));
+}
+
+#[test]
 fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_source() {
     let lab = Lab::new();
     lab.pack();

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use forjen_contract::lab::{Basis, CommandKind, Insight, Session, Step};
 
 use super::{evidence, next, troubled};
+use crate::stats::quantile;
 
 fn insight(kind: &str, basis: Basis, subject: &str, summary: String, measure: f64, unit: &str, ids: Vec<String>) -> Insight {
     Insight { kind: kind.into(), basis, subject: subject.into(), summary, measure, unit: unit.into(), evidence: ids, next: next(kind) }
@@ -31,14 +32,6 @@ impl Tally {
 
 /// Programs that only read the tree: a verification that passed still holds after them.
 const READS: &[&str] = &["ls", "find", "rg", "grep", "cat", "head", "tail", "wc", "jq", "tree", "stat", "diff", "pwd", "which", "date", "du", "df"];
-
-/// The value below which a share of the values lies (`0.5`: the median).
-fn quantile(sorted: &[f64], share: f64) -> f64 {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    sorted[((sorted.len() - 1) as f64 * share).round() as usize]
-}
 
 /// A verification that passed and ran again, the same, with no change to a file in between.
 fn redundant(sessions: &[Session]) -> Vec<Insight> {

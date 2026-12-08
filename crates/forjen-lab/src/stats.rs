@@ -36,6 +36,50 @@ pub fn bootstrap(values: &[f64], resamples: usize, seed: u64) -> (f64, f64) {
     (at(0.025), at(0.975))
 }
 
+/// The value below which a share of the sorted values lies (`0.5`: the median), the nearest rank.
+pub fn quantile(sorted: &[f64], share: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() - 1) as f64 * share).round() as usize]
+}
+
+/// The two-sided p of the rank-sum test (Mann-Whitney) of two independent samples: the normal
+/// approximation with the correction for ties and for continuity. Fit for ten values a side and more.
+pub fn rank_sum(a: &[f64], b: &[f64]) -> f64 {
+    let (n1, n2) = (a.len() as f64, b.len() as f64);
+    if a.is_empty() || b.is_empty() {
+        return 1.0;
+    }
+    let mut all: Vec<(f64, bool)> = a.iter().map(|v| (*v, true)).chain(b.iter().map(|v| (*v, false))).collect();
+    all.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let (mut rank_a, mut ties, mut i) = (0.0, 0.0, 0);
+    while i < all.len() {
+        let j = (i..all.len()).find(|&j| all[j].0 != all[i].0).unwrap_or(all.len());
+        let (count, mid) = ((j - i) as f64, (i + j + 1) as f64 / 2.0);
+        rank_a += mid * all[i..j].iter().filter(|(_, first)| *first).count() as f64;
+        ties += count.powi(3) - count;
+        i = j;
+    }
+    let u = rank_a - n1 * (n1 + 1.0) / 2.0;
+    let n = n1 + n2;
+    let variance = n1 * n2 / 12.0 * ((n + 1.0) - ties / (n * (n - 1.0)));
+    if variance <= 0.0 {
+        return 1.0;
+    }
+    let z = ((u - n1 * n2 / 2.0).abs() - 0.5).max(0.0) / variance.sqrt();
+    (2.0 * (1.0 - normal_cdf(z))).clamp(0.0, 1.0)
+}
+
+/// The standard normal distribution below `z` (Abramowitz and Stegun 7.1.26: error under 1.5e-7).
+fn normal_cdf(z: f64) -> f64 {
+    let x = z / std::f64::consts::SQRT_2;
+    let t = 1.0 / (1.0 + 0.327_591_1 * x.abs());
+    let poly = t * (0.254_829_592 + t * (-0.284_496_736 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+    let erf = 1.0 - poly * (-x * x).exp();
+    0.5 * (1.0 + if x >= 0.0 { erf } else { -erf })
+}
+
 /// `n choose k` as a float, for the exact tests.
 fn choose(n: u64, k: u64) -> f64 {
     (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64)
@@ -89,6 +133,22 @@ pub fn paired(baseline: &[f64], candidate: &[f64]) -> Paired {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rank_sum_test_tells_a_shift_from_chance() {
+        let a: Vec<f64> = (0..20).map(|i| 100.0 + f64::from(i)).collect();
+        let shifted: Vec<f64> = a.iter().map(|v| v + 30.0).collect();
+        assert!(rank_sum(&a, &shifted) < 0.001, "{}", rank_sum(&a, &shifted));
+        let mixed: Vec<f64> = a.iter().map(|v| v + if *v as i64 % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        assert!(rank_sum(&a, &mixed) > 0.5, "{}", rank_sum(&a, &mixed));
+        assert_eq!(rank_sum(&[5.0; 12], &[5.0; 12]), 1.0, "all tied: nothing to tell");
+        assert_eq!(rank_sum(&[], &a), 1.0);
+        // Known value: two samples of ten, no overlap, p about 0.00018 (normal approximation).
+        let low: Vec<f64> = (0..10).map(f64::from).collect();
+        let high: Vec<f64> = (10..20).map(f64::from).collect();
+        assert!((rank_sum(&low, &high) - 0.000_18).abs() < 0.000_05, "{}", rank_sum(&low, &high));
+        assert_eq!(quantile(&[1.0, 2.0, 3.0, 4.0, 5.0], 0.5), 3.0);
+    }
 
     #[test]
     fn the_sign_test_matches_its_table() {

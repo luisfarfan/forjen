@@ -339,11 +339,13 @@ See [harness.md](harness.md#packs). `lint` exits `1` on an error (with `--strict
 
 See [harness.md](harness.md#versions-and-fleets). `status --json` prints the `fleet-report` document.
 
-## `forjen lab ingest|analyze|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen lab ingest|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
-See [lab.md](lab.md). `analyze --json` prints the `lab-report` document; the store keeps `lab-session`,
-`lab-proposal`, `lab-evaluation` and `lab-review` documents. `evaluate` exits `0`, `1` or `126` like a
-verification.
+See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`
+and `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`); the
+store keeps `lab-session`, `lab-proposal`, `lab-evaluation` and `lab-review` documents. `evaluate` exits
+`0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs, and
+`extend` when the program waits for answers (`--resume DIR` goes on).
 
 ## `forjen schema [NAME]`
 

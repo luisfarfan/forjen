@@ -1,0 +1,285 @@
+{
+  "$defs": {
+    "CriticalPath": {
+      "additionalProperties": false,
+      "description": "The chain of runs that decided how long a run with children took: from it, the child that ended\nlast, and so on.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "queued": {
+          "description": "Of those, spent waiting in the queue along the chain.",
+          "format": "double",
+          "type": "number"
+        },
+        "root": {
+          "type": "string"
+        },
+        "seconds": {
+          "description": "From the request of the first run to the end of the last.",
+          "format": "double",
+          "type": "number"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/PathStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "root",
+        "label",
+        "seconds",
+        "queued",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "Group": {
+      "additionalProperties": false,
+      "description": "The runs of one group, measured. A measure no run of the group reported is absent, never zero.",
+      "properties": {
+        "cpu_seconds": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "min_host_available_mb": {
+          "description": "The least memory the machine had left while one of them ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "oom": {
+          "description": "Ended by a lack of memory, as the engine classified it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "peak_rss_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pressure_seconds": {
+          "description": "Seconds some task waited for memory while they ran.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "queue_p50": {
+          "format": "double",
+          "type": "number"
+        },
+        "queue_p95": {
+          "format": "double",
+          "type": "number"
+        },
+        "reused": {
+          "description": "Not run: the evidence of an earlier pass of the same code was reused.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "run_p50": {
+          "format": "double",
+          "type": "number"
+        },
+        "run_p95": {
+          "format": "double",
+          "type": "number"
+        },
+        "runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timed_out": {
+          "description": "Stopped for running past their time.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "runs",
+        "failed",
+        "oom",
+        "timed_out",
+        "reused",
+        "queue_p50",
+        "queue_p95",
+        "run_p50",
+        "run_p95"
+      ],
+      "type": "object"
+    },
+    "PathStep": {
+      "additionalProperties": false,
+      "description": "One step of a critical path: a run, and what it spent waiting and running.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "queue_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "run": {
+          "type": "string"
+        },
+        "run_seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "run",
+        "label",
+        "queue_seconds",
+        "run_seconds"
+      ],
+      "type": "object"
+    },
+    "SessionGroup": {
+      "additionalProperties": false,
+      "description": "What sessions did that runs do not show, per group (a repository, a namespace of skills).",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "oom": {
+          "description": "Commands whose output spoke of a lack of memory.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rebase_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "rebases": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "sessions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verifications": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "sessions",
+        "seconds",
+        "tokens",
+        "verifications",
+        "rebases",
+        "rebase_seconds",
+        "oom"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab perf --json`.",
+  "properties": {
+    "critical": {
+      "items": {
+        "$ref": "#/$defs/CriticalPath"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "from": {
+      "format": "double",
+      "type": "number"
+    },
+    "machines": {
+      "description": "Digests of the machines the runs and sessions came from.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "runs": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/Group"
+        },
+        "type": "array"
+      },
+      "description": "Runs by `machine`, `repo`, `worktree`, `requester` (`agent:claude-code`, `ci:github-actions`),\n`namespace` and `check`.",
+      "type": "object"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "sessions": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/SessionGroup"
+        },
+        "type": "array"
+      },
+      "description": "Sessions by `repo`, `worktree`, `machine` and `namespace` (of the skills they invoked).",
+      "type": "object"
+    },
+    "to": {
+      "format": "double",
+      "type": "number"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "from",
+    "to",
+    "machines",
+    "runs",
+    "sessions",
+    "critical"
+  ],
+  "title": "PerfReport",
+  "type": "object"
+}

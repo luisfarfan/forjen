@@ -158,6 +158,10 @@ pub struct Session {
     /// Unix seconds of the first and the last record.
     pub started: f64,
     pub ended: f64,
+    /// A digest of the name of the machine it ran on: sessions of several machines are told apart without
+    /// naming them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub machine: String,
     /// The repository's directory name; never the full path.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub repo: String,

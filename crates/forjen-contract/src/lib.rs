@@ -13,6 +13,7 @@ pub mod lab;
 pub mod lock;
 pub mod mutation;
 pub mod pack;
+pub mod perf;
 pub mod profile;
 pub mod report;
 pub mod run;
@@ -77,6 +78,9 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lab-proposal", text::<lab::Proposal>()),
         ("lab-evaluation", text::<lab::Evaluation>()),
         ("lab-review", text::<lab::Review>()),
+        ("perf-report", text::<perf::PerfReport>()),
+        ("perf-experiment", text::<perf::Experiment>()),
+        ("perf-experiment-result", text::<perf::ExperimentResult>()),
     ]
 }
 

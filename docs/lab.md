@@ -31,6 +31,7 @@ engine ledger ─────────────────────┼
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME`) | the same |
 | A log of skill uses | `--skill-log FILE`, one JSON object per line: `ts`, `skill`, `session`, `repo`, `via`, `version` | each use, added to the session it happened in |
 | The engine | the machine's ledger, read only | every run that ended: queue and run time, state, class of failure, evidence key |
+| The skills available | where a session worked (`.claude/skills`, `.agents/skills` of its repository) and the user's (`~/.claude/skills`, `~/.codex/skills`), when the session is read | each skill's name, the digest of its `SKILL.md` (its version), the pack FORJEN wrote it from, and whether the repository or the user gave it; never its text |
 
 **Never kept:** prompts, answers, file contents, the output of a command, file paths, the values in a
 command, branch names. A command is kept as its **shape**: the program and the subcommand words a table
@@ -43,7 +44,67 @@ case a shape ever held a value.
 
 `lab ingest` reads each transcript once (a file that has not changed is not read again), the newest
 first, within a budget: `--since-days` (30), `--max-files` (2000) and `--max-mib` (512) per run. What does
-not fit is left for the next run, and said so.
+not fit is left for the next run, and said so. Sessions that ended more than `--keep-days` (180) ago are
+let go, with the memory of the files they came from. A use of a skill that both the transcript and the
+skill log recorded (within five seconds) counts once; two uses apart in time are two.
+
+**One redaction.** Everything the lab keeps or shows from outside passes through the same redaction, the
+engine's: sessions from any source on their way to the disk (transcripts, the skill log, another
+machine's import), the answers kept as an evaluation's evidence, what an extension printed, and every
+line a proposal brings (the `secrets` check: a credential fails it; a secret's name beside a path or a
+word is said, and passes).
+
+**Use is not usefulness.** The report counts, per skill and version, the sessions that invoked it, its
+invocations, and the sessions where it was available. A skill available and never invoked is shown as
+such, never as useless: a skill can be read without an invocation, or be needed rarely (a release, an
+incident). Retiring one is only proposed over 30 sessions and 60 days that *had it available* (looked at
+within two days of each session's end), never for a skill the pack marks `critical`, and always for a
+person to decide.
+
+## Performance
+
+`forjen lab perf` reads how the work uses the machines; it observes and changes nothing (no limit, no
+pipeline, no check).
+
+- **Runs** of the engine's ledger, by `machine` (a digest of its name), `repo`, `worktree` (a digest),
+  `requester` (`agent:claude-code`, `ci:github-actions`, `person`), `namespace` (declared by the
+  requester as `namespace` or `workflow`, else the prefix of the label: `rein:verify` is `rein`) and
+  `check`: runs, failures, out of memory, timed out, reused evidence, queue and run time (median and 95th
+  percentile), CPU seconds, peak memory, the least memory the machine had left and the seconds some task
+  waited for memory. A measure no run reported is absent, never zero. CI's runs are the ones `forjen runs
+  observe` recorded.
+- **Sessions** by `machine`, `repo`, `worktree` and the `namespace` of the skills they invoked:
+  sessions, hours, tokens, verifications, rebases and their time, commands that ran out of memory.
+- **Critical paths**: for a run with children, the chain that decided its length (the child that ended
+  last, and so on), with the time spent queued along it.
+
+Several machines: runs travel with `forjen runs export` / `forjen runs import` (the engine's own), and
+sessions with `forjen lab export` / `forjen lab import` (a session already here is kept; one that does not
+say its machine is refused). Each machine's data stays told apart by its digest.
+
+**Experiments.** An experiment is written down before it is read, in a file:
+
+```toml
+schema = 1
+name = "split-the-suite"
+hypothesis = "running the suite in two halves shortens the verification"
+metric = "run_seconds"            # run_seconds | queue_seconds | cpu_seconds | peak_rss_mb
+min_runs = 10                     # each side, of runs that passed
+[baseline]
+label = "verify"
+until = 1796000000
+[candidate]
+label = "verify"
+from = 1796000000
+```
+
+`forjen lab experiment FILE` compares the runs that passed on each side (a selector matches `label`,
+`check`, `profile`, `repo`, `machine`, `requester`, `namespace` and a time window; the sides may not
+overlap) with the rank-sum test, and pins the result to the digest of the file. With fewer runs than
+`min_runs` on a side it says *insufficient evidence* and exits 126; otherwise *no difference* (p ≥ 0.05),
+*lower* or *higher*. It is an observation of runs that happened, not a controlled trial: what else changed
+between the sides is not known to it. No pipeline is changed on the strength of it; that is a person's
+decision, with enough days of real use behind it.
 
 ## Findings
 

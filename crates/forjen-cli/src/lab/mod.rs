@@ -22,6 +22,7 @@ mod analyze;
 mod available;
 mod extend;
 mod ingest;
+mod perf;
 mod proposals;
 
 /// Who receives a skill a proposal creates. Nobody by default: a new skill reaches the repositories a
@@ -101,6 +102,33 @@ pub enum LabCommand {
         #[arg(long)]
         json: bool,
     },
+    /// How the work uses the machines: runs and sessions by machine, repository, worktree, requester,
+    /// namespace and check, and the critical paths. It observes; it changes nothing.
+    Perf {
+        #[arg(long, default_value_t = 30.0)]
+        since_days: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read an experiment written down before (TOML): two sides of runs compared by one measure. Too few
+    /// runs is said, and exits 126.
+    Experiment {
+        file: PathBuf,
+        #[arg(long, default_value_t = 90.0)]
+        since_days: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// The sessions kept here, to read on another machine (`forjen lab import`). Runs travel with
+    /// `forjen runs export`.
+    Export {
+        #[arg(long, default_value_t = 90.0)]
+        since_days: f64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Another machine's sessions, merged; importing twice adds nothing.
+    Import { file: PathBuf },
     /// Skills of a pack worth creating, changing, merging or retiring, by what the sessions show.
     Opportunities {
         #[arg(long)]
@@ -215,6 +243,10 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
             keep_days,
         }),
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
+        LabCommand::Perf { since_days, json } => perf::report(since_days, json),
+        LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
+        LabCommand::Export { since_days, out } => perf::export(since_days, out.as_deref()),
+        LabCommand::Import { file } => perf::import(&file),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
         LabCommand::Propose { number, from, pack, kind, skill, summary, source, give } => {
             let origin = proposals::Origin { pack: pack.unwrap_or_default(), source, given: give.distribution() };
