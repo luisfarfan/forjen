@@ -6,7 +6,8 @@
 //! that cannot see the others.
 //!
 //! - A machine several users work on declares its queue in a file only root writes
-//!   ([`SYSTEM_FILE`]). Every user of the machine queues there.
+//!   ([`SYSTEM_FILE`]). Every user of the machine queues there, in a directory its administrator
+//!   lays out ([`is_shared`]).
 //! - Otherwise each user has one queue, in the home the user database gives them.
 //! - A process may ask for a queue apart ([`ISOLATED_ENV`]): the tests of FORJEN itself, a sandbox.
 //!   It is said aloud on every run, and the machine's file can forbid it.
@@ -23,6 +24,8 @@ use crate::sys::sha256_hex;
 pub const SYSTEM_FILE: &str = "/etc/forjen/engine.toml";
 /// A directory for a queue apart from the machine's.
 pub const ISOLATED_ENV: &str = "FORJEN_ISOLATED_ENGINE";
+/// Where the ledger of a queue several users share is, inside the queue's directory.
+pub const LEDGER_DIR: &str = "ledger";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -104,15 +107,17 @@ impl Inputs {
     }
 }
 
-/// The text of a file only the machine's administrator can have written: it and the directory it is
-/// in belong to `owner` and nobody else may write them. `None` when there is no such file. The file is
-/// opened once, without following a link, and what is checked is what is read.
+/// The text of a file only `owner` can have written (the machine's administrator, or the user whose
+/// queue it is): it and the directory it is in belong to `owner` and nobody else may write them.
+/// `None` when there is no such file. The file is opened once, without following a link, and what is
+/// checked is what is read.
 pub fn trusted_text(file: &Path, owner: u32) -> Result<Option<String>, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
+    let who = if owner == 0 { "root".to_string() } else { format!("the user it is for (uid {owner})") };
     let refused = |what: &str| {
-        // Ignoring it would quietly give every user settings of their own: nothing runs until it is right.
-        format!("{}: {what} must belong to root and be writable by nobody else. Nothing runs until it is", file.display())
+        // Ignoring it would quietly leave whoever wrote it out of the decision: nothing runs until it is right.
+        format!("{}: {what} must belong to {who} and be writable by nobody else. Nothing runs until it is", file.display())
     };
     let opened = std::fs::File::options().read(true).custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits()).open(file);
     let mut opened = match opened {
@@ -122,7 +127,7 @@ pub fn trusted_text(file: &Path, owner: u32) -> Result<Option<String>, String> {
     };
     let meta = opened.metadata().map_err(|e| format!("{}: {e}", file.display()))?;
     if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o022 != 0 {
-        return Err(refused("this file decides how every user of this machine runs work: it"));
+        return Err(refused("what this file says is followed, and names commands that are run: it"));
     }
     let place = file.parent().and_then(|dir| std::fs::symlink_metadata(dir).ok());
     if !place.is_some_and(|dir| dir.is_dir() && dir.uid() == owner && dir.mode() & 0o022 == 0) {
@@ -152,25 +157,72 @@ pub fn machine_settings() -> PathBuf {
     Path::new(SYSTEM_FILE).with_file_name("config.toml")
 }
 
-/// True for a directory several users can keep one queue in: its group may write, what is made inside
-/// stays in that group, and nobody outside the group may write. It is not sticky: the ledger is one
-/// file every one of its users opens to write, which Linux refuses in a sticky directory to all but
-/// the file's owner (`fs.protected_regular`).
+/// What is inside the directory of a queue several users share, with the permission bits each part
+/// must have out of setgid, sticky, group and others' write: `ledger/` is the group's and is not
+/// sticky (the ledger is one file every user opens to write, which Linux refuses in a sticky
+/// directory to all but the file's owner, `fs.protected_regular`); in `logs/` and `tmp/` each user
+/// makes what is theirs and nobody moves what another made.
+const SHARED_PARTS: [(&str, u32); 3] = [(LEDGER_DIR, 0o2070), ("logs", 0o3070), ("tmp", 0o3070)];
+
+/// What keeps `dir` from being a queue several users share, or `None` when it is one.
+///
+/// The directory and its three parts belong to the administrator (root; or this user, who is then
+/// the only one it is a queue for) and the directory itself is written by nobody else. So no user
+/// can put another directory, or a link, in the place of the ledger, of the logs or of the
+/// temporary files of the others: every path the engine hands out stays what it was.
+fn unshareable(dir: &Path) -> Option<String> {
+    let me = crate::sys::effective_uid();
+    let kept = |path: &Path| std::fs::symlink_metadata(path).ok().filter(|meta| meta.is_dir() && (meta.uid() == 0 || meta.uid() == me));
+    let Some(top) = kept(dir) else {
+        return Some("it is not a directory that belongs to root".into());
+    };
+    if top.mode() & 0o022 != 0 {
+        return Some(
+            "its users can write in it: any of them could put another directory in the place of its ledger, its logs or its temporary files".into(),
+        );
+    }
+    SHARED_PARTS.iter().find_map(|(name, wanted)| match kept(&dir.join(name)).map(|meta| meta.mode() & 0o7777) {
+        None => Some(format!("`{name}` in it is not a directory that belongs to root")),
+        Some(mode) if mode & 0o3072 != *wanted => Some(format!("`{name}` in it has mode {mode:o}")),
+        Some(_) => None,
+    })
+}
+
+/// True for the directory of a queue several users share. See [`unshareable`]: none of its users can
+/// make it stop being one, or turn a directory of their own into one for somebody else.
 pub fn is_shared(dir: &Path) -> bool {
-    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.mode() & 0o2070 == 0o2070 && meta.mode() & 0o1002 == 0)
+    unshareable(dir).is_none()
+}
+
+/// The commands that lay out the directory of a shared queue.
+pub fn layout(dir: &Path) -> String {
+    let dir = dir.display();
+    format!("install -d -m 0755 {dir} && install -d -m 2770 -g GROUP {dir}/{LEDGER_DIR} && install -d -m 3770 -g GROUP {dir}/logs {dir}/tmp")
+}
+
+/// Lays out the directory of a shared queue as its administrator would, for the tests.
+#[cfg(test)]
+pub(crate) fn lay_out(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for (name, mode) in [("", 0o755), (LEDGER_DIR, 0o2770), ("logs", 0o3770), ("tmp", 0o3770)] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    }
 }
 
 fn machine_queue(file: &Path, dir: PathBuf) -> Result<Authority, String> {
     if !dir.is_absolute() {
         return Err(format!("{}: authority is `{}`: it is the full path of a directory", file.display(), dir.display()));
     }
-    if !is_shared(&dir) {
+    // The administrator may reach it through a link: what is checked, and used, is the directory itself.
+    let dir = dir.canonicalize().unwrap_or(dir);
+    if let Some(wrong) = unshareable(&dir) {
         return Err(format!(
-            "{} names {} as this machine's queue, and that is not a directory its users can share: whoever administers the machine creates it, \
-             for the group that may run work here (`install -d -m 2770 -g GROUP {}`)",
+            "{} names {} as this machine's queue, and that is not a directory its users can share: {wrong}. Whoever administers the machine \
+             lays it out, for the group that may run work here: {}",
             file.display(),
             dir.display(),
-            dir.display()
+            layout(&dir)
         ));
     }
     Ok(Authority { dir, scope: Scope::Machine })
@@ -239,10 +291,26 @@ mod tests {
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         }
 
-        fn shared(&self, mode: u32) -> PathBuf {
+        /// A directory with this mode, by its real path.
+        fn plain(&self, mode: u32) -> PathBuf {
             let dir = self.dir.path().join("queue");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            dir.canonicalize().unwrap()
+        }
+
+        /// The directory of a shared queue, laid out as its administrator would.
+        fn shared(&self) -> PathBuf {
+            self.laid_out(0o755, [0o2770, 0o3770, 0o3770])
+        }
+
+        fn laid_out(&self, top: u32, parts: [u32; 3]) -> PathBuf {
+            let dir = self.plain(0o755);
+            for ((name, _), mode) in SHARED_PARTS.iter().zip(parts) {
+                std::fs::create_dir_all(dir.join(name)).unwrap();
+                std::fs::set_permissions(dir.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(top)).unwrap();
             dir
         }
     }
@@ -261,7 +329,7 @@ mod tests {
     #[test]
     fn a_machine_that_declares_its_queue_has_that_one_for_every_user() {
         let machine = Machine::new();
-        let dir = machine.shared(0o2770);
+        let dir = machine.shared();
         machine.declare(&format!("authority = '{}'\n", dir.display()), 0o644);
         let queue = resolve_from(&machine.inputs(None)).unwrap();
         assert_eq!((queue.dir, queue.scope), (dir.clone(), Scope::Machine));
@@ -273,42 +341,68 @@ mod tests {
     #[test]
     fn a_declaration_anyone_could_have_written_stops_everything() {
         let machine = Machine::new();
-        let dir = machine.shared(0o2770);
+        let dir = machine.shared();
         let text = format!("authority = '{}'\n", dir.display());
         machine.declare(&text, 0o664);
         assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("writable by nobody else"));
         machine.declare(&text, 0o644);
         let not_root = Inputs { trusted_uid: nix::unistd::Uid::current().as_raw() + 1, ..machine.inputs(None) };
-        assert!(resolve_from(&not_root).unwrap_err().contains("must belong to root"));
+        assert!(resolve_from(&not_root).unwrap_err().contains("must belong to the user it is for"));
         // And one that cannot be followed is an error, never a reason to fall back to a queue per user.
         machine.declare("authority = 'relative/dir'\n", 0o644);
         assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("full path"));
         machine.declare("authority = '/nonexistent/forjen-queue'\n", 0o644);
         assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("not a directory its users can share"));
-        machine.declare(&format!("authority = '{}'\n", machine.shared(0o755).display()), 0o644);
-        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("install -d -m 2770"));
+        machine.declare(&format!("authority = '{}'\n", machine.laid_out(0o755, [0o755, 0o3770, 0o3770]).display()), 0o644);
+        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("install -d -m 2770 -g GROUP"));
         machine.declare("queue = '/var/lib/forjen'\n", 0o644);
         assert!(resolve_from(&machine.inputs(None)).is_err(), "a word it does not know is not skipped");
     }
 
     #[test]
-    fn a_shared_queue_is_of_its_group_and_of_nobody_else() {
+    fn a_shared_queue_is_laid_out_by_its_administrator_and_its_users_write_only_inside_its_parts() {
         let machine = Machine::new();
-        let declare = |mode: u32| machine.declare(&format!("authority = '{}'\n", machine.shared(mode).display()), 0o644);
-        // Anyone on the machine could write it; its group could not; what is made inside would leave
-        // the group; or only the owner of the ledger could open it again.
-        for mode in [0o2777, 0o2750, 0o0770, 0o3770] {
-            declare(mode);
-            assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("not a directory its users can share"), "{mode:o}");
+        let refused = |top: u32, parts: [u32; 3]| {
+            machine.declare(&format!("authority = '{}'\n", machine.laid_out(top, parts).display()), 0o644);
+            resolve_from(&machine.inputs(None)).unwrap_err()
+        };
+        // Whoever writes in the directory itself can put another `tmp` or `logs` where the others look.
+        for top in [0o2770, 0o775, 0o757] {
+            assert!(refused(top, [0o2770, 0o3770, 0o3770]).contains("could put another directory in the place"), "{top:o}");
         }
-        declare(0o2770);
+        // A ledger the group cannot write, one whose files would leave the group, one anyone writes,
+        // and one only the owner of the file could open again.
+        for ledger in [0o2750, 0o770, 0o2777, 0o3770] {
+            assert!(refused(0o755, [ledger, 0o3770, 0o3770]).contains("`ledger` in it has mode"), "{ledger:o}");
+        }
+        // An area where one user could move or remove what another made.
+        assert!(refused(0o755, [0o2770, 0o2770, 0o3770]).contains("`logs` in it has mode 2770"));
+        assert!(refused(0o755, [0o2770, 0o3770, 0o3777]).contains("`tmp` in it has mode 3777"));
+        machine.declare(&format!("authority = '{}'\n", machine.shared().display()), 0o644);
         assert_eq!(resolve_from(&machine.inputs(None)).unwrap().scope, Scope::Machine);
+        // A part that is missing, or that is a link to a directory, is not a part.
+        let dir = machine.shared();
+        std::fs::remove_dir(dir.join("tmp")).unwrap();
+        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("`tmp` in it is not a directory"));
+        std::os::unix::fs::symlink(dir.join("logs"), dir.join("tmp")).unwrap();
+        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("`tmp` in it is not a directory"));
+        assert!(!is_shared(&dir));
+    }
+
+    #[test]
+    fn the_machines_queue_may_be_reached_through_a_link_and_is_used_by_its_real_path() {
+        let machine = Machine::new();
+        let dir = machine.shared();
+        let link = machine.dir.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        machine.declare(&format!("authority = '{}'\n", link.display()), 0o644);
+        assert_eq!(resolve_from(&machine.inputs(None)).unwrap().dir, dir);
     }
 
     #[test]
     fn the_declaration_is_read_where_it_is_and_from_a_directory_only_its_owner_writes() {
         let machine = Machine::new();
-        let text = format!("authority = '{}'\n", machine.shared(0o2770).display());
+        let text = format!("authority = '{}'\n", machine.shared().display());
         machine.declare(&text, 0o644);
         let (file, etc) = (machine.dir.path().join("etc/engine.toml"), machine.dir.path().join("etc"));
         // A link where the file should be is not followed, wherever it points.
@@ -332,7 +426,7 @@ mod tests {
         let asked = machine.inputs(Some(apart.to_str().unwrap()));
         assert_eq!(resolve_from(&asked).unwrap(), Authority { dir: apart.clone(), scope: Scope::Isolated });
         assert!(resolve_from(&machine.inputs(Some("relative"))).unwrap_err().contains("full path"));
-        let dir = machine.shared(0o2770);
+        let dir = machine.shared();
         machine.declare(&format!("authority = '{}'\n", dir.display()), 0o644);
         // A machine that declares its queue means every run: a queue apart is its administrator's to allow.
         assert!(resolve_from(&asked).unwrap_err().contains("does not allow one"));
@@ -348,7 +442,7 @@ mod tests {
     #[test]
     fn a_queue_has_the_same_name_from_every_path_that_reaches_it() {
         let machine = Machine::new();
-        let dir = machine.shared(0o700);
+        let dir = machine.plain(0o700);
         let through = machine.dir.path().join("etc").join("..").join("queue");
         std::fs::create_dir_all(machine.dir.path().join("etc")).unwrap();
         assert_eq!(queue_id(&dir), queue_id(&through));

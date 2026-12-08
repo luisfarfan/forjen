@@ -267,6 +267,24 @@ fn in_place(file: &Path) -> PathBuf {
     }
 }
 
+/// Where the ledger of the queue in `dir` is: in the part of a shared queue its users write, or in
+/// the directory of a queue that is one user's.
+pub fn ledger_file(dir: &Path) -> PathBuf {
+    if crate::authority::is_shared(dir) { dir.join(crate::authority::LEDGER_DIR).join(FILE) } else { dir.join(FILE) }
+}
+
+/// The file of a ledger may be written by every user of a shared queue, so nothing in it is taken
+/// for part of the program: triggers and views, which FORJEN never makes, do not run, what the
+/// schema says is not trusted, and the file's own structure cannot be rewritten through SQL.
+fn guard(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::config::DbConfig;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    Ok(())
+}
+
 pub struct Store {
     conn: Connection,
     pub dir: PathBuf,
@@ -280,7 +298,7 @@ impl Store {
         if fresh {
             restrict(dir, 0o700);
         }
-        let file = dir.join(FILE);
+        let file = ledger_file(dir);
         // The file exists with its permissions before SQLite opens it: the journal files SQLite makes
         // beside it take theirs from it, and in a queue several users share each must be able to write them.
         crate::sys::append_to(&file, crate::sys::modes(dir).ledger).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -305,6 +323,7 @@ impl Store {
         let flags =
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let mut conn = Connection::open_with_flags(in_place(file), flags)?;
+        guard(&conn)?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -333,12 +352,13 @@ impl Store {
     /// Opens an existing ledger for reading. Nothing is created, migrated or written: looking at a
     /// machine never changes it. `None` when the machine has no ledger.
     pub fn read_only(dir: &Path) -> Result<Option<Store>, String> {
-        let file = dir.join(FILE);
+        let file = ledger_file(dir);
         if !file.is_file() {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let conn = Connection::open_with_flags(in_place(&file), flags).map_err(|e| format!("{}: {e}", file.display()))?;
+        sql(guard(&conn))?;
         sql(conn.busy_timeout(Duration::from_secs(2)))?;
         let version: i64 = sql(conn.query_row("PRAGMA user_version", [], |row| row.get(0)))?;
         if version != VERSION {
@@ -874,14 +894,15 @@ mod tests {
         let private = parent.path().join("mine");
         Store::open(&private).unwrap();
         assert_eq!((mode(&private), mode(&private.join(FILE))), (0o700, 0o600));
-        // A directory the administrator made for a group: what goes in it is the group's.
+        // A directory the administrator laid out for a group: what goes in its parts is the group's.
         let shared = parent.path().join("everyones");
-        std::fs::create_dir(&shared).unwrap();
-        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o2770)).unwrap();
+        crate::authority::lay_out(&shared);
         let store = Store::open(&shared).unwrap();
         event(store.conn(), "r", "written", serde_json::Value::Null).unwrap();
-        assert_eq!(mode(&shared), 0o2770, "the administrator's permissions are left as they are");
-        for entry in std::fs::read_dir(&shared).unwrap().flatten() {
+        let ledger = shared.join(crate::authority::LEDGER_DIR);
+        assert_eq!((mode(&shared), mode(&ledger)), (0o755, 0o2770), "the administrator's permissions are left as they are");
+        assert!(ledger.join(FILE).is_file() && !shared.join(FILE).exists(), "nothing is made in the directory itself");
+        for entry in std::fs::read_dir(&ledger).unwrap().flatten() {
             // The ledger and the journal files SQLite keeps beside it: another user must write all of them.
             assert_eq!(mode(&entry.path()) & 0o660, 0o660, "{}", entry.path().display());
         }
@@ -936,6 +957,29 @@ mod tests {
         std::fs::create_dir(&posing).unwrap();
         std::os::unix::fs::symlink(real.join(FILE), posing.join(FILE)).unwrap();
         assert!(Store::open(&posing).is_err() && Store::read_only(&posing).is_err());
+    }
+
+    #[test]
+    fn what_another_user_planted_in_the_ledger_does_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Store::open(dir.path()).unwrap());
+        // The file is the group's to write in a shared queue: a trigger or a view left in it is not FORJEN's.
+        let planted = Connection::open(dir.path().join(FILE)).unwrap();
+        planted
+            .execute_batch(
+                "CREATE TRIGGER planted AFTER INSERT ON events BEGIN DELETE FROM events; END;
+                 CREATE VIEW posing AS SELECT * FROM events;",
+            )
+            .unwrap();
+        drop(planted);
+        let store = Store::open(dir.path()).unwrap();
+        event(store.conn(), "r", "first", serde_json::Value::Null).unwrap();
+        event(store.conn(), "r", "second", serde_json::Value::Null).unwrap();
+        let count: i64 = store.conn().query_row("SELECT count(*) FROM events", [], |row| row.get(0)).unwrap();
+        assert_eq!(count, 2, "the trigger did not run");
+        assert!(store.conn().query_row("SELECT count(*) FROM posing", [], |row| row.get::<_, i64>(0)).is_err(), "nor is the view read");
+        let reader = Store::read_only(dir.path()).unwrap().unwrap();
+        assert!(reader.conn().query_row("SELECT count(*) FROM posing", [], |row| row.get::<_, i64>(0)).is_err());
     }
 
     #[test]

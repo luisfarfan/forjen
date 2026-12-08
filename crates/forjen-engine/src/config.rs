@@ -205,13 +205,9 @@ pub struct Config {
     pub correlation: BTreeMap<String, String>,
 }
 
-fn of_machine(home: &Path) -> bool {
-    crate::authority::resolve().is_ok_and(|queue| queue.scope == crate::authority::Scope::Machine && queue.dir == home)
-}
-
 /// The file the settings of the queue in `home` are read from.
 pub fn settings_file(home: &Path) -> PathBuf {
-    if of_machine(home) { crate::authority::machine_settings() } else { home.join("config.toml") }
+    if crate::authority::is_shared(home) { crate::authority::machine_settings() } else { home.join("config.toml") }
 }
 
 impl Default for Config {
@@ -264,15 +260,17 @@ impl Config {
     /// The settings of the queue in `home`. A missing file is the defaults; a file that does not parse
     /// is an error, because guessing the limits of a machine is how it gets saturated.
     ///
-    /// A queue of one user keeps them in `<home>/config.toml`. The machine's queue is written by every
-    /// user who shares it, and settings name commands each of them runs: its settings are the
-    /// administrator's, beside the declaration, and a `config.toml` inside the queue is not read.
+    /// Settings name commands that whoever uses the queue runs, so they are read only from a file
+    /// nobody else can have written. A queue of one user keeps them in `<home>/config.toml`, which
+    /// must be that user's, in a directory only they write. A queue several users share is laid out
+    /// by the machine's administrator, and its settings are the administrator's too, beside the
+    /// declaration: nothing inside the queue is read, however the process came to it.
     pub fn load(home: &Path) -> Result<Config, String> {
-        if of_machine(home) {
+        if crate::authority::is_shared(home) {
             return Config::of_machine(&crate::authority::machine_settings(), 0);
         }
         let file = home.join("config.toml");
-        Config::parse(&file, std::fs::read_to_string(&file).ok(), true)
+        Config::parse(&file, crate::authority::trusted_text(&file, crate::sys::effective_uid())?, true)
     }
 
     /// The settings of a queue its users share: a file that `owner` alone can have written.
@@ -369,6 +367,33 @@ mod tests {
     }
 
     #[test]
+    fn settings_are_read_only_from_a_file_nobody_else_can_have_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("config.toml");
+        let allow = |path: &Path, mode: u32| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        std::fs::write(&file, "[engine]\nslots = 7\n").unwrap();
+        allow(&file, 0o644);
+        assert_eq!(Config::load(home.path()).unwrap().slots, Some(7));
+        // A directory, or a file, somebody else may write: the settings could be theirs.
+        allow(home.path(), 0o770);
+        assert!(Config::load(home.path()).unwrap_err().contains("the directory it is in"));
+        allow(home.path(), 0o700);
+        allow(&file, 0o664);
+        assert!(Config::load(home.path()).unwrap_err().contains("writable by nobody else"));
+        // A link is not followed to a file that would pass.
+        let real = home.path().join("real.toml");
+        std::fs::rename(&file, &real).unwrap();
+        allow(&real, 0o644);
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(Config::load(home.path()).unwrap_err().contains("a link is not followed"));
+        // And in the directory of a queue several users share nothing is read at all: its settings
+        // are the administrator's, however the process came to the queue.
+        crate::authority::lay_out(home.path());
+        assert_eq!(settings_file(home.path()), crate::authority::machine_settings());
+    }
+
+    #[test]
     fn the_settings_of_a_shared_queue_are_the_administrators_alone() {
         use std::os::unix::fs::PermissionsExt;
         let etc = tempfile::tempdir().unwrap();
@@ -383,7 +408,7 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
         assert!(Config::of_machine(&file, me).unwrap_err().contains("writable by nobody else"));
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(Config::of_machine(&file, me + 1).unwrap_err().contains("must belong to root"));
+        assert!(Config::of_machine(&file, me + 1).unwrap_err().contains("must belong to the user it is for"));
         assert!(load("[engine]\npressure_grace_secs = 0\n").unwrap_err().contains("at least 1"));
     }
 

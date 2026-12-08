@@ -217,25 +217,34 @@ fn compress(dir: &Dir, name: &str) -> std::io::Result<()> {
     dir.remove(name)
 }
 
-fn segments(dir: &Path) -> Vec<(u32, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(u32, PathBuf)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
+/// The directory of a run's log, reached from the queue's one name at a time: where a link was left
+/// in the place of a directory there is no log, wherever the link points.
+fn place(root: &Path, run: &str) -> Option<Dir> {
+    run_dir(root, run)?;
+    Dir::open(root).and_then(|queue| queue.enter("logs")).and_then(|logs| logs.enter(&run[..2])).and_then(|area| area.enter(run)).ok()
+}
+
+fn segments(dir: &Dir) -> Vec<(u32, String)> {
+    let mut found: Vec<(u32, String)> = dir
+        .names()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|name| {
             let number = name.strip_suffix(".log.gz").or_else(|| name.strip_suffix(".log"))?.parse().ok()?;
-            Some((number, entry.path()))
+            Some((number, name))
         })
         .collect();
     found.sort();
     found
 }
 
-fn open(path: &Path) -> std::io::Result<Box<dyn Read>> {
-    let file = File::open(path)?;
-    Ok(if path.extension().is_some_and(|ext| ext == "gz") { Box::new(GzDecoder::new(file)) } else { Box::new(file) })
+fn open(dir: &Dir, name: &str) -> std::io::Result<Box<dyn Read>> {
+    let file = dir.read(name)?;
+    // A segment is a file: anything else left under its name is not read (it could never end).
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a file"));
+    }
+    Ok(if name.ends_with(".gz") { Box::new(GzDecoder::new(file)) } else { Box::new(file) })
 }
 
 fn parse(line: &str) -> Option<Record> {
@@ -253,7 +262,8 @@ fn parse(line: &str) -> Option<Record> {
 pub fn read(root: &Path, run: &str, skip: usize) -> Vec<Record> {
     let mut records = Vec::new();
     let mut expected = 1;
-    for (number, path) in run_dir(root, run).map(|dir| segments(&dir)).unwrap_or_default() {
+    let dir = place(root, run);
+    for (number, name) in dir.as_ref().map(segments).unwrap_or_default() {
         if number != expected {
             records.push(Record {
                 ms: 0,
@@ -262,7 +272,7 @@ pub fn read(root: &Path, run: &str, skip: usize) -> Vec<Record> {
             });
         }
         expected = number + 1;
-        if let Ok(reader) = open(&path) {
+        if let Some(Ok(reader)) = dir.as_ref().map(|dir| open(dir, &name)) {
             records.extend(BufReader::new(reader).lines().map_while(Result::ok).filter_map(|line| parse(&line)));
         }
     }
@@ -286,15 +296,17 @@ pub fn tail(root: &Path, run: &str, limit: usize) -> String {
 }
 
 pub fn summary(root: &Path, run: &str) -> Option<Summary> {
-    serde_json::from_str(&std::fs::read_to_string(run_dir(root, run)?.join("summary.json")).ok()?).ok()
+    let mut text = String::new();
+    open(&place(root, run)?, "summary.json").ok()?.take(1 << 20).read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
 }
 
 /// Bytes a run's log takes on disk.
 pub fn disk_bytes(root: &Path, run: &str) -> u64 {
-    let Some(Ok(entries)) = run_dir(root, run).map(std::fs::read_dir) else {
+    let Some(dir) = place(root, run) else {
         return 0;
     };
-    entries.flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum()
+    dir.names().unwrap_or_default().iter().filter_map(|name| dir.size(name)).sum()
 }
 
 /// Removes a run's log; its record in the ledger stays. True when nothing of it is left on disk. In a
@@ -319,6 +331,31 @@ mod tests {
 
     fn writer(root: &Path, run: &str, cap_mb: u64) -> Writer {
         Writer::create(root, run, cap_mb, Redactor::new(&[], std::iter::empty()))
+    }
+
+    #[test]
+    fn a_log_is_read_from_the_runs_own_directory_and_never_through_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let mut w = writer(root.path(), "ab05", 4);
+        w.write(0, b"mine\n");
+        w.close();
+        assert_eq!((read(root.path(), "ab05", 0).len(), summary(root.path(), "ab05").is_some()), (1, true));
+        assert!(disk_bytes(root.path(), "ab05") > 0);
+        // The same files, reached through a link somebody left where the area was: not this run's log.
+        let (area, elsewhere) = (root.path().join("logs").join("ab"), root.path().join("elsewhere"));
+        std::fs::rename(&area, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &area).unwrap();
+        assert!(read(root.path(), "ab05", 0).is_empty() && summary(root.path(), "ab05").is_none());
+        assert_eq!(disk_bytes(root.path(), "ab05"), 0);
+        // Nor is a segment that is a link to a file, or something that is not a file at all.
+        std::fs::remove_file(&area).unwrap();
+        std::fs::rename(&elsewhere, &area).unwrap();
+        let run = run_dir(root.path(), "ab05").unwrap();
+        std::fs::write(root.path().join("other"), "0 o theirs\n").unwrap();
+        std::os::unix::fs::symlink(root.path().join("other"), run.join("000002.log")).unwrap();
+        std::fs::create_dir(run.join("000003.log")).unwrap();
+        let texts: Vec<String> = read(root.path(), "ab05", 0).into_iter().map(|record| record.text).collect();
+        assert_eq!(texts, ["mine"]);
     }
 
     #[test]

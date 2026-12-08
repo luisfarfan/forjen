@@ -30,7 +30,8 @@ struct Cli {
     #[arg(short = 'C', long, global = true, value_name = "DIR")]
     dir: Option<PathBuf>,
     /// Ask another machine instead of this one: its history, its logs, its queue (`forjen runs` and
-    /// `forjen engine`). The machines this one can reach are named in its queue's config.toml.
+    /// `forjen engine`). The machines this one can reach are named in the settings of its queue
+    /// (`forjen doctor` says which file that is).
     #[arg(long, global = true, value_name = "MACHINE")]
     remote: Option<String>,
     #[command(subcommand)]

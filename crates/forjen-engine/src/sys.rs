@@ -113,6 +113,12 @@ impl Dir {
         nix::sys::stat::fstatat(&self.0, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
     }
 
+    /// Bytes of the entry `name` itself: of a link, not of what it points to.
+    pub fn size(&self, name: &str) -> Option<u64> {
+        let stat = nix::sys::stat::fstatat(&self.0, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW).ok()?;
+        u64::try_from(stat.st_size).ok()
+    }
+
     fn file(&self, name: &str, flags: nix::fcntl::OFlag, mode: u32) -> std::io::Result<File> {
         use nix::fcntl::OFlag;
         use std::os::unix::fs::PermissionsExt;
@@ -145,33 +151,98 @@ impl Dir {
         Ok(nix::unistd::unlinkat(&self.0, name, nix::unistd::UnlinkatFlags::NoRemoveDir)?)
     }
 
-    fn names(&self) -> std::io::Result<Vec<String>> {
+    /// What is in the directory, by name.
+    pub fn names(&self) -> std::io::Result<Vec<String>> {
         let mut listing = nix::dir::Dir::from_fd(self.0.try_clone()?)?;
         let names = listing.iter().filter_map(|entry| entry.ok()?.file_name().to_str().ok().map(str::to_string));
         Ok(names.filter(|name| name != "." && name != "..").collect())
     }
 
-    /// Removes `name` and what is in it. A link is removed as the entry it is, wherever it points.
+    /// Removes `name` and what is in it, however deep. A link is removed as the entry it is, wherever
+    /// it points. What cannot be removed stays and the rest goes: the first failure is what is returned.
     pub fn remove_tree(&self, name: &str) -> std::io::Result<()> {
-        self.remove_within(name, 16)
+        let mut failure = None;
+        if let Ok(top) = self.enter(name) {
+            let mut clearing = Clearing { top: &top, lifted: Vec::new(), failure: None };
+            match top.names() {
+                Ok(names) => names.iter().for_each(|entry| top.clear(entry, 1, &mut clearing)),
+                Err(error) => clearing.failed(error),
+            }
+            // What was too deep to reach with the directories above it held open was moved up here.
+            while let Some(entry) = clearing.lifted.pop() {
+                top.clear(&entry, 1, &mut clearing);
+            }
+            failure = clearing.failure;
+        }
+        let gone = match nix::unistd::unlinkat(&self.0, name, unlink_as(self.is_dir(name))) {
+            Ok(()) | Err(nix::errno::Errno::ENOENT) => Ok(()),
+            Err(error) => Err(error.into()),
+        };
+        failure.map_or(gone, Err)
     }
 
-    fn remove_within(&self, name: &str, depth: u8) -> std::io::Result<()> {
-        use nix::unistd::{UnlinkatFlags, unlinkat};
-        let Ok(inside) = self.enter(name) else {
-            return match unlinkat(&self.0, name, UnlinkatFlags::NoRemoveDir) {
-                Ok(()) | Err(nix::errno::Errno::ENOENT) => Ok(()),
-                Err(error) => Err(error.into()),
-            };
-        };
-        if depth == 0 {
-            return Err(std::io::Error::other("directories nested too deep to be the engine's own"));
-        }
-        for entry in inside.names()? {
-            inside.remove_within(&entry, depth - 1)?;
-        }
-        Ok(unlinkat(&self.0, name, UnlinkatFlags::RemoveDir)?)
+    /// True when `name` is a directory itself, not a link to one.
+    fn is_dir(&self, name: &str) -> bool {
+        use nix::sys::stat::SFlag;
+        nix::sys::stat::fstatat(&self.0, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+            .is_ok_and(|stat| SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT == SFlag::S_IFDIR)
     }
+
+    fn clear(&self, name: &str, depth: usize, clearing: &mut Clearing) {
+        let dir = self.is_dir(name);
+        if dir && depth >= Clearing::HELD {
+            // One directory is held open per level. Deeper than that it is moved to the top and
+            // removed from there, so no tree is too deep for the files a process may have open.
+            clearing.lift(self, name);
+            return;
+        }
+        if dir {
+            match self.enter(name).and_then(|inside| inside.names().map(|names| (inside, names))) {
+                Ok((inside, names)) => names.iter().for_each(|entry| inside.clear(entry, depth + 1, clearing)),
+                Err(error) => clearing.failed(error),
+            }
+        }
+        match nix::unistd::unlinkat(&self.0, name, unlink_as(dir)) {
+            Ok(()) | Err(nix::errno::Errno::ENOENT) => {}
+            Err(error) => clearing.failed(error.into()),
+        }
+    }
+}
+
+fn unlink_as(dir: bool) -> nix::unistd::UnlinkatFlags {
+    if dir { nix::unistd::UnlinkatFlags::RemoveDir } else { nix::unistd::UnlinkatFlags::NoRemoveDir }
+}
+
+/// One removal of a tree in progress.
+struct Clearing<'a> {
+    top: &'a Dir,
+    /// Names, at the top, of the directories that were moved there.
+    lifted: Vec<String>,
+    failure: Option<std::io::Error>,
+}
+
+impl Clearing<'_> {
+    /// Levels of the tree held open at once.
+    const HELD: usize = 64;
+
+    fn failed(&mut self, error: std::io::Error) {
+        self.failure.get_or_insert(error);
+    }
+
+    /// Moves the directory `name` of `from` to the top of the tree, under a name nothing there has.
+    fn lift(&mut self, from: &Dir, name: &str) {
+        let lifted = format!(".forjen-removing-{}", new_id());
+        match nix::fcntl::renameat(&from.0, name, &self.top.0, lifted.as_str()) {
+            Ok(()) => self.lifted.push(lifted),
+            Err(error) => self.failed(error.into()),
+        }
+    }
+}
+
+/// True for a directory only this user writes in: it is theirs, and neither its group nor anyone else may.
+pub fn only_mine(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.uid() == effective_uid() && meta.mode() & 0o022 == 0)
 }
 
 /// Creates `path` and every directory missing between it and `base`, each with `mode` whatever the
@@ -300,6 +371,40 @@ mod tests {
         let (a, b) = (new_id(), new_id());
         assert!(is_id(&a) && is_id(&b) && a != b);
         assert!(!is_id("xyz") && !is_id(&a.to_uppercase()));
+    }
+
+    #[test]
+    fn a_tree_is_removed_however_deep_and_what_cannot_go_does_not_keep_the_rest() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let here = Dir::open(base.path()).unwrap();
+        // Deeper than the directories one removal holds open, and than any path could spell.
+        let mut dir = here.make("deep", 0o700).unwrap();
+        for level in 0..(Clearing::HELD * 3 + 7) {
+            dir.write("file", 0o600, b"x").unwrap();
+            dir = dir.make(&format!("d{level}"), 0o700).unwrap();
+        }
+        drop(dir);
+        here.remove_tree("deep").unwrap();
+        assert!(!here.has("deep"));
+        // A link is the entry it is: what it points to is somebody else's.
+        std::fs::create_dir_all(base.path().join("kept/inside")).unwrap();
+        let tree = here.make("tree", 0o700).unwrap();
+        std::os::unix::fs::symlink(base.path().join("kept"), base.path().join("tree/link")).unwrap();
+        tree.write("file", 0o600, b"x").unwrap();
+        // One directory that cannot be emptied does not keep its siblings.
+        let locked = tree.make("locked", 0o700).unwrap();
+        locked.write("file", 0o600, b"x").unwrap();
+        std::fs::set_permissions(base.path().join("tree/locked"), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let outcome = here.remove_tree("tree");
+        if effective_uid() != 0 {
+            assert!(outcome.is_err(), "what stayed is said");
+            assert_eq!(tree.names().unwrap(), ["locked"]);
+            std::fs::set_permissions(base.path().join("tree/locked"), std::fs::Permissions::from_mode(0o700)).unwrap();
+            here.remove_tree("tree").unwrap();
+        }
+        assert!(!here.has("tree") && base.path().join("kept/inside").is_dir());
+        here.remove_tree("absent").unwrap();
     }
 
     #[test]

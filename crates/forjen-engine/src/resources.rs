@@ -111,11 +111,15 @@ pub fn tempdir(conn: &Connection, home: &Path, run: &str) -> Result<(PathBuf, Le
     let failed = |error: std::io::Error| format!("{}: {error}", dir.display());
     // The area is of whoever may use the queue; each run's directory is of its own user alone.
     let area = crate::sys::make_dirs(home, &home.join("tmp"), crate::sys::modes(home).area).map_err(failed)?;
-    if crate::authority::is_shared(home) && !area_is_safe(home, &area) {
-        // Whoever owns the area can put another directory in the place of this run's, and read what it writes.
+    if !area_is_safe(home, &area) {
+        // The run is given this directory by its path. Whoever can write in the queue's directory, or
+        // owns the area, can put another directory where that path leads and read what the run writes.
         return Err(format!(
-            "{} was made by another user of this queue: the machine's administrator makes it (`install -d -m 3770 -g GROUP {0}`)",
-            home.join("tmp").display()
+            "{}: a run's temporary files would not be its own here. The directory of a queue is written by its user alone (`chmod go-w {}`), \
+             or is laid out for several by the machine's administrator: {}",
+            home.join("tmp").display(),
+            home.display(),
+            crate::authority::layout(home)
         ));
     }
     let mine = area.own(&leaf, 0o700).map_err(failed)?;
@@ -131,14 +135,15 @@ pub fn tempdir(conn: &Connection, home: &Path, run: &str) -> Result<(PathBuf, Le
     }
 }
 
-/// The temporary area of a shared queue belongs to the administrator (root, or whoever owns the
-/// queue's directory) or to this user.
+/// True when the path to a directory made in the area stays what it is: the queue's directory and
+/// the area belong to the administrator or to this user, and in the queue's directory nobody else
+/// writes. In the area itself the others may (a shared queue's is sticky): what a user makes there
+/// is theirs to move.
 fn area_is_safe(home: &Path, area: &crate::sys::Dir) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let Ok(owner) = area.owner() else {
-        return false;
-    };
-    owner == 0 || owner == crate::sys::effective_uid() || std::fs::metadata(home).is_ok_and(|queue| queue.uid() == owner)
+    let me = crate::sys::effective_uid();
+    let kept = |owner: u32| owner == 0 || owner == me;
+    area.owner().is_ok_and(kept) && std::fs::symlink_metadata(home).is_ok_and(|queue| kept(queue.uid()) && queue.mode() & 0o022 == 0)
 }
 
 fn adapter_env(view: &ResourceView, token: &str) -> Vec<(String, String)> {
@@ -159,11 +164,17 @@ fn probe_tempdir(home: &Path, view: &ResourceView, token: &str) -> Probe {
     if dir.parent() != Some(&home.join("tmp")) || dir.file_name().is_none() {
         return Probe::Unproven("the directory is outside this engine's own temporary area".into());
     }
-    if !dir.exists() {
-        return Probe::Gone;
-    }
-    match std::fs::read_to_string(dir.join(MARKER)) {
-        Ok(found) if found == token => Probe::Owned,
+    // Down from the queue's directory one name at a time: a link where the directory should be proves nothing.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    let leaf = dir.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let mine = match crate::sys::Dir::open(home).and_then(|queue| queue.enter("tmp")).and_then(|area| area.enter(leaf)) {
+        Ok(mine) => mine,
+        Err(error) if gone(&error) => return Probe::Gone,
+        Err(_) => return Probe::Unproven("what is there is not a directory of this engine's temporary area".into()),
+    };
+    let mut found = String::new();
+    match mine.read(MARKER).and_then(|mut marker| std::io::Read::read_to_string(&mut marker, &mut found)) {
+        Ok(_) if found == token => Probe::Owned,
         _ => Probe::Unproven("the directory does not carry this lease's marker".into()),
     }
 }
@@ -430,6 +441,29 @@ mod tests {
         assert_eq!(release_for_run(&store, &Config::default(), home.path(), "run1"), Released { released: 1, pending: 0 });
         assert!(!dir.exists());
         assert_eq!(state(&store, TEMPDIR).0, "released");
+    }
+
+    #[test]
+    fn a_temporary_directory_is_made_only_where_its_path_stays_the_runs_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, store) = setup();
+        let allow = |mode: u32| std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        // Whoever else writes in the queue's directory can put another `tmp` where the run's path leads.
+        allow(0o770);
+        assert!(tempdir(store.conn(), home.path(), "run1").err().unwrap().contains("would not be its own"));
+        allow(0o700);
+        let (dir, lease) = tempdir(store.conn(), home.path(), "run1").unwrap();
+        assert!(matches!(probe_tempdir(home.path(), &lease.view, &lease.token), Probe::Owned));
+        // A link left where the directory was proves nothing, whatever it points to carries.
+        let moved = home.path().join("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &dir).unwrap();
+        assert!(matches!(probe_tempdir(home.path(), &lease.view, &lease.token), Probe::Unproven(_)));
+        end(&store, "run1");
+        assert_eq!(release_for_run(&store, &Config::default(), home.path(), "run1"), Released { released: 0, pending: 1 });
+        assert!(moved.join(MARKER).is_file(), "nothing is removed through the link");
+        std::fs::remove_file(&dir).unwrap();
+        assert!(matches!(probe_tempdir(home.path(), &lease.view, &lease.token), Probe::Gone));
     }
 
     #[test]
