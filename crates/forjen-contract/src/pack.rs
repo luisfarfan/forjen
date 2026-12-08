@@ -254,6 +254,11 @@ pub struct Nodes {
     /// same condition and adds nothing more to the cognitive complexity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boolean_through: Vec<String>,
+    /// Postfix nodes under which the grammar puts a boolean expression that the language puts around
+    /// them (`a && b()! >= 0` read as `(a && b())! >= 0`). A boolean operator found directly under one
+    /// is read as standing where the comparison that holds it stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boolean_displaced: Vec<String>,
     /// Each occurrence nests what it contains one level deeper.
     #[serde(default)]
     pub nesting: Vec<String>,

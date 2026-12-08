@@ -339,6 +339,11 @@ impl Reader<'_> {
     fn starts_condition(&self, node: Node<'_>, op: &str) -> bool {
         let through = &self.lang.def.nodes.boolean_through;
         let mut holder = node;
+        // Where the grammar put the operator under a postfix node of its last operand, it stands
+        // where the expression that holds that node stands.
+        if self.lang.def.nodes.boolean_displaced.iter().any(|kind| kind == node.kind()) {
+            holder = node.parent().and_then(|comparison| comparison.parent()).unwrap_or(node);
+        }
         while through.iter().any(|kind| kind == holder.kind()) {
             match holder.parent() {
                 Some(parent) => holder = parent,

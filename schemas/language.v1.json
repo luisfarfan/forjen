@@ -591,6 +591,13 @@
           },
           "type": "array"
         },
+        "boolean_displaced": {
+          "description": "Postfix nodes under which the grammar puts a boolean expression that the language puts around\nthem (`a && b()! >= 0` read as `(a && b())! >= 0`). A boolean operator found directly under one\nis read as standing where the comparison that holds it stands.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "boolean_through": {
           "description": "Wrappers a boolean expression is read through: one in parentheses inside another is part of the\nsame condition and adds nothing more to the cognitive complexity.",
           "items": {

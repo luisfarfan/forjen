@@ -249,7 +249,9 @@ impl<'a> Walker<'a> {
             return;
         }
         // Every line of a string that spans several is code, the blank ones too: it is one value.
-        if node.child_count() == 0 || roles & role::STRING != 0 {
+        // Strings written one after another are several: a comment between two of them is a comment.
+        let one_value = roles & role::STRING != 0 && !self.joins_strings(node);
+        if node.child_count() == 0 || one_value {
             if node.end_byte() > node.start_byte() {
                 let (start, end) = Reader::rows(node);
                 for row in start..=end.min(self.code.len() - 1) {
@@ -262,6 +264,11 @@ impl<'a> Walker<'a> {
         for child in node.children(&mut cursor) {
             self.mark_code(child);
         }
+    }
+
+    fn joins_strings(&self, node: Node<'_>) -> bool {
+        let mut cursor = node.walk();
+        node.children(&mut cursor).any(|child| self.reader().roles(child) & role::STRING != 0)
     }
 
     /// A statement that is only a string and comes first in its body documents it.

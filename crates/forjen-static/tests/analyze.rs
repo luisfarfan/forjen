@@ -262,6 +262,28 @@ fn typescript_callbacks_chains_and_decorators_match_the_reference() {
 }
 
 #[test]
+fn a_non_null_assertion_before_a_comparison_does_not_open_a_condition_of_its_own() {
+    // The grammar reads `a && b()! >= 0` as `(a && b())! >= 0`: the operator is still part of the
+    // condition around the comparison, as the reference counts it.
+    let source = "class Form {\n  plain = computed(() => this.a() && (this.b() || (this.c() && this.d() >= 0)));\n  asserted = computed(() => this.a() && (this.b() || (this.c() && this.d()! >= 0)));\n  alone = computed(() => this.a() && this.d()! >= 0);\n  mixed = computed(() => (this.p() ?? 0) > 0 && (this.c() || this.d()! >= 0));\n}\n";
+    let a = run("src/form.ts", source);
+    let numbers = |name: &str| (entity(&a, name).cyclomatic, entity(&a, name).cognitive);
+    assert_eq!(numbers("Form.plain"), (4, 1));
+    assert_eq!(numbers("Form.asserted"), numbers("Form.plain"));
+    assert_eq!(numbers("Form.alone"), (2, 1));
+    assert_eq!(numbers("Form.mixed"), (4, 2), "the `??` under a comparison is a condition of its own; the alternatives in parentheses are not");
+}
+
+#[test]
+fn a_comment_between_strings_written_one_after_another_is_not_code() {
+    let source = "def script(path):\n    return (\n        \"import sys\\n\"\n        # Why the next line is there.\n        f\"sys.path.insert(0, {path!r})\\n\"  # noqa: E501\n\n        \"raise SystemExit(0)\\n\"\n    )\n\n\ndef text():\n    return \"\"\"one\n\n# not a comment: part of the value\nthree\"\"\"\n";
+    let a = run("src/script.py", source);
+    assert_eq!(entity(&a, "script").code_lines, 6, "eight lines, less the comment and the empty one");
+    assert_eq!(entity(&a, "text").code_lines, 5, "every line of one string is code");
+    assert_eq!(a.suppressions.len(), 1, "a comment between the strings is read as a comment: {:?}", a.suppressions);
+}
+
+#[test]
 fn python_entities_and_metrics() {
     let a = run("src/service.py", PYTHON);
     let class = entity(&a, "Service");

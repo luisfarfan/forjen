@@ -27,6 +27,8 @@ class = ["class_declaration", "abstract_class_declaration", "class"]
 decision = ["if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_case", "catch_clause", "ternary_expression"]
 boolean = [{ kind = "binary_expression", operators = ["&&", "||", "??"] }, { kind = "augmented_assignment_expression", operators = ["&&=", "||=", "??="] }]
 boolean_through = ["parenthesized_expression"]
+# `a && b()! >= 0` comes out of the grammar as `(a && b())! >= 0`.
+boolean_displaced = ["non_null_expression"]
 nesting = ["if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_statement", "try_statement"]
 chain_parents = ["else_clause"]
 cognitive = ["if_statement", "for_statement", "for_in_statement", "while_statement", "do_statement", "switch_statement", "catch_clause", "ternary_expression"]
