@@ -143,11 +143,13 @@ the pinned fingerprint and runs `forjen verify`. Findings become annotations of 
 verdict the summary of the job.
 
 The base is the newest commit already judged: the newest ancestor of the change whose push run of the
-same workflow passed, on the branch that was pushed (for a pull request, on its head branch and then
-on its target). A push over a red run is therefore judged together with what that run let in, instead
+same workflow passed, on the branch that was pushed (for a pull request, on its target: never on its
+own branch, whose runs execute whatever workflow its author pushed). A push over a red run is therefore judged together with what that run let in, instead
 of taking it as the new baseline. Without a passing run yet it is what the branch was before the push,
 or where the change left its target. The job needs `permissions: actions: read`; without it the step
-stops with 126 rather than guess.
+stops with 126 rather than guess. A pull request that brings commits already judged on another branch
+(a release cut from `develop` into `main`) names it with `judged-on: develop`, and is judged on what
+those runs have not seen instead of on everything since the last release.
 
 ```yaml
 - uses: actions/checkout@<sha>

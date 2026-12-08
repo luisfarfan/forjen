@@ -13,10 +13,11 @@
 # the change and the verdict the summary of the job; the exit code of the step is FORJEN's.
 #
 # The base is the newest commit already judged: the newest ancestor of the change whose push run of
-# this same workflow passed, on the branch that was pushed (for a pull request: on its head branch,
-# then on its target). A push over a red run is so judged together with what that run let in, not
-# against it. The job needs `permissions: actions: read`. Without a passing run: what the branch was
-# before the push, or where the change left its target branch.
+# this same workflow passed, on the branch that was pushed (for a pull request: on its target, never
+# on its own branch, whose runs execute whatever workflow its author pushed). A push over a red run is
+# so judged together with what that run let in, not against it. The job needs `permissions: actions:
+# read`. Without a passing run: what the branch was before the push, or where the change left its
+# target branch.
 #
 # With `coverage`, the report the suite already wrote is judged (`crap`, `diff-coverage`), kept as the
 # artifact `forjen-coverage` of the run, and compared with the one the base's own passing run kept.
@@ -44,6 +45,12 @@ inputs:
     required: true
   base:
     description: The commit to compare with. Empty for the newest commit already judged (see above).
+    default: ""
+  judged-on:
+    description: >-
+      For a pull request, a protected branch whose passing runs already judged its commits before
+      they got here (for a release cut from `develop`: develop). Looked at before the target, so that
+      a release is judged on what those runs have not seen, not on everything since the last one.
     default: ""
   coverage:
     description: A coverage report the suite already wrote (coverage.py JSON or LCOV), relative to the workspace.
@@ -103,6 +110,7 @@ runs:
         FORJEN_FINGERPRINT: ${{ inputs.fingerprint }}
         FORJEN_ARGS: ${{ inputs.args }}
         GIVEN_BASE: ${{ inputs.base }}
+        JUDGED_ON: ${{ inputs.judged-on }}
         COVERAGE: ${{ inputs.coverage }}
         GH_TOKEN: ${{ inputs.github-token }}
         HEAD_REF: ${{ github.head_ref }}
@@ -157,8 +165,10 @@ runs:
           case "$GITHUB_EVENT_NAME" in
             push) branches=("$GITHUB_REF_NAME") previous="$BEFORE" ;;
             pull_request | pull_request_target)
-              branches=("$HEAD_REF")
-              if [ "$BASE_REF" != "$HEAD_REF" ]; then branches+=("$BASE_REF"); fi ;;
+              # Not the branch of the pull request: a passing run there proves only what the workflow its
+              # author pushed chose to check.
+              if [ -n "$JUDGED_ON" ]; then branches+=("$JUDGED_ON"); fi
+              if [ "$BASE_REF" != "$JUDGED_ON" ]; then branches+=("$BASE_REF"); fi ;;
           esac
           green="" found=1 on="${branches[*]-}"
           for branch in ${branches[@]+"${branches[@]}"}; do
@@ -204,6 +214,8 @@ runs:
         "$FORJEN" doctor || true
         "$FORJEN" trust --fingerprint "$FORJEN_FINGERPRINT"
         # Word splitting is intended: `args` is a list of arguments written by the workflow's author.
+        # Nothing in it is a pattern to expand against the files of the workspace.
+        set -f
         # shellcheck disable=SC2086
         "$FORJEN" verify ${args[@]+"${args[@]}"} $FORJEN_ARGS
     - name: keep the measured coverage
