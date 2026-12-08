@@ -1,0 +1,20 @@
+description = "An unused variable of a function defined inside another is one finding, not one per enclosing function (the gate this rule comes from reports it twice)."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def outer() -> int:
+    def inner() -> int:
+        wasted = 1
+        return 2
+
+    return inner()
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "wasted"
+state = "grew"
+value = 1

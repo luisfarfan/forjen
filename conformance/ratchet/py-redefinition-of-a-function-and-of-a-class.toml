@@ -1,0 +1,35 @@
+description = "A function or a class declared again in the same scope is a finding at the second declaration; the first can never run."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def load(raw: str) -> dict:
+    return {}
+
+
+def load(raw: str) -> dict:
+    return {"x": raw}
+
+
+class Box:
+    pass
+
+
+class Box:
+    size = 1
+'''
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "load"
+state = "grew"
+value = 2
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "Box"
+state = "grew"
+value = 2

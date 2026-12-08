@@ -1,0 +1,35 @@
+description = "An overload is not remembered as the first declaration: two plain declarations after it are still one redefinition, and one plain declaration after it is none."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from typing import overload
+
+
+@overload
+def one(value: int) -> int: ...
+
+
+def one(value: int) -> int:
+    return value
+
+
+@overload
+def two(value: int) -> int: ...
+
+
+def two(value: int) -> int:
+    return value
+
+
+def two(value: int) -> int:
+    return value + 1
+'''
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "two"
+state = "grew"
+value = 1

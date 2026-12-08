@@ -1,0 +1,29 @@
+description = "Code moved out of a file into a new one brings its untyped function along: the two files together may not exceed what the original had."
+
+[base]
+"app/big.py" = '''
+def legacy(raw):
+    total = raw + 1
+    total = total * 2
+    total = total - 3
+    total = total + 4
+    return total
+
+
+def stays(value: int) -> int:
+    return value
+'''
+
+[head]
+"app/big.py" = '''
+def stays(value: int) -> int:
+    return value
+'''
+"app/moved.py" = '''
+def legacy(raw):
+    total = raw + 1
+    total = total * 2
+    total = total - 3
+    total = total + 4
+    return total
+'''

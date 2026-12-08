@@ -1,0 +1,10 @@
+description = "The unused-variable rule applies to source, not to tests."
+
+[base]
+
+[head]
+"tests/test_m.py" = '''
+def test_it() -> None:
+    wasted = 1
+    assert True
+'''

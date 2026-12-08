@@ -1,0 +1,25 @@
+description = "An exception for a counted rule lets the finding through, visibly, while the count stays within its ceiling."
+profile = '''
+schema = 1
+
+[[exception]]
+rule = "unannotated"
+path = "app/new.py"
+reason = "legacy adapter whose callers are typed in the next release"
+owner = "platform"
+expires = "2026-12-31"
+max = 1
+'''
+
+[base]
+
+[head]
+"app/new.py" = '''
+def one(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/new.py"
+allowed = true

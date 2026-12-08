@@ -26,32 +26,32 @@ exclude = ["app/generated/**"]
 
 [base]
 "app/big.py" = '''
-def step_a(value):
+def step_a(value: int):
     value = value * 2
     return value
 
 
-def step_b(value):
+def step_b(value: int):
     value = value + 3
     return value
 
 
-def step_c(value):
+def step_c(value: int):
     value = value - 4
     return value
 
 
-def step_d(value):
+def step_d(value: int):
     value = value * 5
     return value
 
 
-def step_e(value):
+def step_e(value: int):
     value = value + 6
     return value
 
 
-def step_f(value):
+def step_f(value: int):
     value = value - 7
     return value
 '''
@@ -61,32 +61,32 @@ def step_f(value):
 X = 1
 '''
 "tests/part_0.py" = '''
-def step_a(value):
+def step_a(value: int):
     value = value * 2
     return value
 
 
-def step_b(value):
+def step_b(value: int):
     value = value + 3
     return value
 '''
 "tests/part_1.py" = '''
-def step_c(value):
+def step_c(value: int):
     value = value - 4
     return value
 
 
-def step_d(value):
+def step_d(value: int):
     value = value * 5
     return value
 '''
 "tests/part_2.py" = '''
-def step_e(value):
+def step_e(value: int):
     value = value + 6
     return value
 
 
-def step_f(value):
+def step_f(value: int):
     value = value - 7
     return value
 '''

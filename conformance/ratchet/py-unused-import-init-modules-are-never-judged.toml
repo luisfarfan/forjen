@@ -1,0 +1,31 @@
+description = "A package's __init__ exists to re-export: its imports are not judged; the same text in another module is."
+
+[base]
+
+[head]
+"pkg/__init__.py" = '''
+from pkg.core import Thing
+import os
+'''
+"pkg/core.py" = '''
+class Thing:
+    pass
+'''
+"pkg/other.py" = '''
+from pkg.core import Thing
+import os
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "pkg/other.py"
+entity = "Thing"
+state = "grew"
+value = 2
+
+[[expect]]
+rule = "unused-import"
+path = "pkg/other.py"
+entity = "os"
+state = "grew"
+value = 2

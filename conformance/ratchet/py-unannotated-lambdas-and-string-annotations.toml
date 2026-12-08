@@ -1,0 +1,12 @@
+description = "A lambda is not a function the rule judges; a string annotation is an annotation."
+
+[base]
+
+[head]
+"app/m.py" = '''
+double = lambda value: value * 2
+
+
+def named(value: "int") -> "int":
+    return double(value)
+'''

@@ -1,0 +1,25 @@
+description = "Tuple targets, loop variables, with-targets, walrus names, attribute and subscript targets, module-level and class-level names are not judged."
+
+[base]
+
+[head]
+"app/m.py" = '''
+MODULE_LEVEL = 1
+
+
+class Box:
+    class_level = 2
+
+    def run(self, items: list) -> int:
+        first, second = items
+        *rest, last = items
+        for index in range(3):
+            pass
+        with open("f") as handle:
+            pass
+        if (found := len(items)) > 1:
+            pass
+        self.value = 1
+        items[0] = 2
+        return 0
+'''

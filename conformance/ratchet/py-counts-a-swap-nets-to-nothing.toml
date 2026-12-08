@@ -1,0 +1,17 @@
+description = "Fixing one item and adding another in the same file keeps the count: the rule compares counts per file and does not follow items."
+
+[base]
+"app/m.py" = '''
+def old(raw):
+    return raw
+'''
+
+[head]
+"app/m.py" = '''
+def old(raw: int) -> int:
+    return raw
+
+
+def added(raw):
+    return raw
+'''

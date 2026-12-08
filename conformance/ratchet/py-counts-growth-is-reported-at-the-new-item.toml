@@ -1,0 +1,32 @@
+description = "When a file that already had debt gains one more, the finding points at the item the change wrote, not at the old one."
+
+[base]
+"app/m.py" = '''
+def old(raw):
+    return raw
+
+
+def fine(value: int) -> int:
+    return value
+'''
+
+[head]
+"app/m.py" = '''
+def old(raw):
+    return raw
+
+
+def fine(value: int) -> int:
+    return value
+
+
+def added(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "added"
+state = "grew"
+value = 2

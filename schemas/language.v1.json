@@ -68,6 +68,99 @@
       ],
       "type": "object"
     },
+    "Counts": {
+      "additionalProperties": false,
+      "description": "`[counts.<rule>]`: how a language says what each counted rule looks for. Each rule is judged per file\nby the ratchet: the count may not grow.",
+      "properties": {
+        "redefinition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Redefinition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A function or class declared again in the same scope: the first one can never run."
+        },
+        "unannotated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unannotated"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Functions with a parameter that declares no type."
+        },
+        "unused-import": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnusedImport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-variable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnusedVariable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Exports": {
+      "additionalProperties": false,
+      "description": "A module-level list of names (`__all__ = [\"a\", \"b\"]`).",
+      "properties": {
+        "containers": {
+          "description": "Kinds of the list literal that may hold the names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "description": "Kinds of the string literals inside it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "statements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "statements",
+        "target",
+        "value",
+        "containers",
+        "items"
+      ],
+      "type": "object"
+    },
     "ImportRules": {
       "additionalProperties": false,
       "description": "How import text maps to files, for cycles and boundaries.",
@@ -634,6 +727,143 @@
       },
       "type": "object"
     },
+    "Position": {
+      "additionalProperties": false,
+      "description": "A node kind and, when it matters, the field of the parent the node sits in.",
+      "properties": {
+        "field": {
+          "default": "",
+          "description": "Empty: any child of `parent`.",
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent"
+      ],
+      "type": "object"
+    },
+    "Redefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "declarations": {
+          "description": "Kinds of the declarations compared.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decorator": {
+          "default": "",
+          "description": "Kind of a decorator, and how to reach its name: each step follows `field` of a node of that kind\nuntil none applies, the text then is the name (`@a.b(c).register` is `register`).",
+          "type": "string"
+        },
+        "decorator_name": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "exempt_decorators": {
+          "default": [],
+          "description": "A declaration with one of these decorators is another version of the same name (an overload, a\nproperty setter), not a redefinition.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exempt_names": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scopes": {
+          "description": "Nodes whose direct statements are compared, and the field holding them (empty: the node itself).",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "wrapped": {
+          "default": "",
+          "description": "Field of a decorated definition (`nodes.wrapper`) that holds the declaration.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopes",
+        "declarations"
+      ],
+      "type": "object"
+    },
+    "References": {
+      "additionalProperties": false,
+      "description": "What an identifier is where it stands. Anything not listed is a read.",
+      "properties": {
+        "identifiers": {
+          "default": [],
+          "description": "Leaf kinds that are an identifier.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "other": {
+          "default": [],
+          "description": "Places that are not a reference to a variable: member names, keywords, what a definition names,\nthe names an import brings.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "params": {
+          "default": [],
+          "description": "Places that declare a parameter.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "stores": {
+          "default": [],
+          "description": "Places that assign: a write, not a read.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "unpack": {
+          "default": [],
+          "description": "Nodes that unpack: an identifier inside one stands where the node stands (`a, *b = …`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "Shape": {
       "additionalProperties": false,
       "description": "Normalization for the duplication check: renamed locals and changed literals still match.",
@@ -694,6 +924,217 @@
         }
       },
       "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "A node that binds a name to a value inside a function.",
+      "properties": {
+        "inside": {
+          "default": [],
+          "description": "Kinds the node must sit in, nearest first (`except … as e` is a target inside a handler).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "description": "Field of the node holding the name (an identifier, not a pattern). Empty: its first named child.",
+          "type": "string"
+        },
+        "requires": {
+          "default": "",
+          "description": "Field that must be present: a declaration without a value binds nothing yet.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Unannotated": {
+      "additionalProperties": false,
+      "description": "Every parameter of a function declares its type (the return type is not required, the receiver of a\nmethod is exempt: `params.skip`). Only functions that are not nested in another are judged.",
+      "properties": {
+        "functions": {
+          "description": "Kinds of the functions judged (a lambda is not).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "typed": {
+          "description": "Kinds of parameters that declare a type.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "functions",
+        "typed"
+      ],
+      "type": "object"
+    },
+    "UnusedImport": {
+      "additionalProperties": false,
+      "description": "A name imported at the top of a file and never mentioned.",
+      "properties": {
+        "alias_field": {
+          "default": "alias",
+          "type": "string"
+        },
+        "aliased": {
+          "default": [],
+          "description": "Nodes that bind a name and may rename it: `name` and, when renamed, `alias`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "binders": {
+          "description": "Nodes that bind a name by themselves: the name is their text up to the first dot.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "containers": {
+          "default": [],
+          "description": "Nodes inside a statement that group the names (`import_clause`, `named_imports`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "explicit_reexport": {
+          "default": false,
+          "description": "`import x as x` says it re-exports: it is not judged.",
+          "type": "boolean"
+        },
+        "exports": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Exports"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The names a module lists as its interface count as mentioned."
+        },
+        "line_of_name": {
+          "default": false,
+          "description": "The finding sits on the line of the name, not of the statement.",
+          "type": "boolean"
+        },
+        "name_field": {
+          "default": "name",
+          "type": "string"
+        },
+        "params_count": {
+          "default": false,
+          "description": "A parameter named like the import counts as a mention (a test fixture imported to be injected).",
+          "type": "boolean"
+        },
+        "skip_fields": {
+          "default": [],
+          "description": "Fields of a statement that name where the import comes from, not what it brings.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_files": {
+          "default": [],
+          "description": "File names (without directory) never judged: a module that exists to re-export.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "statements": {
+          "description": "Statements directly under the root that import names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "strings": {
+          "default": [],
+          "description": "Nodes holding the text of a string literal. A word of any string that is the imported name counts\nas a mention: string annotations, patched targets, documentation.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "statements",
+        "binders"
+      ],
+      "type": "object"
+    },
+    "UnusedVariable": {
+      "additionalProperties": false,
+      "description": "A name assigned inside a function and never read there (nor in what it contains).",
+      "properties": {
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Position"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The call node and the field holding the callee, for `skip_calls`."
+        },
+        "exempt_prefix": {
+          "default": "",
+          "description": "Names that start like this are meant to be unused.",
+          "type": "string"
+        },
+        "functions": {
+          "description": "Kinds of the functions that are scopes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_calls": {
+          "default": [],
+          "description": "A function that calls one of these is not judged: it reads its names by their text.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_statements": {
+          "default": [],
+          "description": "A function holding one of these statements is not judged: it rebinds names it does not own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "functions",
+        "targets"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -715,6 +1156,11 @@
         }
       ],
       "description": "Where functions routinely build and return their members (a factory returning an object of\nmethods): what counts as built, so that it is measured on its own and not as the builder's size."
+    },
+    "counts": {
+      "$ref": "#/$defs/Counts",
+      "default": {},
+      "description": "The findings counted per file besides size and complexity. A language without a section simply\nhas none of them (a compiled language leaves them to its compiler)."
     },
     "extensions": {
       "items": {
@@ -814,6 +1260,17 @@
         "skip": [],
         "skip_only_in_methods": false
       }
+    },
+    "references": {
+      "$ref": "#/$defs/References",
+      "default": {
+        "identifiers": [],
+        "other": [],
+        "params": [],
+        "stores": [],
+        "unpack": []
+      },
+      "description": "What an identifier in this language is to the code around it, for the rules that follow names."
     },
     "shape": {
       "$ref": "#/$defs/Shape",

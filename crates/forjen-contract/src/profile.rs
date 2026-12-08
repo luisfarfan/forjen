@@ -490,7 +490,8 @@ pub struct Exception {
 /// Rules whose findings are about one function or class.
 const ENTITY_RULES: [&str; 7] = ["function_code_lines", "class_code_lines", "class_methods", "cyclomatic", "cognitive", "nesting", "params"];
 /// Rules whose findings carry a number an exception must cap.
-const MEASURED_RULES: [&str; 3] = ["file_code_lines", "data_file_code_lines", "suppression"];
+const MEASURED_RULES: [&str; 7] =
+    ["file_code_lines", "data_file_code_lines", "suppression", "unannotated", "unused-import", "unused-variable", "redefinition"];
 /// Fewer words than this do not explain why a rule should not apply.
 const REASON_WORDS: usize = 6;
 

@@ -24,19 +24,19 @@ enabled = false
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 5}}    def op_{i}(self, amount):
+{{repeat 5}}    def op_{i}(self, amount: int):
         return amount + {i}
 
-{{end}}    def op_6(self, amount):
+{{end}}    def op_6(self, amount: int):
         return amount + 6
 '''
 
 [head]
 "app/svc.py" = '''
 class Service:
-{{repeat 5}}    def op_{i}(self, amount):
+{{repeat 5}}    def op_{i}(self, amount: int):
         return amount + {i}
 
-{{end}}    def op_6(self, amount):
+{{end}}    def op_6(self, amount: int):
         return amount - 6
 '''

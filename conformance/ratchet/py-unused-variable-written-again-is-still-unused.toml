@@ -1,0 +1,18 @@
+description = "Assigning again or augmenting a name is not reading it: x = 0 followed by x += 1 is one unused variable."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run() -> int:
+    count = 0
+    count += 1
+    return 1
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "count"
+state = "grew"
+value = 1

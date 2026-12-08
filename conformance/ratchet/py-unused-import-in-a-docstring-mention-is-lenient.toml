@@ -1,0 +1,13 @@
+description = "A docstring that mentions the name counts as a use: the rule is lenient on purpose."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from one import helper
+
+
+def run() -> int:
+    """Runs after helper has been called."""
+    return 1
+'''

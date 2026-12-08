@@ -1,0 +1,25 @@
+description = "Two methods of one class with one name are a redefinition; the same name in two classes is not."
+
+[base]
+
+[head]
+"app/m.py" = '''
+class Box:
+    def size(self) -> int:
+        return 1
+
+    def size(self) -> int:
+        return 2
+
+
+class Crate:
+    def size(self) -> int:
+        return 3
+'''
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "size"
+state = "grew"
+value = 1

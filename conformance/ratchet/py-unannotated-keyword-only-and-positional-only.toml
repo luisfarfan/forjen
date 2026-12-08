@@ -1,0 +1,27 @@
+description = "Keyword-only and positional-only parameters are judged like any other."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def a(x: int, /, y, *, z: int) -> None:
+    return None
+
+
+def b(x: int, /, y: int, *, z) -> None:
+    return None
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "a"
+state = "grew"
+value = 2
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "b"
+state = "grew"
+value = 2

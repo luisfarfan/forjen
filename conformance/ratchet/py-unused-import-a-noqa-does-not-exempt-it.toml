@@ -1,0 +1,15 @@
+description = "A justified noqa silences no unused import: the rule does not read comments. It is not a suppression finding either."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from one import helper  # noqa: F401 -- re-export for callers
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "helper"
+state = "grew"
+value = 1

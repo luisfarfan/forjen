@@ -1,0 +1,27 @@
+description = "A name read in an annotation, a decorator, a default, a base class, an f-string, a nested scope, a comprehension or a del is used."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import a1
+import a2
+import a3
+import a4
+import a5
+import a6
+import a7
+
+
+@a1.mark
+class Box(a2.Base):
+    def run(self, size: a3.Size = a4.DEFAULT) -> str:
+        return f"{a5.label}"
+
+
+def later() -> list:
+    return [a6 for _item in range(3)]
+
+
+del a7
+'''

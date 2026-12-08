@@ -1,0 +1,48 @@
+description = "A default, a namespace, a named, a renamed and a type-only import are judged by the local name; a side-effect import binds nothing."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+import fallback, { named, original as renamed } from "x";
+import * as everything from "y";
+import type { Shape } from "z";
+import "side-effect";
+
+export const marker = 1;
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "src/a.ts"
+entity = "fallback"
+state = "grew"
+value = 5
+
+[[expect]]
+rule = "unused-import"
+path = "src/a.ts"
+entity = "named"
+state = "grew"
+value = 5
+
+[[expect]]
+rule = "unused-import"
+path = "src/a.ts"
+entity = "renamed"
+state = "grew"
+value = 5
+
+[[expect]]
+rule = "unused-import"
+path = "src/a.ts"
+entity = "everything"
+state = "grew"
+value = 5
+
+[[expect]]
+rule = "unused-import"
+path = "src/a.ts"
+entity = "Shape"
+state = "grew"
+value = 5

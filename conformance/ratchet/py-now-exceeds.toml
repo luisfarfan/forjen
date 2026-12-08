@@ -3,7 +3,7 @@ origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_function_gr
 
 [base]
 "src/app.py" = '''
-def close(x):
+def close(x: int):
     if x == 0:
         return 0
 {{repeat 13}}    elif x == {i}:
@@ -13,7 +13,7 @@ def close(x):
 
 [head]
 "src/app.py" = '''
-def close(x):
+def close(x: int):
     if x == 0:
         return 0
 {{repeat 14}}    elif x == {i}:

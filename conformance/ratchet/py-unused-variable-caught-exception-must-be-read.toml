@@ -1,0 +1,23 @@
+description = "except E as e where e is never read is an unused variable; where it is read, it is not; a handler without a name binds nothing."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run(value: str) -> int:
+    try:
+        return int(value)
+    except ValueError as unread:
+        return 0
+    except TypeError as seen:
+        return len(str(seen))
+    except KeyError:
+        return 1
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "unread"
+state = "grew"
+value = 1

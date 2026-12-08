@@ -1,0 +1,9 @@
+description = "The annotation rule applies to source, not to tests."
+
+[base]
+
+[head]
+"tests/test_m.py" = '''
+def test_it(fixture):
+    assert fixture
+'''

@@ -24,7 +24,7 @@ expires = "2026-01-31"
 
 [head]
 "src/kept.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -32,7 +32,7 @@ def tangled(x):
 {{end}}    return -1
 '''
 "src/expired.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:

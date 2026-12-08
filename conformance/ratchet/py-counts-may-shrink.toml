@@ -1,0 +1,21 @@
+description = "The count may go down: fixing one of two leaves a file the ratchet is satisfied with."
+
+[base]
+"app/m.py" = '''
+def one(raw):
+    return raw
+
+
+def two(raw):
+    return raw
+'''
+
+[head]
+"app/m.py" = '''
+def one(raw):
+    return raw
+
+
+def two(raw: int) -> int:
+    return raw
+'''

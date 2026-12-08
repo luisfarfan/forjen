@@ -1,0 +1,19 @@
+description = "An exception for a counted rule without a ceiling (max) is rejected with the whole profile."
+invalid_profile = true
+profile = '''
+schema = 1
+
+[[exception]]
+rule = "unused-import"
+path = "app/new.py"
+reason = "legacy adapter whose callers are typed in the next release"
+owner = "platform"
+expires = "2026-12-31"
+'''
+
+[base]
+
+[head]
+"app/new.py" = '''
+x = 1
+'''

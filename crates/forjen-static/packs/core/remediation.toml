@@ -137,3 +137,32 @@ Fix: restore the value and fix what made you want to change it. To change a prot
 purpose, update its `[[protected]]` entry in a change of its own. To accept a loosening of a tool,
 declare an `[[exception]]` for `protected-setting` on that file, with a reason, an owner and a date.
 """
+
+unannotated = """
+A function with a parameter that declares no type: its callers cannot tell what it accepts, and neither
+can the type checker. The return type is not required; the receiver of a method (`self`, `cls`) is exempt.
+Fix: write the type of each parameter, including `*args` and `**kwargs`. If the type is genuinely open,
+say so with `object` or a protocol rather than leaving it out.
+Not a fix: `Any` on every parameter, which hides the same gap behind an annotation.
+"""
+
+unused-import = """
+A module imports a name that nothing in it uses. The import costs start-up time, hides what the module
+really depends on and keeps a dependency alive after its last use is gone.
+Fix: delete the import. If the module exists to re-export it, say so: `from m import x as x`, or list the
+name in `__all__`. A `# noqa` does not make an unused import acceptable.
+"""
+
+unused-variable = """
+A name is assigned in a function and never read there (nor in what the function contains). The value is
+computed for nothing, or the code that was meant to use it is missing.
+Fix: delete the assignment, or use the value. If a call is only wanted for its effect, call it without
+assigning. A name that must exist and stays unused starts with an underscore.
+"""
+
+redefinition = """
+A function or class is declared a second time in the same scope: the first one can never be reached, and
+a reader does not know which of the two is meant.
+Fix: delete the dead declaration, or give the two different names. Overloads, property setters and
+registered implementations are versions of one name and are not counted.
+"""

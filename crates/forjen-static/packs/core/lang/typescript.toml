@@ -74,6 +74,28 @@ type_only = '''^\s*(?:(?:import|export)\s+type\b|import\s*\{\s*(?:type\s+[\w$]+(
 calls = ['''^import\s*\(\s*["'`](?P<module>[^"'`$]+)["'`]''', '''^require\s*\(\s*["'`](?P<module>[^"'`$]+)["'`]\s*\)''']
 suffixes = ["", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.js", "/index.mjs"]
 
+# Any identifier of a name counts as a mention of it, whatever it is: TypeScript has no finer reading.
+[references]
+identifiers = ["identifier", "property_identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern", "type_identifier", "statement_identifier"]
+# The names an import brings are not mentions of themselves.
+other = [{ parent = "import_clause" }, { parent = "namespace_import" }, { parent = "import_specifier" }]
+
+# A name imported at the top of a file that no identifier of the file repeats.
+[counts.unused-import]
+statements = ["import_statement"]
+containers = ["import_clause", "named_imports", "namespace_import"]
+binders = ["identifier"]
+aliased = ["import_specifier"]
+line_of_name = true
+
+# `const x = …` inside a function whose name no other identifier of the function repeats. A write-only
+# variable passes, as does anything at module level; destructuring and a declaration without a value are
+# not judged.
+[counts.unused-variable]
+functions = ["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"]
+exempt_prefix = "_"
+targets = [{ kind = "variable_declarator", name = "name", requires = "value" }]
+
 [limits.source]
 file_code_lines = 500
 data_file_code_lines = 1000

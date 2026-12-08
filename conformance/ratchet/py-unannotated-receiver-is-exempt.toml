@@ -1,0 +1,26 @@
+description = "The receiver of a method (self, cls, mcs) is exempt from the annotation rule even when it carries none; a function with no parameters passes; the return type is never required."
+
+[base]
+
+[head]
+"app/m.py" = '''
+class Box:
+    def size(self) -> int:
+        return 1
+
+    @classmethod
+    def make(cls, value: int):
+        return cls()
+
+    def hold(self, value: int):
+        return value
+
+
+class Meta(type):
+    def build(mcs, name: str):
+        return name
+
+
+def nothing():
+    return 1
+'''

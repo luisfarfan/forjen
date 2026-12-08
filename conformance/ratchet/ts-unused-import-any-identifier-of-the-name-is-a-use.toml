@@ -1,0 +1,15 @@
+description = "TypeScript has no finer reading: a property access, an object key, a type reference, an export, a shorthand property or a JSX tag called like the import counts as a use."
+
+[base]
+
+[head]
+"src/a.tsx" = '''
+import { alpha, beta, Gamma, delta, epsilon, Zeta } from "x";
+
+export { delta };
+export const value = { alpha };
+export const read = (item: { beta: number }) => item.beta;
+export const view = <Zeta />;
+export type Alias = Gamma;
+export const key = { epsilon: 1 };
+'''

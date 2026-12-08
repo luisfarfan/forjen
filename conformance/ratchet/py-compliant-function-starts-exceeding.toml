@@ -23,14 +23,14 @@ enabled = false
 
 [base]
 "app/calc.py" = '''
-def total(value):
+def total(value: int):
 {{repeat 4}}    value = value * {i} + len("t{i}")
 {{end}}    return value
 '''
 
 [head]
 "app/calc.py" = '''
-def total(value):
+def total(value: int):
 {{repeat 8}}    value = value * {i} + len("t{i}")
 {{end}}    return value
 '''
