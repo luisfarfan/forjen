@@ -30,10 +30,11 @@ fn lists(out: &mut Vec<PolicyDelta>, name: &str, base: &[String], head: &[String
     }
 }
 
-/// Whether the code of the change still has the function a mutation target named: `(path, function)`.
-pub type StillThere<'a> = &'a dyn Fn(&str, &str) -> bool;
+/// Whether the code of the change has the function a mutation target names: `(path, function)`. `None`
+/// when that cannot be read.
+pub type InCode<'a> = &'a dyn Fn(&str, &str) -> Option<bool>;
 
-pub fn deltas(base: &Profile, head: &Profile, languages: &Languages, still_there: StillThere<'_>) -> Vec<PolicyDelta> {
+pub fn deltas(base: &Profile, head: &Profile, languages: &Languages, in_code: InCode<'_>) -> Vec<PolicyDelta> {
     let mut out = Vec::new();
     // An empty include means "everything": going from a list to nothing widens the scope.
     match (base.sources.include.is_empty(), head.sources.include.is_empty()) {
@@ -48,7 +49,7 @@ pub fn deltas(base: &Profile, head: &Profile, languages: &Languages, still_there
     rules(&mut out, base, head);
     checks(&mut out, base, head);
     coverage(&mut out, base, head);
-    mutation(&mut out, base, head, still_there);
+    mutation(&mut out, base, head, in_code);
     let key = |p: &forjen_contract::profile::Protected| format!("{} {} {:?} {}", p.path, p.regex, p.direction, p.items);
     lists(&mut out, "protected", &base.protected.iter().map(key).collect::<Vec<_>>(), &head.protected.iter().map(key).collect::<Vec<_>>(), Tightens);
     let forbidden = |p: &Profile| p.boundaries.iter().flat_map(|b| b.forbidden.iter().map(|f| format!("{} -> {}", f.from, f.to))).collect::<Vec<_>>();
@@ -160,7 +161,11 @@ fn coverage(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile) {
     }
 }
 
-type Critical<'a> = BTreeMap<(&'a str, &'a str), (&'a str, &'a str)>;
+/// `(path, function)`.
+type Function<'a> = (&'a str, &'a str);
+/// `(invariant, test)`.
+type Proof<'a> = (&'a str, &'a str);
+type Critical<'a> = BTreeMap<Function<'a>, Proof<'a>>;
 
 /// The critical functions a profile declares: `(path, function)` to `(invariant, test)`.
 fn critical(mutation: &Mutation) -> Critical<'_> {
@@ -174,9 +179,9 @@ fn critical(mutation: &Mutation) -> Critical<'_> {
 }
 
 /// A critical function stops being one only by a decision. The exception is the function that moved or
-/// was renamed in this very change: it left its place in the code, and the change declares another
-/// under the same invariant.
-fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, still_there: StillThere<'_>) {
+/// was renamed in this very change: it is shown to have left its place in the code, and the change
+/// declares another that is shown to be there, under the same invariant and proven by the same command.
+fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, in_code: InCode<'_>) {
     let none = Mutation::default();
     let (old, new) = (base.mutation.as_ref().unwrap_or(&none), head.mutation.as_ref().unwrap_or(&none));
     let (before, after) = (critical(old), critical(new));
@@ -185,10 +190,13 @@ fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, still_th
         let direction = if new.min_score < old.min_score { Loosens } else { Tightens };
         out.push(delta("mutation.min_score", direction, format!("{} → {}", old.min_score, new.min_score)));
     }
-    let mut arrived: Vec<(&(&str, &str), &str)> =
-        after.iter().filter(|(key, _)| !before.contains_key(*key)).map(|(key, (invariant, _))| (key, *invariant)).collect();
-    for ((path, function), (invariant, _)) in before.iter().filter(|(key, _)| !after.contains_key(*key)) {
-        let successor = if still_there(path, function) { None } else { arrived.iter().position(|(_, theirs)| theirs == invariant) };
+    let mut arrived: Vec<(&Function, &Proof)> = after.iter().filter(|(key, _)| !before.contains_key(*key)).collect();
+    for ((path, function), proof) in before.iter().filter(|(key, _)| !after.contains_key(*key)) {
+        let invariant = proof.0;
+        // What cannot be read is not shown to have left, nor to have arrived.
+        let left = in_code(path, function) == Some(false);
+        let successor =
+            arrived.iter().position(|((to_path, to_function), theirs)| left && *theirs == proof && in_code(to_path, to_function) == Some(true));
         match successor {
             Some(index) => {
                 let ((to_path, to_function), _) = arrived.remove(index);
@@ -197,12 +205,18 @@ fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, still_th
             None => out.push(delta("mutation.targets", Loosens, format!("{path} {function} ({invariant}) is no longer a critical function"))),
         }
     }
-    for ((path, function), invariant) in arrived {
+    for ((path, function), (invariant, _)) in arrived {
         out.push(delta("mutation.targets", Tightens, format!("{path} {function} ({invariant}) is a critical function now")));
     }
-    for (key, (invariant, test)) in &before {
-        if after.get(key).is_some_and(|(theirs, command)| theirs != invariant || command != test) {
-            out.push(delta("mutation.targets", Neutral, format!("{} {}: the command that proves it, or what it protects, changed", key.0, key.1)));
+    for ((path, function), (invariant, test)) in &before {
+        let Some((theirs, command)) = after.get(&(*path, *function)) else {
+            continue;
+        };
+        // The command is the proof: another one may be a command no mutant survives, or one every mutant does.
+        if command != test {
+            out.push(delta("mutation.targets", Loosens, format!("{path} {function}: the command that proves it changed")));
+        } else if theirs != invariant {
+            out.push(delta("mutation.targets", Neutral, format!("{path} {function}: what it protects is now called {theirs}")));
         }
     }
 }
@@ -294,7 +308,7 @@ mod tests {
     }
 
     fn directions(base: &str, head: &str) -> Vec<(String, PolicyDirection)> {
-        deltas(&profile(base), &profile(head), &Languages::core(), &|_, _| true).into_iter().map(|d| (d.what, d.direction)).collect()
+        deltas(&profile(base), &profile(head), &Languages::core(), &|_, _| Some(true)).into_iter().map(|d| (d.what, d.direction)).collect()
     }
 
     fn target(path: &str, functions: &str, invariant: &str) -> String {
@@ -308,7 +322,8 @@ mod tests {
         assert_eq!(what(directions(&money, "")), [Loosens, Loosens], "the whole section removed");
         assert_eq!(what(directions(&money, &target("money.py", "\"total\"", "money"))), [Loosens]);
         assert_eq!(what(directions(&money, &format!("{money}{}", target("stock.py", "\"take\"", "stock")))), [Tightens]);
-        assert_eq!(what(directions(&money, &money.replace("pytest", "true"))), [Neutral, Neutral], "the proof changed: seen in the report");
+        assert_eq!(what(directions(&money, &money.replace("pytest", "git diff --quiet"))), [Loosens, Loosens], "another proof is another bar");
+        assert_eq!(what(directions(&money, &money.replace("\"money\"", "\"cash\""))), [Neutral, Neutral]);
         let score = |value: &str| format!("[mutation]\nmin_score = {value}\n{money}");
         assert_eq!(directions(&score("0.8"), &score("0.5")), [("mutation.min_score".to_string(), Loosens)]);
         assert_eq!(directions(&score("0.8"), &score("0.9")), [("mutation.min_score".to_string(), Tightens)]);
@@ -319,18 +334,24 @@ mod tests {
     #[test]
     fn a_critical_function_that_moved_is_followed_and_one_that_was_dropped_is_not() {
         let renamed = target("money.py", "\"round_half_up\", \"total\"", "money");
-        let moved = |gone: bool, head: &str| {
+        // `gone`: what the code of the change no longer has. `unread`: what cannot be read in it.
+        let moved = |gone: &[&str], unread: &[&str], head: &str| {
             let base = target("money.py", "\"round_up\", \"total\"", "money");
-            deltas(&profile(&base), &profile(head), &Languages::core(), &|_, function| !(gone && function == "round_up"))
-                .into_iter()
-                .map(|d| d.direction)
-                .collect::<Vec<_>>()
+            let in_code = |_: &str, function: &str| (!unread.contains(&function)).then(|| !gone.contains(&function));
+            deltas(&profile(&base), &profile(head), &Languages::core(), &in_code).into_iter().map(|d| d.direction).collect::<Vec<_>>()
         };
-        assert_eq!(moved(true, &renamed), [Neutral], "renamed in the code and in the profile at once");
-        assert_eq!(moved(false, &renamed), [Loosens, Tightens], "still in the code: it was dropped, and another one added");
-        assert_eq!(moved(true, &target("money.py", "\"total\"", "money")), [Loosens], "gone, and nothing declared in its place");
+        assert_eq!(moved(&["round_up"], &[], &renamed), [Neutral], "renamed in the code and in the profile at once");
+        assert_eq!(moved(&[], &[], &renamed), [Loosens, Tightens], "still in the code: it was dropped, and another one added");
+        assert_eq!(moved(&["round_up"], &[], &target("money.py", "\"total\"", "money")), [Loosens], "gone, and nothing declared in its place");
         let elsewhere = format!("{}{}", target("money.py", "\"total\"", "money"), target("stock.py", "\"take\"", "stock"));
-        assert_eq!(moved(true, &elsewhere), [Loosens, Tightens], "what arrived protects something else");
+        assert_eq!(moved(&["round_up"], &[], &elsewhere), [Loosens, Tightens], "what arrived protects something else");
+        // A successor is a function that is there, proven by the command that proved the one it replaces.
+        assert_eq!(moved(&["round_up", "round_half_up"], &[], &renamed), [Loosens, Tightens], "a name of nothing takes no place");
+        assert_eq!(moved(&["round_up"], &["round_half_up"], &renamed), [Loosens, Tightens]);
+        assert_eq!(moved(&[], &["round_up"], &renamed), [Loosens, Tightens], "not shown to have left");
+        let other_proof =
+            format!("{}{}", target("money.py", "\"total\"", "money"), target("money.py", "\"round_half_up\"", "money").replace("pytest", "true"));
+        assert_eq!(moved(&["round_up"], &[], &other_proof), [Loosens, Tightens]);
     }
 
     #[test]
@@ -363,7 +384,7 @@ mod tests {
         let signed = format!("{loose}[[policy_change]]\ndate = \"2026-06-01\"\nowner = \"lead\"\nreason = \"parser tables\"\n");
         let run = |head: &str, code: bool| {
             let head = profile(head);
-            judge(&deltas(&base, &head, &Languages::core(), &|_, _| true), &base, Some(&head), code).len()
+            judge(&deltas(&base, &head, &Languages::core(), &|_, _| Some(true)), &base, Some(&head), code).len()
         };
         assert_eq!(run(loose, false), 1, "unsigned");
         assert_eq!(run(&signed, true), 1, "signed but mixed with code");

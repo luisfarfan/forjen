@@ -713,15 +713,19 @@ impl Verifier<'_> {
         match (&base_profile, &head_profile) {
             (Some(before), Some(after)) => {
                 // A function a target named is looked for in the code of the change, measured or not.
-                let still_there = |path: &str, function: &str| {
-                    let text = head_tree.get(path).cloned().or_else(|| repo.read(&head, &[path.to_string()]).ok()?.remove(path));
-                    let parsed = text.and_then(|text| {
-                        forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.has(function))
-                    });
-                    // What cannot be read is not shown to have left.
-                    parsed.unwrap_or(true)
+                let in_code = |path: &str, function: &str| {
+                    let wanted = [path.to_string()];
+                    let text = match head_tree.get(path) {
+                        Some(text) => Some(text.clone()),
+                        // A file the change does not have has none of its functions; one that cannot be read says nothing.
+                        None => repo.read(&head, &wanted).ok()?.remove(path),
+                    };
+                    let Some(text) = text else {
+                        return Some(false);
+                    };
+                    forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.has(function))
                 };
-                report.policy = policy_delta::deltas(before, after, &policy.languages, &still_there);
+                report.policy = policy_delta::deltas(before, after, &policy.languages, &in_code);
                 findings.extend(policy_delta::judge(&report.policy, before, Some(after), touches_code));
             }
             (Some(before), None) => findings.extend(policy_delta::judge(&[], before, None, touches_code)),
