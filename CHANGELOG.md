@@ -6,6 +6,16 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- `forjen mutate`: selective mutation testing of the critical functions declared under `[mutation]`
+  in `forjen.toml`. Source-level mutants (byte-range edits generated from the language pack's
+  `[mutation]` operators: comparisons, arithmetic, boolean operators, negated conditions, constants,
+  removed calls) run against each target's test command in a disposable copy of the working tree, under
+  the same approval, admission and time limits as `verify`. `--base` limits it to the functions a change
+  edits, the ones that left their path, and same-file helpers they call. Report: `mutation-report`
+  schema.
+
 ### Fixed
 
 - TypeScript: a callback assigned to a property inside a function (`request.onsuccess = () => …`) is

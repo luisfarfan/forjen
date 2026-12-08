@@ -40,6 +40,43 @@ merge-base with the integration branch.
 
 A full pass on a clean commit is recorded as a certification of that commit's tree.
 
+## `forjen mutate [--base REV] [--json]`
+
+Selective mutation testing of the critical functions the profile declares under `[mutation]` (see
+[profile.md](profile.md#mutation-testing)). For each function FORJEN breaks the code one small way at a
+time, in a disposable copy of the working tree, and runs the target's `test` command: if it still
+passes, the tests did not notice the break (the mutant *survived*).
+
+- Without `--base`, every declared function is mutated. With `--base REV`, only the declared functions
+  whose lines the change edits (uncommitted work included), plus the functions **of the same file** that
+  a declared one calls directly or through up to three calls (`f()`, `self.f()`, `Class.f()`) and that
+  the change edits. A declared function that `REV` had at its path and the head no longer has is a
+  finding (`critical function … left …`): the declaration must move with the code.
+- The commands are the repository's own, so `forjen mutate` refuses (exit `126`, nothing runs) until
+  they are approved, like `verify`. The `test` of each target is part of what `forjen trust` shows and
+  fingerprints.
+- Every distinct `test` runs once without a mutant first (the baseline). If it fails, nothing can be
+  judged: exit `126`. A mutant gets `10 × baseline + 5 s`; one that hangs or times out counts as killed.
+  A mutant that makes the file stop parsing is skipped and not counted (`skipped` in the report).
+- Each function is judged alone: its score (killed over mutants, three decimals) must not be below
+  `min_score`. A declared function that has no mutant, or that the file does not have, fails too.
+- Output: one line per survivor, `path:line: [mutation] <function>: the tests still pass with
+  <description> (<operator>)`, a line per failed function, and a summary on stderr. `--json` prints the
+  `mutation-report` document (`forjen schema mutation-report`). Exit `0` pass, `1` fail, `126` could not
+  judge.
+
+It costs one process per mutant, so it is a command for CI or for a change to critical code, not for
+every save; it is not part of `verify`. Run it next to it:
+
+```sh
+forjen verify
+forjen mutate --base origin/main
+```
+
+Operators (how the code is broken) are data in the `[mutation]` section of each language definition of
+the core pack (`forjen schema language`). Mutants come in this order: the nodes of the function body in
+document order, and on each node the operators in the order the definition lists them.
+
 ## `forjen certified [REV] [--json]`
 
 Exit `0` if the tree of `REV` (default `HEAD`) has a certification on record, `1` if not. The same tree
@@ -84,8 +121,8 @@ See [harness.md](harness.md#packs).
 
 ## `forjen schema [NAME]`
 
-Prints a JSON Schema: `profile`, `lock`, `verify-report`, `check-report`, `certification`, `language`,
-`stack`, `pack`.
+Prints a JSON Schema: `profile`, `lock`, `verify-report`, `check-report`, `mutation-report`,
+`certification`, `language`, `stack`, `pack`.
 
 ## Machine configuration
 

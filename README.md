@@ -105,6 +105,7 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 | `forjen check` | Describes a repository without running anything of it |
 | `forjen init` / `update` / `rollback` / `uninstall` | The life cycle of what FORJEN writes in a repository |
 | `forjen verify` | The verdict on the current change (`--static`, `--only`, `--fresh`, `--base`, `--json`) |
+| `forjen mutate` | Breaks the declared critical functions one small way at a time and checks their tests notice (`--base`, `--json`) |
 | `forjen certified [REV]` | Whether a commit's exact tree has a full pass on record |
 | `forjen trust` | Shows the commands a profile would run, and records your approval |
 | `forjen explain [RULE]` | What a rule protects and how to fix a finding of it |

@@ -98,6 +98,33 @@ owner = "maintainer"
 reason = "generated clients moved out of the measured tree"
 ```
 
+## Mutation testing
+
+Critical logic (money, stock, permissions) deserves tests that fail when the logic is broken, not only
+tests that run it. Declare the functions that hold it and the command that tests them; `forjen mutate`
+breaks each function in small ways and reports the breaks the tests let through.
+
+```toml
+[mutation]
+min_score = 0.8                 # each function: killed mutants over mutants, default 0.8
+
+[[mutation.targets]]
+path = "src/core/money.py"
+functions = ["round_half_up", "Money.__add__"]   # as `forjen measure` names them
+test = "python -m pytest -q -p no:cacheprovider tests/unit/core/test_money.py"
+invariant = "money"             # required: what these functions protect, shown with every finding
+```
+
+- `test` runs through `sh -c` at the root of a disposable copy of the working tree. It has to fail for a
+  mutant to count as killed: use the narrowest command that exercises the functions, and one that does
+  not pick up another copy of the code (an editable install pointing at the original tree would test the
+  unmutated files).
+- A function that holds no logic yields no mutant and is reported: declare the function that holds it.
+- The test commands are approved with `forjen trust` like the checks, and editing one asks again.
+- `mutation` is not a `[[check]]`: `forjen verify` does not run it (it is expensive and checks take no
+  base reference). Run `forjen mutate --base <ref>` in CI next to `forjen verify`; see
+  [commands.md](commands.md#forjen-mutate---base-rev---json).
+
 ## Which profile applies
 
 `forjen verify` applies the profile of the **base** commit. The profile in the change is used only when

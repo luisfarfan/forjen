@@ -43,6 +43,8 @@ trailing period, header of at most 72 characters. One logical change per commit.
 1. Add the tree-sitter grammar crate and register it in `crates/forjen-static/src/lang.rs`.
 2. Write `packs/core/lang/<name>.toml`. Loading validates every node kind and field against the grammar.
 3. Add analyzer tests and conformance cases for the constructs that are specific to the language.
+   Add a `[mutation]` section (operators as data, checked against the grammar too) to get `forjen mutate`;
+   its mutants are pinned in `crates/forjen-static/tests/mutate.rs`.
 4. State the provenance of the definition and of the default limits in `packs/core/pack.toml`.
 
 ## Licence
