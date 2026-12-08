@@ -57,7 +57,17 @@ pub fn annotations(report: &VerifyReport) -> String {
 
 /// A cell of a Markdown table.
 fn cell(text: &str) -> String {
-    text.replace('|', "\\|").replace('<', "&lt;").replace(['\r', '\n'], " ")
+    // Text of the repository is text: it does not end a cell, and it does not become a link, an image or a tag.
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' | '|' | '[' | ']' | '`' | '*' | '_' => out.extend(['\\', c]),
+            '<' => out.push_str("&lt;"),
+            '\r' | '\n' => out.push(' '),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn findings_table(title: &str, findings: &[&Finding], out: &mut String) {
@@ -126,6 +136,14 @@ mod tests {
             reasons: vec!["2 finding(s) introduced".into()],
             certification: None,
         }
+    }
+
+    #[test]
+    fn text_of_the_repository_stays_text_in_the_summary() {
+        assert_eq!(cell("a|b"), "a\\|b");
+        assert_eq!(cell("a\\|b"), "a\\\\\\|b", "an escape in the text does not undo the escape of the bar");
+        assert_eq!(cell("![x](http://h/p.png) <img src=x>"), "!\\[x\\](http://h/p.png) &lt;img src=x>");
+        assert_eq!(cell("one\ntwo"), "one two");
     }
 
     #[test]
