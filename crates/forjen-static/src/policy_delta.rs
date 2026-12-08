@@ -30,9 +30,16 @@ fn lists(out: &mut Vec<PolicyDelta>, name: &str, base: &[String], head: &[String
     }
 }
 
-/// Whether the code of the change has the function a mutation target names: `(path, function)`. `None`
-/// when that cannot be read.
-pub type InCode<'a> = &'a dyn Fn(&str, &str) -> Option<bool>;
+/// Which code a function is looked for in: what the change started from, or the change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Base,
+    Head,
+}
+
+/// Whether the code on one side has the function a mutation target names: `(side, path, function)`.
+/// `None` when that cannot be read.
+pub type InCode<'a> = &'a dyn Fn(Side, &str, &str) -> Option<bool>;
 
 pub fn deltas(base: &Profile, head: &Profile, languages: &Languages, in_code: InCode<'_>) -> Vec<PolicyDelta> {
     let mut out = Vec::new();
@@ -193,10 +200,14 @@ fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, in_code:
     let mut arrived: Vec<(&Function, &Proof)> = after.iter().filter(|(key, _)| !before.contains_key(*key)).collect();
     for ((path, function), proof) in before.iter().filter(|(key, _)| !after.contains_key(*key)) {
         let invariant = proof.0;
-        // What cannot be read is not shown to have left, nor to have arrived.
-        let left = in_code(path, function) == Some(false);
-        let successor =
-            arrived.iter().position(|((to_path, to_function), theirs)| left && *theirs == proof && in_code(to_path, to_function) == Some(true));
+        // What cannot be read is not shown to have left, nor to have arrived. A successor is the
+        // function under another name or in another file: there now, not there before, and proven by
+        // the same command. One that was in the code already is another function, named in its place.
+        let left = in_code(Side::Head, path, function) == Some(false);
+        let successor = arrived.iter().position(|((to_path, to_function), theirs)| {
+            let there = |side| in_code(side, to_path, to_function);
+            left && *theirs == proof && there(Side::Head) == Some(true) && there(Side::Base) == Some(false)
+        });
         match successor {
             Some(index) => {
                 let ((to_path, to_function), _) = arrived.remove(index);
@@ -308,7 +319,7 @@ mod tests {
     }
 
     fn directions(base: &str, head: &str) -> Vec<(String, PolicyDirection)> {
-        deltas(&profile(base), &profile(head), &Languages::core(), &|_, _| Some(true)).into_iter().map(|d| (d.what, d.direction)).collect()
+        deltas(&profile(base), &profile(head), &Languages::core(), &|_, _, _| Some(true)).into_iter().map(|d| (d.what, d.direction)).collect()
     }
 
     fn target(path: &str, functions: &str, invariant: &str) -> String {
@@ -335,11 +346,16 @@ mod tests {
     fn a_critical_function_that_moved_is_followed_and_one_that_was_dropped_is_not() {
         let renamed = target("money.py", "\"round_half_up\", \"total\"", "money");
         // `gone`: what the code of the change no longer has. `unread`: what cannot be read in it.
-        let moved = |gone: &[&str], unread: &[&str], head: &str| {
+        // `before`: what else the code had when the change started, besides what the profile named.
+        let moved_from = |before: &[&str], gone: &[&str], unread: &[&str], head: &str| {
             let base = target("money.py", "\"round_up\", \"total\"", "money");
-            let in_code = |_: &str, function: &str| (!unread.contains(&function)).then(|| !gone.contains(&function));
+            let in_code = |side: Side, _: &str, function: &str| match side {
+                Side::Base => Some(["round_up", "total"].contains(&function) || before.contains(&function)),
+                Side::Head => (!unread.contains(&function)).then(|| !gone.contains(&function)),
+            };
             deltas(&profile(&base), &profile(head), &Languages::core(), &in_code).into_iter().map(|d| d.direction).collect::<Vec<_>>()
         };
+        let moved = |gone: &[&str], unread: &[&str], head: &str| moved_from(&[], gone, unread, head);
         assert_eq!(moved(&["round_up"], &[], &renamed), [Neutral], "renamed in the code and in the profile at once");
         assert_eq!(moved(&[], &[], &renamed), [Loosens, Tightens], "still in the code: it was dropped, and another one added");
         assert_eq!(moved(&["round_up"], &[], &target("money.py", "\"total\"", "money")), [Loosens], "gone, and nothing declared in its place");
@@ -349,6 +365,8 @@ mod tests {
         assert_eq!(moved(&["round_up", "round_half_up"], &[], &renamed), [Loosens, Tightens], "a name of nothing takes no place");
         assert_eq!(moved(&["round_up"], &["round_half_up"], &renamed), [Loosens, Tightens]);
         assert_eq!(moved(&[], &["round_up"], &renamed), [Loosens, Tightens], "not shown to have left");
+        // Nor is one that was already in the code: the function left, and another was named in its place.
+        assert_eq!(moved_from(&["round_half_up"], &["round_up"], &[], &renamed), [Loosens, Tightens]);
         let other_proof =
             format!("{}{}", target("money.py", "\"total\"", "money"), target("money.py", "\"round_half_up\"", "money").replace("pytest", "true"));
         assert_eq!(moved(&["round_up"], &[], &other_proof), [Loosens, Tightens]);
@@ -384,7 +402,7 @@ mod tests {
         let signed = format!("{loose}[[policy_change]]\ndate = \"2026-06-01\"\nowner = \"lead\"\nreason = \"parser tables\"\n");
         let run = |head: &str, code: bool| {
             let head = profile(head);
-            judge(&deltas(&base, &head, &Languages::core(), &|_, _| Some(true)), &base, Some(&head), code).len()
+            judge(&deltas(&base, &head, &Languages::core(), &|_, _, _| Some(true)), &base, Some(&head), code).len()
         };
         assert_eq!(run(loose, false), 1, "unsigned");
         assert_eq!(run(&signed, true), 1, "signed but mixed with code");

@@ -712,13 +712,17 @@ impl Verifier<'_> {
         let touches_code = judged.change.differing().iter().chain(judged.change.deleted.iter()).any(|p| policy.measured(p));
         match (&base_profile, &head_profile) {
             (Some(before), Some(after)) => {
-                // A function a target named is looked for in the code of the change, measured or not.
-                let in_code = |path: &str, function: &str| {
+                // A function a target named is looked for in the code of each side, measured or not.
+                let in_code = |side: policy_delta::Side, path: &str, function: &str| {
                     let wanted = [path.to_string()];
-                    let text = match head_tree.get(path) {
+                    let (tree, rev) = match side {
+                        policy_delta::Side::Head => (&head_tree, Some(&head)),
+                        policy_delta::Side::Base => (&base_tree, base_rev.as_ref()),
+                    };
+                    let text = match tree.get(path) {
                         Some(text) => Some(text.clone()),
-                        // A file the change does not have has none of its functions; one that cannot be read says nothing.
-                        None => repo.read(&head, &wanted).ok()?.remove(path),
+                        // A file a side does not have has none of its functions; one that cannot be read says nothing.
+                        None => repo.read(rev?, &wanted).ok()?.remove(path),
                     };
                     let Some(text) = text else {
                         return Some(false);
