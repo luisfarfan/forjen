@@ -8,7 +8,7 @@ use std::time::Duration;
 use forjen_contract::SCHEMA;
 use forjen_contract::evidence::{Certification, CheckResult, CheckStatus, Effectiveness, Scope};
 use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
-use forjen_contract::finding::{Allowed, Finding};
+use forjen_contract::finding::{Allowed, Finding, State};
 use forjen_contract::profile::{CheckDecl, CheckKind, ExecClass, FindingsBase, FindingsSource, Profile};
 use forjen_contract::report::{Quality, Tool, Verdict, VerifyReport};
 use forjen_static::cache::Cache;
@@ -17,7 +17,7 @@ use forjen_static::packs::sha256_hex;
 use forjen_static::policy::{Policy, globs};
 use forjen_static::policy_delta::{self, PROFILE_FILE};
 use forjen_static::vcs::{Base, Repo, Rev};
-use forjen_static::{discover, quality, ratchet, safe, settings, toolfindings};
+use forjen_static::{discover, instructions, quality, ratchet, safe, settings, toolfindings};
 use regex::Regex;
 
 use crate::context::{self, Ctx, VERSION};
@@ -175,6 +175,42 @@ fn read_trees(repo: &Repo, policy: &Policy, head: &Rev, base_rev: Option<&Rev>) 
         base_tree.insert(path.clone(), head_tree[path].clone());
     }
     Ok(Trees { head_paths, head_ids, head_tree, base_tree })
+}
+
+/// What every session of an agent carries here, by file, at a revision.
+fn carried(repo: &Repo, rev: &Rev, paths: &[String]) -> Result<Vec<(String, u64)>, String> {
+    let known = repo.read(rev, &instructions::files(paths))?;
+    // What an instruction file imports may be any file of the repository.
+    let read = |path: &str| known.get(path).cloned().or_else(|| repo.read(rev, &[path.to_string()]).ok()?.remove(path));
+    Ok(instructions::session_load(paths, &read))
+}
+
+/// `session-load`: once the instructions every session carries are over the size the profile allows,
+/// a change may not make them larger. Judged only when the profile gives the rule a maximum.
+fn session_load(repo: &Repo, policy: &Policy, rev: &Rev, head: &Rev, head_paths: &[String]) -> Result<Option<Finding>, String> {
+    let rule = policy.rule("session-load");
+    let Some(max) = rule.max.filter(|_| rule.enabled) else {
+        return Ok(None);
+    };
+    let now = carried(repo, head, head_paths)?;
+    let total: u64 = now.iter().map(|(_, bytes)| bytes).sum();
+    if total <= max {
+        return Ok(None);
+    }
+    let was: BTreeMap<String, u64> = carried(repo, rev, &repo.paths(rev)?)?.into_iter().collect();
+    let before: u64 = was.values().sum();
+    if total <= before {
+        return Ok(None);
+    }
+    // The file that grew the most is where to look.
+    let growth = |(path, bytes): &(String, u64)| bytes.saturating_sub(was.get(path).copied().unwrap_or(0));
+    let Some((path, _)) = now.iter().max_by_key(|file| growth(file)) else {
+        return Ok(None);
+    };
+    let mut finding = Finding::new("session-load", path, 1, "", if before > max { State::Grew } else { State::NowExceeds });
+    (finding.value, finding.limit, finding.before) = (Some(total as f64), Some(max as f64), Some(before as f64));
+    finding.detail = format!("every session carries {total} bytes of instructions ({before} before this change); the profile allows {max}");
+    Ok(Some(ratchet::allow(policy, finding)))
 }
 
 struct Run<'a> {
@@ -650,6 +686,7 @@ impl Verifier<'_> {
         }
         if let Some(rev) = &base_rev {
             findings.extend(self.settings(repo, &policy, base_profile.as_ref(), rev, &head, &head_paths)?);
+            findings.extend(session_load(repo, &policy, rev, &head, &head_paths)?);
         }
         report.quality = Quality {
             findings: Vec::new(),

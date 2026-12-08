@@ -176,6 +176,17 @@ pub struct HarnessState {
     /// What is wrong in instruction files (hidden characters, pointers to files that are not there), as
     /// `path:line: what`.
     pub warnings: Vec<String>,
+    /// What an agent carries into every session here, by file: the instructions loaded before any
+    /// work is asked for. What is read on demand (a rule scoped to paths, the body of a skill, the
+    /// instructions of a subdirectory) is not in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub session_load: Vec<SessionFile>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct SessionFile {
+    pub path: String,
+    pub bytes: u64,
 }
 
 /// The read-only diagnosis of a repository.

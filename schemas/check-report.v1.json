@@ -212,6 +212,13 @@
           },
           "type": "array"
         },
+        "session_load": {
+          "description": "What an agent carries into every session here, by file: the instructions loaded before any\nwork is asked for. What is read on demand (a rule scoped to paths, the body of a skill, the\ninstructions of a subdirectory) is not in it.",
+          "items": {
+            "$ref": "#/$defs/SessionFile"
+          },
+          "type": "array"
+        },
         "warnings": {
           "description": "What is wrong in instruction files (hidden characters, pointers to files that are not there), as\n`path:line: what`.",
           "items": {
@@ -323,6 +330,23 @@
         "other_path",
         "other_line",
         "lines"
+      ],
+      "type": "object"
+    },
+    "SessionFile": {
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "bytes"
       ],
       "type": "object"
     },

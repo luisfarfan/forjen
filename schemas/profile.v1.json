@@ -575,6 +575,15 @@
           "default": true,
           "type": "boolean"
         },
+        "max": {
+          "description": "The most a rule about a size accepts (`session-load`: bytes). Such a rule judges nothing until\nthe profile gives it one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "min": {
           "description": "The lowest share a rule about shares accepts (`diff-coverage`), from 0 to 1.",
           "format": "double",

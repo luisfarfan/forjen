@@ -36,6 +36,9 @@ min_lines = 8
 [rules.unused-import]           # unannotated, unused-import, unused-variable, redefinition, suppression
 enabled = false                 # the counted rules can be switched off one by one
 
+[rules.session-load]
+max = 24000                     # bytes of instructions every session of an agent carries; no default
+
 [coverage]                      # where the reports are, when --coverage is not given
 report = "coverage.json"        # coverage.py JSON or LCOV, relative to the root, never through a link
 base_report = "base-coverage.json"   # what the base's own run produced

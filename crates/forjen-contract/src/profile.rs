@@ -183,6 +183,10 @@ pub struct Rule {
     /// The lowest share a rule about shares accepts (`diff-coverage`), from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
+    /// The most a rule about a size accepts (`session-load`: bytes). Such a rule judges nothing until
+    /// the profile gives it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests: Option<bool>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -191,7 +195,7 @@ pub struct Rule {
 
 impl Default for Rule {
     fn default() -> Self {
-        Rule { enabled: true, blocking: true, min_lines: None, min: None, tests: None, why: String::new() }
+        Rule { enabled: true, blocking: true, min_lines: None, min: None, max: None, tests: None, why: String::new() }
     }
 }
 

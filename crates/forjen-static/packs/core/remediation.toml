@@ -178,6 +178,18 @@ coverage report to `forjen verify --coverage`.
 Not a fix: tests that call the function without asserting anything, or marking lines as not to be measured.
 """
 
+session-load = """
+What an agent carries into every session here grew past the size the profile allows: the instruction
+files of the root and what they import, the rules that are not tied to paths, and the name and
+description of each skill. All of it is read before any work is asked for, in every session, and what
+is always present is what gets skimmed. The finding names the file that grew the most.
+Fix: move what is needed only sometimes to where it is read on demand: a rule tied to the paths it is
+about, the body of a skill, a guide the instructions point to, the instructions of a subdirectory. Keep
+in the root files what every task needs.
+Not a fix: raising the maximum in the same change (the base's profile judges it), or splitting a file
+into several that are all loaded anyway.
+"""
+
 diff-coverage = """
 Of the executable lines this change wrote, too few ran in the test suite: the finding is one for the whole
 change, with how many of how many were covered. The rule reports without blocking until the project

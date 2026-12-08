@@ -2,6 +2,7 @@
 //! text a person cannot see, and checked for pointers to files that are not there. FORJEN never follows
 //! them; to it they are untrusted data.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -73,6 +74,92 @@ pub fn dead_pointers(path: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> V
     out
 }
 
+/// Read in full when a session starts, with what they import.
+const ALWAYS: [&str; 8] = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    ".cursorrules",
+    "AGENTS.override.md",
+    "CLAUDE.local.md",
+    ".claude/CLAUDE.md",
+    ".github/copilot-instructions.md",
+];
+/// Rules: read in full when a session starts, unless their front matter ties them to some paths.
+const RULE_DIRS: [&str; 2] = [".claude/rules/", ".cursor/rules/"];
+/// How far an import of an import is followed.
+const IMPORT_HOPS: usize = 5;
+
+/// The front matter of a Markdown file: what is between a first line `---` and the next one.
+fn front_matter(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"))?;
+    rest.find("\n---").map(|end| &rest[..end])
+}
+
+/// The value of a top-level key of a front matter, with the lines that continue it.
+fn field(front: &str, key: &str) -> Option<String> {
+    let mut lines = front.lines().skip_while(|line| !line.strip_prefix(key).is_some_and(|rest| rest.starts_with(':')));
+    let mut value = lines.next()?[key.len() + 1..].trim().to_string();
+    for more in lines.take_while(|line| line.starts_with([' ', '\t'])) {
+        value.push(' ');
+        value.push_str(more.trim());
+    }
+    Some(value)
+}
+
+/// The files `text` imports (`@path`), as paths of the repository.
+fn imports(path: &str, text: &str) -> Vec<String> {
+    let mut fenced = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        if !fenced {
+            out.extend(POINTER.captures_iter(line).filter_map(|found| target(found.get(3)?.as_str(), path, true)));
+        }
+    }
+    out
+}
+
+/// What an agent carries into every session of this repository, in bytes by file: the instruction
+/// files of the root and what they import, the rules that are not tied to paths, and of each skill its
+/// name and description. What is read on demand is not counted: a rule tied to paths, the body of a
+/// skill, a command, the instructions of a subdirectory.
+pub fn session_load(paths: &[String], read: &dyn Fn(&str) -> Option<String>) -> Vec<(String, u64)> {
+    let mut out: BTreeMap<String, u64> = BTreeMap::new();
+    let mut waiting: Vec<(String, usize)> = paths.iter().filter(|p| ALWAYS.contains(&p.as_str())).map(|p| (p.clone(), 0)).collect();
+    for path in paths.iter().filter(|p| RULE_DIRS.iter().any(|dir| p.starts_with(dir))) {
+        let tied = read(path).is_some_and(|text| front_matter(&text).is_some_and(|front| field(front, "paths").or(field(front, "globs")).is_some()));
+        if !tied {
+            waiting.push((path.clone(), 0));
+        }
+    }
+    while let Some((path, hops)) = waiting.pop() {
+        if out.contains_key(&path) {
+            continue;
+        }
+        let Some(text) = read(&path) else { continue };
+        out.insert(path.clone(), text.len() as u64);
+        if hops < IMPORT_HOPS {
+            waiting.extend(imports(&path, &text).into_iter().map(|target| (target, hops + 1)));
+        }
+    }
+    for path in paths.iter().filter(|p| p.rsplit('/').next() == Some("SKILL.md")) {
+        if out.contains_key(path) {
+            continue;
+        }
+        let listed = read(path).and_then(|text| {
+            let front = front_matter(&text)?;
+            Some(["name", "description"].iter().filter_map(|key| field(front, key)).map(|value| value.len() as u64).sum::<u64>())
+        });
+        if let Some(bytes) = listed.filter(|bytes| *bytes > 0) {
+            out.insert(path.clone(), bytes);
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Characters that are invisible or reorder text: a way to hide instructions from a human reviewer.
 fn hidden(c: char) -> bool {
     matches!(c,
@@ -113,6 +200,37 @@ mod tests {
         let more: Vec<String> =
             [".claude/skills/deploy/SKILL.md", ".claude/rules/10-style.md", "src/SKILLS.md"].iter().map(|s| s.to_string()).collect();
         assert_eq!(files(&more).len(), 2);
+    }
+
+    #[test]
+    fn what_every_session_carries_is_what_is_read_before_any_work_is_asked_for() {
+        let files: BTreeMap<&str, String> = [
+            ("AGENTS.md", "x".repeat(100)),
+            ("CLAUDE.md", "Rules.\n@AGENTS.md\n@docs/how.md\n```\n@docs/example.md\n```\n".to_string()),
+            ("docs/how.md", "y".repeat(40)),
+            ("docs/example.md", "z".repeat(999)),
+            ("pkg/AGENTS.md", "read when working in pkg".to_string()),
+            (".claude/rules/10-always.md", "a".repeat(30)),
+            (".claude/rules/20-api.md", format!("---\npaths:\n  - src/api/**\n---\n{}", "b".repeat(500))),
+            (".claude/commands/ship.md", "c".repeat(700)),
+            (".claude/skills/deploy/SKILL.md", format!("---\nname: deploy\ndescription: Ships it.\n  When asked to.\n---\n{}", "d".repeat(900))),
+        ]
+        .into();
+        let paths: Vec<String> = files.keys().map(|path| path.to_string()).collect();
+        let load = session_load(&paths, &|path| files.get(path).cloned());
+        let of = |path: &str| load.iter().find(|(p, _)| p == path).map(|(_, bytes)| *bytes);
+        assert_eq!(of("AGENTS.md"), Some(100), "counted once, though CLAUDE.md imports it");
+        assert_eq!(of("docs/how.md"), Some(40), "an imported file is carried too");
+        assert_eq!(of("docs/example.md"), None, "an import inside an example is not one");
+        assert_eq!(of(".claude/rules/10-always.md"), Some(30));
+        assert_eq!(of(".claude/rules/20-api.md"), None, "a rule tied to paths is read when one of them is touched");
+        assert_eq!(
+            of(".claude/skills/deploy/SKILL.md"),
+            Some(("deploy".len() + "Ships it. When asked to.".len()) as u64),
+            "of a skill, what lists it"
+        );
+        assert_eq!(of("pkg/AGENTS.md").or(of(".claude/commands/ship.md")), None);
+        assert_eq!(load.len(), 5);
     }
 
     #[test]

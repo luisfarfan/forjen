@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::analysis::EntityKind;
-use forjen_contract::report::{CheckReport, Debt, HarnessState, Hotspot, Repeated, Spread, Tool};
+use forjen_contract::report::{CheckReport, Debt, HarnessState, Hotspot, Repeated, SessionFile, Spread, Tool};
 
 use crate::analyze::analyze_many;
 use crate::clones::{self, Snapshot};
@@ -122,7 +122,8 @@ fn harness_state(input: &Input<'_>) -> HarnessState {
     if has("AGENTS.md") || has(".codex") {
         agents.push("codex".to_string());
     }
-    HarnessState { installed: has("forjen.lock"), agents, instruction_files, warnings }
+    let session_load = instructions::session_load(input.paths, input.read).into_iter().map(|(path, bytes)| SessionFile { path, bytes }).collect();
+    HarnessState { installed: has("forjen.lock"), agents, instruction_files, warnings, session_load }
 }
 
 /// What is over its limits today, by rule, and of that the complex code that keeps changing: where an

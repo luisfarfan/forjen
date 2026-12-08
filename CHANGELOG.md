@@ -31,6 +31,10 @@ and adds a durable history of everything that ran. What is proven, and where, is
 
 ### Added
 
+- **`session-load`**: what an agent carries into every session of a repository (the instruction files
+  of the root and what they import, the rules not tied to paths, the name and description of each
+  skill) is measured by `forjen check`, and with `[rules.session-load] max = BYTES` in the profile a
+  change may not make it larger once it is over. What is read on demand is not counted.
 - **The execution engine** (`forjen run`, and every command of `verify` and `mutate` through it). One
   supervisor per run, no daemon; the command is the leader of its own process group. Admission is one
   queue per machine shared by every repository and worktree, decided from what is measured: CPU,

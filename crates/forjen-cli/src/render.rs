@@ -251,6 +251,11 @@ pub fn check(report: &CheckReport) -> String {
     if !report.harness.instruction_files.is_empty() {
         let _ = writeln!(out, "{:<12}{}", "Agent files", report.harness.instruction_files.join(", "));
     }
+    if let Some(largest) = report.harness.session_load.iter().max_by_key(|file| file.bytes) {
+        let total: u64 = report.harness.session_load.iter().map(|file| file.bytes).sum();
+        let files = report.harness.session_load.len();
+        let _ = writeln!(out, "{:<12}{total} bytes in every session, {files} file(s); the largest: {} ({})", "Carried", largest.path, largest.bytes);
+    }
     for warning in &report.harness.warnings {
         let _ = writeln!(out, "{:<12}{warning}", "Warning");
     }

@@ -131,6 +131,11 @@ fn thresholds(out: &mut Vec<PolicyDelta>, what: &str, old: &Rule, new: &Rule) {
         let looser = new.min.unwrap_or(0.0) < old.min.unwrap_or(0.0);
         out.push(delta(what, if looser { Loosens } else { Tightens }, format!("min: {:?} → {:?}", old.min, new.min)));
     }
+    if old.max != new.max {
+        // No maximum is no limit at all.
+        let looser = new.max.unwrap_or(u64::MAX) > old.max.unwrap_or(u64::MAX);
+        out.push(delta(what, if looser { Loosens } else { Tightens }, format!("max: {:?} → {:?}", old.max, new.max)));
+    }
 }
 
 fn checks(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile) {

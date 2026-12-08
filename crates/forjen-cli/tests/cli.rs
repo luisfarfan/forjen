@@ -167,6 +167,50 @@ impl Sandbox {
 }
 
 #[test]
+fn what_every_session_carries_may_not_grow_past_what_the_profile_allows() {
+    let s = Sandbox::project(&format!("{PROFILE}\n[rules.session-load]\nmax = 400\n"));
+    s.write("AGENTS.md", &"a".repeat(300));
+    s.write(".claude/rules/10-style.md", &"b".repeat(60));
+    s.commit("docs: instructions");
+    s.git(&["branch", "-f", "main"]);
+    let verdict = |s: &Sandbox| {
+        let ran = s.forjen(&["verify", "--static", "--base", "main", "--json"]);
+        let found: Vec<Value> =
+            ran.json()["quality"]["findings"].as_array().unwrap().iter().filter(|f| f["rule"] == "session-load").cloned().collect();
+        (ran.code, found)
+    };
+    // Within the maximum the instructions grow freely.
+    s.write("AGENTS.md", &"a".repeat(330));
+    assert_eq!(verdict(&s), (0, vec![]));
+    // Past it, the change is held, and the file that grew is the one named.
+    s.write(".claude/rules/20-more.md", &"c".repeat(200));
+    let (code, found) = verdict(&s);
+    assert_eq!(code, 1, "{found:?}");
+    assert_eq!((found[0]["path"].as_str(), found[0]["state"].as_str()), (Some(".claude/rules/20-more.md"), Some("now-exceeds")), "{found:?}");
+    assert_eq!((found[0]["value"].as_f64(), found[0]["limit"].as_f64(), found[0]["before"].as_f64()), (Some(590.0), Some(400.0), Some(360.0)));
+    // The same text where it is read on demand is not carried by every session.
+    s.write(".claude/rules/20-more.md", &format!("---\npaths:\n  - src/**\n---\n{}", "c".repeat(200)));
+    assert_eq!(verdict(&s), (0, vec![]));
+    // Raising the maximum in the change that needs it changes nothing: the base's profile judges.
+    s.write(".claude/rules/20-more.md", &"c".repeat(200));
+    s.write("forjen.toml", &format!("{PROFILE}\n[rules.session-load]\nmax = 4000\n"));
+    assert_eq!(verdict(&s).0, 1);
+    // Already over, it may shrink or stay: only growing is held.
+    s.commit("docs: more rules");
+    s.git(&["branch", "-f", "main"]);
+    s.write("forjen.toml", &format!("{PROFILE}\n[rules.session-load]\nmax = 400\n"));
+    s.commit("chore: back to the agreed maximum");
+    s.git(&["branch", "-f", "main"]);
+    s.write("AGENTS.md", &"a".repeat(320));
+    assert_eq!(verdict(&s), (0, vec![]), "smaller than it was, though still over");
+    s.write("AGENTS.md", &"a".repeat(340));
+    let (code, found) = verdict(&s);
+    assert_eq!((code, found[0]["state"].as_str()), (1, Some("grew")), "{found:?}");
+    let check = s.forjen(&["check"]);
+    assert!(check.out.contains("600 bytes in every session, 3 file(s); the largest: AGENTS.md (340)"), "{}", check.out);
+}
+
+#[test]
 fn commands_run_only_once_approved() {
     let s = Sandbox::project(PROFILE);
     s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"));
