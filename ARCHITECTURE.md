@@ -5,22 +5,22 @@ One workspace, one binary, no server.
 ```
             ┌──────────────────────────────────────────────────────────────┐
             │ forjen-cli   (binary `forjen`)                               │
-            │   commands · verify engine · evidence store · consent        │
-            │   harness materializer · local executor · rendering          │
+            │   commands · verification · evidence store · consent         │
+            │   harness materializer · rendering                           │
             └───────┬───────────────────────┬──────────────────────┬───────┘
                     │                       │                      │
         ┌───────────▼──────────┐ ┌──────────▼───────────┐ ┌────────▼─────────┐
-        │ forjen-static        │ │ forjen-admission     │ │ packs (data)     │
-        │  analyzer · ratchet  │ │  SQLite queue,       │ │  languages,      │
-        │  diff · graph        │ │  memory guard,       │ │  stacks, guides, │
-        │  discovery · policy  │ │  executor decorator  │ │  remediation     │
+        │ forjen-static        │ │ forjen-engine        │ │ packs (data)     │
+        │  analyzer · ratchet  │ │  admission · queue   │ │  languages,      │
+        │  diff · graph        │ │  supervision · runs  │ │  stacks, guides, │
+        │  discovery · policy  │ │  ledger · logs       │ │  remediation     │
         └───────────┬──────────┘ └──────────┬───────────┘ └────────┬─────────┘
                     │                       │                      │
                     └───────────┬───────────┘      embedded in forjen-static
                     ┌───────────▼──────────┐
                     │ forjen-contract      │
                     │  types, schemas,     │
-                    │  the Executor trait  │
+                    │  exit codes          │
                     └──────────────────────┘
 ```
 
@@ -30,7 +30,7 @@ One workspace, one binary, no server.
 | --- | --- | --- | --- |
 | `forjen-contract` | Every document FORJEN reads or writes (profile, lock, reports, evidence, packs) and the execution contract | define types, validate a profile | touch the file system, a process or the network |
 | `forjen-static` | Everything that can be decided by reading: analysis, the ratchet, discovery, policy deltas | read files under a root, call `git` read-only | execute repository code, write files, use the network |
-| `forjen-admission` | Turns for heavy commands on one machine | keep a SQLite file per machine, read memory and load | start or stop anything it was not handed |
+| `forjen-engine` | Running commands on a shared machine: admission, the queue, supervision, the history of runs, their logs and the resources they leave ([docs/engine.md](docs/engine.md)) | keep a ledger and logs per machine, measure the machine, start and stop the processes of its own runs, call the adapters the machine's owner configured | know what a project is, read a profile, stop or remove anything it cannot prove a run of its own created |
 | `forjen-cli` | The commands; the only crate that runs the project's commands and writes into a repository | run approved commands, write planned files atomically | run a command nobody approved, write outside the plan |
 
 The split is an engineering boundary, **not a security boundary**: the crates share one process and one
@@ -43,8 +43,9 @@ the crate graph. See [docs/threat-model.md](docs/threat-model.md).
   `core.fsmonitor`, `core.hooksPath`, `diff.external` and the pager neutralized.
 - **Paths:** every repository-relative path goes through `safe::resolve`, which refuses `..`, absolute
   paths and any symbolic link along the way.
-- **Running project commands:** only `forjen-cli::exec::Local`, behind the `Executor` trait, in their own
-  process group, with a time limit and a bounded output tail.
+- **Running project commands:** only through `forjen-engine`'s supervisor, one per run, in a process
+  group of its own, with a time limit, a redacted log and a recorded end. `forjen-cli::engine` is the
+  only caller for a project's checks.
 - **Writing into a repository:** only `forjen-cli::materialize`, from a plan, atomically, journaled.
 
 ## How a verdict is made

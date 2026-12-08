@@ -52,6 +52,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lock", text::<lock::Lock>()),
         ("verify-report", text::<report::VerifyReport>()),
         ("check-report", text::<report::CheckReport>()),
+        ("backtest-report", text::<report::BacktestReport>()),
         ("mutation-report", text::<mutation::MutationReport>()),
         ("certification", text::<evidence::Certification>()),
         ("approval", text::<evidence::Approval>()),

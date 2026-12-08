@@ -79,6 +79,21 @@ impl Repo {
         self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(PathBuf::from)
     }
 
+    /// The working trees of the repository that exist on disk, the main one first.
+    pub fn worktrees(&self) -> Vec<PathBuf> {
+        let Some(out) = self.run(&["worktree", "list", "--porcelain", "-z"]) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out);
+        // One record per tree, its fields separated by NUL: a bare repository has no files to manage.
+        let trees = text.split("\0\0").filter(|record| !record.split('\0').any(|field| field == "bare"));
+        trees
+            .filter_map(|record| record.split('\0').find_map(|field| field.strip_prefix("worktree ")))
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .collect()
+    }
+
     pub fn head(&self) -> Option<String> {
         self.resolve("HEAD")
     }
@@ -280,6 +295,23 @@ impl Repo {
     }
 
     /// How many of the last `commits` commits touched each file: where the code changes most.
+    /// The last commits of the checked-out history that have a parent, newest first, following first
+    /// parents: `(commit, parent, subject)`.
+    pub fn history(&self, last: u32) -> Vec<(String, String, String)> {
+        let limit = format!("-n{last}");
+        let Some(raw) = self.run(&["log", &limit, "--first-parent", "--format=%H%x1f%P%x1f%s%x1e"]) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&raw);
+        let commit = |record: &str| {
+            let mut fields = record.trim().split('\u{1f}');
+            let (commit, parents, subject) = (fields.next()?, fields.next()?, fields.next().unwrap_or(""));
+            let parent = parents.split(' ').next().filter(|p| !p.is_empty())?;
+            Some((commit.to_string(), parent.to_string(), subject.to_string()))
+        };
+        text.split('\u{1e}').filter_map(commit).collect()
+    }
+
     pub fn churn(&self, commits: u32) -> BTreeMap<String, u32> {
         let mut out = BTreeMap::new();
         let limit = format!("-n{commits}");

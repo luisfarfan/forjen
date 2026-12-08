@@ -42,7 +42,10 @@ Stated plainly, so that nobody has to discover them.
 - Unused names are read by text, not by scope (see [the counted rules](profile.md#counted-rules)): a
   Python import mentioned in any string counts as used, and a TypeScript name counts as used if any
   identifier of the file repeats it. A project that wants the strict reading ratchets its linter's
-  findings through `[[findings]]`. `.astro` files are not analyzed.
+  findings through `[[findings]]`.
+- In an Astro component the frontmatter and the scripts are analyzed; expressions inside the markup are
+  not (the markup counts for the size of the file and for the names it uses). A script tag that shares
+  its line with other markup is read as markup.
 - Mutation testing exists only for declared critical functions (`forjen mutate`).
 - A verification reads every measured file of the head, and every file the change differs in on the base;
   unchanged analyses come from the analysis cache ([commands.md](commands.md#the-analysis-cache)), so only

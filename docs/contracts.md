@@ -15,6 +15,7 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `language`, `stack`, `pack` | pack authors | the analyzer and the harness |
 | `verify-report` | `forjen verify --json` | CI, orchestrators |
 | `check-report` | `forjen check --json` | agents, orchestrators |
+| `backtest-report` | `forjen backtest --json` | whoever calibrates a policy |
 | `mutation-report` | `forjen mutate --json` | CI |
 | `certification` | `forjen certified --json` | pipelines |
 | `approval` | `forjen trust --json` | pipelines, panels |

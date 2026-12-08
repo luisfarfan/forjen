@@ -53,6 +53,11 @@ merge-base with the integration branch.
 
 A full pass on a clean commit is recorded as a certification of that commit's tree.
 
+On GitHub Actions (`GITHUB_ACTIONS=true`) each finding is also printed as an annotation at its file and
+line (an error when it blocks, a warning when it is noted), and the verdict, the findings and the
+checks are appended to the summary of the job. With `--json` only the summary is written: the output
+stays one document.
+
 ## `forjen mutate [--base REV] [--json]`
 
 Selective mutation testing of the critical functions the profile declares under `[mutation]` (see
@@ -125,13 +130,27 @@ The numbers behind a finding: every function and class FORJEN sees in the files,
 complexities, nesting and parameters. Nothing is judged. Useful to see why a limit was crossed and to
 compare FORJEN with another tool.
 
-## `forjen explain [RULE]` · `forjen guide start|improve|maintain`
+## `forjen backtest [--last N] [--profile FILE] [--json]`
 
-The remedy for a rule; the guide for a kind of work. Both come from the packs.
+What the static gate would have said about each of the last `N` commits (20 by default), each judged
+against its first parent. Nothing is checked out and nothing of the project runs. It is how a policy
+is calibrated on a project's own history before it blocks anything: how many commits would have been
+stopped, and by which rules. Always exits `0`; `--json` prints the `backtest-report` document.
 
-## `forjen update [--dry-run] [--yes]` · `forjen rollback` · `forjen uninstall [--purge] [--dry-run] [--yes]`
+## `forjen explain [RULE]` · `forjen guide NAME`
 
-`update` brings managed files to the content of the installed version, keeping edited ones.
+The remedy for a rule; a guide. Both come from the packs. The guides: `start`, `improve` and
+`maintain` for a kind of work (each also installed as a skill for the agents), and `architecture`,
+`design`, `testing`, `security`, `observability` and `regressions` by topic, read on demand.
+
+## `forjen update [--worktrees] [--dry-run] [--yes]` · `forjen rollback` · `forjen uninstall [--purge] [--dry-run] [--yes]`
+
+`update` brings managed files to the content of the installed version, keeping edited ones. With
+`--worktrees` it does so in every working tree of the repository, each by its own profile, and goes on
+past one that cannot be updated (exit `126`, naming it).
+
+Commands that change what FORJEN manages in a repository take turns: one started while another is at
+work waits for it up to a minute, then gives up without changing anything.
 `rollback` undoes the last change FORJEN made to this working tree; a file changed since is left alone.
 `uninstall` removes what the lock lists and nothing else; `forjen.toml` is yours and stays. `--purge`
 also removes the local-mode profile and the evidence kept for the repository.
@@ -209,8 +228,9 @@ What a run creates outside its own processes. See [engine.md](engine.md#resource
 ## `forjen doctor`
 
 Checks git, history depth, the integration branch, the profile, consent, the programs the checks need,
-the harness version, and the machine: cores, memory, slots, what is running or waiting. Exit `1` if
-something needs attention.
+the harness version, and the machine: cores, memory, slots, what is running or waiting. It names every
+exception and quarantine that has expired (a problem: it allows nothing and is to be removed or decided
+again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
 
 ## `forjen pack list|show NAME|save NAME|add DIR`
 

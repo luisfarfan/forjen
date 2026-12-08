@@ -109,15 +109,20 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 | `forjen certified [REV]` | Whether a commit's exact tree has a full pass on record |
 | `forjen trust` | Shows the commands a profile would run, and records your approval |
 | `forjen explain [RULE]` | What a rule protects and how to fix a finding of it |
-| `forjen guide start\|improve\|maintain` | The guide for a kind of work |
-| `forjen run -- CMD` | Runs a heavy command when the machine has room |
+| `forjen guide NAME` | A guide for a kind of work (`start`, `improve`, `maintain`) or a topic (`architecture`, `design`, `testing`, `security`, `observability`, `regressions`) |
+| `forjen backtest` | What the static gate would have said about each of the last commits |
+| `forjen run -- CMD` | Runs a command under the engine: admitted when the machine has room, supervised, recorded |
+| `forjen runs …` | The history: list, show, explain, logs, export, import, observe, cancel, prune |
+| `forjen engine …` | The machine: status, snapshot, profiles, reconcile, pause, resume |
+| `forjen resource …` | What a run creates outside its processes, so that it is released with it |
 | `forjen doctor` | What this machine and this repository are missing |
 | `forjen pack list\|show\|save\|add` | Local packs of reusable knowledge |
 | `forjen schema [NAME]` | The JSON Schema of each document FORJEN reads or writes |
 
 Reference: [docs/commands.md](docs/commands.md) · [docs/profile.md](docs/profile.md) ·
 [docs/evidence.md](docs/evidence.md) · [docs/harness.md](docs/harness.md) ·
-[docs/integration.md](docs/integration.md).
+[docs/engine.md](docs/engine.md) · [docs/contracts.md](docs/contracts.md) ·
+[docs/integration.md](docs/integration.md) · [docs/validation.md](docs/validation.md).
 
 ## What it measures
 
@@ -126,8 +131,8 @@ logic; new suppressions, untyped parameters, unused imports and variables and re
 the *new* findings of any linter that can write SARIF, ESLint JSON or Cargo JSON. There is no single
 score: each finding names one thing, where it is, what it was before and how to fix it.
 
-Languages with structural analysis: **Python**, **TypeScript/JavaScript** (including JSX/TSX) and
-**Rust**. Languages are data (a TOML definition over a tree-sitter grammar), not code. For every other
+Languages with structural analysis: **Python**, **TypeScript/JavaScript** (including JSX/TSX and the
+code of Astro components) and **Rust**. Languages are data (a TOML definition over a tree-sitter grammar), not code. For every other
 stack FORJEN still discovers and proves the project's commands and ratchets linter findings.
 
 FORJEN does not reimplement linters, compilers or test runners. It orchestrates the ones the project
@@ -137,11 +142,11 @@ already has and holds them to account.
 
 | Claim | Evidence in this repository |
 | --- | --- |
-| The ratchet's semantics | 231 conformance cases in [`conformance/`](conformance/README.md), each traceable to the reference behaviour it was specified from |
+| The ratchet's semantics | 237 conformance cases in [`conformance/`](conformance/README.md), each traceable to the reference behaviour it was specified from |
 | The analyzer, per language | unit and integration tests in `crates/forjen-static` |
 | The CLI end to end | `crates/forjen-cli/tests/cli.rs`: real repositories, real git, the built binary |
 | Hostile repositories | `crates/forjen-cli/tests/adversarial.rs`: hostile git config, links, traversal, forged locks, oversized input |
-| Resource admission | `crates/forjen-admission` tests: turns, dead owners, timeouts, duplicates |
+| The execution engine | `crates/forjen-engine`: admission as a pure function, and real processes that compete, hang, die, are cancelled and leave things behind. On Linux, under a real memory limit and a real kernel kill ([docs/validation.md](docs/validation.md)) |
 | The contracts | versioned JSON Schemas in [`schemas/`](schemas), with a drift test |
 | FORJEN on itself | this repository is verified by its own `forjen.toml` |
 

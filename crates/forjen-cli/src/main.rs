@@ -6,6 +6,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use forjen_contract::exit;
 use forjen_contract::profile::Mode;
 
+mod backtest;
+mod ci;
 mod commands;
 mod context;
 mod engine;
@@ -106,6 +108,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What the static gate would have said about each of the last commits, judged against its parent.
+    /// Nothing is checked out or run: for calibrating a policy on the project's own history.
+    Backtest {
+        /// How many commits back.
+        #[arg(long, default_value_t = 20, value_name = "N")]
+        last: u32,
+        /// Judge with this profile where the commits have none.
+        #[arg(long, value_name = "FILE")]
+        profile: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// What FORJEN measures in these files: every function and class with its numbers.
     Measure {
         #[arg(required = true, value_name = "FILE")]
@@ -115,7 +129,8 @@ enum Command {
     },
     /// What a rule protects and how to fix a finding of it. Without a rule: the list.
     Explain { rule: Option<String> },
-    /// The guide for a kind of work: start, improve or maintain.
+    /// A guide: start, improve or maintain for a kind of work; architecture, design, testing, security,
+    /// observability or regressions for a topic.
     Guide { name: String },
     /// Bring the files FORJEN manages here up to date. Files you edited are kept.
     Update {
@@ -123,6 +138,9 @@ enum Command {
         dry_run: bool,
         #[arg(long, short)]
         yes: bool,
+        /// Every working tree of the repository, not only this one.
+        #[arg(long)]
+        worktrees: bool,
     },
     /// Undo the last change FORJEN made to this working tree.
     Rollback,
@@ -474,15 +492,26 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
             commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, coverage, json })
         }
         Command::Mutate { base, json } => mutate::run(&ctx, mutate::Args { base, json }),
-        Command::Measure { files, json } => commands::measure(&ctx, &files, json),
-        Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
-        Command::Guide { name } => commands::guide(&ctx, &name),
+        command @ (Command::Measure { .. } | Command::Explain { .. } | Command::Guide { .. } | Command::Schema { .. } | Command::Backtest { .. }) => {
+            reading_command(&ctx, command)
+        }
         Command::Trust { yes, revoke, fingerprint, json } => commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, json }),
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor => commands::doctor(&ctx),
-        Command::Schema { name } => commands::schema(name.as_deref()),
         Command::Pack { command } => pack_command(&ctx, command),
         machine => machine_command(&ctx, machine),
+    }
+}
+
+/// The commands that only read and tell: they change nothing and judge no change.
+fn reading_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    match command {
+        Command::Measure { files, json } => commands::measure(ctx, &files, json),
+        Command::Explain { rule } => commands::explain(ctx, rule.as_deref()),
+        Command::Guide { name } => commands::guide(ctx, &name),
+        Command::Backtest { last, profile, json } => backtest::run(ctx, backtest::Args { last, profile, json }),
+        Command::Schema { name } => commands::schema(name.as_deref()),
+        _ => Ok(exit::PASS),
     }
 }
 
@@ -569,6 +598,9 @@ fn resource_command(command: ResourceCommand) -> Result<i32, String> {
 
 /// The life cycle of what FORJEN writes in a repository.
 fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    let only_looks =
+        matches!(command, Command::Init { dry_run: true, .. } | Command::Update { dry_run: true, .. } | Command::Uninstall { dry_run: true, .. });
+    let _turn = if only_looks { None } else { Some(harness::turn(ctx)?) };
     let result = match command {
         Command::Init { mode, agents, packs, dry_run, yes } => {
             let mode = mode.map(|m| match m {
@@ -578,7 +610,8 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
             let report = commands::diagnose(ctx, &packs, false)?;
             harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
         }
-        Command::Update { dry_run, yes } => harness::Apply { ctx, dry_run, yes }.update(),
+        Command::Update { dry_run, yes, worktrees: true } => harness::update_worktrees(ctx, dry_run, yes),
+        Command::Update { dry_run, yes, .. } => harness::Apply { ctx, dry_run, yes }.update(),
         Command::Uninstall { purge, dry_run, yes } => harness::Apply { ctx, dry_run, yes }.uninstall(purge),
         _ => harness::rollback(ctx),
     };

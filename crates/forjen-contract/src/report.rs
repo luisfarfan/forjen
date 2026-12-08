@@ -8,6 +8,36 @@ use crate::evidence::{Certification, CheckResult, Scope};
 use crate::finding::Finding;
 use crate::profile::CheckDecl;
 
+/// The static gate replayed over a stretch of history (`forjen backtest`).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct BacktestReport {
+    pub schema: u32,
+    pub tool: Tool,
+    /// Newest first.
+    pub commits: Vec<BacktestCommit>,
+    pub pass: u32,
+    pub fail: u32,
+    pub unable: u32,
+    /// Blocking findings over all the commits, by rule.
+    pub by_rule: BTreeMap<String, u32>,
+}
+
+/// One commit judged against its first parent.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct BacktestCommit {
+    pub commit: String,
+    pub base: String,
+    pub subject: String,
+    pub verdict: Verdict,
+    /// Findings that would have blocked.
+    pub findings: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_rule: BTreeMap<String, u32>,
+    /// Why it could not be judged, when it could not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct Tool {
     pub name: String,
@@ -121,7 +151,8 @@ pub struct HarnessState {
     pub agents: Vec<String>,
     /// Instruction files the agents already read here (`AGENTS.md`, `CLAUDE.md`…).
     pub instruction_files: Vec<String>,
-    /// Suspicious content in instruction files (hidden Unicode), as `path:line: what`.
+    /// What is wrong in instruction files (hidden characters, pointers to files that are not there), as
+    /// `path:line: what`.
     pub warnings: Vec<String>,
 }
 

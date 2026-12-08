@@ -213,7 +213,7 @@
           "type": "array"
         },
         "warnings": {
-          "description": "Suspicious content in instruction files (hidden Unicode), as `path:line: what`.",
+          "description": "What is wrong in instruction files (hidden characters, pointers to files that are not there), as\n`path:line: what`.",
           "items": {
             "type": "string"
           },

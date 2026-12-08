@@ -54,5 +54,5 @@ root. They need no help.
 
 Every row with a test has it in `crates/forjen-cli/tests/adversarial.rs` (T1, T3, T4, T5, T6, T2),
 `crates/forjen-cli/tests/cli.rs` (T2, T7, T9, T10, T11), `crates/forjen-cli/src/materialize.rs` (T3, T4),
-`conformance/ratchet/` (T7, T8) and `crates/forjen-admission` (T15). A new evasion found in the field is
+`conformance/ratchet/` (T7, T8) and `crates/forjen-engine` (T15). A new evasion found in the field is
 first written as a failing case.

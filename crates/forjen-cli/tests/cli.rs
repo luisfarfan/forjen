@@ -556,8 +556,27 @@ fn local_mode_leaves_the_repository_untouched_and_serves_every_worktree() {
     let report = s.forjen_in(&other, &["verify", "--json"], "");
     assert_eq!(report.code, 1, "{}{}", report.out, report.err);
     assert_eq!(report.json()["quality"]["findings"][0]["rule"], "cyclomatic");
-    assert_eq!(s.forjen_in(&other, &["init", "--yes"], "").code, 0);
+    // One command places the agent files in every working tree, from any of them.
+    assert!(!other.join(".claude/skills/forjen-start/SKILL.md").exists());
+    let sweep = s.forjen(&["update", "--yes", "--worktrees"]);
+    assert_eq!(sweep.code, 0, "{}{}", sweep.out, sweep.err);
+    assert!(sweep.out.contains(&format!("== {}", other.canonicalize().unwrap().display())), "{}", sweep.out);
+    assert!(other.join(".claude/skills/forjen-start/SKILL.md").exists() && other.join(".claude/settings.local.json").exists());
     assert_eq!(s.git_in(&other, &["status", "--porcelain"]), "M src/app.py");
+
+    // Two changes to the same repository's files take turns: this one waits for whoever holds the turn.
+    let turn = fs::OpenOptions::new().write(true).open(s.repo().join(".git/forjen/harness.lock")).unwrap();
+    turn.lock().unwrap();
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        drop(turn);
+    });
+    let started = std::time::Instant::now();
+    let waited = s.forjen_in(&other, &["update", "--yes"], "");
+    assert_eq!(waited.code, 0, "{}{}", waited.out, waited.err);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(1200), "it ran without its turn after {:?}", started.elapsed());
+    holder.join().unwrap();
+    assert!(s.forjen(&["update", "--dry-run"]).out.contains("Nothing to change"), "looking takes no turn");
 
     assert_eq!(s.forjen(&["uninstall", "--yes", "--purge"]).code, 0);
     assert_eq!(s.git(&["status", "--porcelain"]), "");
@@ -598,7 +617,19 @@ fn run_passes_the_exit_code_through() {
 fn guides_explanations_and_packs() {
     let s = Sandbox::project(PROFILE);
     assert!(s.forjen(&["guide", "improve"]).out.contains("nothing you touch may get worse"));
-    assert_eq!(s.forjen(&["guide", "nope"]).code, 126);
+    for (topic, says) in [
+        ("architecture", "dependencies you refuse to have"),
+        ("design", "next change is local"),
+        ("testing", "worth what it would catch"),
+        ("security", "Fail closed"),
+        ("observability", "Unknown is a value"),
+        ("regressions", "Old debt is frozen"),
+    ] {
+        assert!(s.forjen(&["guide", topic]).out.contains(says), "the {topic} guide");
+    }
+    let unknown = s.forjen(&["guide", "nope"]);
+    assert_eq!(unknown.code, 126);
+    assert!(unknown.err.contains("regressions"), "an unknown guide lists the known ones: {}", unknown.err);
     assert!(s.forjen(&["explain", "new-cycle"]).out.contains("third module"));
     assert!(s.forjen(&["explain"]).out.lines().count() >= 14);
     assert!(s.forjen(&["pack", "list"]).out.starts_with("core"));
@@ -644,4 +675,82 @@ fn a_saved_pack_gives_the_next_project_its_commands() {
     // The proposal is still only a proposal: nothing runs until someone approves it.
     assert_eq!(first.forjen_in(&next, &["verify"], "").code, 126);
     assert_eq!(first.runs(), 0);
+}
+
+#[test]
+fn doctor_names_what_the_profile_allows_past_its_date_or_about_to_end() {
+    let exception = |path: &str, added: &str, expires: &str| {
+        format!(
+            "\n[[exception]]\nrule = \"cyclomatic\"\npath = \"{path}\"\nentity = \"pick\"\nmax = 9\nreason = \"the dispatch table lands with the next release\"\nowner = \"maintainer\"\nadded = \"{added}\"\nexpires = \"{expires}\"\n"
+        )
+    };
+    let profile = [
+        PROFILE,
+        &exception("src/old.py", "2026-01-01", "2026-03-01"),
+        &exception("src/soon.py", "2026-03-01", "2026-06-10"),
+        &exception("src/far.py", "2026-05-01", "2026-08-20"),
+    ]
+    .concat();
+    let s = Sandbox::project(&profile);
+    assert_eq!(s.approve().code, 0);
+    let doctor = s.forjen_with(&s.repo(), &["doctor"], "", &[("FORJEN_TODAY", "2026-06-01")]);
+    assert_eq!(doctor.code, 1, "an expired exception is a problem to settle: {}", doctor.out);
+    assert!(doctor.out.contains("exception for cyclomatic on src/old.py expired on 2026-03-01: it allows nothing now"), "{}", doctor.out);
+    assert!(doctor.out.contains("exception for cyclomatic on src/soon.py expires in 9 day(s), on 2026-06-10"), "{}", doctor.out);
+    assert!(!doctor.out.contains("src/far.py"), "{}", doctor.out);
+    // Dated ahead of today it does not apply yet, and doctor says so.
+    let early = s.forjen_with(&s.repo(), &["doctor"], "", &[("FORJEN_TODAY", "2026-04-15")]);
+    assert!(early.out.contains("exception for cyclomatic on src/far.py is dated 2026-05-01, after today"), "{}", early.out);
+}
+
+#[test]
+fn in_a_pipeline_findings_are_annotations_and_the_verdict_is_the_summary_of_the_job() {
+    let s = Sandbox::project(PROFILE);
+    s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
+    let summary = s.dir.path().join("summary.md");
+    let env = [("GITHUB_ACTIONS", "true"), ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap())];
+    let human = s.forjen_with(&s.repo(), &["verify", "--static"], "", &env);
+    assert_eq!(human.code, 1);
+    assert!(
+        human.out.contains("::error file=src/app.py,line=5,title=forjen [cyclomatic]::src/app.py:5  pick  cyclomatic 6 (limit 4), new"),
+        "{}",
+        human.out
+    );
+    let written = fs::read_to_string(&summary).unwrap();
+    assert!(written.starts_with("### forjen verify: fail\n") && written.contains("| src/app.py:5 | cyclomatic |"), "{written}");
+    // A JSON report stays a JSON document; the summary is still written.
+    let json = s.forjen_with(&s.repo(), &["verify", "--static", "--json"], "", &env);
+    assert_eq!(json.json()["verdict"], "fail");
+    assert_eq!(fs::read_to_string(&summary).unwrap().matches("### forjen verify").count(), 2);
+    // Outside a pipeline nothing of this is printed.
+    assert!(!s.forjen(&["verify", "--static"]).out.contains("::error"));
+}
+
+#[test]
+fn check_names_the_files_an_agent_is_sent_to_that_are_not_there() {
+    let s = Sandbox::project(PROFILE);
+    s.write("docs/style.md", "# Style\n");
+    s.write("AGENTS.md", "# Rules\n\nRead `docs/style.md` and `docs/deploy.md` before changing anything.\n");
+    let report = s.forjen(&["check", "--json"]).json();
+    let warnings: Vec<&str> = report["harness"]["warnings"].as_array().unwrap().iter().filter_map(|w| w.as_str()).collect();
+    assert_eq!(warnings, ["AGENTS.md:3: points to docs/deploy.md, which is not in the repository"]);
+}
+
+#[test]
+fn backtest_says_what_the_gate_would_have_said_about_each_commit_without_touching_the_tree() {
+    let s = Sandbox::project(PROFILE);
+    s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
+    s.commit("feat: add a picker");
+    s.write("src/other.py", SIMPLE);
+    s.commit("feat: add another module");
+    s.write("src/app.py", "left as it is, uncommitted\n");
+    let report = s.forjen(&["backtest", "--last", "2", "--json"]).json();
+    let verdicts: Vec<(&str, &str)> =
+        report["commits"].as_array().unwrap().iter().map(|c| (c["subject"].as_str().unwrap(), c["verdict"].as_str().unwrap())).collect();
+    assert_eq!(verdicts, [("feat: add another module", "pass"), ("feat: add a picker", "fail")]);
+    assert_eq!((report["pass"].as_u64(), report["fail"].as_u64(), report["by_rule"]["cyclomatic"].as_u64()), (Some(1), Some(1), Some(1)));
+    assert_eq!(s.read("src/app.py").unwrap(), "left as it is, uncommitted\n", "the working tree is not touched");
+    let text = s.forjen(&["backtest", "--last", "2"]);
+    assert_eq!(text.code, 0);
+    assert!(text.out.contains("2 commit(s): 1 would pass, 1 would be stopped, 0 could not be judged"), "{}", text.out);
 }

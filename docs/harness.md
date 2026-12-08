@@ -42,7 +42,8 @@ code and a change cannot loosen it unnoticed.
   outside all of them.
 - Agent files are created only where no tracked file would change, and listed in `.git/info/exclude`.
 - Hooks go to `.claude/settings.local.json`.
-- Run `forjen init --yes` in each new worktree (it is idempotent) to place the agent files there.
+- Run `forjen update --yes` in a new worktree to place the agent files there, or
+  `forjen update --worktrees --yes` from any of them to do it in all.
 
 Local mode is for trying FORJEN on a repository you do not own the conventions of, or beside an existing
 harness. Its policy is not reviewed by anyone but you.

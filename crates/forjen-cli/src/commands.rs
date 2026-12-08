@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use forjen_contract::exit;
 use forjen_contract::pack::Remediation;
-use forjen_contract::profile::{ExecClass, Profile};
+use forjen_contract::profile::{ExecClass, Profile, day_number};
 use forjen_contract::report::{CheckReport, Verdict};
 use forjen_static::cache::Cache;
 use forjen_static::diagnose;
@@ -180,6 +180,7 @@ pub fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<i32, String> {
     } else {
         print!("{}", render::verify(&report, &remediation(ctx)));
     }
+    crate::ci::publish(&report, !args.json);
     Ok(report.exit_code)
 }
 
@@ -211,7 +212,9 @@ pub fn guide(ctx: &Ctx, name: &str) -> Result<i32, String> {
             print!("{text}");
             Ok(exit::PASS)
         }
-        None => Err(format!("no guide named {name:?}. Known: {}", harness::GUIDES.join(", "))),
+        None => {
+            Err(format!("no guide named {name:?}. Known: {}", harness::GUIDES.iter().chain(&harness::TOPICS).copied().collect::<Vec<_>>().join(", ")))
+        }
     }
 }
 
@@ -398,6 +401,25 @@ impl Doctor<'_> {
             let program = check.run.split_whitespace().find(|word| !word.contains('=')).unwrap_or("");
             self.say(program.is_empty() || on_path(program) || program.contains('/'), format!("{}: `{program}` on PATH", check.id));
         }
+        self.expiries(profile);
+    }
+
+    /// What the profile allows for a time: an entry past its date allows nothing and is to be removed or
+    /// decided again, and one about to end is said before it starts to block.
+    fn expiries(&mut self, profile: &Profile) {
+        let today = context::today();
+        let exceptions = profile.exceptions.iter().map(|e| (format!("exception for {} on {}", e.rule, e.path), e.added.as_str(), e.expires.as_str()));
+        let quarantines =
+            profile.checks.iter().filter_map(|c| c.quarantine.as_ref().map(|q| (format!("quarantine of check {}", c.id), "", q.expires.as_str())));
+        for (what, added, expires) in exceptions.chain(quarantines) {
+            let left = day_number(expires).zip(day_number(&today)).map(|(end, now)| end - now);
+            match left {
+                Some(days) if days < 0 => self.say(false, format!("{what} expired on {expires}: it allows nothing now")),
+                _ if added > today.as_str() => self.say(false, format!("{what} is dated {added}, after today: it does not apply yet")),
+                Some(days) if days <= EXPIRES_SOON_DAYS => self.say(true, format!("{what} expires in {days} day(s), on {expires}")),
+                _ => {}
+            }
+        }
     }
 
     fn harness(&mut self, profile: &Profile) {
@@ -452,6 +474,9 @@ impl Doctor<'_> {
         self.say(unsupervised == 0, format!("{unsupervised} open run(s) without a live supervisor (`forjen engine reconcile`)"));
     }
 }
+
+/// An exception or a quarantine this close to its end is said by `doctor`.
+const EXPIRES_SOON_DAYS: i64 = 14;
 
 pub fn doctor(ctx: &Ctx) -> Result<i32, String> {
     let mut doctor = Doctor { ctx, problems: 0 };
