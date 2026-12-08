@@ -47,6 +47,11 @@ fn target(raw: &str, from: &str, imported: bool) -> Option<String> {
 
 /// `path:line: what` for every pointer of `text` to a file that is not in the repository.
 pub fn dead_pointers(path: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    dead(path, text, exists).into_iter().map(|(line, raw)| format!("{path}:{line}: points to {raw}, which is not in the repository")).collect()
+}
+
+/// Every pointer of `text` to a file that is not in the repository: its line and what it names.
+pub fn dead(path: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> Vec<(u32, String)> {
     let mut out = Vec::new();
     let mut fenced = false;
     for (index, line) in text.lines().enumerate() {
@@ -67,7 +72,7 @@ pub fn dead_pointers(path: &str, text: &str, exists: &dyn Fn(&str) -> bool) -> V
             };
             let beside = path.rsplit_once('/').map(|(dir, _)| format!("{dir}/{wanted}"));
             if !(exists(&wanted) || beside.is_some_and(|p| exists(&p))) {
-                out.push(format!("{path}:{}: points to {raw}, which is not in the repository", index + 1));
+                out.push((index as u32 + 1, raw.to_string()));
             }
         }
     }

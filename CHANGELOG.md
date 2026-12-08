@@ -41,6 +41,8 @@ and adds a durable history of everything that ran. What is proven, and where, is
   written where each agent reads them, and managed like the rest of the harness (plan first, owned by
   hash, updated and removed with the pack, kept once edited, every working tree with
   `update --worktrees`).
+- **`dead-pointer`**: a change may not leave an instruction file an agent reads pointing to a file
+  that is not in the repository (a new pointer, or a target the change removed or renamed).
 - **`session-load`**: what an agent carries into every session of a repository (the instruction files
   of the root and what they import, the rules not tied to paths, the name and description of each
   skill) is measured by `forjen check`, and with `[rules.session-load] max = BYTES` in the profile a

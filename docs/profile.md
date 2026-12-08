@@ -39,6 +39,9 @@ enabled = false                 # the counted rules can be switched off one by o
 [rules.session-load]
 max = 24000                     # bytes of instructions every session of an agent carries; no default
 
+[rules.dead-pointer]            # an instruction file may not start pointing to a file that is not there
+enabled = true                  # the default
+
 [coverage]                      # where the reports are, when --coverage is not given
 report = "coverage.json"        # coverage.py JSON or LCOV, relative to the root, never through a link
 base_report = "base-coverage.json"   # what the base's own run produced

@@ -178,6 +178,17 @@ coverage report to `forjen verify --coverage`.
 Not a fix: tests that call the function without asserting anything, or marking lines as not to be measured.
 """
 
+dead-pointer = """
+An instruction file an agent reads (`AGENTS.md`, `CLAUDE.md`, a rule, a skill) sends its reader to a
+file that is not in the repository: a path in backticks, the target of a link or an `@import`. Before
+this change it did not: the pointer is new, or the change removed or renamed what it names. An agent
+that follows it finds nothing, or decides without what it was meant to read.
+Fix: point at where the file is now, or remove the sentence that depends on it. Paths that name no
+file of this repository (a command, a branch, a URL, a path with a placeholder, a file of another
+repository) are not judged.
+Not a fix: wrapping the path in a code fence so that it is read as an example.
+"""
+
 session-load = """
 What an agent carries into every session here grew past the size the profile allows: the instruction
 files of the root and what they import, the rules that are not tied to paths, and the name and

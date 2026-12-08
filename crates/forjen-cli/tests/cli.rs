@@ -167,6 +167,38 @@ impl Sandbox {
 }
 
 #[test]
+fn an_instruction_file_may_not_start_pointing_to_a_file_that_is_not_there() {
+    let s = Sandbox::project(PROFILE);
+    s.write("AGENTS.md", "Read `docs/notes.md` and `docs/old.md` before changing `src/app.py`.\n");
+    s.commit("docs: instructions");
+    s.git(&["branch", "-f", "main"]);
+    let found = |s: &Sandbox| {
+        let ran = s.forjen(&["verify", "--static", "--base", "main", "--json"]);
+        let dead: Vec<(String, String)> = ran.json()["quality"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule"] == "dead-pointer")
+            .map(|f| (f["path"].as_str().unwrap().to_string(), f["entity"].as_str().unwrap().to_string()))
+            .collect();
+        (ran.code, dead)
+    };
+    // `docs/old.md` was already missing: debt of before, not of this change.
+    s.write("AGENTS.md", "Read `docs/notes.md` and `docs/old.md` before changing `src/app.py`. Run `sh check.sh`.\n");
+    assert_eq!(found(&s), (0, vec![]));
+    // A new pointer to nothing is the change's.
+    s.write(".claude/rules/10-style.md", "Follow [the guide](docs/guide.md).\n");
+    assert_eq!(found(&s), (1, vec![(".claude/rules/10-style.md".to_string(), "docs/guide.md".to_string())]));
+    s.write("docs/guide.md", "# Guide\n");
+    assert_eq!(found(&s), (0, vec![]));
+    // So is removing what an untouched instruction file points to.
+    fs::remove_file(s.repo().join("docs/notes.md")).unwrap();
+    s.git(&["add", "-A"]);
+    assert_eq!(found(&s), (1, vec![("AGENTS.md".to_string(), "docs/notes.md".to_string())]));
+    assert!(s.forjen(&["explain", "dead-pointer"]).out.contains("sends its reader to a"));
+}
+
+#[test]
 fn what_every_session_carries_may_not_grow_past_what_the_profile_allows() {
     let s = Sandbox::project(&format!("{PROFILE}\n[rules.session-load]\nmax = 400\n"));
     s.write("AGENTS.md", &"a".repeat(300));

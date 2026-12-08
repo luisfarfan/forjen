@@ -185,6 +185,39 @@ fn carried(repo: &Repo, rev: &Rev, paths: &[String]) -> Result<Vec<(String, u64)
     Ok(instructions::session_load(paths, &read))
 }
 
+/// Every pointer of the instruction files of a revision to a file that is not in it: `(file, what it names)` → line.
+fn pointers_to_nothing(repo: &Repo, rev: &Rev, paths: &[String]) -> Result<BTreeMap<(String, String), u32>, String> {
+    let known: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+    let mut out = BTreeMap::new();
+    for (path, text) in repo.read(rev, &instructions::files(paths))? {
+        for (line, raw) in instructions::dead(&path, &text, &|wanted| known.contains(wanted)) {
+            out.entry((path.clone(), raw)).or_insert(line);
+        }
+    }
+    Ok(out)
+}
+
+/// `dead-pointer`: after the change, an instruction file sends its reader to a file that is not in the
+/// repository, and before it did not: the pointer is new, or the change removed or renamed its target.
+fn dead_pointers(repo: &Repo, policy: &Policy, rev: &Rev, head: &Rev, head_paths: &[String]) -> Result<Vec<Finding>, String> {
+    if !policy.rule("dead-pointer").enabled {
+        return Ok(Vec::new());
+    }
+    let now = pointers_to_nothing(repo, head, head_paths)?;
+    if now.is_empty() {
+        return Ok(Vec::new());
+    }
+    let was = pointers_to_nothing(repo, rev, &repo.paths(rev)?)?;
+    let new = now.into_iter().filter(|(pointer, _)| !was.contains_key(pointer));
+    Ok(new
+        .map(|((path, raw), line)| {
+            let mut finding = Finding::new("dead-pointer", &path, line, &raw, State::New);
+            finding.detail = format!("points to {raw}, which is not in the repository");
+            ratchet::allow(policy, finding)
+        })
+        .collect())
+}
+
 /// `session-load`: once the instructions every session carries are over the size the profile allows,
 /// a change may not make them larger. Judged only when the profile gives the rule a maximum.
 fn session_load(repo: &Repo, policy: &Policy, rev: &Rev, head: &Rev, head_paths: &[String]) -> Result<Option<Finding>, String> {
@@ -688,6 +721,7 @@ impl Verifier<'_> {
         if let Some(rev) = &base_rev {
             findings.extend(self.settings(repo, &policy, base_profile.as_ref(), rev, &head, &head_paths)?);
             findings.extend(session_load(repo, &policy, rev, &head, &head_paths)?);
+            findings.extend(dead_pointers(repo, &policy, rev, &head, &head_paths)?);
         }
         report.quality = Quality {
             findings: Vec::new(),
