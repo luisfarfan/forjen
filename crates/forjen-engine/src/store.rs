@@ -273,6 +273,28 @@ pub fn ledger_file(dir: &Path) -> PathBuf {
     if crate::authority::is_shared(dir) { dir.join(crate::authority::LEDGER_DIR).join(FILE) } else { dir.join(FILE) }
 }
 
+/// In a queue several users share, each file of the ledger is one file with one name. A user could
+/// remove one and give its name to a file of somebody else's, for whoever opens the ledger next to
+/// write in: where the system does not refuse such links there is no shared queue at all
+/// ([`crate::authority::links_protected`]), and here what is about to be opened is looked at once more.
+fn one_name_each(dir: &Path, file: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !crate::authority::is_shared(dir) {
+        return Ok(());
+    }
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    for suffix in ["", "-wal", "-shm"] {
+        let part = file.with_file_name(format!("{name}{suffix}"));
+        match std::fs::symlink_metadata(&part) {
+            Ok(meta) if !meta.is_file() || meta.nlink() != 1 => {
+                return Err(format!("{}: not a file with one name: it is not opened", part.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The file of a ledger may be written by every user of a shared queue, so nothing in it is taken
 /// for part of the program: triggers and views, which FORJEN never makes, do not run, what the
 /// schema says is not trusted, and the file's own structure cannot be rewritten through SQL.
@@ -301,6 +323,7 @@ impl Store {
         let file = ledger_file(dir);
         // The file exists with its permissions before SQLite opens it: the journal files SQLite makes
         // beside it take theirs from it, and in a queue several users share each must be able to write them.
+        one_name_each(dir, &file)?;
         crate::sys::append_to(&file, crate::sys::modes(dir).ledger).map_err(|e| format!("{}: {e}", file.display()))?;
         // Several processes may open a ledger that does not exist yet at the same moment. Creating it
         // and switching its journal need the file to themselves for an instant, and SQLite answers
@@ -356,6 +379,7 @@ impl Store {
         if !file.is_file() {
             return Ok(None);
         }
+        one_name_each(dir, &file)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let conn = Connection::open_with_flags(in_place(&file), flags).map_err(|e| format!("{}: {e}", file.display()))?;
         sql(guard(&conn))?;
@@ -902,10 +926,23 @@ mod tests {
         let ledger = shared.join(crate::authority::LEDGER_DIR);
         assert_eq!((mode(&shared), mode(&ledger)), (0o755, 0o2770), "the administrator's permissions are left as they are");
         assert!(ledger.join(FILE).is_file() && !shared.join(FILE).exists(), "nothing is made in the directory itself");
+        // A ledger file that is also another file's name is somebody's file put there: it is not opened.
+        drop(store);
+        let (wal, theirs) = (ledger.join(format!("{FILE}-wal")), parent.path().join("theirs"));
+        let _ = std::fs::remove_file(&wal);
+        std::fs::write(&theirs, "untouched").unwrap();
+        std::fs::hard_link(&theirs, &wal).unwrap();
+        assert!(Store::open(&shared).err().unwrap().contains("not a file with one name"));
+        assert!(Store::read_only(&shared).err().unwrap().contains("not a file with one name"));
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "untouched");
+        std::fs::remove_file(&wal).unwrap();
+        let again = Store::open(&shared).unwrap();
+        event(again.conn(), "r", "written again", serde_json::Value::Null).unwrap();
         for entry in std::fs::read_dir(&ledger).unwrap().flatten() {
             // The ledger and the journal files SQLite keeps beside it: another user must write all of them.
             assert_eq!(mode(&entry.path()) & 0o660, 0o660, "{}", entry.path().display());
         }
+        drop(again);
         // Every user makes things in the areas; what a run writes is its user's, for the others to read.
         let modes = crate::sys::modes(&shared);
         let (area, run) = (shared.join("logs").join("ab"), shared.join("logs").join("ab").join("abcd"));

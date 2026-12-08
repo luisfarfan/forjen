@@ -95,6 +95,15 @@ pub struct Inputs {
     pub trusted_uid: u32,
     pub isolated: Option<OsString>,
     pub user_home: Option<PathBuf>,
+    /// Whether this system keeps a user from linking another's file into a directory they write.
+    pub links_protected: bool,
+}
+
+/// True where a user cannot give a file of somebody else's a second name in a directory they write
+/// (Linux with `fs.protected_hardlinks`). Where they can, the ledger every user of a queue opens to
+/// write could be made to be any other file of whoever opens it next: no queue is shared there.
+pub fn links_protected() -> bool {
+    cfg!(target_os = "linux") && std::fs::read_to_string("/proc/sys/fs/protected_hardlinks").is_ok_and(|value| value.trim() == "1")
 }
 
 impl Inputs {
@@ -103,7 +112,13 @@ impl Inputs {
         // still the same user on the same machine. `$HOME` is all there is for a user without an entry.
         let listed = nix::unistd::User::from_uid(nix::unistd::Uid::current()).ok().flatten().map(|user| user.dir);
         let user_home = listed.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).filter(|home| home.is_absolute());
-        Inputs { system_file: SYSTEM_FILE.into(), trusted_uid: 0, isolated: std::env::var_os(ISOLATED_ENV), user_home }
+        Inputs {
+            system_file: SYSTEM_FILE.into(),
+            trusted_uid: 0,
+            isolated: std::env::var_os(ISOLATED_ENV),
+            user_home,
+            links_protected: links_protected(),
+        }
     }
 }
 
@@ -117,7 +132,7 @@ pub fn trusted_text(file: &Path, owner: u32) -> Result<Option<String>, String> {
     let who = if owner == 0 { "root".to_string() } else { format!("the user it is for (uid {owner})") };
     let refused = |what: &str| {
         // Ignoring it would quietly leave whoever wrote it out of the decision: nothing runs until it is right.
-        format!("{}: {what} must belong to {who} and be writable by nobody else. Nothing runs until it is", file.display())
+        format!("{}: {what} must belong to {who} and be writable by nobody else (`chmod go-w`). Nothing runs until it is", file.display())
     };
     let opened = std::fs::File::options().read(true).custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits()).open(file);
     let mut opened = match opened {
@@ -210,9 +225,17 @@ pub(crate) fn lay_out(dir: &Path) {
     }
 }
 
-fn machine_queue(file: &Path, dir: PathBuf) -> Result<Authority, String> {
+fn machine_queue(file: &Path, dir: PathBuf, links_protected: bool) -> Result<Authority, String> {
     if !dir.is_absolute() {
         return Err(format!("{}: authority is `{}`: it is the full path of a directory", file.display(), dir.display()));
+    }
+    if !links_protected {
+        return Err(format!(
+            "{} declares one queue for every user of this machine, and this system lets a user give another's file a second name in a \
+             directory they write: a ledger several users write cannot be kept from being made into any other file of theirs. On Linux, \
+             `sysctl fs.protected_hardlinks=1`; elsewhere, remove the declaration and each user has a queue of their own",
+            file.display()
+        ));
     }
     // The administrator may reach it through a link: what is checked, and used, is the directory itself.
     let dir = dir.canonicalize().unwrap_or(dir);
@@ -246,7 +269,7 @@ pub fn resolve_from(inputs: &Inputs) -> Result<Authority, String> {
         return Ok(Authority { dir, scope: Scope::Isolated });
     }
     if let Some(system) = system {
-        return machine_queue(&inputs.system_file, system.authority);
+        return machine_queue(&inputs.system_file, system.authority, inputs.links_protected);
     }
     match &inputs.user_home {
         Some(home) => Ok(Authority { dir: home.join(".local").join("state").join("forjen"), scope: Scope::User }),
@@ -281,6 +304,7 @@ mod tests {
                 trusted_uid: nix::unistd::Uid::current().as_raw(),
                 isolated: isolated.map(OsString::from),
                 user_home: Some(self.dir.path().join("home")),
+                links_protected: true,
             }
         }
 
@@ -387,6 +411,17 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("logs"), dir.join("tmp")).unwrap();
         assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("`tmp` in it is not a directory"));
         assert!(!is_shared(&dir));
+    }
+
+    #[test]
+    fn no_queue_is_shared_where_a_user_can_link_anothers_file_into_it() {
+        let machine = Machine::new();
+        machine.declare(&format!("authority = '{}'\n", machine.shared().display()), 0o644);
+        let unprotected = Inputs { links_protected: false, ..machine.inputs(None) };
+        assert!(resolve_from(&unprotected).unwrap_err().contains("fs.protected_hardlinks"));
+        // A declaration that cannot be followed is never a reason to fall back to a queue per user.
+        assert!(resolve_from(&Inputs { user_home: Some("/home/x".into()), ..unprotected }).is_err());
+        assert_eq!(resolve_from(&machine.inputs(None)).unwrap().scope, Scope::Machine);
     }
 
     #[test]

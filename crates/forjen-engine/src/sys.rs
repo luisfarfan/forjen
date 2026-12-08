@@ -163,7 +163,7 @@ impl Dir {
     pub fn remove_tree(&self, name: &str) -> std::io::Result<()> {
         let mut failure = None;
         if let Ok(top) = self.enter(name) {
-            let mut clearing = Clearing { top: &top, lifted: Vec::new(), failure: None };
+            let mut clearing = Clearing { top: &top, lifted: Vec::new(), lifts: 0, failure: None };
             match top.names() {
                 Ok(names) => names.iter().for_each(|entry| top.clear(entry, 1, &mut clearing)),
                 Err(error) => clearing.failed(error),
@@ -218,12 +218,15 @@ struct Clearing<'a> {
     top: &'a Dir,
     /// Names, at the top, of the directories that were moved there.
     lifted: Vec<String>,
+    lifts: usize,
     failure: Option<std::io::Error>,
 }
 
 impl Clearing<'_> {
     /// Levels of the tree held open at once.
     const HELD: usize = 64;
+    /// Directories moved up in one removal: more is a tree something keeps making while it is removed.
+    const LIFTS: usize = 4096;
 
     fn failed(&mut self, error: std::io::Error) {
         self.failure.get_or_insert(error);
@@ -231,6 +234,10 @@ impl Clearing<'_> {
 
     /// Moves the directory `name` of `from` to the top of the tree, under a name nothing there has.
     fn lift(&mut self, from: &Dir, name: &str) {
+        self.lifts += 1;
+        if self.lifts > Clearing::LIFTS {
+            return self.failed(std::io::Error::other("the directory keeps growing while it is removed"));
+        }
         let lifted = format!(".forjen-removing-{}", new_id());
         match nix::fcntl::renameat(&from.0, name, &self.top.0, lifted.as_str()) {
             Ok(()) => self.lifted.push(lifted),

@@ -193,6 +193,16 @@ if [ ! -e /var/lib/forjen/ledger/ledger-v1.sqlite3-wal ]; then
     as beto "forjen runs list" > /dev/null 2>&1 || true
     [ "$(cat "$victim/keep")" = untouched ] || fail "the ledger's own files followed a link"
     rm -f /var/lib/forjen/ledger/ledger-v1.sqlite3-wal
+    # A second name for a file is not a link to follow. The system a shared queue requires refuses one
+    # for a file of somebody else's; a file given the name of a ledger file is not opened at all.
+    [ "$(cat /proc/sys/fs/protected_hardlinks)" = 1 ] || fail "the scenario needs fs.protected_hardlinks=1, as a shared queue does"
+    as ana "ln $victim/keep /var/lib/forjen/ledger/ledger-v1.sqlite3-wal" 2> /dev/null && fail "ana gave a file of beto's the name of a ledger file"
+    as ana "echo hers > $work/hers && ln $work/hers /var/lib/forjen/ledger/ledger-v1.sqlite3-wal" || fail "the scenario needs a file with two names"
+    code=0; as beto "forjen runs list" > /dev/null 2> "$work/names.err" || code=$?
+    [ "$code" != 0 ] && grep -q "not a file with one name" "$work/names.err" || fail "beto opened a ledger file that has another name"
+    [ "$(cat "$work/hers")" = hers ] || fail "a file was written through its second name"
+    rm -f /var/lib/forjen/ledger/ledger-v1.sqlite3-wal
+    as beto "forjen runs list" > /dev/null || fail "the ledger did not open again"
 fi
 
 say "a process the ledger merely claims is never signalled"
