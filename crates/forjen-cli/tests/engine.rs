@@ -252,7 +252,7 @@ fn what_a_run_registers_is_released_when_it_ends_only_if_it_is_provably_its_own(
     );
     let ran = home.command(&["run", "--", &script]).env("STORE", &store).output().map(finish).unwrap();
     assert_eq!(ran.code, 0, "{}", ran.err);
-    assert!(ran.out.contains("held      fake-db mine") && ran.out.contains("512 MiB reserved"), "{}", ran.out);
+    assert!(ran.out.contains("held      fake-db mine") && ran.out.contains("reserved 512 MiB of memory"), "{}", ran.out);
     assert!(!store.join("mine").exists(), "its own database was removed");
     assert!(store.join("theirs").exists(), "the one it cannot prove is its own was left alone");
     let dir = PathBuf::from(fs::read_to_string(home.file("dir")).unwrap().trim());

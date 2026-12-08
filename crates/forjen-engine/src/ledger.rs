@@ -362,8 +362,24 @@ fn import_line(conn: &Connection, line: Line) -> Result<bool, String> {
         }
         let released = resource.released.unwrap_or_else(now);
         conn.execute(
-            "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, created, released, usage_mb, note) VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            rusqlite::params![resource.id, resource.run, resource.kind, resource.name, resource.state, resource.memory_mb as i64, resource.disk_mb as i64, resource.created, released, resource.usage_mb.map(|mb| mb as i64), resource.note],
+            "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, released, used_memory_mb, used_disk_mb, used_tmpfs_mb, note)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            rusqlite::params![
+                resource.id,
+                resource.run,
+                resource.kind,
+                resource.name,
+                resource.state,
+                resource.memory_mb as i64,
+                resource.disk_mb as i64,
+                resource.tmpfs_mb as i64,
+                resource.created,
+                released,
+                resource.used.memory_mb.map(|mb| mb as i64),
+                resource.used.disk_mb.map(|mb| mb as i64),
+                resource.used.tmpfs_mb.map(|mb| mb as i64),
+                resource.note
+            ],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -613,9 +629,10 @@ mod tests {
             state: "pending".into(),
             memory_mb: 8192,
             disk_mb: 0,
+            tmpfs_mb: 0,
             created: t,
             released: None,
-            usage_mb: None,
+            used: forjen_contract::run::Used::default(),
             note: String::new(),
         };
         store::add_resource(a.conn(), &left, "token").unwrap();
@@ -630,7 +647,7 @@ mod tests {
         let detail = show(b.conn(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1").unwrap();
         assert_eq!((detail.run.origin.as_str(), detail.run.state, detail.run.usage.peak_rss_mb), ("host-a", RunState::Passed, Some(5000)));
         assert_eq!((detail.events.len(), detail.samples.len(), detail.resources[0].state.as_str()), (2, 1, "remote-pending"));
-        assert_eq!(crate::queue::resources_mb(b.conn()), 0, "another machine's leftovers take no room here");
+        assert_eq!(crate::queue::resources_promised(b.conn()), (0, 0, 0), "another machine's leftovers take no room here");
         assert!(import(&mut b, &mut "{not json".as_bytes()).is_err());
     }
 

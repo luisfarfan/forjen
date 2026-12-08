@@ -317,6 +317,27 @@ pub struct Sample {
     pub pressure: Option<f64>,
 }
 
+/// What a resource occupies now, by what it occupies it in. The three are different things and are never
+/// added up: memory is what its processes hold, disk is storage, and tmpfs is storage that lives in
+/// memory (it counts against the machine's memory and cannot be reclaimed until it is deleted). A
+/// dimension its adapter does not report is absent, never zero.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Used {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmpfs_mb: Option<u64>,
+}
+
+impl Used {
+    pub fn is_empty(&self) -> bool {
+        self.memory_mb.is_none() && self.disk_mb.is_none() && self.tmpfs_mb.is_none()
+    }
+}
+
 /// Something a run created outside its own processes: a container, a database, a directory.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct ResourceView {
@@ -326,13 +347,18 @@ pub struct ResourceView {
     pub name: String,
     /// `held`, `released`, `pending` (release failed or ownership not proven) or `lost` (already gone).
     pub state: String,
+    /// What it was registered to need, in each dimension: memory of its processes, storage on disk,
+    /// and storage in tmpfs.
     pub memory_mb: u64,
     pub disk_mb: u64,
+    #[serde(default)]
+    pub tmpfs_mb: u64,
     pub created: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub usage_mb: Option<u64>,
+    /// What its adapter last measured, by dimension.
+    #[serde(default, skip_serializing_if = "Used::is_empty")]
+    pub used: Used,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -490,8 +516,12 @@ pub struct Capacity {
     pub interactive_total: u32,
     pub workers: u32,
     pub reserved_mb: u64,
-    /// Memory held by registered resources (containers, temporary databases) of runs that ended or not.
+    /// Memory registered resources (containers, temporary databases) still claim beyond what they
+    /// occupy, of runs that ended or not. Their tmpfs is part of it: tmpfs lives in memory.
     pub resources_mb: u64,
+    /// Disk and tmpfs those resources and the running profiles still claim beyond what they occupy.
+    pub disk_promised_mb: u64,
+    pub tmpfs_promised_mb: u64,
     /// Reservations other engines on this machine declare.
     pub peers_mb: u64,
     pub exclusive: BTreeMap<String, String>,

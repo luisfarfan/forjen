@@ -26,6 +26,13 @@
           "default": {},
           "type": "object"
         },
+        "disk_promised_mb": {
+          "default": 0,
+          "description": "Disk and tmpfs those resources and the running profiles still claim beyond what they occupy.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "exclusive": {
           "additionalProperties": {
             "type": "string"
@@ -60,7 +67,7 @@
         },
         "resources_mb": {
           "default": 0,
-          "description": "Memory held by registered resources (containers, temporary databases) of runs that ended or not.",
+          "description": "Memory registered resources (containers, temporary databases) still claim beyond what they\noccupy, of runs that ended or not. Their tmpfs is part of it: tmpfs lives in memory.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -74,6 +81,12 @@
         "slots_used": {
           "default": 0,
           "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tmpfs_promised_mb": {
+          "default": 0,
+          "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
@@ -401,6 +414,7 @@
           "type": "string"
         },
         "memory_mb": {
+          "description": "What it was registered to need, in each dimension: memory of its processes, storage on disk,\nand storage in tmpfs.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -425,13 +439,15 @@
           "description": "`held`, `released`, `pending` (release failed or ownership not proven) or `lost` (already gone).",
           "type": "string"
         },
-        "usage_mb": {
+        "tmpfs_mb": {
+          "default": 0,
           "format": "uint64",
           "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "type": "integer"
+        },
+        "used": {
+          "$ref": "#/$defs/Used",
+          "description": "What its adapter last measured, by dimension."
         }
       },
       "required": [
@@ -808,6 +824,36 @@
             "type": "string"
           },
           "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Used": {
+      "description": "What a resource occupies now, by what it occupies it in. The three are different things and are never\nadded up: memory is what its processes hold, disk is storage, and tmpfs is storage that lives in\nmemory (it counts against the machine's memory and cannot be reclaimed until it is deleted). A\ndimension its adapter does not report is absent, never zero.",
+      "properties": {
+        "disk_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tmpfs_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"

@@ -79,7 +79,9 @@ case "${1:-}" in
         ;;
     usage)
         plain "$name"
-        megabytes "$("$docker" stats --no-stream --format '{{.MemUsage}}' "$name" | awk '{print $1}')"
+        # What its processes hold, which is memory. The writable layer and its volumes are not measured
+        # here: `docker ps --size` walks the whole layer and can take longer than the engine waits.
+        printf 'memory %s\n' "$(megabytes "$("$docker" stats --no-stream --format '{{.MemUsage}}' "$name" | awk '{print $1}')")"
         ;;
     list)
         "$docker" ps --all --filter label=forjen.token --format '{{.Names}}'

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use forjen_contract::exit;
-use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunState, RunView};
+use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunState, RunView, Used};
 use forjen_engine::config::Config;
 use forjen_engine::control::{self, Ask_};
 use forjen_engine::store::{self, Store};
@@ -451,7 +451,7 @@ pub fn status() -> Result<i32, String> {
     }
     let capacity = &picture.capacity;
     println!(
-        "background {} of {} slot(s), short lane {} of {}; {} MiB promised to runs, {} MiB to their resources, {} MiB to other engines",
+        "background {} of {} slot(s), short lane {} of {}; memory: {} MiB promised to runs, {} MiB to their resources, {} MiB to other engines",
         capacity.slots_used,
         capacity.slots_total,
         capacity.interactive_used,
@@ -460,6 +460,9 @@ pub fn status() -> Result<i32, String> {
         capacity.resources_mb,
         capacity.peers_mb
     );
+    if capacity.disk_promised_mb + capacity.tmpfs_promised_mb > 0 {
+        println!("storage promised and not yet written: {} MiB of disk, {} MiB of tmpfs", capacity.disk_promised_mb, capacity.tmpfs_promised_mb);
+    }
     if !config.enabled {
         println!("admission is off (config.toml): runs are recorded and never wait");
     }
@@ -510,7 +513,7 @@ pub fn reconcile(as_json: bool) -> Result<i32, String> {
         println!("  not touched: processes {:?} may be what run {} left, and nothing proves it", unproven.pids, &unproven.run[..8]);
     }
     for found in &report.unowned {
-        let size = found.usage_mb.map_or("size unknown".to_string(), |mb| format!("{mb} MiB"));
+        let size = sizes(&found.used).unwrap_or_else(|| "size unknown".to_string());
         println!("  not touched: {} `{}` ({size}) exists and no run registered it", found.kind, found.name);
     }
     Ok(exit::PASS)
@@ -533,12 +536,22 @@ pub fn profiles() -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
+/// Sizes by dimension, for a person: `300 MiB of memory, 12 MiB of tmpfs`. Nothing when none is known.
+fn sizes(used: &Used) -> Option<String> {
+    let parts: Vec<String> = [("memory", used.memory_mb), ("disk", used.disk_mb), ("tmpfs", used.tmpfs_mb)]
+        .into_iter()
+        .filter_map(|(name, mb)| mb.map(|mb| format!("{mb} MiB of {name}")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 pub struct ResourceArgs {
     pub kind: String,
     pub name: String,
     pub run: Option<String>,
     pub memory_mb: u64,
     pub disk_mb: u64,
+    pub tmpfs_mb: u64,
     pub note: String,
 }
 
@@ -551,8 +564,15 @@ fn owner(run: Option<String>) -> Result<String, String> {
 pub fn resource_register(args: ResourceArgs) -> Result<i32, String> {
     let store = Store::open(&context::home())?;
     let run = store::resolve(store.conn(), &owner(args.run)?)?;
-    let request =
-        resources::Request { run: &run, kind: &args.kind, name: &args.name, memory_mb: args.memory_mb, disk_mb: args.disk_mb, note: &args.note };
+    let request = resources::Request {
+        run: &run,
+        kind: &args.kind,
+        name: &args.name,
+        memory_mb: args.memory_mb,
+        disk_mb: args.disk_mb,
+        tmpfs_mb: args.tmpfs_mb,
+        note: &args.note,
+    };
     // The token goes on the resource itself (a label, a comment): it is what proves ownership later.
     println!("{}", resources::register(store.conn(), &request)?.token);
     Ok(exit::PASS)
@@ -588,8 +608,15 @@ pub fn resource_list(all: bool, as_json: bool) -> Result<i32, String> {
         println!("no resources are registered");
     }
     for view in &views {
-        let used = view.usage_mb.map_or(String::new(), |mb| format!(", using {mb} MiB"));
-        println!("{:<9} {} {}  run {}  {} MiB reserved{used}", view.state, view.kind, view.name, &view.run[..view.run.len().min(8)], view.memory_mb);
+        let reserved = Used { memory_mb: Some(view.memory_mb), disk_mb: Some(view.disk_mb), tmpfs_mb: Some(view.tmpfs_mb) };
+        let reserved = sizes(&Used {
+            memory_mb: reserved.memory_mb.filter(|mb| *mb > 0),
+            disk_mb: reserved.disk_mb.filter(|mb| *mb > 0),
+            tmpfs_mb: reserved.tmpfs_mb.filter(|mb| *mb > 0),
+        })
+        .map_or("nothing reserved".to_string(), |text| format!("reserved {text}"));
+        let used = sizes(&view.used).map_or(String::new(), |text| format!(", using {text}"));
+        println!("{:<9} {} {}  run {}  {reserved}{used}", view.state, view.kind, view.name, &view.run[..view.run.len().min(8)]);
     }
     Ok(exit::PASS)
 }

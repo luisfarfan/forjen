@@ -113,7 +113,7 @@ wait "$build_client" || fail "the build that ran beside the session did not pass
 cat "$work/after-suite"
 grep -q "after the suite: ev_$$_someone_elses\$" "$work/after-suite" || fail "the suite's database was not dropped when it ended, or another one was"
 cat "$work/reconcile"
-grep -q "postgres-database \`ev_$$_someone_elses\`" "$work/reconcile" || fail "the database nobody registered was not named"
+grep -q "postgres-database \`ev_$$_someone_elses\` ([0-9]* MiB of disk)" "$work/reconcile" || fail "the database nobody registered was not named with what it occupies and where"
 grep -q "container \`$stranger\`" "$work/reconcile" || fail "the container nobody registered was not named"
 
 say "after the session"

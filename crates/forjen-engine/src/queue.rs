@@ -127,13 +127,13 @@ pub fn peers(conn: &Connection, config: &Config) -> Outside {
             cache
         }
     };
-    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, ..Outside::default() }
 }
 
 /// What the other engines said last, whenever that was: for commands that only look.
 pub fn peers_seen(conn: &Connection) -> Outside {
     let cache: PeerCache = store::meta(conn, "peers").and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, resources_mb: 0 }
+    Outside { peers_mb: cache.reserved_mb, peer_workers: cache.workers, silent_peer: cache.silent, ..Outside::default() }
 }
 
 /// Megabytes the processes of a run occupied when the machine was measured at `as_of`. A measurement
@@ -146,12 +146,19 @@ fn occupied_mb(conn: &Connection, run: &str, as_of: f64) -> u64 {
     last.and_then(|text| serde_json::from_str::<forjen_contract::run::Sample>(&text).ok()).and_then(|sample| sample.rss_mb).unwrap_or(0)
 }
 
-/// Memory registered resources still claim beyond what they already occupy.
-pub fn resources_mb(conn: &Connection) -> u64 {
-    conn.query_row("SELECT COALESCE(SUM(MAX(memory_mb - COALESCE(usage_mb, 0), 0)), 0) FROM resources WHERE released IS NULL", [], |row| {
-        row.get::<_, i64>(0)
-    })
-    .map_or(0, |mb| mb.max(0) as u64)
+/// What registered resources still claim beyond what they already occupy, each dimension against its
+/// own measurement: `(memory, disk, tmpfs)`. A megabyte of database is never subtracted from a
+/// megabyte of container memory.
+pub fn resources_promised(conn: &Connection) -> (u64, u64, u64) {
+    let left = |reserved: &str, used: &str| format!("COALESCE(SUM(MAX({reserved} - COALESCE({used}, 0), 0)), 0)");
+    let query = format!(
+        "SELECT {}, {}, {} FROM resources WHERE released IS NULL",
+        left("memory_mb", "used_memory_mb"),
+        left("disk_mb", "used_disk_mb"),
+        left("tmpfs_mb", "used_tmpfs_mb")
+    );
+    let mb = |value: i64| value.max(0) as u64;
+    conn.query_row(&query, [], |row| Ok((mb(row.get(0)?), mb(row.get(1)?), mb(row.get(2)?)))).unwrap_or((0, 0, 0))
 }
 
 /// A profile the ledger names and this machine's settings do not know: admitted like the default.
@@ -161,12 +168,15 @@ fn profile_of(config: &Config, row: &RunRow) -> Profile {
 
 fn held(conn: &Connection, config: &Config, row: &RunRow, as_of: f64) -> Option<Held> {
     let memory_mb = row.view.memory_mb?;
+    let profile = profile_of(config, row);
     Some(Held {
         run: row.view.id.clone(),
-        interactive: profile_of(config, row).interactive,
+        interactive: profile.interactive,
         workers: row.view.workers.unwrap_or(0),
         memory_mb,
         occupied_mb: occupied_mb(conn, &row.view.id, as_of),
+        disk_mb: profile.disk_mb,
+        tmpfs_mb: profile.tmpfs_mb,
         exclusive: row.view.exclusive.clone(),
         orphaned: row.view.state == RunState::Orphaned,
     })
@@ -201,7 +211,7 @@ pub fn turn<'a>(conn: &Connection, config: &'a Config, host: &'a HostSample, mut
             running.extend(held(conn, config, &row, host.at));
         }
     }
-    outside.resources_mb = resources_mb(conn);
+    (outside.resources_mb, outside.resources_disk_mb, outside.resources_tmpfs_mb) = resources_promised(conn);
     Ok(Turn { host, config, running, queue, outside, slots: config.slots_for(host.cores, host.total_mb), now: now() })
 }
 
@@ -264,10 +274,12 @@ pub fn attempt(store: &mut Store, config: &Config, host: &HostSample, outside: O
 
 /// What this engine holds, for another engine of the machine to count.
 pub fn reservations(conn: &Connection, config: &Config) -> Result<Reservations, String> {
-    let mut answer = Reservations { schema: 1, reserved_mb: resources_mb(conn), workers: 0 };
+    // Memory another engine must leave alone: what processes and tmpfs are still promised here.
+    let (memory, _, tmpfs) = resources_promised(conn);
+    let mut answer = Reservations { schema: 1, reserved_mb: memory + tmpfs, workers: 0 };
     for row in store::open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised) {
         if let Some(held) = held(conn, config, &row, f64::MAX) {
-            answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb);
+            answer.reserved_mb += held.memory_mb.saturating_sub(held.occupied_mb) + held.tmpfs_mb;
             answer.workers += held.workers;
         }
     }
@@ -391,9 +403,10 @@ mod tests {
             state: "held".into(),
             memory_mb: 2 * GIB,
             disk_mb: 0,
+            tmpfs_mb: 0,
             created: now(),
             released: None,
-            usage_mb: None,
+            used: forjen_contract::run::Used::default(),
             note: String::new(),
         };
         store::add_resource(store.conn(), &db, "token").unwrap();
@@ -408,7 +421,7 @@ mod tests {
         store::finish(store.conn(), "suite", &ending).unwrap();
         assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 2 * GIB);
         assert_eq!(attempt(&mut store, &config, &tight, Outside::default(), "next").unwrap(), Decision::Start(4));
-        store::set_resource(store.conn(), "res", "released", true, None, "").unwrap();
+        store::set_resource(store.conn(), "res", "released", true, forjen_contract::run::Used::default(), "").unwrap();
         assert_eq!(reservations(store.conn(), &config).unwrap().reserved_mb, 4096, "only the run that is now admitted");
     }
 

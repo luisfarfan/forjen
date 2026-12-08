@@ -416,11 +416,15 @@ enum ResourceCommand {
         /// The run it belongs to. Default: the run this command is inside.
         #[arg(long)]
         run: Option<String>,
-        /// Memory it will hold, counted against the machine while it lives.
+        /// Memory its processes will hold, counted against the machine's memory while it lives.
         #[arg(long, default_value_t = 0)]
         memory_mb: u64,
+        /// Storage it will take on disk, counted against the free disk.
         #[arg(long, default_value_t = 0)]
         disk_mb: u64,
+        /// Storage it will take in tmpfs. tmpfs lives in memory: it is counted against memory too.
+        #[arg(long, default_value_t = 0)]
+        tmpfs_mb: u64,
         #[arg(long, default_value = "")]
         note: String,
     },
@@ -596,8 +600,8 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
 
 fn resource_command(command: ResourceCommand) -> Result<i32, String> {
     match command {
-        ResourceCommand::Register { kind, name, run, memory_mb, disk_mb, note } => {
-            runs::resource_register(runs::ResourceArgs { kind, name, run, memory_mb, disk_mb, note })
+        ResourceCommand::Register { kind, name, run, memory_mb, disk_mb, tmpfs_mb, note } => {
+            runs::resource_register(runs::ResourceArgs { kind, name, run, memory_mb, disk_mb, tmpfs_mb, note })
         }
         ResourceCommand::Tempdir { run } => runs::resource_tempdir(run),
         ResourceCommand::Release { kind, name } => runs::resource_release(&kind, &name),

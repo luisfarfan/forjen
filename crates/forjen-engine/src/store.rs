@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use forjen_contract::run::{
-    Cleanup, CodeState, Event, FailureClass, Incident, Pause, Requester, ResourceView, RunKind, RunState, RunView, Sample, Usage,
+    Cleanup, CodeState, Event, FailureClass, Incident, Pause, Requester, ResourceView, RunKind, RunState, RunView, Sample, Usage, Used,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params};
@@ -21,7 +21,17 @@ use crate::sys::now;
 pub const FILE: &str = "ledger-v1.sqlite3";
 
 /// The version of the tables. A ledger written by a newer FORJEN is refused instead of guessed at.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
+
+/// What each version added to the one before. A ledger is brought forward one step at a time, inside
+/// the transaction that opens it; nothing is ever dropped or rewritten.
+const MIGRATIONS: &[(i64, &str)] = &[(
+    2,
+    "ALTER TABLE resources ADD COLUMN tmpfs_mb INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE resources ADD COLUMN used_memory_mb INTEGER;
+     ALTER TABLE resources ADD COLUMN used_disk_mb INTEGER;
+     ALTER TABLE resources ADD COLUMN used_tmpfs_mb INTEGER;",
+)];
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS runs (
@@ -51,7 +61,8 @@ CREATE TABLE IF NOT EXISTS samples (run TEXT NOT NULL, at REAL NOT NULL, data TE
 CREATE TABLE IF NOT EXISTS resources (
     id TEXT PRIMARY KEY, run TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, token TEXT NOT NULL,
     state TEXT NOT NULL, memory_mb INTEGER NOT NULL DEFAULT 0, disk_mb INTEGER NOT NULL DEFAULT 0,
-    created REAL NOT NULL, released REAL, usage_mb INTEGER, note TEXT NOT NULL DEFAULT '');
+    tmpfs_mb INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, released REAL,
+    used_memory_mb INTEGER, used_disk_mb INTEGER, used_tmpfs_mb INTEGER, note TEXT NOT NULL DEFAULT '');
 CREATE UNIQUE INDEX IF NOT EXISTS resources_name ON resources(kind, name) WHERE released IS NULL;
 CREATE TABLE IF NOT EXISTS incidents (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, run TEXT, kind TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS operations (
@@ -290,8 +301,14 @@ impl Store {
         if version > VERSION {
             return Ok(Err(version));
         }
-        if version < VERSION {
+        if version == 0 {
             tx.execute_batch(SCHEMA)?;
+        } else {
+            for (_, step) in MIGRATIONS.iter().filter(|(to, _)| *to > version) {
+                tx.execute_batch(step)?;
+            }
+        }
+        if version < VERSION {
             tx.pragma_update(None, "user_version", VERSION)?;
         }
         tx.commit()?;
@@ -581,9 +598,10 @@ fn read_resource(row: &Row<'_>) -> rusqlite::Result<(ResourceView, String)> {
         state: row.get("state")?,
         memory_mb: size(row, "memory_mb")?.unwrap_or(0),
         disk_mb: size(row, "disk_mb")?.unwrap_or(0),
+        tmpfs_mb: size(row, "tmpfs_mb")?.unwrap_or(0),
         created: row.get("created")?,
         released: row.get("released")?,
-        usage_mb: size(row, "usage_mb")?,
+        used: Used { memory_mb: size(row, "used_memory_mb")?, disk_mb: size(row, "used_disk_mb")?, tmpfs_mb: size(row, "used_tmpfs_mb")? },
         note: row.get("note")?,
     };
     Ok((view, row.get("token")?))
@@ -598,18 +616,21 @@ pub fn resources(conn: &Connection, condition: &str, values: &[&dyn ToSql]) -> R
 
 pub fn add_resource(conn: &Connection, view: &ResourceView, token: &str) -> Result<(), String> {
     sql(conn.execute(
-        "INSERT INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, created, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![view.id, view.run, view.kind, view.name, token, view.state, view.memory_mb as i64, view.disk_mb as i64, view.created, view.note],
+        "INSERT INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![view.id, view.run, view.kind, view.name, token, view.state, view.memory_mb as i64, view.disk_mb as i64, view.tmpfs_mb as i64, view.created, view.note],
     ))
     .map_err(|e| if e.contains("UNIQUE") { format!("a {} named `{}` is already registered and not released", view.kind, view.name) } else { e })?;
     Ok(())
 }
 
-pub fn set_resource(conn: &Connection, id: &str, state: &str, released: bool, usage_mb: Option<u64>, note: &str) -> Result<(), String> {
+/// Sets the state of a resource. A dimension the measurement does not carry keeps what was last known.
+pub fn set_resource(conn: &Connection, id: &str, state: &str, released: bool, used: Used, note: &str) -> Result<(), String> {
     let at = released.then(now);
+    let mb = |value: Option<u64>| value.map(|mb| mb as i64);
     sql(conn.execute(
-        "UPDATE resources SET state = ?2, released = COALESCE(?3, released), usage_mb = COALESCE(?4, usage_mb), note = ?5 WHERE id = ?1",
-        params![id, state, at, usage_mb.map(|mb| mb as i64), note],
+        "UPDATE resources SET state = ?2, released = COALESCE(?3, released), used_memory_mb = COALESCE(?4, used_memory_mb),
+         used_disk_mb = COALESCE(?5, used_disk_mb), used_tmpfs_mb = COALESCE(?6, used_tmpfs_mb), note = ?7 WHERE id = ?1",
+        params![id, state, at, mb(used.memory_mb), mb(used.disk_mb), mb(used.tmpfs_mb), note],
     ))?;
     Ok(())
 }
@@ -748,19 +769,44 @@ mod tests {
             state: "held".into(),
             memory_mb: 512,
             disk_mb: 0,
+            tmpfs_mb: 64,
             created: now(),
             released: None,
-            usage_mb: None,
+            used: Used::default(),
             note: String::new(),
         };
         add_resource(conn, &view("res1"), "token-1").unwrap();
         assert!(add_resource(conn, &view("res2"), "token-2").unwrap_err().contains("already registered"));
-        set_resource(conn, "res1", "released", true, Some(300), "").unwrap();
+        set_resource(conn, "res1", "held", false, Used { memory_mb: Some(300), ..Used::default() }, "").unwrap();
+        // A later measurement of another dimension keeps the memory that was known.
+        set_resource(conn, "res1", "released", true, Used { tmpfs_mb: Some(40), ..Used::default() }, "").unwrap();
         add_resource(conn, &view("res2"), "token-2").unwrap();
         let all = resources(conn, "run = ?1", &[&"r1"]).unwrap();
         assert_eq!(
-            all.iter().map(|(v, t)| (v.state.as_str(), v.usage_mb, t.as_str())).collect::<Vec<_>>(),
-            [("released", Some(300), "token-1"), ("held", None, "token-2")]
+            all.iter().map(|(v, t)| (v.state.as_str(), v.used.memory_mb, v.used.tmpfs_mb, v.tmpfs_mb, t.as_str())).collect::<Vec<_>>(),
+            [("released", Some(300), Some(40), 64, "token-1"), ("held", None, None, 64, "token-2")]
         );
+    }
+
+    #[test]
+    fn a_ledger_of_the_version_before_is_brought_forward_without_losing_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join(FILE)).unwrap();
+        // The resources table as version 1 made it.
+        conn.execute_batch(
+            &SCHEMA
+                .replace("tmpfs_mb INTEGER NOT NULL DEFAULT 0, created REAL", "created REAL")
+                .replace("used_memory_mb INTEGER, used_disk_mb INTEGER, used_tmpfs_mb INTEGER, note", "usage_mb INTEGER, note"),
+        )
+        .unwrap();
+        conn.execute("INSERT INTO resources (id, run, kind, name, token, state, memory_mb, created, usage_mb) VALUES ('a', 'r', 'k', 'n', 't', 'held', 9, 1.0, 5)", [])
+            .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        drop(conn);
+        let store = Store::open(dir.path()).unwrap();
+        let all = resources(store.conn(), "1 = 1", &[]).unwrap();
+        // The old single figure said megabytes of nobody knows what: it is not read as any dimension.
+        assert_eq!((all[0].0.memory_mb, all[0].0.tmpfs_mb, all[0].0.used), (9, 0, Used::default()));
+        assert_eq!(store.conn().query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), VERSION);
     }
 }

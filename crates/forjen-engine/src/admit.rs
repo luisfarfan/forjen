@@ -32,16 +32,23 @@ pub struct Held {
     pub memory_mb: u64,
     /// What its processes already occupy: that part is no longer in the machine's available memory.
     pub occupied_mb: u64,
+    /// Disk and tmpfs its profile reserves. Nobody measures what a run writes, so they are held whole.
+    pub disk_mb: u64,
+    pub tmpfs_mb: u64,
     pub exclusive: String,
     /// Its supervisor is gone: it will not end by itself in an orderly way.
     pub orphaned: bool,
 }
 
-/// Memory and workers promised outside the runs of this queue.
+/// Memory, storage and workers promised outside the runs of this queue.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outside {
-    /// Registered resources (containers, temporary databases), less what they already occupy.
+    /// Registered resources (containers, temporary databases), less what they already occupy: the
+    /// memory of their processes, and apart their disk and their tmpfs. The three are never added up
+    /// here: each is counted against what the machine has of it.
     pub resources_mb: u64,
+    pub resources_disk_mb: u64,
+    pub resources_tmpfs_mb: u64,
     pub peers_mb: u64,
     pub peer_workers: u32,
     /// Another engine of this machine that did not say what it holds. Its share is unknown, and an
@@ -95,8 +102,22 @@ fn critical(host: &HostSample, config: &Config) -> Option<String> {
     })
 }
 
-/// The conditions of the machine as a whole, before counting who holds what.
-fn machine_allows(host: &HostSample, config: &Config, profile: &Profile, swap: u64, total: u64) -> Result<(), Decision> {
+/// Storage already promised, by where it lives.
+#[derive(Clone, Copy, Default)]
+struct Storage {
+    disk_mb: u64,
+    tmpfs_mb: u64,
+}
+
+fn storage_promised(running: &[Held], outside: &Outside) -> Storage {
+    Storage {
+        disk_mb: running.iter().map(|held| held.disk_mb).sum::<u64>() + outside.resources_disk_mb,
+        tmpfs_mb: running.iter().map(|held| held.tmpfs_mb).sum::<u64>() + outside.resources_tmpfs_mb,
+    }
+}
+
+/// The conditions of the machine as a whole, before counting who holds what in memory.
+fn machine_allows(host: &HostSample, config: &Config, profile: &Profile, swap: u64, total: u64, disk_promised: u64) -> Result<(), Decision> {
     let wait = |reason: &str| Err(Decision::Wait(reason.to_string()));
     if let Some(reason) = critical(host, config) {
         return Err(Decision::Wait(reason));
@@ -105,7 +126,8 @@ fn machine_allows(host: &HostSample, config: &Config, profile: &Profile, swap: u
     if host.load1.is_some_and(|load| load > ceiling) {
         return wait("host load is above the admission limit");
     }
-    if host.disk_free_mb.is_some_and(|free| free < config.min_disk_free_mb) {
+    // Free disk, less what is promised and not yet written, must hold the floor and what this run writes.
+    if host.disk_free_mb.is_some_and(|free| free.saturating_sub(disk_promised) < config.min_disk_free_mb + profile.disk_mb) {
         return wait("disk space is below the admission limit");
     }
     if profile.interactive {
@@ -135,7 +157,7 @@ struct Room {
 
 impl Room {
     fn fits(&self, profile: &Profile) -> bool {
-        self.free >= self.floor + profile.memory_mb
+        self.free >= self.floor + profile.memory_mb + profile.tmpfs_mb
     }
 
     /// Workers the CPU still has for background work: what the reservations leave, and what the
@@ -149,7 +171,7 @@ impl Room {
 
     /// Workers whose own memory fits, for a profile that reserves memory per worker.
     fn memory_workers(&self, profile: &Profile) -> Option<u32> {
-        let budget = self.free.saturating_sub(self.floor);
+        let budget = self.free.saturating_sub(self.floor).saturating_sub(profile.tmpfs_mb);
         let fitting = budget.saturating_sub(profile.memory_mb).checked_div(profile.worker_memory_mb)?;
         // One worker keeps a lower threshold, so a small selection still runs on a busy machine.
         Some(fitting.max(u64::from(budget >= profile.worker_memory_mb)) as u32)
@@ -214,22 +236,29 @@ pub fn capacity(host: &HostSample, config: &Config, running: &[Held], outside: O
     };
     let cores = host.cores.max(1);
     let floor = (if profile.interactive { config.interactive_floor_mb } else { config.memory_floor_mb }).min(total / 8);
-    let least = profile.reservation_mb(u32::from(profile.worker_memory_mb > 0));
+    let least = profile.ram_mb(u32::from(profile.worker_memory_mb > 0));
     if floor + least > total {
         return Decision::Reject(format!("this machine has {total} MiB of memory: the profile needs {least} MiB and {floor} MiB must stay free"));
     }
-    if let Err(decision) = machine_allows(host, config, profile, swap, total) {
+    let storage = storage_promised(running, &outside);
+    if let Err(decision) = machine_allows(host, config, profile, swap, total, storage.disk_mb) {
         return decision;
     }
     if outside.silent_peer {
         return Decision::Wait("another engine on this machine did not report its reservations".into());
     }
-    let shared_full = host.shared_mb.is_some_and(|shared| shared as f64 > total as f64 * config.shared_memory_limit);
+    // What is in tmpfs and shared segments, what is promised to go there and what this run would add.
+    let shared_full =
+        host.shared_mb.is_some_and(|shared| (shared + storage.tmpfs_mb + profile.tmpfs_mb) as f64 > total as f64 * config.shared_memory_limit);
     if shared_full && !running.is_empty() {
         // Waiting with nothing running would wait for ever: what fills it may not be ours to remove.
         return Decision::Wait("tmpfs and shared memory are above the admission limit: one job at a time until it is freed".into());
     }
-    let promised = running.iter().map(|held| held.memory_mb.saturating_sub(held.occupied_mb)).sum::<u64>() + outside.resources_mb + outside.peers_mb;
+    // tmpfs lives in memory: what is promised to it is promised memory, counted once, here.
+    let promised = running.iter().map(|held| held.memory_mb.saturating_sub(held.occupied_mb)).sum::<u64>()
+        + storage.tmpfs_mb
+        + outside.resources_mb
+        + outside.peers_mb;
     let room = Room {
         cores,
         floor,
@@ -507,6 +536,48 @@ mod tests {
         assert!(reason.starts_with("tmpfs and shared memory are above the admission limit"), "{reason}");
         let below = HostSample { shared_mb: Some(16 * GIB), ..host() };
         assert!(matches!(decide(&below, &config, &[one], "heavy"), Decision::Start(_)));
+    }
+
+    #[test]
+    fn memory_disk_and_tmpfs_are_each_counted_against_their_own_measurement() {
+        let config = Config::default();
+        let one = Held { run: "a".into(), workers: 1, memory_mb: 1024, occupied_mb: 1024, ..Held::default() };
+        let running = std::slice::from_ref(&one);
+        let heavy = profile("heavy");
+        let answer = |host: &HostSample, outside: Outside, profile: &Profile| capacity(host, &config, running, outside, &ask(profile));
+        // A database of 30 GiB on disk takes no memory: memory is as free as it was.
+        let on_disk = Outside { resources_disk_mb: 30 * GIB, ..Outside::default() };
+        assert_eq!(answer(&host(), on_disk, &heavy), Decision::Start(4));
+        // It takes disk: with it promised, what is left is under the floor.
+        let small_disk = HostSample { disk_free_mb: Some(31 * GIB), ..host() };
+        assert_eq!(answer(&small_disk, Outside::default(), &heavy), Decision::Start(4));
+        assert_eq!(answer(&small_disk, on_disk, &heavy), wait("disk space is below the admission limit"));
+        // A profile that writes to disk needs its own room there, beyond the floor.
+        let writer = Profile { disk_mb: 40 * GIB, ..heavy.clone() };
+        assert_eq!(answer(&small_disk, Outside::default(), &writer), wait("disk space is below the admission limit"));
+        assert_eq!(answer(&HostSample { disk_free_mb: Some(64 * GIB), ..host() }, Outside::default(), &writer), Decision::Start(4));
+        // The same megabytes promised to tmpfs are memory: they leave no room, and nothing on disk changes.
+        let tight = HostSample { available_mb: Some(12 * GIB), ..host() };
+        assert_eq!(answer(&tight, Outside::default(), &heavy), Decision::Start(4));
+        assert_eq!(answer(&tight, Outside { resources_tmpfs_mb: 6 * GIB, ..Outside::default() }, &heavy), wait(HEADROOM));
+        assert_eq!(answer(&tight, Outside { resources_disk_mb: 6 * GIB, ..Outside::default() }, &heavy), Decision::Start(4));
+        // tmpfs that is promised counts toward the share of memory that cannot be reclaimed, as what is
+        // already there does, and so does what the asking profile would add.
+        let half_full = HostSample { shared_mb: Some(14 * GIB), ..host() };
+        assert_eq!(answer(&half_full, Outside::default(), &heavy), Decision::Start(4));
+        let promised = Outside { resources_tmpfs_mb: 4 * GIB, ..Outside::default() };
+        let Decision::Wait(reason) = answer(&half_full, promised, &heavy) else { panic!("promised tmpfs was not counted") };
+        assert!(reason.starts_with("tmpfs and shared memory"), "{reason}");
+        let Decision::Wait(reason) = answer(&half_full, Outside::default(), &Profile { tmpfs_mb: 4 * GIB, ..heavy.clone() }) else {
+            panic!("the profile's own tmpfs was not counted")
+        };
+        assert!(reason.starts_with("tmpfs and shared memory"), "{reason}");
+        // What a running profile reserves in tmpfs is held whole, in memory and in the share.
+        let writing = Held { tmpfs_mb: 6 * GIB, ..one.clone() };
+        assert_eq!(capacity(&tight, &config, &[writing], Outside::default(), &ask(&heavy)), wait(HEADROOM));
+        // A profile whose memory and tmpfs can never fit is refused, not queued for ever.
+        let impossible = Profile { tmpfs_mb: 45 * GIB, ..heavy };
+        assert!(matches!(capacity(&host(), &config, &[], Outside::default(), &ask(&impossible)), Decision::Reject(_)));
     }
 
     #[test]

@@ -20,6 +20,11 @@ pub struct Profile {
     /// Memory the run is expected to need whatever its width, and what each worker adds to it.
     pub memory_mb: u64,
     pub worker_memory_mb: u64,
+    /// Storage the run is expected to write: on disk, and in tmpfs (which lives in memory, so it is
+    /// counted against memory too). Both are held in full while the run goes: the engine measures a
+    /// run's processes, not what they write.
+    pub disk_mb: u64,
+    pub tmpfs_mb: u64,
     /// How much its processes yield the CPU to everything else (0 to 19).
     pub nice: u8,
     /// Stop the run when its processes use no CPU for this long. Off unless set: a command that waits
@@ -39,6 +44,8 @@ impl Default for Profile {
             max_workers: 1,
             memory_mb: 1024,
             worker_memory_mb: 0,
+            disk_mb: 0,
+            tmpfs_mb: 0,
             nice: 10,
             stall_timeout_secs: None,
             run_timeout_secs: None,
@@ -48,9 +55,14 @@ impl Default for Profile {
 }
 
 impl Profile {
-    /// What a run of this profile reserves once admitted with `workers`.
+    /// The memory the processes of a run of this profile reserve once admitted with `workers`.
     pub fn reservation_mb(&self, workers: u32) -> u64 {
         self.memory_mb + self.worker_memory_mb * u64::from(workers)
+    }
+
+    /// Everything of the machine's memory such a run takes: its processes and what it writes to tmpfs.
+    pub fn ram_mb(&self, workers: u32) -> u64 {
+        self.reservation_mb(workers) + self.tmpfs_mb
     }
 }
 
@@ -102,10 +114,12 @@ pub struct Adapter {
     /// it no longer exists. Without a probe, ownership cannot be proven and nothing is ever removed.
     pub probe: Vec<String>,
     pub release: Vec<String>,
-    /// Prints the megabytes the resource occupies now.
+    /// Prints what the resource occupies now, each figure with its dimension: `memory N`, `disk N`,
+    /// `tmpfs N` (megabytes). A dimension the adapter cannot measure is left out.
     pub usage: Vec<String>,
     /// Prints everything of this kind that exists on the machine, one per line: its name and, after a
-    /// tab, the megabytes it occupies. What nobody registered is reported as unowned and never removed.
+    /// tab, its sizes in the same form (`disk=12 tmpfs=3`). What nobody registered is reported as
+    /// unowned and never removed.
     pub list: Vec<String>,
     pub timeout_secs: Option<u64>,
 }
