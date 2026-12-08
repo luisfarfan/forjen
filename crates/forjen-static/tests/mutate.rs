@@ -346,6 +346,29 @@ fn typescript_follows_an_import_into_its_file_and_through_an_index() {
 }
 
 #[test]
+fn a_helper_imported_under_another_name_is_followed_under_its_own() {
+    // Python: a function renamed on import, and a module renamed on import.
+    let service = "from stock.rules import (\n    guard as check,\n)\nimport stock.audit as log\n\n\ndef take(stock, qty):\n    check(stock, qty)\n    log.note(qty)\n    return stock - qty\n";
+    let rules = "def guard(stock, qty):\n    if qty > stock:\n        raise ValueError('short')\n";
+    let audit = "def note(qty):\n    return qty\n";
+    let base = [("service.py", service), ("stock/__init__.py", ""), ("stock/rules.py", rules), ("stock/audit.py", audit)];
+    let weaker = rules.replace("qty > stock", "qty >= stock");
+    let louder = audit.replace("return qty", "return qty + 0");
+    let head = [("service.py", service), ("stock/__init__.py", ""), ("stock/rules.py", weaker.as_str()), ("stock/audit.py", louder.as_str())];
+    assert_eq!(across("", ("service.py", &["take"]), &base, &head), set(&["stock/rules.py:guard via take", "stock/audit.py:note via take"]));
+
+    // TypeScript: a renamed name and a whole module under a name of the importer's choosing.
+    let service = "import { guard as check } from './rules';\nimport * as lim from './limits';\n\nexport function take(stock: number, qty: number): number {\n  check(stock, qty);\n  return Math.min(stock - qty, lim.ceiling(stock));\n}\n";
+    let rules = "export function guard(stock: number, qty: number): void {\n  if (qty > stock) {\n    throw new Error('short');\n  }\n}\n";
+    let limits = "export function ceiling(stock: number): number {\n  return stock;\n}\n";
+    let base = [("src/service.ts", service), ("src/rules.ts", rules), ("src/limits.ts", limits)];
+    let weaker = rules.replace("qty > stock", "qty >= stock");
+    let higher = limits.replace("return stock", "return stock + 1");
+    let head = [("src/service.ts", service), ("src/rules.ts", weaker.as_str()), ("src/limits.ts", higher.as_str())];
+    assert_eq!(across("", ("src/service.ts", &["take"]), &base, &head), set(&["src/rules.ts:guard via take", "src/limits.ts:ceiling via take"]));
+}
+
+#[test]
 fn the_shared_code_of_another_component_is_not_the_logic_of_this_one() {
     let service = "from shared.log import note\nfrom stock.rules import guard\n\n\ndef take(stock, qty):\n    note(qty)\n    guard(stock, qty)\n    return stock - qty\n";
     let log = "def note(qty):\n    return qty\n";

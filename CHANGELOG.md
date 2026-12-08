@@ -87,7 +87,7 @@ and adds a durable history of everything that ran. What is proven, and where, is
 - The harness: one update at a time per repository (a lock), `forjen update --worktrees` to bring every
   worktree of a repository up to date.
 - `forjen mutate` follows a helper into the file it was moved to: through imports, package indexes and
-  re-exports, inside the same component.
+  re-exports, inside the same component, and under its own name when it was imported under another.
 - 237 conformance cases (125 more), end-to-end tests of the engine with real processes, and evidence
   scripts that run in CI: a kernel memory kill isolated in a container, and a database server, a suite
   and a build sharing the machine under one admission.

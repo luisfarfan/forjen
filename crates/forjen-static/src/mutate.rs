@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::analysis::{Entity, EntityKind, Import};
 use forjen_contract::pack::{MutationDef, MutationOperator};
-use tree_sitter::{Node, Parser, Tree};
+use regex::Regex;
+use tree_sitter::{Node, Parser, Point, Tree};
 
 use crate::analyze::{self, Limits, MODULE};
 use crate::change::Change;
@@ -151,10 +152,11 @@ impl<'l> Source<'l> {
                 continue;
             }
             let dotted = text.replace("::", ".");
+            // What was imported under another name is looked for under its own.
             let call = match dotted.split('.').collect::<Vec<_>>().as_slice() {
-                [bare] => Foreign { qualifier: None, name: (*bare).to_string() },
+                [bare] => Foreign { qualifier: None, name: self.imported_as(bare) },
                 [qualifier, method] if !self.def.receivers.iter().any(|r| r == qualifier) => {
-                    Foreign { qualifier: Some((*qualifier).to_string()), name: (*method).to_string() }
+                    Foreign { qualifier: Some(self.imported_as(qualifier)), name: (*method).to_string() }
                 }
                 _ => continue,
             };
@@ -163,6 +165,37 @@ impl<'l> Source<'l> {
             }
         }
         found
+    }
+
+    /// The name `word` has where it was imported from: `guard` for `check` after `import guard as
+    /// check`, the file's own name for `rules` after `import * as rules from './stock-rules'`. A word
+    /// no import renames is itself.
+    fn imported_as(&self, word: &str) -> String {
+        let patterns = [
+            format!(r"([A-Za-z_$][\w$]*)\s+as\s+{}\b", regex::escape(word)),
+            format!(r#"\*\s+as\s+{}\s+from\s+['"]([^'"]+)['"]"#, regex::escape(word)),
+        ];
+        let [renamed, whole] = patterns.map(|pattern| Regex::new(&pattern).ok());
+        let original = self.imports.iter().filter_map(|import| self.statement_at(import.line)).find_map(|statement| {
+            let module = whole.as_ref().and_then(|rx| rx.captures(statement)).map(|found| {
+                let file = found[1].rsplit('/').next().unwrap_or_default();
+                file.split('.').next().unwrap_or(file).to_string()
+            });
+            module.or_else(|| renamed.as_ref().and_then(|rx| rx.captures(statement)).map(|found| found[1].to_string()))
+        });
+        original.unwrap_or_else(|| word.to_string())
+    }
+
+    /// The text of the statement that starts on `line`.
+    fn statement_at(&self, line: u32) -> Option<&str> {
+        let row = (line as usize).checked_sub(1)?;
+        let column = self.text.lines().nth(row)?.chars().take_while(|c| c.is_whitespace()).count();
+        let at = Point { row, column };
+        let mut node = self.tree.root_node().descendant_for_point_range(at, at)?;
+        while let Some(parent) = node.parent().filter(|parent| parent.parent().is_some() && parent.start_position().row == row) {
+            node = parent;
+        }
+        Some(self.text_of(node))
     }
 
     /// The text of what each call inside `name` calls, in document order.

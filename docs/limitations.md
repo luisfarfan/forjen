@@ -79,9 +79,10 @@ Stated plainly, so that nobody has to discover them.
   the equivalents of each language) and in the other files of the repository its file imports (a bare
   `f()` defined there, `Class.f()` of a class defined there, `module.f()` of a file named `module`),
   through up to three files that only hand the name on (a package index, a re-export). With components
-  declared, a file of another component is shared code and is not followed. What is not followed: a
-  name imported under another name (`import x as y`, `import { f as g }`), a method called on an
-  instance, a callback, anything a framework calls. A critical function that delegates that way must
+  declared, a file of another component is shared code and is not followed. A name imported under
+  another name (`import x as y`, `import { f as g }`, `import * as m from './file'`) is followed under
+  its own. What is not followed: a method called on an instance, a callback, anything a framework
+  calls. A critical function that delegates that way must
   have the helper declared. Two imported files that define the same name are both followed.
 - A changed function is found by the lines the change edits; a rename of the function counts as the
   function leaving its path.
