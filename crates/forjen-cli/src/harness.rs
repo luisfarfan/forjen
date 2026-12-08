@@ -11,7 +11,7 @@ use forjen_static::packs::Pack;
 use forjen_static::policy_delta::PROFILE_FILE;
 use forjen_static::vcs::Rev;
 
-use crate::commands::AgentFile;
+use crate::pack::AgentFile;
 use crate::context::{Ctx, LOCK_FILE, VERSION};
 use crate::materialize::{self, Action, Item, Plan, Planner};
 
@@ -38,7 +38,7 @@ fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
 }
 
 /// A skill or a rule of a local pack, as a file FORJEN manages at `path`.
-fn from_pack(path: String, (pack, kind, name, text): &crate::commands::FromPack) -> Item {
+fn from_pack(path: String, (pack, kind, name, text): &crate::pack::FromPack) -> Item {
     let source = if *kind == AgentFile::Skill { format!("{pack}/skills/{name}/SKILL.md") } else { format!("{pack}/rules/{name}.md") };
     Item { path, kind: ManagedKind::File, content: text.clone(), source, key: String::new() }
 }
@@ -46,7 +46,7 @@ fn from_pack(path: String, (pack, kind, name, text): &crate::commands::FromPack)
 /// Everything FORJEN wants in this repository for this profile.
 pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
-    let given = crate::commands::agent_files(&profile.harness.packs)?;
+    let given = crate::pack::agent_files(&profile.harness.packs)?;
     let block = pack.files.get("agents/block.md").ok_or("pack core: agents/block.md is missing")?;
     items.push(Item {
         path: "AGENTS.md".into(),

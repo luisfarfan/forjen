@@ -15,6 +15,7 @@ mod evidence;
 mod harness;
 mod materialize;
 mod mutate;
+mod pack;
 mod remote;
 mod render;
 mod reports;
@@ -766,9 +767,9 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
 
 fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String> {
     match command {
-        PackCommand::List => commands::pack_list(),
-        PackCommand::Show { name } => commands::pack_show(&name),
-        PackCommand::Save { name } => commands::pack_save(ctx, &name),
-        PackCommand::Add { dir } => commands::pack_add(&dir),
+        PackCommand::List => pack::list(),
+        PackCommand::Show { name } => pack::show(&name),
+        PackCommand::Save { name } => pack::save(ctx, &name),
+        PackCommand::Add { dir } => pack::add(&dir),
     }
 }
