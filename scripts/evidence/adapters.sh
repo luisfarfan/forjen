@@ -77,7 +77,9 @@ set -eu
 token="\$(forjen resource register --kind container --name $server --memory-mb 256)"
 "$docker" run -d --name $server --label forjen.token="\$token" -e POSTGRES_HOST_AUTH_METHOD=trust "$image" >/dev/null
 tries=0
-until psql -qtA -c 'SELECT 1' >/dev/null 2>&1; do
+# The image first starts a server for its own setup, on the socket only, and stops it: the server that
+# stays is the one that also answers on the network address.
+until "$docker" exec $server pg_isready -q -h 127.0.0.1 -U postgres >/dev/null 2>&1; do
     tries=\$((tries + 1)); [ "\$tries" -lt 60 ] || { echo "the server did not come up" >&2; exit 1; }
     sleep 1
 done
