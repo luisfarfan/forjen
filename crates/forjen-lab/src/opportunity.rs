@@ -1,7 +1,9 @@
 //! Opportunities: what the sessions suggest about the skills, before anyone writes a change. Four kinds,
 //! each with the evidence and the support it rests on:
 //!
-//! - **retire**: a skill no session used over a window with enough sessions;
+//! - **retire**: a skill no session invoked over a long window of sessions that had it available. Not
+//!   being invoked is not being useless (a skill may be read without an invocation, or be needed
+//!   rarely): it is a question for a person, never asked about a critical skill;
 //! - **consolidate**: two skills whose descriptions say nearly the same (words, not meaning);
 //! - **modify**: a skill whose sessions end in trouble clearly more often (an association);
 //! - **create**: a sequence of commands many sessions repeat that no skill speaks of.
@@ -21,12 +23,14 @@ pub struct SkillInfo {
     pub description: String,
     /// The whole text of its `SKILL.md`.
     pub text: String,
+    /// The pack says the team cannot go without it.
+    pub critical: bool,
 }
 
 /// The thresholds of detection. The defaults are a starting point; a lab can set its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thresholds {
-    /// Sessions a window needs before an unused skill is a candidate to retire.
+    /// Sessions that had a skill available a window needs before an unused skill is a candidate to retire.
     pub retire_min_sessions: u32,
     /// Days a window needs before an unused skill is a candidate to retire.
     pub retire_min_days: f64,
@@ -47,25 +51,41 @@ fn base(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
+/// How far from a session's end what was available may have been looked at and still say what the
+/// session had.
+pub const AVAILABILITY_FRESH: f64 = 2.0 * 86_400.0;
+
+/// The sessions known to have had the skill available.
+fn had<'a>(sessions: &'a [Session], skill: &str) -> Vec<&'a Session> {
+    let known = |s: &Session| s.available_at.is_some_and(|at| (at - s.ended).abs() <= AVAILABILITY_FRESH);
+    sessions.iter().filter(|s| known(s) && s.available.iter().any(|a| a.name == skill)).collect()
+}
+
 fn retire(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opportunity> {
-    let (from, to) = sessions.iter().fold((f64::MAX, 0.0_f64), |(lo, hi), s| (lo.min(s.started), hi.max(s.ended)));
-    let days = if sessions.is_empty() { 0.0 } else { (to - from) / 86_400.0 };
-    if (sessions.len() as u32) < t.retire_min_sessions || days < t.retire_min_days {
-        return Vec::new();
-    }
-    let used: BTreeSet<&str> = sessions.iter().flat_map(|s| s.skills()).map(|(name, _)| base(name)).collect();
-    skills
-        .iter()
-        .filter(|skill| !used.contains(skill.name.as_str()))
-        .map(|skill| Opportunity {
+    let mut out = Vec::new();
+    for skill in skills.iter().filter(|skill| !skill.critical) {
+        let had = had(sessions, &skill.name);
+        let (from, to) = had.iter().fold((f64::MAX, 0.0_f64), |(lo, hi), s| (lo.min(s.started), hi.max(s.ended)));
+        let days = if had.is_empty() { 0.0 } else { (to - from) / 86_400.0 };
+        let invoked = had.iter().any(|s| s.skills().iter().any(|(name, _)| base(name) == skill.name));
+        if (had.len() as u32) < t.retire_min_sessions || days < t.retire_min_days || invoked {
+            continue;
+        }
+        out.push(Opportunity {
             kind: ProposalKind::Retire,
             skills: vec![skill.name.clone()],
             basis: Basis::Measured,
-            summary: format!("`{}` was not used in {} session(s) over {days:.0} days", skill.name, sessions.len()),
-            support: sessions.len() as u32,
-            evidence: Vec::new(),
-        })
-        .collect()
+            summary: format!(
+                "`{}` was available in {} session(s) over {days:.0} days and none invoked it. Not invoked is not useless: it may be read \
+                 without an invocation, or be needed rarely (a release, an incident). A person decides",
+                skill.name,
+                had.len()
+            ),
+            support: had.len() as u32,
+            evidence: had.iter().take(10).map(|s| s.id.clone()).collect(),
+        });
+    }
+    out
 }
 
 fn consolidate(skills: &[SkillInfo], t: &Thresholds) -> Vec<Opportunity> {
@@ -223,25 +243,54 @@ mod tests {
     use crate::analyze::sessions_tests::command;
 
     fn skill(name: &str, description: &str, text: &str) -> SkillInfo {
-        SkillInfo { pack: "p".into(), name: name.into(), version: "1.0.0".into(), description: description.into(), text: text.into() }
+        SkillInfo {
+            pack: "p".into(),
+            name: name.into(),
+            version: "1.0.0".into(),
+            description: description.into(),
+            text: text.into(),
+            critical: false,
+        }
     }
 
     fn session(id: &str, at: f64, steps: Vec<Step>) -> Session {
         Session { id: id.into(), source: "t".into(), started: at, ended: at + 60.0, steps, ..Session::default() }
     }
 
+    fn available(mut session: Session, names: &[&str]) -> Session {
+        session.available = names.iter().map(|n| forjen_contract::lab::SkillRef { name: n.to_string(), ..Default::default() }).collect();
+        session.available_at = Some(session.ended + 3600.0);
+        session
+    }
+
     #[test]
-    fn an_unused_skill_is_a_candidate_only_over_a_long_enough_window() {
-        let skills = [skill("used", "x", ""), skill("idle", "y", "")];
-        let use_it = |i: u32| {
-            session(&format!("t:{i}"), f64::from(i) * 3.0 * 86_400.0, vec![Step::Skill { at: 0.0, name: "p:used".into(), version: String::new() }])
-        };
-        let short: Vec<Session> = (0..30).map(|i| session(&format!("t:{i}"), f64::from(i), Vec::new())).collect();
-        assert!(retire(&short, &skills, &Thresholds::default()).is_empty(), "thirty sessions in a minute are no window");
-        let long: Vec<Session> = (0..30).map(use_it).collect();
+    fn a_skill_is_a_candidate_to_retire_only_where_it_was_available_and_never_when_critical() {
+        let skills = [skill("used", "x", ""), skill("idle", "y", ""), SkillInfo { critical: true, ..skill("vital", "z", "") }];
+        let at = |i: u32| f64::from(i) * 3.0 * 86_400.0;
+        let invoked = vec![Step::Skill { at: 0.0, name: "p:used".into(), version: String::new() }];
+        let long: Vec<Session> = (0..30).map(|i| available(session(&format!("t:{i}"), at(i), invoked.clone()), &["used", "idle", "vital"])).collect();
         let found = retire(&long, &skills, &Thresholds::default());
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].skills, ["idle"]);
+        assert_eq!(found.iter().map(|o| o.skills[0].as_str()).collect::<Vec<_>>(), ["idle"], "never the critical one");
+        assert!(found[0].summary.contains("Not invoked is not useless") && found[0].evidence.len() == 10);
+
+        let short: Vec<Session> = (0..30).map(|i| available(session(&format!("t:{i}"), f64::from(i), Vec::new()), &["idle"])).collect();
+        assert!(retire(&short, &skills, &Thresholds::default()).is_empty(), "thirty sessions in a minute are no window");
+        let elsewhere: Vec<Session> = (0..30).map(|i| available(session(&format!("t:{i}"), at(i), Vec::new()), &["used"])).collect();
+        assert!(
+            retire(&elsewhere, &skills, &Thresholds::default()).iter().all(|o| o.skills[0] != "idle"),
+            "sessions that did not have a skill say nothing about it"
+        );
+        let unknown: Vec<Session> = (0..30).map(|i| session(&format!("t:{i}"), at(i), Vec::new())).collect();
+        assert!(retire(&unknown, &skills, &Thresholds::default()).is_empty(), "without knowing what was available, nothing is said");
+        let stale: Vec<Session> = long
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.available_at = Some(s.ended + 30.0 * 86_400.0);
+                s
+            })
+            .collect();
+        assert!(retire(&stale, &skills, &Thresholds::default()).is_empty(), "looked at a month later, it says little about the session");
     }
 
     #[test]

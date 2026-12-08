@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use forjen_contract::lab::Session;
+use forjen_engine::redact::Redactor;
 use forjen_lab::evaluate::suite::Suite;
 use forjen_lab::opportunity::SkillInfo;
 use forjen_static::safe;
@@ -18,6 +19,7 @@ use forjen_static::safe;
 use crate::context;
 
 mod analyze;
+mod available;
 mod extend;
 mod ingest;
 mod proposals;
@@ -88,6 +90,9 @@ pub enum LabCommand {
         /// A log of skill uses, one JSON object per line (`ts`, `skill`, `session`, `repo`, `via`).
         #[arg(long)]
         skill_log: Option<PathBuf>,
+        /// Sessions that ended longer ago than this are no longer kept.
+        #[arg(long, default_value_t = 180.0)]
+        keep_days: f64,
     },
     /// What the sessions and the runs of this machine say: where time goes, what is repeated, what fails.
     Analyze {
@@ -196,7 +201,7 @@ pub enum LabCommand {
 
 pub fn command(command: LabCommand) -> Result<i32, String> {
     match command {
-        LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log } => ingest::run(&ingest::Args {
+        LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log, keep_days } => ingest::run(&ingest::Args {
             sources: source.unwrap_or_else(|| vec!["claude".into(), "codex".into()]),
             since_days,
             max_files,
@@ -204,6 +209,7 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
             claude_dir: claude_dir.unwrap_or_else(|| env_dir("CLAUDE_CONFIG_DIR", ".claude")),
             codex_dir: codex_dir.unwrap_or_else(|| env_dir("CODEX_HOME", ".codex")),
             skill_log,
+            keep_days,
         }),
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
@@ -238,9 +244,28 @@ pub(crate) fn sessions() -> BTreeMap<String, Session> {
     text.lines().filter_map(|line| serde_json::from_str::<Session>(line).ok()).map(|s| (s.id.clone(), s)).collect()
 }
 
-pub(crate) fn save_sessions(all: &BTreeMap<String, Session>) -> Result<(), String> {
-    let text: String = all.values().filter_map(|s| serde_json::to_string(s).ok()).map(|line| line + "\n").collect();
-    crate::materialize::write_atomic(&dir().join("sessions.jsonl"), text.as_bytes())
+/// The one redaction of the lab: the engine's patterns, and the values of the environment that are
+/// secrets. Everything the lab keeps or shows from outside (transcripts, a skill log, what an extension
+/// wrote or printed, a proposal's files) passes through it.
+pub(crate) fn redactor() -> Redactor {
+    Redactor::new(&[], std::env::vars())
+}
+
+/// A value as it will be kept, redacted; none when redaction would break it.
+pub(crate) fn clean<T: serde::Serialize + serde::de::DeserializeOwned>(value: T, redactor: &mut Redactor) -> Option<T> {
+    let text = serde_json::to_string(&value).ok()?;
+    let clean = redactor.line(0, &text);
+    if clean == text { Some(value) } else { serde_json::from_str(&clean).ok() }
+}
+
+/// Every session kept, whatever source it came from, passes the redaction on its way to the disk; one
+/// that redaction would break is left out. Returns how many were left out.
+pub(crate) fn save_sessions(all: &BTreeMap<String, Session>) -> Result<usize, String> {
+    let mut redactor = redactor();
+    let kept: Vec<String> = all.values().filter_map(|s| clean(s.clone(), &mut redactor)).filter_map(|s| serde_json::to_string(&s).ok()).collect();
+    let text: String = kept.iter().map(|line| format!("{line}\n")).collect();
+    crate::materialize::write_atomic(&dir().join("sessions.jsonl"), text.as_bytes())?;
+    Ok(all.len() - kept.len())
 }
 
 /// The sessions that started within the last days.
@@ -266,14 +291,16 @@ pub(crate) fn tree(root: &Path) -> BTreeMap<String, String> {
 
 /// The skills of a pack as the lab knows them.
 pub(crate) fn skills_of(pack: &str, files: &BTreeMap<String, String>) -> Vec<SkillInfo> {
-    let version =
-        files.get("pack.toml").and_then(|t| toml::from_str::<forjen_contract::pack::PackManifest>(t).ok()).map(|m| m.version).unwrap_or_default();
+    let manifest = files.get("pack.toml").and_then(|t| toml::from_str::<forjen_contract::pack::PackManifest>(t).ok());
+    let version = manifest.as_ref().map(|m| m.version.clone()).unwrap_or_default();
+    let entry = |name: &str| manifest.as_ref().and_then(|m| m.skills.get(name)).cloned().unwrap_or_default();
     files
         .iter()
         .filter_map(|(path, text)| {
             let name = path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")?;
             let description = forjen_lab::evaluate::front_matter(text).map(|(_, d)| d).unwrap_or_default();
-            Some(SkillInfo { pack: pack.into(), name: name.into(), version: version.clone(), description, text: text.clone() })
+            let critical = entry(name).critical;
+            Some(SkillInfo { pack: pack.into(), name: name.into(), version: version.clone(), description, text: text.clone(), critical })
         })
         .collect()
 }

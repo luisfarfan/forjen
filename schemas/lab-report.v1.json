@@ -150,6 +150,20 @@
       "additionalProperties": false,
       "description": "Use of one model, or one skill at one version, across the sessions read.",
       "properties": {
+        "available": {
+          "default": 0,
+          "description": "Sessions where it was known to be available: a skill available and not invoked is not thereby\nuseless (it may be read without an invocation, or be needed rarely).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "invocations": {
+          "default": 0,
+          "description": "Times it was invoked, over those sessions.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "name": {
           "type": "string"
         },

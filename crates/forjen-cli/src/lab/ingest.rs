@@ -9,7 +9,6 @@ use std::time::UNIX_EPOCH;
 
 use forjen_contract::exit;
 use forjen_contract::lab::Session;
-use forjen_engine::redact::Redactor;
 use forjen_lab::collect::{self, Context};
 
 pub struct Args {
@@ -20,6 +19,7 @@ pub struct Args {
     pub claude_dir: PathBuf,
     pub codex_dir: PathBuf,
     pub skill_log: Option<PathBuf>,
+    pub keep_days: f64,
 }
 
 /// Where a file was when it was read: a file that has not changed is not read again.
@@ -93,13 +93,6 @@ fn name(dir: &Path) -> String {
     dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
-/// A session as it will be kept, redacted; none when redaction would break it.
-fn redacted(session: Session, redactor: &mut Redactor) -> Option<Session> {
-    let text = serde_json::to_string(&session).ok()?;
-    let clean = redactor.line(0, &text);
-    if clean == text { Some(session) } else { serde_json::from_str(&clean).ok() }
-}
-
 struct Tally {
     read: usize,
     unchanged: usize,
@@ -112,8 +105,14 @@ struct Tally {
 fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
     let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
     let repo_of = |cwd: &str| cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone();
-    let ctx = Context { repo_of: &repo_of, max_steps: 4000 };
-    let mut redactor = Redactor::new(&[], std::env::vars());
+    let homes = super::available::Homes { claude: args.claude_dir.clone(), codex: args.codex_dir.clone() };
+    let looked: RefCell<BTreeMap<(String, String), Option<collect::Available>>> = RefCell::default();
+    let available = |cwd: &str, source: &str| {
+        let key = (cwd.to_string(), source.to_string());
+        looked.borrow_mut().entry(key).or_insert_with(|| super::available::skills(cwd, source, &homes)).clone()
+    };
+    let ctx = Context { repo_of: &repo_of, max_steps: 4000, available: &available };
+    let mut redactor = super::redactor();
     let mut tally = Tally { read: 0, unchanged: 0, left: 0, bytes: 0, sessions: 0, unreadable: 0 };
     for found in transcripts(args) {
         let key = collect::digest(&found.path.to_string_lossy());
@@ -133,7 +132,7 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
         };
         let session = if found.source == collect::claude::SOURCE { collect::claude::read(&text, &ctx) } else { collect::codex::read(&text, &ctx) };
         seen.insert(key, (found.len, found.modified));
-        match session.and_then(|s| redacted(s, &mut redactor)) {
+        match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;
                 all.insert(session.id.clone(), session);
@@ -168,9 +167,21 @@ pub fn run(args: &Args) -> Result<i32, String> {
         Some(path) => fold_log(path, &mut all)?,
         None => 0,
     };
-    super::save_sessions(&all)?;
+    // Retention: what ended before the window is let go, and so is the memory of the files it came from.
+    let horizon = forjen_engine::sys::now() - args.keep_days * 86_400.0;
+    let before = all.len();
+    all.retain(|_, s| s.ended >= horizon);
+    let expired = before - all.len();
+    seen.retain(|_, (_, modified)| *modified as f64 >= horizon);
+    let dropped = super::save_sessions(&all)?;
     super::write_json(&index, &seen)?;
-    let log = if events > 0 { format!(" {events} use(s) of skills came from the log.") } else { String::new() };
+    let mut log = if events > 0 { format!(" {events} use(s) of skills came from the log.") } else { String::new() };
+    if expired > 0 {
+        log.push_str(&format!(" {expired} session(s) older than {} day(s) were let go.", args.keep_days));
+    }
+    if dropped > 0 {
+        log.push_str(&format!(" {dropped} session(s) were left out: redaction would have broken them."));
+    }
     println!(
         "Read {} transcript(s) ({:.1} MiB) into {} session(s); {} unchanged since the last time.{log} {} session(s) kept in all.",
         tally.read,

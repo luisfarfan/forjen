@@ -7,6 +7,7 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::lab::{EvalCheck, EvalVerdict, Evaluation, Proposal, ProposalKind, ProposalState};
+use forjen_engine::redact::Shape;
 use forjen_lab::evaluate::{self, Answers, Subject};
 use forjen_lab::proposal;
 
@@ -29,8 +30,17 @@ fn evidence(id: &str, given: Option<&Path>) -> Result<(Option<Answers>, String),
             return Err(format!("{}: no answers in it (baseline/<skill>/<case>.md, candidate/<skill>/<case>.md)", given.display()));
         }
         let _ = std::fs::remove_dir_all(&kept);
+        // Answers are a model's output: kept as the lab keeps everything from outside, redacted.
+        let mut redactor = crate::lab::redactor();
         for (path, text) in &files {
-            crate::materialize::write_atomic(&kept.join(path), text.as_bytes())?;
+            let clean: String = text
+                .split_inclusive('\n')
+                .map(|line| {
+                    let body = line.trim_end_matches('\n');
+                    redactor.line(0, body) + &line[body.len()..]
+                })
+                .collect();
+            crate::materialize::write_atomic(&kept.join(path), clean.as_bytes())?;
         }
     }
     let files = crate::lab::tree(&kept);
@@ -48,13 +58,38 @@ fn evidence(id: &str, given: Option<&Path>) -> Result<(Option<Answers>, String),
 
 /// The checks only FORJEN can make: characters a reviewer would not see, the pack's budget of
 /// descriptions once the change is made, and that the entries it writes still follow from the pack.
+/// The lab's one redaction, asked of every line a proposal brings, whoever wrote it (a person, an
+/// extension): a credential fails, a secret's name beside a value that is not one is said.
+fn secrets(files: &BTreeMap<String, String>) -> EvalCheck {
+    let mut redactor = crate::lab::redactor();
+    let (mut held, mut named) = (Vec::new(), Vec::new());
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            match redactor.shape(0, line) {
+                Some(Shape::Credential) => held.push(format!("{path}:{}", index + 1)),
+                Some(Shape::Named) => named.push(format!("{path}:{}", index + 1)),
+                None => {}
+            }
+        }
+    }
+    let (verdict, detail) = if held.is_empty() {
+        (EvalVerdict::Pass, if named.is_empty() { String::new() } else { format!("names a secret, holds none: {}", named.join(", ")) })
+    } else {
+        (EvalVerdict::Fail, format!("holds a credential (not shown): {}", held.join(", ")))
+    };
+    EvalCheck { name: "secrets".into(), verdict, detail }
+}
+
 fn own_checks(p: &Proposal, files: &BTreeMap<String, String>, pack: &BTreeMap<String, String>) -> Vec<EvalCheck> {
     let hidden: Vec<String> = files.iter().flat_map(|(path, text)| forjen_static::instructions::scan(path, text)).collect();
-    let mut checks = vec![EvalCheck {
-        name: "hidden".into(),
-        verdict: if hidden.is_empty() { EvalVerdict::Pass } else { EvalVerdict::Fail },
-        detail: hidden.join("; "),
-    }];
+    let mut checks = vec![
+        EvalCheck {
+            name: "hidden".into(),
+            verdict: if hidden.is_empty() { EvalVerdict::Pass } else { EvalVerdict::Fail },
+            detail: hidden.join("; "),
+        },
+        secrets(files),
+    ];
     let manifest = pack.get("pack.toml").and_then(|t| toml::from_str::<forjen_contract::pack::PackManifest>(t).ok());
     if let Some(budget) = manifest.and_then(|m| m.budgets.description_chars) {
         let mut after = pack.clone();
@@ -158,4 +193,21 @@ pub(super) fn current(p: &Proposal) -> Result<(Evaluation, String), String> {
         return stale("FORJEN");
     }
     Ok((evaluation, proposal::sha256(&text)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_proposal_that_holds_a_credential_fails_whoever_wrote_it() {
+        // Built here, so that no line of this file is in the shape of a credential.
+        let value = "7c6b5a49".repeat(3);
+        let file = |text: String| BTreeMap::from([("skills/x/SKILL.md".to_string(), text)]);
+        assert_eq!(secrets(&file("# x\n\nPlain.\n".into())).verdict, EvalVerdict::Pass);
+        let named = secrets(&file("Set the token: `config/token.txt`\n".into()));
+        assert!(named.verdict == EvalVerdict::Pass && named.detail.contains("SKILL.md:1"), "{named:?}");
+        let held = secrets(&file(format!("# x\n\napi_key = {value}\n")));
+        assert!(held.verdict == EvalVerdict::Fail && held.detail.contains("SKILL.md:3") && !held.detail.contains(&value), "{held:?}");
+    }
 }

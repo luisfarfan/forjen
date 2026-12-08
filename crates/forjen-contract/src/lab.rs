@@ -117,6 +117,21 @@ pub struct ToolStat {
     pub seconds: f64,
 }
 
+/// A skill an agent could use in a session: its name, the digest of its `SKILL.md` (its version, the
+/// same wherever it is copied), the pack it came from when FORJEN wrote it, and whether the repository or
+/// the user gave it.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRef {
+    pub name: String,
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pack: String,
+    /// `repo` or `user`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+}
+
 /// How a session ended, as far as its record shows.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -169,6 +184,13 @@ pub struct Session {
     pub truncated: bool,
     #[serde(default)]
     pub outcome: Outcome,
+    /// The skills the agent could use where the session worked, as found when it was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available: Vec<SkillRef>,
+    /// When `available` was looked at (Unix seconds); absent when nobody looked. Far from the session's
+    /// end it says little about what the session had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_at: Option<f64>,
 }
 
 impl Session {
@@ -250,6 +272,13 @@ pub struct Usage {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
     pub sessions: u32,
+    /// Times it was invoked, over those sessions.
+    #[serde(default)]
+    pub invocations: u32,
+    /// Sessions where it was known to be available: a skill available and not invoked is not thereby
+    /// useless (it may be read without an invocation, or be needed rarely).
+    #[serde(default)]
+    pub available: u32,
     pub tokens: Tokens,
     /// Sessions that ended interrupted, or with a failed verification as their last.
     pub troubled: u32,

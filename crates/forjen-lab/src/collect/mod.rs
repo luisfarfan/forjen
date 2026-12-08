@@ -9,7 +9,7 @@ pub mod events;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use forjen_contract::lab::{CommandKind, ModelUse, Session, Step, Tokens};
+use forjen_contract::lab::{CommandKind, ModelUse, Session, SkillRef, Step, Tokens};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -21,11 +21,21 @@ pub struct Context<'a> {
     pub repo_of: &'a dyn Fn(&str) -> String,
     /// Steps kept per session; the counts go on beyond it.
     pub max_steps: usize,
+    /// The skills an agent (the collector's source) could use in a working directory, and when that was
+    /// looked at.
+    pub available: &'a dyn Fn(&str, &str) -> Option<Available>,
 }
+
+/// The skills available in a working directory, and when they were looked at.
+pub type Available = (Vec<SkillRef>, f64);
 
 impl Context<'_> {
     pub fn plain() -> Context<'static> {
-        Context { repo_of: &|cwd: &str| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(), max_steps: 4000 }
+        Context {
+            repo_of: &|cwd: &str| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
+            max_steps: 4000,
+            available: &|_, _| None,
+        }
     }
 }
 
@@ -103,6 +113,10 @@ impl Builder {
         if self.session.worktree.is_empty() && !cwd.is_empty() {
             self.session.worktree = digest(cwd);
             self.session.repo = (ctx.repo_of)(cwd);
+            if let Some((skills, at)) = (ctx.available)(cwd, &self.session.source) {
+                self.session.available = skills;
+                self.session.available_at = Some(at);
+            }
         }
     }
 
@@ -186,6 +200,16 @@ impl Builder {
         }
         self.session.id = format!("{}:{id}", self.session.source);
         self.session.models = self.models.into_values().collect();
+        // An invocation names a skill; what was available says which version it was.
+        let available = &self.session.available;
+        for step in &mut self.session.steps {
+            if let Step::Skill { name, version, .. } = step
+                && version.is_empty()
+                && let Some(found) = available.iter().find(|s| s.name == name.rsplit(':').next().unwrap_or(name))
+            {
+                version.clone_from(&found.digest);
+            }
+        }
         Some(self.session)
     }
 }

@@ -141,6 +141,8 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
     let lab = Lab::new();
     lab.pack();
     lab.transcripts();
+    // A skill of the person's own, there for every session of Claude Code and invoked by none.
+    lab.put("claude/skills/notes/SKILL.md", "---\nname: notes\ndescription: Take notes.\n---\n");
     let (claude, codex) = (lab.path("claude").to_string_lossy().into_owned(), lab.path("codex").to_string_lossy().into_owned());
     let dirs = ["--claude-dir", claude.as_str(), "--codex-dir", codex.as_str()];
     let ingest = |lab: &Lab| {
@@ -163,6 +165,17 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
     assert!(redundant["next"].as_str().unwrap().contains("forjen verify"), "{redundant}");
     assert!(lab.ok(&["lab", "analyze", "--since-days", "100000"], &[]).contains("next:"));
     assert_eq!(lab.forjen(&["lab", "opportunities", "--pack", "house", "--since-days", "100000"], &[]).code, 0);
+
+    // What was available is counted beside what was invoked: never a verdict of uselessness.
+    let notes = report["skills"].as_array().unwrap().iter().find(|s| s["name"] == "notes").expect("an available skill is listed");
+    assert_eq!((notes["sessions"].as_u64(), notes["available"].as_u64(), notes["invocations"].as_u64()), (Some(0), Some(6), Some(0)), "{notes}");
+    assert!(!kept.contains("Take notes"), "a skill is kept by name and digest, never its text");
+
+    // Retention: what ended before the window is let go, and is read again only if asked for.
+    let mut args = vec!["lab", "ingest", "--since-days", "100000", "--keep-days", "0"];
+    args.extend(dirs);
+    assert!(lab.ok(&args, &[]).contains("7 session(s) older than 0 day(s) were let go"));
+    assert_eq!(lab.read("home/lab/sessions.jsonl").lines().count(), 0);
 }
 
 #[test]

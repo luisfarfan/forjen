@@ -105,7 +105,9 @@ fn sleep(ext: &Extension, pack: &str, skill: &str, work: &Path) -> Result<i32, S
     };
     let outcome = extension::sleep_outcome(&report)?;
     if !outcome.accepted {
-        println!("{}'s own gate accepted no change ({}): no proposal. Its notes: {}", ext.name, outcome.gate, outcome.notes.join("; "));
+        // What an extension printed is shown through the lab's one redaction, like everything it keeps.
+        let notes = crate::lab::redactor().line(0, &outcome.notes.join("; "));
+        println!("{}'s own gate accepted no change ({}): no proposal. Its notes: {notes}", ext.name, outcome.gate);
         return Ok(if code == 0 { exit::PASS } else { exit::UNABLE });
     }
     let staging = inside(work, &outcome.staging)?;

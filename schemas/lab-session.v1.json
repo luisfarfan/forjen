@@ -87,6 +87,30 @@
         }
       ]
     },
+    "SkillRef": {
+      "additionalProperties": false,
+      "description": "A skill an agent could use in a session: its name, the digest of its `SKILL.md` (its version, the\nsame wherever it is copied), the pack it came from when FORJEN wrote it, and whether the repository or\nthe user gave it.",
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pack": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "`repo` or `user`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "digest"
+      ],
+      "type": "object"
+    },
     "Step": {
       "description": "One step of a session, in order. Steps are what the lab reads sequences from.",
       "oneOf": [
@@ -274,6 +298,21 @@
     "agent_version": {
       "description": "The agent's own version, when it says.",
       "type": "string"
+    },
+    "available": {
+      "description": "The skills the agent could use where the session worked, as found when it was read.",
+      "items": {
+        "$ref": "#/$defs/SkillRef"
+      },
+      "type": "array"
+    },
+    "available_at": {
+      "description": "When `available` was looked at (Unix seconds); absent when nobody looked. Far from the session's\nend it says little about what the session had.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
     },
     "branch": {
       "description": "A digest of the branch: sessions on one branch are told apart without its name.",

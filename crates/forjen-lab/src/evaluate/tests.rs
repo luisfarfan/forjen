@@ -6,7 +6,7 @@ use super::*;
 
 fn skill(name: &str, description: &str) -> SkillInfo {
     let text = format!("---\nname: {name}\ndescription: {description}\n---\n# {name}\n\n## Steps\n\nRun `forjen verify`.\n");
-    SkillInfo { pack: "p".into(), name: name.into(), version: "1.0.0".into(), description: description.into(), text }
+    SkillInfo { pack: "p".into(), name: name.into(), version: "1.0.0".into(), description: description.into(), text, critical: false }
 }
 
 fn inventory() -> Vec<SkillInfo> {

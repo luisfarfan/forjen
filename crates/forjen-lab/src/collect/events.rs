@@ -12,6 +12,9 @@ use crate::time;
 
 pub const SOURCE: &str = "skill-events";
 
+/// Two records of the same skill this close are one use seen twice.
+pub const SAME_USE_SECONDS: f64 = 5.0;
+
 /// One logged use of a skill.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -49,7 +52,10 @@ pub fn fold(sessions: &mut Vec<Session>, events: &[Event]) {
         let step = Step::Skill { at: event.at, name: event.skill.clone(), version: event.version.clone() };
         match owner {
             Some(session) => {
-                if !session.steps.iter().any(|s| matches!(s, Step::Skill { name, .. } if *name == event.skill)) {
+                // The transcript and the log may both have seen one invocation: within a few seconds, it
+                // is one. Two invocations apart in time are two.
+                let seen = |s: &Step| matches!(s, Step::Skill { name, at, .. } if *name == event.skill && (at - event.at).abs() <= SAME_USE_SECONDS);
+                if !session.steps.iter().any(seen) {
                     session.steps.push(step);
                     session.steps.sort_by(|a, b| a.at().total_cmp(&b.at()));
                 }
@@ -97,6 +103,10 @@ not json
         fold(&mut sessions, &read(LOG, &|name| name == "release"));
         assert_eq!(sessions.len(), 2, "s1 is known; s2 becomes a session of its own");
         assert_eq!(sessions[0].skills(), [("release", "")]);
+        let uses = |s: &Session| s.steps.iter().filter(|step| matches!(step, Step::Skill { .. })).count();
+        assert_eq!(uses(&sessions[0]), 2, "two uses minutes apart are two invocations");
+        fold(&mut sessions, &read(LOG, &|name| name == "release"));
+        assert_eq!((sessions.len(), uses(&sessions[0])), (2, 2), "the same log folded again adds no session and no use");
         assert_eq!(sessions[1].id, "skill-events:s2");
         assert_eq!(sessions[1].skills(), [("rein:ship", "")]);
     }

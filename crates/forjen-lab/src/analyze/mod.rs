@@ -94,12 +94,23 @@ fn usage(sessions: &[Session]) -> (Vec<Usage>, Vec<Usage>) {
             entry.tokens.add(&model.tokens);
             entry.troubled += trouble;
         }
-        for (name, version) in session.skills() {
+        let invoked = session.skills();
+        for (name, version) in &invoked {
             let key = (name.to_string(), version.to_string());
-            let entry = skills.entry(key).or_insert_with(|| Usage { name: name.into(), version: version.into(), ..Usage::default() });
+            let entry = skills.entry(key).or_insert_with(|| Usage { name: name.to_string(), version: version.to_string(), ..Usage::default() });
             entry.sessions += 1;
+            entry.invocations += session.steps.iter().filter(|s| matches!(s, Step::Skill { name: n, .. } if n == name)).count() as u32;
             entry.tokens.add(&session.tokens());
             entry.troubled += trouble;
+        }
+        // What was there and not invoked is counted too: absence of use is shown, never hidden, and
+        // never read as uselessness.
+        for skill in &session.available {
+            // An invocation as `plugin:name` is of the skill `name`.
+            let as_invoked = invoked.iter().find(|(name, _)| name.rsplit(':').next() == Some(skill.name.as_str()));
+            let (name, version) = as_invoked.map_or((skill.name.as_str(), skill.digest.as_str()), |(n, v)| (*n, *v));
+            let entry = skills.entry((name.to_string(), version.to_string()));
+            entry.or_insert_with(|| Usage { name: name.to_string(), version: version.to_string(), ..Usage::default() }).available += 1;
         }
     }
     let ranked = |mut list: Vec<Usage>| {
