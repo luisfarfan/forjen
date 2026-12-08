@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli", "crates/forjen-engine"]
+members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli", "crates/forjen-engine", "crates/forjen-lab"]
 
 [workspace.package]
 version = "0.3.0"
@@ -14,6 +14,7 @@ authors = ["FORJEN contributors"]
 forjen-contract = { path = "crates/forjen-contract", version = "0.3.0" }
 forjen-static = { path = "crates/forjen-static", version = "0.3.0" }
 forjen-engine = { path = "crates/forjen-engine", version = "0.3.0" }
+forjen-lab = { path = "crates/forjen-lab", version = "0.3.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

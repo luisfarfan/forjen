@@ -8,6 +8,7 @@ pub mod analysis;
 pub mod evidence;
 pub mod exec;
 pub mod finding;
+pub mod lab;
 pub mod lock;
 pub mod mutation;
 pub mod pack;
