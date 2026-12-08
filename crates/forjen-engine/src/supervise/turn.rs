@@ -50,14 +50,13 @@ impl<'a> Turn<'a> {
         })
     }
 
+    /// Records why the run waits, once per reason and not once per look: `?2` is the reason being set.
     fn note_wait(&self, reason: &str) -> Result<(), String> {
         if self
             .run
-            .set("ended IS NULL AND state IN ('requested', 'queued', 'held') AND reason != ?1", &[("state", &"queued"), ("reason", &reason)])?
+            .set("ended IS NULL AND state IN ('requested', 'queued', 'held') AND reason != ?2", &[("state", &"queued"), ("reason", &reason)])?
         {
             self.run.event("waiting", serde_json::json!({ "reason": reason }));
-            // Whoever asked sees why nothing is happening yet, instead of a silent terminal.
-            eprintln!("forjen: {} is waiting for room: {reason} (run {})", self.run.request.label, crate::admit::short(self.run.id()));
         }
         Ok(())
     }
@@ -189,6 +188,7 @@ impl<'a> Turn<'a> {
         let began = Instant::now();
         let limit = Duration::from_secs_f64(self.run.request.queue_timeout.unwrap_or(self.run.config.queue_timeout_secs as f64).max(0.0));
         let mut reaped: Option<Instant> = None;
+        let mut said = String::new();
         loop {
             if let Some(leave) = self.told_to_leave().map_err(ledger_failed)? {
                 return Err(leave);
@@ -197,6 +197,11 @@ impl<'a> Turn<'a> {
                 Step::Go(workers) => return Ok(workers),
                 Step::Wait(reason) => reason,
             };
+            // Whoever asked sees why nothing is happening yet, instead of a silent terminal: once per reason.
+            if waiting_for != said && !waiting_for.is_empty() {
+                eprintln!("forjen: {} is waiting for room: {waiting_for} (run {})", self.run.request.label, crate::admit::short(self.run.id()));
+                said.clone_from(&waiting_for);
+            }
             if reaped.is_none_or(|at| at.elapsed() >= REAP_EVERY) {
                 let _ = reconcile::dead_runs(&self.run.store, &self.run.config, self.run.home(), None, std::process::id() as i32);
                 crate::resources::sweep_when_due(&self.run.store, &self.run.config, self.run.home());

@@ -452,8 +452,11 @@ fn another_engine_holding_the_shared_lock_makes_background_work_wait_for_it() {
     let mut interactive = bench.request("echo quick");
     interactive.profile = "interactive".into();
     assert_eq!(bench.run(&interactive).0, 0, "the short lane does not use the shared lock");
+    std::thread::sleep(std::time::Duration::from_millis(900));
     drop(held);
     assert_eq!(handle.join().unwrap().1.state, RunState::Passed);
+    let waits = store::events(bench.store().conn(), &request.id).unwrap().into_iter().filter(|e| e.kind == "waiting").count();
+    assert_eq!(waits, 1, "one event for the reason it waited, however many times it looked");
 }
 
 #[test]
