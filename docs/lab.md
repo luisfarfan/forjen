@@ -1,0 +1,201 @@
+# The improvement lab
+
+`forjen lab` answers two questions from what already happened on a machine, without asking a model:
+**where does the agents' work lose time or fail**, and **which skills should change**. It reads the
+transcripts agents write anyway and the engine's history of runs, keeps numbers and the shapes of
+commands, and turns what it finds into proposals that a person judges before anything reaches a
+repository.
+
+The lab never changes a skill an agent is using. A change goes, in order, through a proposal kept apart,
+an evaluation by cases a person wrote, a review by a person who did not write it, and a publication into
+the **source** of a pack under a new version. From there it reaches repositories the way any version of a
+pack does: `forjen pack add`, then `forjen update` or `forjen fleet apply`, and back with
+`forjen pack rollback`.
+
+Everything is kept in `$FORJEN_HOME/lab/`, on the machine. No token is spent unless a person declared an
+extension that spends them, under its own budget.
+
+```
+transcripts ─► ingest ─► sessions ─┐
+engine ledger ─────────────────────┼─► analyze ─► findings (measured | association)
+                                   └─► opportunities ─► propose ─► evaluate ─► review ─► publish ─► pack source
+                       extensions (SkillOpt-Sleep, SkillLens) ─┘        ▲                 (person)
+                                                             suites (kept outside every pack)
+```
+
+## What is read, and what is kept
+
+| Source | Where | What is kept |
+| --- | --- | --- |
+| Claude Code | `~/.claude/projects/<project>/<session>.jsonl` (or `$CLAUDE_CONFIG_DIR`) | per session: models, turns and tokens per model, tools called and their errors, skills used, the shape and kind of each shell command with its duration and outcome, edits, outcome |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME`) | the same |
+| A log of skill uses | `--skill-log FILE`, one JSON object per line: `ts`, `skill`, `session`, `repo`, `via`, `version` | each use, added to the session it happened in |
+| The engine | the machine's ledger, read only | every run that ended: queue and run time, state, class of failure, evidence key |
+
+**Never kept:** prompts, answers, file contents, the output of a command, file paths, the values in a
+command, branch names. A command is kept as its **shape**: the program and the subcommand words a table
+names (`cargo test`, `git rebase`, `pnpm run test:unit`), never an argument, an option's value, a URL or
+a variable's value. The body of a here-document and anything that is not a program name (`display:`,
+`com.example.agent`) become `(script)`. A working tree and a branch are kept as digests: sessions in one
+of them are told apart without naming it. The repository is the name of the directory that holds its git
+data, and nothing outside a repository. What is kept passes once more through the engine's redaction, in
+case a shape ever held a value.
+
+`lab ingest` reads each transcript once (a file that has not changed is not read again), the newest
+first, within a budget: `--since-days` (30), `--max-files` (2000) and `--max-mib` (512) per run. What does
+not fit is left for the next run, and said so.
+
+## Findings
+
+`forjen lab analyze [--since-days N] [--json]` prints totals, the use of each model and skill, and
+findings. Each finding has a **basis**:
+
+- **measured**: a count or a duration read from the record. "`cargo test` passed and ran again 6 times
+  with no edit in between" is measured.
+- **association**: two things that go together, said as such. "Sessions that used `release` ended with
+  errors more often than the rest" is an association: it is never presented as a cause, and its remedy
+  is to look, not to change.
+
+| Kind | Read from | Says |
+| --- | --- | --- |
+| `queue-wait` | runs | time spent waiting for the machine, by label |
+| `oom` | runs (kills the kernel confirmed); sessions (the output of a failed command says memory) | where memory ends a job |
+| `redundant-verification` | sessions | a verification that passed and ran again with nothing changed in between (an edit, or a command that may change the tree, ends the streak; a command that only reads does not) |
+| `evidence-reuse` | runs | the same passing verification run again on the same code |
+| `rebase` | sessions | sessions that rewrote their branch twice or more |
+| `long-command` | sessions | commands that take the most time when they run as they usually do: the median times the runs, with the 95th percentile. A call is timed from the call to its result, which can include a person's approval: a sum would let a few such calls decide |
+| `wait` | sessions | fixed sleeps |
+| `tool-errors` | sessions | a tool that keeps failing, across sessions |
+| `skill-outcome` | sessions | a skill whose sessions end in trouble more than others (association, at least five sessions) |
+| `failure-class` | runs | infrastructure failures, timeouts, stalls |
+
+Each finding names its evidence (session or run ids, at most ten) and a fixed next step. A test holds
+that no next step weakens a control: the lab looks for time to save, and never in the checks themselves.
+At most ten findings of a kind are listed, the largest first; the rest are counted.
+
+## Proposals
+
+`forjen lab opportunities --pack NAME` lists changes the sessions point to:
+
+| Kind | When |
+| --- | --- |
+| `create` | a sequence of commands repeated in at least five sessions that no skill of the pack describes |
+| `modify` | a skill with a `skill-outcome` finding |
+| `consolidate` | two skills whose descriptions share most of their words |
+| `retire` | a skill no session used in a window of at least 30 sessions and 60 days |
+
+`forjen lab propose N` drafts one; a draft marks with `TODO(forjen)` what a person has to write, and an
+evaluation fails while a mark is left. `forjen lab propose --from DIR --pack P --kind K --skill S` takes a
+candidate written by hand (or by an agent). A proposal writes only inside the directories of its own
+skills: never a rule, `pack.toml`, a suite or another skill. It records its author (a person, an agent by
+its own markers, or an extension) and a digest of its skills as the pack had them (`base`).
+
+### Suites
+
+The cases a proposal is judged by are written by a person and kept **outside every pack**, in
+`$FORJEN_HOME/lab/suites/<pack>/<skill>.toml` (`forjen lab suite FILE --pack P`): a proposal cannot change
+what judges it.
+
+```toml
+schema = 1
+skill = "api"
+reviewed_by = "platform"          # who reviewed the cases; unreviewed cases are not handed to an extension
+
+[[case]]
+id = "keeps-the-errors"
+kind = "document"                 # the checks read the skill's own text
+[[case.check]]
+op = "section_present"
+arg = "Errors"
+
+[[case]]
+id = "asked-about-errors"
+kind = "trigger"                  # should this request lead to this skill? judged by every description
+query = "what does this api error mean"
+expect = "select"                 # or "avoid"
+
+[[case]]
+id = "explains-a-code"
+kind = "replay"                   # an agent answers with the skill; the checks read the answer
+query = "what does error 42 mean"
+[[case.check]]
+op = "contains"
+arg = "42"
+```
+
+The operations are SkillOpt-Sleep's rule judge: `section_present`, `section_contains`, `regex`,
+`max_chars`, `min_chars`, `contains`, `not_contains`, `no_refusal`. A case made only of shape checks is
+said to prove little. Splits (`train`, `val`, `test`) are a case's own or a stable hash of its id.
+
+### Evaluation, review, publication
+
+`forjen lab evaluate ID [--answers DIR]` judges the candidate as it is on disk:
+
+- **scope**: only the proposal's skill directories; **document**: front matter, `name` equal to its
+  directory, a description an agent shows whole, no `TODO(forjen)` left;
+- **document-cases** and **trigger-cases** of every suite of the pack (a retirement is judged by the
+  suites of the skills that remain);
+- **replay-cases**: answers given with the skill as it is (`DIR/baseline/<skill>/<case>.md`) and as
+  proposed (`DIR/candidate/...`), compared case by case: mean, difference, 95% bootstrap interval, sign
+  test. Any case that gets worse fails. Without answers, replayed cases cannot be judged: exit `126`;
+- **hidden**: characters a reviewer cannot see; **budget**: the pack's budget of descriptions after the
+  change.
+
+The evaluation pins the candidate's digest, the suites' digest and the evaluator's version. Exit `0`
+pass, `1` fail, `126` unable.
+
+`forjen lab review ID --approve|--reject --reason TEXT` is refused when an agent drives the terminal (by
+the markers agents set), when the reviewer is the author, when the evaluation did not pass (for an
+approval), and when the candidate, the suites or FORJEN changed since the evaluation. The review pins the
+evaluation's digest.
+
+`forjen lab publish ID --to DIR` writes an approved proposal into the source directory of its pack and
+counts its version up (the patch for a change, the minor for a skill created, merged or retired). It is
+refused when anything pinned changed, when `DIR` is under `$FORJEN_HOME` (what is installed), when `DIR`
+is another pack, and when the proposal's skills changed in `DIR` since it was drafted. The result must
+still be a valid pack. Nothing installed changes; the command says what to run next.
+
+## Extensions
+
+An extension is a program a person declares in `$FORJEN_HOME/lab/extensions.toml` that writes candidates.
+One per kind of change: two for the same stage are refused.
+
+```toml
+[[extension]]
+name = "sleep"
+stage = "modify"                  # modify | create | consolidate
+format = "skillopt-sleep"         # skillopt-sleep | skilllens
+command = ["skillopt-sleep", "run", "--project", "{project}", "--tasks", "{tasks}", "--backend", "handoff", "--json"]
+timeout = 3600
+max_tokens = 0                    # passed on as its budget; 0: it may not call a model
+env = []                          # variables handed on by name (credentials); nothing else is
+```
+
+`forjen lab extend NAME --pack P --skill S` (or `--input DIR` for `create`) runs it as a job of the engine
+(`forjen run`, in the queue, with its timeout) with an empty environment but `PATH`, `HOME`, `TMPDIR`,
+the locale, FORJEN's own variables and those it names. It works on copies in
+`$FORJEN_HOME/lab/extend/<time>-<name>/`.
+
+- **SkillOpt-Sleep** (`skillopt_sleep` in microsoft/SkillOpt) receives the pack's skill copied into a
+  project of its own and a tasks file made from the **replay** cases of a suite someone reviewed
+  (`skillopt_sleep.tasks.v1`, `reviewed: true`, FORJEN's splits), with a configuration that changes the
+  skill only (`evolve_memory: false`), gates on held-out cases with no regression, never mines with a
+  model (`llm_mine: false`) and never adopts (`auto_adopt: false`). A change its own gate rejected is no
+  candidate. A staged file must match the digest its manifest pins.
+- **SkillLens** (microsoft/SkillLens) reads what it was given (`--input`) and writes `skill_set.json`;
+  each new skill becomes a `create` proposal.
+
+What an extension proposes is a proposal like any other: judged again by FORJEN's suites, reviewed by a
+person. Its own score is recorded in the summary and decides nothing. SkillOpt's trainer is not used:
+it needs a training loop over a model, and the lab's evaluation already covers what it would judge.
+
+## What it does not do
+
+- It does not replay cases with an agent: answers to replayed cases are given (`--answers`). Producing
+  them is a person's or an extension's run, outside the lab.
+- It does not see waits for a person's approval as such: a call is timed from the call to its result.
+- It does not prove a cause. Associations are labelled; a measured finding says how much, not why.
+- It does not judge rules, hooks, MCP servers or plugins: only skills.
+
+See [decisions/0003](decisions/0003-continuous-improvement-lab.md) for why it is built this way, and
+[migration/engineering.md](migration/engineering.md) for moving an engineering repository's scripts to it.

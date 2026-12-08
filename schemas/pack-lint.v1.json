@@ -75,6 +75,14 @@
       "minimum": 0,
       "type": "integer"
     },
+    "selected": {
+      "default": [],
+      "description": "The files of the pack that repository would receive (for Claude Code, which reads every kind),\nby their path in the pack.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "tags": {
       "items": {
         "type": "string"

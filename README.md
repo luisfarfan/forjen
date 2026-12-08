@@ -58,6 +58,11 @@ actually check anything?*
   removed exactly by `forjen uninstall`. `forjen rollback` undoes the last change.
 - **Heavy work takes turns.** Several agents in several worktrees do not start their test suites at
   once: `forjen verify` and `forjen run` queue heavy commands per machine, with no daemon.
+- **Skills that improve under review.** Packs give each repository the skills, rules and commands its
+  tags call for, keep their versions and go back in one command. `forjen lab` reads what agents did
+  from their own transcripts (numbers and command shapes, never what was said), says where the work
+  loses time, and proposes changes to skills that a person approves before they are published. No
+  model is called unless you declare one.
 
 ## Three ways in
 
@@ -128,7 +133,7 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 
 Reference: [docs/commands.md](docs/commands.md) · [docs/profile.md](docs/profile.md) ·
 [docs/evidence.md](docs/evidence.md) · [docs/harness.md](docs/harness.md) ·
-[docs/engine.md](docs/engine.md) · [docs/contracts.md](docs/contracts.md) ·
+[docs/engine.md](docs/engine.md) · [docs/lab.md](docs/lab.md) · [docs/contracts.md](docs/contracts.md) ·
 [docs/integration.md](docs/integration.md) · [docs/validation.md](docs/validation.md).
 
 ## What it measures
@@ -154,6 +159,7 @@ already has and holds them to account.
 | The CLI end to end | `crates/forjen-cli/tests/cli.rs`: real repositories, real git, the built binary |
 | Hostile repositories | `crates/forjen-cli/tests/adversarial.rs`: hostile git config, links, traversal, forged locks, oversized input |
 | The execution engine | `crates/forjen-engine`: admission as a pure function, and real processes that compete, hang, die, are cancelled and leave things behind. On Linux, in containers: under a real memory limit and a real kernel kill (run by the pipeline), and with two real users sharing one queue (`scripts/evidence/shared-queue.sh`, run by hand; [docs/validation.md](docs/validation.md) says what has been run) |
+| Packs, fleets and the lab | `crates/forjen-cli/tests/cli.rs` and `tests/lab.rs` (distribution, versions, a fleet, a proposal from transcripts to publication, an extension); `crates/forjen-lab` (collectors against fixtures of each agent's format, findings, statistics, evaluation); a pilot over real transcripts ([docs/decisions/0003](docs/decisions/0003-continuous-improvement-lab.md)) |
 | The contracts | versioned JSON Schemas in [`schemas/`](schemas), with a drift test |
 | FORJEN on itself | this repository is verified by its own `forjen.toml` |
 

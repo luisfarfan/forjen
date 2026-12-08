@@ -112,6 +112,32 @@ Stated plainly, so that nobody has to discover them.
 - In local mode the agent files are per working tree: each new worktree needs `forjen init --yes`.
 - Hooks are help, not enforcement. See [threat-model.md](threat-model.md).
 
+## Packs and fleets
+
+- A pack distributes data: skills and the files beside them, rules, commands. Hooks, MCP servers,
+  plugins and tools run code and stay with the installers of the team that owns them.
+- Rules and commands are written for Claude Code only (the only agent with directories for them).
+- `forjen fleet` reads repositories on this machine. It does not clone, and it updates only what the
+  local packs give.
+- A profile with `[harness] tags`, or a pack with distribution entries, is refused by FORJEN 0.3.0 and
+  earlier: pin the new version in CI before using them.
+
+## Improvement lab
+
+- Collectors read the transcript formats of Claude Code and Codex as of December 2026. A format that
+  changes shows up as fewer sessions read; the fixtures in `crates/forjen-lab/tests/fixtures` are what
+  each collector is held to.
+- A call is timed from the call to its result: a wait for a person's approval is part of it. Findings on
+  durations use medians for that reason, and still cannot tell the two apart.
+- Commands are kept as shapes: the lab cannot say what a command was about, nor replay a session.
+- Replayed cases need answers given from outside (`--answers`): the lab does not run an agent.
+- Reviews rely on the account name (`USER`) and the markers agents set. A person can review under
+  another account; an agent that hides its markers is not detected. The review is a record of who
+  decided, not a proof.
+- The thresholds of findings and opportunities are starting points, not calibrated values.
+- Transcripts are read whole into memory, one at a time: a very large transcript costs as much memory
+  as its size (a pilot over 1 GiB of transcripts peaked under 500 MiB).
+
 ## Execution engine
 
 The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short:

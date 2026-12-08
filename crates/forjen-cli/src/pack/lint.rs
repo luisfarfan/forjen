@@ -94,16 +94,17 @@ fn secrets(all: &BTreeMap<String, String>, out: &mut Vec<LintFinding>) {
 }
 
 /// What the repository would receive, checked against the pack's budgets.
-fn selection(manifest: &PackManifest, files: &[PackFile], receiver: &Receiver, out: &mut Vec<LintFinding>) -> (u64, u64) {
-    let (mut rules, mut descriptions) = (0u64, 0u64);
+fn selection(manifest: &PackManifest, files: &[PackFile], receiver: &Receiver, out: &mut Vec<LintFinding>) -> (u64, u64, Vec<String>) {
+    let (mut rules, mut descriptions, mut selected) = (0u64, 0u64, Vec::new());
     for file in files {
         match file.for_receiver(receiver) {
             Err(why) => out.push(finding(Level::Error, &file.source(), why)),
-            Ok(false) => {}
+            Ok(false) => continue,
             Ok(true) if file.kind == AgentFile::Rule => rules += file.text.len() as u64,
             Ok(true) if file.kind == AgentFile::Skill => descriptions += front_matter(&file.text).map_or(0, |(_, d)| d.chars().count() as u64),
             Ok(true) => {}
         }
+        selected.push(file.source().split_once('/').map_or(String::new(), |(_, path)| path.to_string()));
     }
     let over = |what: &str, used: u64, budget: Option<u64>, out: &mut Vec<LintFinding>| {
         if let Some(budget) = budget.filter(|b| used > *b) {
@@ -112,7 +113,7 @@ fn selection(manifest: &PackManifest, files: &[PackFile], receiver: &Receiver, o
     };
     over("bytes of rules", rules, manifest.budgets.rules_bytes, out);
     over("characters of skill descriptions", descriptions, manifest.budgets.description_chars, out);
-    (rules, descriptions)
+    (rules, descriptions, selected)
 }
 
 /// Skills that describe themselves with nearly the same words: two that may do one job.
@@ -145,7 +146,7 @@ pub fn lint(args: &Args) -> Result<i32, String> {
     pointers(&all, &files, &mut out);
     secrets(&all, &mut out);
     let receiver = Receiver { repo: &args.repo, tags: &args.tags, agent: "claude" };
-    let (rules_bytes, description_chars) = selection(&manifest, &files, &receiver, &mut out);
+    let (rules_bytes, description_chars, selected) = selection(&manifest, &files, &receiver, &mut out);
     neighbours(&files, &mut out);
     out.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.path.cmp(&b.path)));
     let report = LintReport {
@@ -156,6 +157,7 @@ pub fn lint(args: &Args) -> Result<i32, String> {
         tags: args.tags.clone(),
         rules_bytes,
         description_chars,
+        selected,
         findings: out,
     };
     let failing = |f: &&LintFinding| f.level == Level::Error || (args.strict && f.level == Level::Warning);

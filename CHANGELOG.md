@@ -6,6 +6,51 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say
+which repositories and agents get each skill, rule and command, keeps its versions, and is checked and
+distributed across a fleet. `forjen lab` reads what agents did from their own transcripts and the
+engine's runs, says where work loses time or fails (measured, or only an association), and proposes
+changes to skills that a person reviews before they are published into a pack's source. Every document
+keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile or a pack that uses them
+(see "Upgrading").
+
+### Added
+
+- **Packs**: files beside a skill's `SKILL.md` (references, templates, scripts run by hand), commands
+  (`commands/<name>.md`, written to `.claude/commands/`), and per item `[skills.<name>]`,
+  `[rules.<name>]`, `[commands.<name>]` entries: `consumers` (repository names or tags), `requires`,
+  `excludes`, `agents`, `status` (`active`, `under-review`, `retired`), `owner`, `decision`. A pack has an
+  `owner` and `[budgets]` for a session. A contradiction between an entry and a repository's tags is an
+  error, not a silent skip. A profile declares its repository's tags in `[harness] tags`.
+- **`forjen pack lint DIR|NAME [--repo R] [--tags a,b] [--strict] [--json]`**: form of each skill,
+  pointers into a skill's own files that the pack lacks, secrets, budgets for a repository, near
+  duplicates, and the files that repository would receive.
+- **`forjen pack history NAME`** and **`forjen pack rollback NAME [--to VERSION]`**: the versions a
+  machine held, and going back to one.
+- **`forjen fleet status|apply`** over a `fleet.toml`: where each repository stands (pending changes,
+  pack versions, edited files, a profile that disagrees with the fleet) and updating those that lag.
+- **`forjen lab`** (new crate `forjen-lab`): `ingest` (Claude Code and Codex transcripts, and a log of
+  skill uses, read once each within a budget of files and bytes, kept as numbers and command shapes),
+  `analyze` (models, skills, tokens; queue waits, kills for memory, repeated verifications, evidence that
+  could have been reused, rebases, long commands, fixed waits, failing tools, skills associated with
+  trouble), `opportunities`, `propose`, `evaluate` (suites kept outside every pack, replayed answers
+  compared with bootstrap and sign test), `review` (a person, not an agent, not the author), `publish`
+  (into a pack's source, under a new version, never into what is installed), `suite`, and `extend`
+  (SkillOpt-Sleep or SkillLens as optional extensions, run under `forjen run` on copies with only the
+  environment they are given).
+- Schemas `pack-lint`, `fleet`, `fleet-report`, `lab-session`, `lab-report`, `lab-proposal`,
+  `lab-evaluation`, `lab-review`.
+
+### Changed
+
+- `forjen pack add` refuses a pack whose contents changed under the same version; `forjen pack save`
+  counts the version up when the commands changed. The replaced version is kept.
+
+### Upgrading
+
+- Pin this version wherever FORJEN runs (CI included) before a profile uses `[harness] tags` or a pack
+  uses distribution entries: 0.3.0 refuses both. To go back, remove them first.
+
 ## [0.3.0] - 2026-12-08
 
 A pipeline can now name the profile that judges and prove it is the one it wrote, and a request to stop

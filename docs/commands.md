@@ -330,9 +330,20 @@ queue, a `/proc` mounted with `hidepid`, where another user's queue cannot be se
 exception and quarantine that has expired (a problem: it allows nothing and is to be removed or decided
 again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
 
-## `forjen pack list|show NAME|save NAME|add DIR`
+## `forjen pack list|show NAME|save NAME|add DIR|lint DIR or NAME|history NAME|rollback NAME`
 
-See [harness.md](harness.md#packs).
+See [harness.md](harness.md#packs). `lint` exits `1` on an error (with `--strict`, on a warning too);
+`--json` prints the `pack-lint` document.
+
+## `forjen fleet status|apply [--manifest FILE]`
+
+See [harness.md](harness.md#versions-and-fleets). `status --json` prints the `fleet-report` document.
+
+## `forjen lab ingest|analyze|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+
+See [lab.md](lab.md). `analyze --json` prints the `lab-report` document; the store keeps `lab-session`,
+`lab-proposal`, `lab-evaluation` and `lab-review` documents. `evaluate` exits `0`, `1` or `126` like a
+verification.
 
 ## `forjen schema [NAME]`
 

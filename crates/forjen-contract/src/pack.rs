@@ -891,6 +891,10 @@ pub struct LintReport {
     /// What that repository would carry in every session: bytes of rules, characters of descriptions.
     pub rules_bytes: u64,
     pub description_chars: u64,
+    /// The files of the pack that repository would receive (for Claude Code, which reads every kind),
+    /// by their path in the pack.
+    #[serde(default)]
+    pub selected: Vec<String>,
     pub findings: Vec<LintFinding>,
 }
 

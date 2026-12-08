@@ -885,6 +885,7 @@ fn a_pack_chooses_what_each_repository_gets_and_keeps_its_versions() {
     assert_eq!(lint.code, 0, "{}{}", lint.out, lint.err);
     let report: serde_json::Value = serde_json::from_str(&lint.out).unwrap();
     assert_eq!(report["rules_bytes"], 26, "the rule is for every repository, the skills are not a frontend's");
+    assert_eq!(report["selected"], serde_json::json!(["commands/ship.md", "rules/10-style.md", "skills/screens/SKILL.md"]));
     put("rules/10-style.md", &format!("# Style\n\n{}\n", "Small functions. ".repeat(20)));
     put("skills/api/SKILL.md", &skill("api", "Read `references/errors.md` and `references/missing.md`."));
     put("pack.toml", &manifest("1.1.0"));

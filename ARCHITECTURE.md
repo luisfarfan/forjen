@@ -6,7 +6,7 @@ One workspace, one binary, no server.
             ┌──────────────────────────────────────────────────────────────┐
             │ forjen-cli   (binary `forjen`)                               │
             │   commands · verification · evidence store · consent         │
-            │   harness materializer · rendering                           │
+            │   harness materializer · packs · fleet · lab store · render  │
             └───────┬───────────────────────┬──────────────────────┬───────┘
                     │                       │                      │
         ┌───────────▼──────────┐ ┌──────────▼───────────┐ ┌────────▼─────────┐
@@ -24,6 +24,10 @@ One workspace, one binary, no server.
                     └──────────────────────┘
 ```
 
+`forjen-lab` stands beside `forjen-static`: pure functions over what the CLI read (transcripts, runs,
+packs, suites), on top of `forjen-contract`. It neither reads files nor starts processes; the CLI keeps
+its store and runs its extensions through the engine.
+
 ## The crates and what each may do
 
 | Crate | Purpose | May | May not |
@@ -31,6 +35,7 @@ One workspace, one binary, no server.
 | `forjen-contract` | Every document FORJEN reads or writes (profile, lock, reports, evidence, packs) and the execution contract | define types, validate a profile | touch the file system, a process or the network |
 | `forjen-static` | Everything that can be decided by reading: analysis, the ratchet, discovery, policy deltas | read files under a root, call `git` read-only | execute repository code, write files, use the network |
 | `forjen-engine` | Running commands on a shared machine: admission, the queue, supervision, the history of runs, their logs and the resources they leave ([docs/engine.md](docs/engine.md)) | keep a ledger and logs per machine, measure the machine, start and stop the processes of its own runs, call the adapters the machine's owner configured | know what a project is, read a profile, stop or remove anything it cannot prove a run of its own created |
+| `forjen-lab` | What agents did and what to change in their skills: collectors of transcripts, findings, opportunities, the evaluation of candidates, the formats of extensions ([docs/lab.md](docs/lab.md)) | compute over strings and contract types | read or write files, start processes, call a model |
 | `forjen-cli` | The commands; the only crate that runs the project's commands and writes into a repository | run approved commands, write planned files atomically | run a command nobody approved, write outside the plan |
 
 The split is an engineering boundary, **not a security boundary**: the crates share one process and one
