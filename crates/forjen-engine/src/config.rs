@@ -299,6 +299,15 @@ impl Config {
         if let Some(role) = std::env::var("FORJEN_ENGINE_ROLE").ok().filter(|_| environment) {
             self.role = role;
         }
+        self.check_choices()?;
+        self.check_profiles()?;
+        self.check_remotes()?;
+        self.check_redactions()?;
+        Ok(self)
+    }
+
+    /// The settings that take one of a few words, and the grace that must be at least a second.
+    fn check_choices(&self) -> Result<(), String> {
         // With none, the first figure that says "critical" would already stop a run: it takes a second look.
         if self.pressure_grace_secs == 0 {
             return Err("engine.pressure_grace_secs is 0: it is at least 1".into());
@@ -312,11 +321,20 @@ impl Config {
         if !matches!(self.orphans.as_str(), "terminate" | "report") {
             return Err(format!("engine.orphans is `{}`: it is `terminate` or `report`", self.orphans));
         }
+        Ok(())
+    }
+
+    fn check_profiles(&self) -> Result<(), String> {
         for (name, profile) in &self.profiles {
             if profile.min_workers == 0 || profile.max_workers < profile.min_workers || profile.nice > 19 {
                 return Err(format!("engine.profiles.{name}: workers go from at least 1 up to max_workers, and nice from 0 to 19"));
             }
         }
+        Ok(())
+    }
+
+    /// Each remote needs a plain name and a command; one that names no binary runs `forjen`.
+    fn check_remotes(&mut self) -> Result<(), String> {
         for (name, remote) in &mut self.remotes {
             let plain = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
             if !plain || remote.command.is_empty() {
@@ -328,10 +346,14 @@ impl Config {
                 remote.binary = "forjen".into();
             }
         }
+        Ok(())
+    }
+
+    fn check_redactions(&self) -> Result<(), String> {
         for pattern in &self.logs.redact {
             regex::Regex::new(pattern).map_err(|e| format!("engine.logs.redact `{pattern}`: {e}"))?;
         }
-        Ok(self)
+        Ok(())
     }
 
     pub fn is_ci(&self) -> bool {

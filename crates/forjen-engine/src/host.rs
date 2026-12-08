@@ -393,6 +393,15 @@ mod tests {
         write(root, "proc/pressure/memory", "some avg10=12.50 avg60=1.00 avg300=0.10 total=1\nfull avg10=2.50 avg60=0.00 avg300=0.00 total=0\n");
     }
 
+    /// A machine whose process lives in the cgroup `ci/job`, under a memory limit of 7168 MiB with 3072 in use.
+    fn in_memory_limited_job(root: &Path) {
+        machine(root);
+        write(root, "proc/self/cgroup", "0::/ci/job\n");
+        write(root, "cg/cgroup.controllers", "cpu memory\n");
+        write(root, "cg/ci/memory.max", "7516192768\n");
+        write(root, "cg/ci/memory.current", "3221225472\n");
+    }
+
     #[test]
     fn an_uncapped_linux_machine_reports_the_host() {
         let dir = tempfile::tempdir().unwrap();
@@ -411,11 +420,7 @@ mod tests {
     #[test]
     fn pressure_is_the_worse_of_the_machine_and_the_memory_limit_this_process_lives_under() {
         let dir = tempfile::tempdir().unwrap();
-        machine(dir.path());
-        write(dir.path(), "proc/self/cgroup", "0::/ci/job\n");
-        write(dir.path(), "cg/cgroup.controllers", "cpu memory\n");
-        write(dir.path(), "cg/ci/memory.max", "7516192768\n");
-        write(dir.path(), "cg/ci/memory.current", "3221225472\n");
+        in_memory_limited_job(dir.path());
         let (proc, cg) = (dir.path().join("proc"), dir.path().join("cg"));
         let pressure = || {
             let mut host = HostSample { cores: 8, at: 100.0, ..HostSample::default() };
@@ -433,11 +438,7 @@ mod tests {
     #[test]
     fn a_capped_machine_reports_its_own_ceiling() {
         let dir = tempfile::tempdir().unwrap();
-        machine(dir.path());
-        write(dir.path(), "proc/self/cgroup", "0::/ci/job\n");
-        write(dir.path(), "cg/cgroup.controllers", "cpu memory\n");
-        write(dir.path(), "cg/ci/memory.max", "7516192768\n");
-        write(dir.path(), "cg/ci/memory.current", "3221225472\n");
+        in_memory_limited_job(dir.path());
         write(dir.path(), "cg/ci/memory.stat", "anon 1\ninactive_file 1073741824\n");
         write(dir.path(), "cg/ci/memory.events", "low 0\noom 2\noom_kill 3\n");
         write(dir.path(), "cg/ci/job/cpu.max", "600000 100000\n");

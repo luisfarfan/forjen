@@ -304,6 +304,37 @@ pub struct Imported {
     pub skipped: u32,
 }
 
+/// Records a resource of an imported run.
+fn import_resource(conn: &Connection, mut resource: ResourceView) -> Result<(), String> {
+    // What another machine still holds claims nothing here.
+    if resource.released.is_none() {
+        resource.state = format!("remote-{}", resource.state);
+    }
+    let released = resource.released.unwrap_or_else(now);
+    conn.execute(
+        "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, released, used_memory_mb, used_disk_mb, used_tmpfs_mb, note)
+         VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        rusqlite::params![
+            resource.id,
+            resource.run,
+            resource.kind,
+            resource.name,
+            resource.state,
+            resource.memory_mb as i64,
+            resource.disk_mb as i64,
+            resource.tmpfs_mb as i64,
+            resource.created,
+            released,
+            resource.used.memory_mb.map(|mb| mb as i64),
+            resource.used.disk_mb.map(|mb| mb as i64),
+            resource.used.tmpfs_mb.map(|mb| mb as i64),
+            resource.note
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn import_line(conn: &Connection, mut line: Line, origin: Option<&str>) -> Result<bool, String> {
     if line.schema != 1 || line.kind != "run" {
         return Err(format!("unsupported export line: schema {} kind `{}`", line.schema, line.kind));
@@ -362,33 +393,8 @@ fn import_line(conn: &Connection, mut line: Line, origin: Option<&str>) -> Resul
     for sample in line.samples {
         store::add_sample(conn, &view.id, &sample)?;
     }
-    for mut resource in line.resources {
-        // What another machine still holds claims nothing here.
-        if resource.released.is_none() {
-            resource.state = format!("remote-{}", resource.state);
-        }
-        let released = resource.released.unwrap_or_else(now);
-        conn.execute(
-            "INSERT OR IGNORE INTO resources (id, run, kind, name, token, state, memory_mb, disk_mb, tmpfs_mb, created, released, used_memory_mb, used_disk_mb, used_tmpfs_mb, note)
-             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-            rusqlite::params![
-                resource.id,
-                resource.run,
-                resource.kind,
-                resource.name,
-                resource.state,
-                resource.memory_mb as i64,
-                resource.disk_mb as i64,
-                resource.tmpfs_mb as i64,
-                resource.created,
-                released,
-                resource.used.memory_mb.map(|mb| mb as i64),
-                resource.used.disk_mb.map(|mb| mb as i64),
-                resource.used.tmpfs_mb.map(|mb| mb as i64),
-                resource.note
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+    for resource in line.resources {
+        import_resource(conn, resource)?;
     }
     for incident in line.incidents {
         conn.execute(

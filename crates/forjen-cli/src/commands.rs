@@ -8,6 +8,9 @@ use forjen_contract::exit;
 use forjen_contract::pack::Remediation;
 use forjen_contract::profile::{ExecClass, Profile, day_number};
 use forjen_contract::report::{CheckReport, Verdict};
+use forjen_contract::run::{HostView, Snapshot};
+use forjen_engine::authority::{Authority, Scope};
+use forjen_engine::config::Config;
 use forjen_static::cache::Cache;
 use forjen_static::diagnose;
 use forjen_static::policy::Policy;
@@ -479,20 +482,8 @@ impl Doctor<'_> {
             Err(why) => return self.say(false, why),
             Ok(queue) => queue,
         };
-        let whose = match queue.scope {
-            forjen_engine::authority::Scope::Machine => format!("of every user of this machine ({})", forjen_engine::authority::SYSTEM_FILE),
-            forjen_engine::authority::Scope::User => "of this user".to_string(),
-            forjen_engine::authority::Scope::Isolated => {
-                format!("apart ({}): it does not see this machine's other runs", forjen_engine::authority::ISOLATED_ENV)
-            }
-        };
-        self.say(true, format!("queue {}, {whose}", queue.dir.display()));
-        let settings = forjen_engine::config::settings_file(&queue.dir);
-        let inside = queue.dir.join("config.toml");
-        if settings != inside && std::fs::symlink_metadata(&inside).is_ok() {
-            // Whoever may use the queue can write there: what it says is nobody's instruction.
-            self.say(false, format!("{} is not read: the settings of a queue its users share are {}", inside.display(), settings.display()));
-        }
+        self.queue_owner(&queue);
+        self.queue_settings(&queue);
         let config = match forjen_engine::config::Config::load(&queue.dir) {
             Err(why) => return self.say(false, why),
             Ok(config) => config,
@@ -501,9 +492,38 @@ impl Doctor<'_> {
             Err(why) => return self.say(false, format!("engine state: {why}")),
             Ok(picture) => picture,
         };
+        self.queue_neighbours(&queue, &picture);
+        self.machine_measures(&picture.host);
+        self.engine_holds(&config, &picture);
+    }
+
+    /// Which queue this machine uses and whose it is.
+    fn queue_owner(&mut self, queue: &Authority) {
+        let whose = match queue.scope {
+            Scope::Machine => format!("of every user of this machine ({})", forjen_engine::authority::SYSTEM_FILE),
+            Scope::User => "of this user".to_string(),
+            Scope::Isolated => {
+                format!("apart ({}): it does not see this machine's other runs", forjen_engine::authority::ISOLATED_ENV)
+            }
+        };
+        self.say(true, format!("queue {}, {whose}", queue.dir.display()));
+    }
+
+    /// Where the queue's settings are read from, and a settings file inside it that is ignored.
+    fn queue_settings(&mut self, queue: &Authority) {
+        let settings = forjen_engine::config::settings_file(&queue.dir);
+        let inside = queue.dir.join("config.toml");
+        if settings != inside && std::fs::symlink_metadata(&inside).is_ok() {
+            // Whoever may use the queue can write there: what it says is nobody's instruction.
+            self.say(false, format!("{} is not read: the settings of a queue its users share are {}", inside.display(), settings.display()));
+        }
+    }
+
+    /// Its maintenance, and the queues of other users that this one cannot see or count.
+    fn queue_neighbours(&mut self, queue: &Authority, picture: &Snapshot) {
         let (fine, maintenance) = crate::schedule::standing(&queue.dir);
         self.say(fine, maintenance);
-        if queue.scope == forjen_engine::authority::Scope::User && forjen_engine::procs::others_hidden() {
+        if queue.scope == Scope::User && forjen_engine::procs::others_hidden() {
             // A queue of another user is found by its supervisor's process: here it cannot be seen.
             let how = format!("declare one queue in {} for every user", forjen_engine::authority::SYSTEM_FILE);
             self.say(
@@ -517,7 +537,10 @@ impl Doctor<'_> {
             let how = format!("declare one in {} for every user", forjen_engine::authority::SYSTEM_FILE);
             self.say(false, format!("another FORJEN queue runs work on this machine (supervisor {}, {}): {how}", other.pid, other.user));
         }
-        let host = &picture.host;
+    }
+
+    /// What is measured about the machine: cores and memory, and what cannot be measured here.
+    fn machine_measures(&mut self, host: &HostView) {
         let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
         let limits = if host.limited_by.is_empty() { String::new() } else { format!(" (limited by {})", host.limited_by) };
         self.say(true, format!("machine: {} cores, memory {} of {} available{limits}", host.cores, known(host.available_mb), known(host.total_mb)));
@@ -526,9 +549,12 @@ impl Doctor<'_> {
         if !host.unknown.is_empty() {
             self.say(true, format!("not measurable on this platform: {}", host.unknown.join(", ")));
         }
-        let capacity = &picture.capacity;
+    }
+
+    /// What the engine holds: its slots, the engines it shares the machine with and the runs it has open.
+    fn engine_holds(&mut self, config: &Config, picture: &Snapshot) {
         let admission = if config.enabled {
-            format!("{} background slot(s), role {}", capacity.slots_total, picture.role)
+            format!("{} background slot(s), role {}", picture.capacity.slots_total, picture.role)
         } else {
             "off (config.toml): runs are recorded and never wait".to_string()
         };
