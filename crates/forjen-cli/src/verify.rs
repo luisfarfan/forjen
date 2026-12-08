@@ -11,6 +11,7 @@ use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
 use forjen_contract::finding::{Allowed, Finding};
 use forjen_contract::profile::{CheckDecl, CheckKind, ExecClass, FindingsBase, FindingsSource, Profile};
 use forjen_contract::report::{Quality, Tool, Verdict, VerifyReport};
+use forjen_static::cache::Cache;
 use forjen_static::diff::Tree;
 use forjen_static::packs::sha256_hex;
 use forjen_static::policy::{Policy, globs};
@@ -630,7 +631,8 @@ impl Verifier<'_> {
         report.base = base_rev.as_ref().map_or(EMPTY_TREE, |r| r.label()).to_string();
         // The rules of the base govern: a change cannot loosen what it is judged by.
         let governing = base_profile.clone().or_else(|| head_profile.clone()).map_or_else(|| Profile::from_toml("schema = 1"), Ok)?;
-        let policy = Policy::new(governing, &today)?;
+        let mut policy = Policy::new(governing, &today)?;
+        policy.cache = Cache::from_env(self.opts.fresh);
 
         let coverage = crate::reports::load(&self.ctx.root, &self.opts.coverage, &policy.profile.coverage)?;
         let store = Store::new(&self.ctx.repo_state());

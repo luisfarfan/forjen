@@ -10,12 +10,13 @@ Every command accepts `-C DIR`. Exit codes are the contract:
 
 `forjen run` returns the exit code of the command it ran.
 
-## `forjen check [--json]`
+## `forjen check [--fresh] [--json]`
 
 Reads the repository and reports: stacks, the commands it found (none is run), the kinds of
 verification that are missing, code size per language, debt (what is over its limits today), hotspots
 (over the limits *and* changing often), duplication, the state of the harness and what it could not
-see. Works outside git. Always exits `0` unless it cannot read the directory.
+see. Works outside git. Always exits `0` unless it cannot read the directory. `--fresh` analyzes every
+file again instead of reusing the analysis cache.
 
 ## `forjen init [--mode versioned|local] [--agents a,b] [--dry-run] [--yes]`
 
@@ -30,7 +31,8 @@ merge-base with the integration branch.
 
 - `--static`: quality and policy only. Runs none of the project's commands. Fast enough for a hook.
 - `--only CHECK`: a partial run. Certifies nothing.
-- `--fresh`: ignore remembered passes and certifications.
+- `--fresh`: ignore remembered passes and certifications, and analyze every file again instead of reusing
+  the analysis cache (what is found is still kept).
 - `--head REV` (with `--static`): judge a commit from history instead of what is checked out. Nothing is
   checked out and nothing is written. This is how a past change is replayed, for instance to compare
   FORJEN with another gate before adopting it.
@@ -111,3 +113,21 @@ max_wait_secs = 1800
 ```
 
 `FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs.
+
+## The analysis cache
+
+`verify` and `check` keep what the analyzer found in each file under
+`${FORJEN_CACHE_DIR:-${XDG_CACHE_HOME:-~/.cache}/forjen}/analysis/v1/`, so that the next run does not
+parse the same bytes again. An entry is keyed by the language definition (with the version of FORJEN),
+what in the path changes the result (the grammar an extension selects, `__init__.py`), the limits the
+analyzer ran with and the file's bytes, so a hit is exactly what analyzing would give: nothing is trusted
+by file name or date. Entries are written atomically; any trouble with the cache (a corrupt entry, a
+read-only or full disk, no home directory) is a miss, never an error. A file that could not be analyzed
+is not kept.
+
+- `--fresh` ignores what is kept (and writes what it finds).
+- `FORJEN_CACHE=off` neither reads nor writes it.
+- The directory is bounded: 512 MiB by default (`FORJEN_CACHE_MAX_MIB` changes it). Past the cap the
+  oldest entries, by modification time (a hit refreshes it), are removed, at most once per process and
+  only after a run that added entries; a size estimate kept next to them says when the directory needs
+  to be scanned at all. Deleting the directory is always safe.

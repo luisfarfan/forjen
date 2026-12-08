@@ -2,6 +2,7 @@
 //! or writing to it.
 
 pub mod analyze;
+pub mod cache;
 pub mod change;
 mod change_coverage;
 pub mod clones;

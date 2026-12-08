@@ -6,6 +6,7 @@ use forjen_contract::profile::{Exception, Profile, Rule};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::analyze::Limits;
+use crate::cache::Cache;
 use crate::lang::{Lang, Languages};
 use crate::packs::{self, PolicyDefaults};
 
@@ -30,6 +31,8 @@ pub struct Policy {
     pub defaults: PolicyDefaults,
     /// ISO date used to expire exceptions and quarantines.
     pub today: String,
+    /// Where analyses are kept. Off unless the caller turns it on: judging is a pure function of its inputs.
+    pub cache: Cache,
     include: Option<GlobSet>,
     exclude: GlobSet,
     always_excluded: GlobSet,
@@ -67,6 +70,7 @@ impl Policy {
             generated: globs(&sources.generated)?,
             language_tests,
             today: today.into(),
+            cache: Cache::off(),
             profile,
             languages,
             defaults,

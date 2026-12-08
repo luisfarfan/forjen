@@ -11,6 +11,7 @@ use forjen_contract::exit;
 use forjen_contract::pack::Remediation;
 use forjen_contract::profile::{ExecClass, Profile};
 use forjen_contract::report::{CheckReport, Verdict};
+use forjen_static::cache::Cache;
 use forjen_static::diagnose;
 use forjen_static::policy::Policy;
 use forjen_static::vcs::Rev;
@@ -121,12 +122,13 @@ pub fn locked_packs(names: &[String]) -> Result<Vec<forjen_contract::lock::Locke
     Ok(out)
 }
 
-pub fn diagnose(ctx: &Ctx, extra_packs: &[String]) -> Result<CheckReport, String> {
+pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckReport, String> {
     let stacks = stacks_for(&packs_in_use(ctx, extra_packs))?;
-    let policy = match ctx.profile()? {
+    let mut policy = match ctx.profile()? {
         Some(profile) => Policy::new(profile, &context::today())?,
         None => Policy::default_for(&context::today()),
     };
+    policy.cache = Cache::from_env(fresh);
     let paths = match &ctx.repo {
         Some(repo) => repo.paths(&Rev::Worktree)?,
         None => safe::walk(&ctx.root, &|path| !policy.outside_dependencies(path)),
@@ -148,8 +150,8 @@ pub fn diagnose(ctx: &Ctx, extra_packs: &[String]) -> Result<CheckReport, String
     })
 }
 
-pub fn check(ctx: &Ctx, json: bool) -> Result<i32, String> {
-    let report = diagnose(ctx, &[])?;
+pub fn check(ctx: &Ctx, json: bool, fresh: bool) -> Result<i32, String> {
+    let report = diagnose(ctx, &[], fresh)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
@@ -171,7 +173,8 @@ pub fn measure(ctx: &Ctx, files: &[String], json: bool) -> Result<i32, String> {
         }
         sources.push((file.clone(), text));
     }
-    let analyses = forjen_static::analyze::analyze_many(&languages, &sources, &forjen_static::analyze::Limits::default());
+    let analyses =
+        forjen_static::analyze::analyze_many(&languages, &sources, &forjen_static::analyze::Limits::default(), &forjen_static::cache::Cache::off());
     if json {
         println!("{}", serde_json::to_string_pretty(&analyses).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);
@@ -667,7 +670,7 @@ pub fn pack_add(dir: &Path) -> Result<i32, String> {
 /// no paths, no environment.
 pub fn pack_save(ctx: &Ctx, name: &str) -> Result<i32, String> {
     let profile: Profile = ctx.profile()?.ok_or("no profile here: there is nothing to save")?;
-    let report = diagnose(ctx, &[])?;
+    let report = diagnose(ctx, &[], false)?;
     let markers: Vec<String> = report.stacks.iter().flat_map(|s| s.evidence.iter()).filter(|p| !p.contains('/')).cloned().collect();
     if markers.is_empty() || profile.checks.is_empty() {
         return Err("nothing to save: the pack needs at least one declared check and one recognizable file at the root (a manifest)".into());
