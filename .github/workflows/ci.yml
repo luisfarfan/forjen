@@ -57,3 +57,11 @@ jobs:
           else
             ./target/debug/forjen verify --fresh
           fi
+      - name: memory limit and kernel kill, isolated in a container
+        run: |
+          # A real kernel kills a real process for memory, inside a container with its own limit: the
+          # runner itself is never put under pressure.
+          docker run --rm --memory=256m --memory-swap=256m \
+            -v "$PWD/target/debug/forjen:/usr/local/bin/forjen:ro" \
+            -v "$PWD/scripts/evidence:/evidence:ro" \
+            ubuntu:24.04 sh /evidence/linux-memory-limit.sh
