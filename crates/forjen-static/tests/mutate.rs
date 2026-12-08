@@ -198,7 +198,10 @@ fn a_declared_function_that_left_its_path_is_missing() {
     assert!(plan.run.is_empty());
     let gone = &plan.missing[0];
     assert_eq!((gone.path.as_str(), gone.entity.as_str(), gone.invariant.as_str()), ("a.py", "take", "stock"));
-    assert_eq!(gone.message, "critical function take left a.py (moved, renamed or deleted): update mutation.targets in the same change");
+    assert_eq!(
+        gone.message,
+        "critical function take left a.py (moved or renamed: update mutation.targets in the same change; deleted: stop declaring it first, in a change of its own)"
+    );
     let deleted = make_plan(&langs, &declared("a.py", &["take"]), &tree(&[]), Some(&tree(&[("a.py", TWO)])));
     assert_eq!(deleted.missing.len(), 1);
     let never = make_plan(&langs, &declared("a.py", &["nope"]), &tree(&[("a.py", TWO)]), Some(&tree(&[("a.py", TWO)])));

@@ -712,7 +712,16 @@ impl Verifier<'_> {
         let touches_code = judged.change.differing().iter().chain(judged.change.deleted.iter()).any(|p| policy.measured(p));
         match (&base_profile, &head_profile) {
             (Some(before), Some(after)) => {
-                report.policy = policy_delta::deltas(before, after, &policy.languages);
+                // A function a target named is looked for in the code of the change, measured or not.
+                let still_there = |path: &str, function: &str| {
+                    let text = head_tree.get(path).cloned().or_else(|| repo.read(&head, &[path.to_string()]).ok()?.remove(path));
+                    let parsed = text.and_then(|text| {
+                        forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.has(function))
+                    });
+                    // What cannot be read is not shown to have left.
+                    parsed.unwrap_or(true)
+                };
+                report.policy = policy_delta::deltas(before, after, &policy.languages, &still_there);
                 findings.extend(policy_delta::judge(&report.policy, before, Some(after), touches_code));
             }
             (Some(before), None) => findings.extend(policy_delta::judge(&[], before, None, touches_code)),

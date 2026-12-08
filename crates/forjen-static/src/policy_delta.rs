@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::finding::{Finding, State};
-use forjen_contract::profile::{Profile, Rule};
+use forjen_contract::profile::{Mutation, Profile, Rule};
 use forjen_contract::report::{PolicyDelta, PolicyDirection};
 
 use crate::lang::Languages;
@@ -30,7 +30,10 @@ fn lists(out: &mut Vec<PolicyDelta>, name: &str, base: &[String], head: &[String
     }
 }
 
-pub fn deltas(base: &Profile, head: &Profile, languages: &Languages) -> Vec<PolicyDelta> {
+/// Whether the code of the change still has the function a mutation target named: `(path, function)`.
+pub type StillThere<'a> = &'a dyn Fn(&str, &str) -> bool;
+
+pub fn deltas(base: &Profile, head: &Profile, languages: &Languages, still_there: StillThere<'_>) -> Vec<PolicyDelta> {
     let mut out = Vec::new();
     // An empty include means "everything": going from a list to nothing widens the scope.
     match (base.sources.include.is_empty(), head.sources.include.is_empty()) {
@@ -44,6 +47,8 @@ pub fn deltas(base: &Profile, head: &Profile, languages: &Languages) -> Vec<Poli
     limits(&mut out, base, head, languages);
     rules(&mut out, base, head);
     checks(&mut out, base, head);
+    coverage(&mut out, base, head);
+    mutation(&mut out, base, head, still_there);
     let key = |p: &forjen_contract::profile::Protected| format!("{} {} {:?} {}", p.path, p.regex, p.direction, p.items);
     lists(&mut out, "protected", &base.protected.iter().map(key).collect::<Vec<_>>(), &head.protected.iter().map(key).collect::<Vec<_>>(), Tightens);
     let forbidden = |p: &Profile| p.boundaries.iter().flat_map(|b| b.forbidden.iter().map(|f| format!("{} -> {}", f.from, f.to))).collect::<Vec<_>>();
@@ -138,6 +143,70 @@ fn thresholds(out: &mut Vec<PolicyDelta>, what: &str, old: &Rule, new: &Rule) {
     }
 }
 
+/// A report the profile names is evidence every verification needs: one that cannot read it does not
+/// pass. Naming it no longer is what would let a change through without it.
+fn coverage(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile) {
+    let reports = [
+        ("coverage.report", &base.coverage.report, &head.coverage.report),
+        ("coverage.base_report", &base.coverage.base_report, &head.coverage.base_report),
+    ];
+    for (what, old, new) in reports {
+        match (old.is_empty(), new.is_empty()) {
+            (false, true) => out.push(delta(what, Loosens, format!("{old} is no longer asked for: a change would pass without it"))),
+            (true, false) => out.push(delta(what, Tightens, format!("{new} is asked for from the next change"))),
+            (false, false) if old != new => out.push(delta(what, Neutral, format!("{old} → {new}"))),
+            _ => {}
+        }
+    }
+}
+
+type Critical<'a> = BTreeMap<(&'a str, &'a str), (&'a str, &'a str)>;
+
+/// The critical functions a profile declares: `(path, function)` to `(invariant, test)`.
+fn critical(mutation: &Mutation) -> Critical<'_> {
+    let mut out = Critical::new();
+    for target in &mutation.targets {
+        for function in &target.functions {
+            out.insert((&target.path, function), (&target.invariant, &target.test));
+        }
+    }
+    out
+}
+
+/// A critical function stops being one only by a decision. The exception is the function that moved or
+/// was renamed in this very change: it left its place in the code, and the change declares another
+/// under the same invariant.
+fn mutation(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile, still_there: StillThere<'_>) {
+    let none = Mutation::default();
+    let (old, new) = (base.mutation.as_ref().unwrap_or(&none), head.mutation.as_ref().unwrap_or(&none));
+    let (before, after) = (critical(old), critical(new));
+    // The score is of the functions it protects: with none on one side there is nothing to compare.
+    if !before.is_empty() && !after.is_empty() && old.min_score != new.min_score {
+        let direction = if new.min_score < old.min_score { Loosens } else { Tightens };
+        out.push(delta("mutation.min_score", direction, format!("{} → {}", old.min_score, new.min_score)));
+    }
+    let mut arrived: Vec<(&(&str, &str), &str)> =
+        after.iter().filter(|(key, _)| !before.contains_key(*key)).map(|(key, (invariant, _))| (key, *invariant)).collect();
+    for ((path, function), (invariant, _)) in before.iter().filter(|(key, _)| !after.contains_key(*key)) {
+        let successor = if still_there(path, function) { None } else { arrived.iter().position(|(_, theirs)| theirs == invariant) };
+        match successor {
+            Some(index) => {
+                let ((to_path, to_function), _) = arrived.remove(index);
+                out.push(delta("mutation.targets", Neutral, format!("{path} {function} ({invariant}) is now {to_path} {to_function}")));
+            }
+            None => out.push(delta("mutation.targets", Loosens, format!("{path} {function} ({invariant}) is no longer a critical function"))),
+        }
+    }
+    for ((path, function), invariant) in arrived {
+        out.push(delta("mutation.targets", Tightens, format!("{path} {function} ({invariant}) is a critical function now")));
+    }
+    for (key, (invariant, test)) in &before {
+        if after.get(key).is_some_and(|(theirs, command)| theirs != invariant || command != test) {
+            out.push(delta("mutation.targets", Neutral, format!("{} {}: the command that proves it, or what it protects, changed", key.0, key.1)));
+        }
+    }
+}
+
 fn checks(out: &mut Vec<PolicyDelta>, base: &Profile, head: &Profile) {
     let old: BTreeMap<&String, _> = base.checks.iter().map(|c| (&c.id, c)).collect();
     let new: BTreeMap<&String, _> = head.checks.iter().map(|c| (&c.id, c)).collect();
@@ -225,7 +294,51 @@ mod tests {
     }
 
     fn directions(base: &str, head: &str) -> Vec<(String, PolicyDirection)> {
-        deltas(&profile(base), &profile(head), &Languages::core()).into_iter().map(|d| (d.what, d.direction)).collect()
+        deltas(&profile(base), &profile(head), &Languages::core(), &|_, _| true).into_iter().map(|d| (d.what, d.direction)).collect()
+    }
+
+    fn target(path: &str, functions: &str, invariant: &str) -> String {
+        format!("[[mutation.targets]]\npath = \"{path}\"\nfunctions = [{functions}]\ntest = \"pytest\"\ninvariant = \"{invariant}\"\n")
+    }
+
+    #[test]
+    fn a_critical_function_stops_being_one_only_by_a_decision() {
+        let money = target("money.py", "\"round_up\", \"total\"", "money");
+        let what = |list: Vec<(String, PolicyDirection)>| list.into_iter().map(|(_, direction)| direction).collect::<Vec<_>>();
+        assert_eq!(what(directions(&money, "")), [Loosens, Loosens], "the whole section removed");
+        assert_eq!(what(directions(&money, &target("money.py", "\"total\"", "money"))), [Loosens]);
+        assert_eq!(what(directions(&money, &format!("{money}{}", target("stock.py", "\"take\"", "stock")))), [Tightens]);
+        assert_eq!(what(directions(&money, &money.replace("pytest", "true"))), [Neutral, Neutral], "the proof changed: seen in the report");
+        let score = |value: &str| format!("[mutation]\nmin_score = {value}\n{money}");
+        assert_eq!(directions(&score("0.8"), &score("0.5")), [("mutation.min_score".to_string(), Loosens)]);
+        assert_eq!(directions(&score("0.8"), &score("0.9")), [("mutation.min_score".to_string(), Tightens)]);
+        assert_eq!(directions(&money, &score("0.5")), [("mutation.min_score".to_string(), Loosens)], "0.8 is the score nobody wrote");
+        assert!(directions("[mutation]\nmin_score = 0.1\n", "[mutation]\nmin_score = 0.9\n").is_empty(), "a score of no function");
+    }
+
+    #[test]
+    fn a_critical_function_that_moved_is_followed_and_one_that_was_dropped_is_not() {
+        let renamed = target("money.py", "\"round_half_up\", \"total\"", "money");
+        let moved = |gone: bool, head: &str| {
+            let base = target("money.py", "\"round_up\", \"total\"", "money");
+            deltas(&profile(&base), &profile(head), &Languages::core(), &|_, function| !(gone && function == "round_up"))
+                .into_iter()
+                .map(|d| d.direction)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(moved(true, &renamed), [Neutral], "renamed in the code and in the profile at once");
+        assert_eq!(moved(false, &renamed), [Loosens, Tightens], "still in the code: it was dropped, and another one added");
+        assert_eq!(moved(true, &target("money.py", "\"total\"", "money")), [Loosens], "gone, and nothing declared in its place");
+        let elsewhere = format!("{}{}", target("money.py", "\"total\"", "money"), target("stock.py", "\"take\"", "stock"));
+        assert_eq!(moved(true, &elsewhere), [Loosens, Tightens], "what arrived protects something else");
+    }
+
+    #[test]
+    fn a_report_the_profile_asks_for_is_not_dropped_quietly() {
+        let asked = "[coverage]\nreport = \"coverage.json\"\nbase_report = \"base.json\"\n";
+        assert_eq!(directions(asked, ""), [("coverage.report".to_string(), Loosens), ("coverage.base_report".to_string(), Loosens)]);
+        assert_eq!(directions("", "[coverage]\nreport = \"coverage.json\"\n"), [("coverage.report".to_string(), Tightens)]);
+        assert_eq!(directions(asked, &asked.replace("coverage.json", "out/lcov.info")), [("coverage.report".to_string(), Neutral)]);
     }
 
     #[test]
@@ -250,7 +363,7 @@ mod tests {
         let signed = format!("{loose}[[policy_change]]\ndate = \"2026-06-01\"\nowner = \"lead\"\nreason = \"parser tables\"\n");
         let run = |head: &str, code: bool| {
             let head = profile(head);
-            judge(&deltas(&base, &head, &Languages::core()), &base, Some(&head), code).len()
+            judge(&deltas(&base, &head, &Languages::core(), &|_, _| true), &base, Some(&head), code).len()
         };
         assert_eq!(run(loose, false), 1, "unsigned");
         assert_eq!(run(&signed, true), 1, "signed but mixed with code");

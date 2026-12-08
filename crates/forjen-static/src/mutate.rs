@@ -607,7 +607,7 @@ fn left(declared: &Declared) -> Missing {
         entity: declared.function.clone(),
         invariant: declared.invariant.clone(),
         message: format!(
-            "critical function {} left {} (moved, renamed or deleted): update mutation.targets in the same change",
+            "critical function {} left {} (moved or renamed: update mutation.targets in the same change; deleted: stop declaring it first, in a change of its own)",
             declared.function, declared.path
         ),
     }

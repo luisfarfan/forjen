@@ -46,11 +46,13 @@ pub struct Args {
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32, String> {
     let started = Instant::now();
     let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
-    let mutation = profile.mutation.clone().unwrap_or_default();
+    let mut mutation = profile.mutation.clone().unwrap_or_default();
     let mut report = skeleton(ctx, args.base.as_deref())?;
+    let dropped = govern(ctx, &report.base, &mut mutation)?;
     if let Err(why) = execute(ctx, &profile, &mutation, &mut report) {
         report.error = Some(why);
     }
+    report.missing.extend(dropped);
     verdict(&mut report, &mutation, started);
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
@@ -58,6 +60,47 @@ pub fn run(ctx: &Ctx, args: Args) -> Result<i32, String> {
         print_text(&report, &mutation);
     }
     Ok(report.exit_code)
+}
+
+/// With a base, what the base declared governs as well: a change is not judged by a score it lowered
+/// itself. Returned: the functions the base called critical that the change stopped declaring while
+/// keeping them. Their tests are commands of the base, which nobody approved here: they are not run,
+/// and the change fails for what it did.
+fn govern(ctx: &Ctx, base: &str, mutation: &mut Mutation) -> Result<Vec<MissingFunction>, String> {
+    let mut dropped = Vec::new();
+    let (Some(repo), false) = (&ctx.repo, base.is_empty()) else {
+        return Ok(dropped);
+    };
+    let file = forjen_static::policy_delta::PROFILE_FILE;
+    let Some(text) = repo.read(&Rev::Commit(base.to_string()), &[file.to_string()])?.remove(file) else {
+        return Ok(dropped);
+    };
+    let Some(before) = Profile::from_toml(&text).map_err(|e| format!("{file} (base): {e}"))?.mutation else {
+        return Ok(dropped);
+    };
+    if before.targets.is_empty() {
+        return Ok(dropped);
+    }
+    mutation.min_score = mutation.min_score.max(before.min_score);
+    let languages = Languages::core();
+    for target in &before.targets {
+        let declared = |function: &String| mutation.targets.iter().any(|t| t.path == target.path && t.functions.contains(function));
+        let source = safe::read_text(&ctx.root, &target.path, safe::MAX_FILE_BYTES);
+        let parsed = source.as_deref().and_then(|text| Source::parse(languages.for_path(&target.path)?, &target.path, text).ok());
+        // One that left its place is the profile's to follow; one still there was only disowned.
+        for function in target.functions.iter().filter(|function| !declared(function) && parsed.as_ref().is_some_and(|s| s.has(function))) {
+            dropped.push(MissingFunction {
+                path: target.path.clone(),
+                entity: function.clone(),
+                invariant: target.invariant.clone(),
+                message: format!(
+                    "critical function {function} is still in {} and this change stopped declaring it: a function stops being critical in a change of its own, that touches only the profile and says who decided it",
+                    target.path
+                ),
+            });
+        }
+    }
+    Ok(dropped)
 }
 
 fn skeleton(ctx: &Ctx, base: Option<&str>) -> Result<MutationReport, String> {

@@ -503,6 +503,53 @@ fn a_change_cannot_loosen_the_rules_it_is_judged_by() {
 }
 
 #[test]
+fn a_change_cannot_drop_the_evidence_it_owes_nor_the_functions_it_must_prove() {
+    let targets = "\n[mutation]\nmin_score = 0.8\n\n[[mutation.targets]]\npath = \"src/app.py\"\nfunctions = [\"add\"]\ntest = \"sh check.sh\"\ninvariant = \"money\"\n";
+    let owed = format!("schema = 1\n\n[coverage]\nreport = \"coverage.json\"\n{targets}");
+    let s = Sandbox::project(&owed);
+    let findings = |s: &Sandbox| {
+        let report = s.forjen(&["verify", "--static", "--json"]).json();
+        let all = report["quality"]["findings"].as_array().unwrap().clone();
+        all.iter().map(|f| (f["rule"].as_str().unwrap().to_string(), f["entity"].as_str().unwrap().to_string())).collect::<Vec<_>>()
+    };
+    let loosening = |what: &str| ("policy-loosening".to_string(), what.to_string());
+    // The report the profile names is owed by every verification: without it there is no verdict.
+    let without = s.forjen(&["verify", "--static"]);
+    assert_eq!(without.code, 126, "{}", without.out);
+    assert!(without.out.contains("coverage report") && without.out.contains("coverage.json"), "{}", without.out);
+    let root = s.repo().canonicalize().unwrap();
+    s.write("coverage.json", &format!(r#"{{"files": {{"{}/src/app.py": {{"executed_lines": [1, 2], "missing_lines": []}}}}}}"#, root.display()));
+    assert_eq!(s.forjen(&["verify", "--static"]).code, 0);
+
+    // Not naming the report any more, asking less of the tests, or no longer calling the function critical.
+    s.write("forjen.toml", &owed.replace("[coverage]\nreport = \"coverage.json\"\n", ""));
+    assert_eq!(findings(&s), [loosening("coverage.report")]);
+    s.write("forjen.toml", &owed.replace("min_score = 0.8", "min_score = 0.2"));
+    assert_eq!(findings(&s), [loosening("mutation.min_score")]);
+    s.write("forjen.toml", &owed.replace(targets, ""));
+    assert_eq!(findings(&s), [loosening("mutation.targets")]);
+    let said = s.forjen(&["verify", "--static"]).out;
+    assert!(said.contains("src/app.py add (money) is no longer a critical function"), "{said}");
+
+    // Renamed in the code and in the profile at once: followed, and shown in the report.
+    s.write("src/app.py", &SIMPLE.replace("def add", "def plus"));
+    s.write("forjen.toml", &owed.replace("\"add\"", "\"plus\""));
+    let renamed = s.forjen(&["verify", "--static", "--json"]);
+    assert_eq!(renamed.code, 0, "{}", renamed.out);
+    let policy = renamed.json()["policy"].clone();
+    assert_eq!((policy[0]["what"].as_str(), policy[0]["direction"].as_str()), (Some("mutation.targets"), Some("neutral")), "{policy}");
+    // Renamed in the code and dropped from the profile: a decision, which a change with code cannot carry.
+    s.write(
+        "forjen.toml",
+        &format!("{}\n[[policy_change]]\ndate = \"2026-06-01\"\nowner = \"lead\"\nreason = \"no longer money\"\n", owed.replace(targets, "")),
+    );
+    assert_eq!(findings(&s), [loosening("mutation.targets")]);
+    // The decision alone, signed, with the function still there, goes through.
+    s.write("src/app.py", SIMPLE);
+    assert_eq!(s.forjen(&["verify", "--static"]).code, 0);
+}
+
+#[test]
 fn a_pass_that_proves_nothing_is_not_a_pass() {
     let vacuous = PROFILE
         .replace("sh check.sh", "true")
