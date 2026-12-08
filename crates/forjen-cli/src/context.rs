@@ -1,5 +1,6 @@
 //! Where a command runs: the repository, its profile, and the places FORJEN keeps its own state.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -38,11 +39,14 @@ fn sha256_of(text: &str) -> String {
 /// Reads the profile a caller named. With `sha256`, the file must be exactly those bytes: one that was
 /// rewritten after its caller wrote it is refused, not obeyed.
 pub fn read_given(path: &Path, sha256: Option<&str>) -> Result<Chosen, String> {
-    let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
-    if size > forjen_static::safe::MAX_FILE_BYTES {
-        return Err(format!("{} is {size} bytes: too large to be a profile", path.display()));
+    // Read through a limit: a file that grows while it is read is refused, not swallowed.
+    let limit = forjen_static::safe::MAX_FILE_BYTES;
+    let mut text = String::new();
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let read = file.take(limit + 1).read_to_string(&mut text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if read as u64 > limit {
+        return Err(format!("{} is larger than {limit} bytes: too large to be a profile", path.display()));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let found = sha256_of(&text);
     if let Some(wanted) = sha256.filter(|wanted| !wanted.eq_ignore_ascii_case(&found)) {
         return Err(format!(
