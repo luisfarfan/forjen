@@ -1,0 +1,40 @@
+description = "Disabling one mypy error code, a pyright report or branch coverage is a suppression too, in any letter case; the file-wide ones are never justified."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+
+[base]
+"app/m.py" = '''
+def pick(flag):
+    return 1 if flag else 2
+'''
+"app/n.py" = '''
+X = 1
+'''
+"app/o.py" = '''
+Y = 1
+'''
+
+[head]
+"app/m.py" = '''
+def pick(flag):
+    return 1 if flag else 2  # pragma: no branch
+'''
+"app/n.py" = '''
+# mypy: disable-error-code="arg-type" -- the stubs of the old client are wrong
+X = 1
+'''
+"app/o.py" = '''
+# Pyright: reportGeneralTypeIssues=false
+Y = 1  # NOQA
+'''
+
+[[expect]]
+rule = "suppression"
+path = "app/m.py"
+
+[[expect]]
+rule = "suppression"
+path = "app/n.py"
+
+[[expect]]
+rule = "suppression"
+path = "app/o.py"

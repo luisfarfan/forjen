@@ -59,8 +59,9 @@ keep = [{ parent = "call_expression", field = "function" }, { parent = "new_expr
 
 [suppressions]
 # A directive opens the comment: prose that mentions one is not a suppression.
-patterns = ['^(?://+|/\*+)\s*(?:eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore|oxlint-disable|istanbul ignore|v8 ignore|c8 ignore)']
-unjustifiable = '(?:@ts-nocheck|^/\*+\s*eslint-disable\s*\*/)'
+# `/* eslint rule: off */` configures a rule for the rest of the file: a suppression by another name.
+patterns = ['^(?://+|/\*+)\s*(?:eslint-disable|eslint\s+[\w@/-]+\s*:|@ts-ignore|@ts-expect-error|@ts-nocheck|biome-ignore|oxlint-disable|istanbul ignore|v8 ignore|c8 ignore)']
+unjustifiable = '(?:@ts-nocheck|^/\*+\s*eslint-disable\s*\*/|^/\*+\s*eslint\s+[\w@/-]+\s*:)'
 justified = '(?:eslint-disable(?:-next-line|-line)\s+[@\w/, -]+?\s--\s+\S|@ts-expect-error\s*[:—-]+\s*\S|biome-ignore\s+[\w/]+:\s*\S|oxlint-disable(?:-next-line|-line)\s+[@\w/, -]+?\s--\s+\S)'
 
 [imports]

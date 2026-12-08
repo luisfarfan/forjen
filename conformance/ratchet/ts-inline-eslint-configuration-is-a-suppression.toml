@@ -1,0 +1,17 @@
+description = "Turning an eslint rule off with an inline configuration comment is a suppression, and no reason makes it acceptable."
+origin = "forjen: found replaying real commits beside the gate it was extracted from"
+
+[base]
+"src/a.ts" = '''
+export const a = (value: unknown) => value;
+'''
+
+[head]
+"src/a.ts" = '''
+/* eslint @typescript-eslint/no-explicit-any: off -- the payload is whatever the partner sends */
+export const a = (value: any) => value;
+'''
+
+[[expect]]
+rule = "suppression"
+path = "src/a.ts"

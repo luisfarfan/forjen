@@ -25,7 +25,7 @@ First internal version.
   owners, duplicate-run detection.
 - Guides (start, improve, maintain), remedies per rule, local packs.
 - Versioned JSON Schemas for every document.
-- 110 conformance cases, end-to-end and adversarial test suites.
+- 112 conformance cases, end-to-end and adversarial test suites.
 - `forjen measure`, and metrics calibrated function by function against a reference implementation
   over about 103,000 functions of real code.
 - `forjen verify --head REV --profile FILE`: judging a past commit without checking it out.
@@ -35,3 +35,5 @@ First internal version.
   not appear in any configuration file.
 - Import cycles and boundaries see every run-time import: one inside a function, a lazy `import()`, a
   `require()`. Only imports that exist for the type checker alone close no cycle.
+- Python and TypeScript suppressions cover every way of switching an analyzer off: one mypy error
+  code, a pyright report, branch coverage, an inline eslint configuration comment, in any letter case.

@@ -44,9 +44,21 @@ literal = ["string", "concatenated_string", "integer", "float", "true", "false",
 keep = [{ parent = "call", field = "function" }, { parent = "attribute", field = "attribute" }, { parent = "keyword_argument", field = "name" }]
 
 [suppressions]
-patterns = ['#\s*noqa\b', '#\s*type:\s*ignore', '#\s*pragma:\s*no cover', '#\s*pylint:\s*disable', '#\s*nosec\b', '#\s*pyright:\s*ignore', '#\s*fmt:\s*(?:off|skip)', '#\s*(?:ruff|flake8):\s*noqa\b', '#\s*mypy:\s*ignore-errors', '#\s*pylint:\s*skip-file', '#\s*pyright:\s*basic']
+patterns = [
+    '(?i)#\s*noqa\b',
+    '(?i)#\s*type:\s*ignore',
+    '(?i)#\s*pragma:\s*no\s*(?:cover|branch)',
+    '(?i)#\s*pylint:\s*disable',
+    '(?i)#\s*nosec\b',
+    '(?i)#\s*pyright:\s*ignore',
+    '(?i)#\s*fmt:\s*(?:off|skip)',
+    '(?i)#\s*(?:ruff|flake8):\s*noqa\b',
+    '(?i)#\s*mypy:\s*(?:ignore-errors|disable-error-code)',
+    '(?i)#\s*pylint:\s*skip-file',
+    '(?i)#\s*pyright:\s*(?:basic|report\w+\s*=\s*(?:false|none|warning))',
+]
 # File-wide switches silence a whole module: no reason makes one acceptable.
-unjustifiable = '#\s*(?:(?:ruff|flake8):\s*noqa\b|mypy:\s*ignore-errors|pylint:\s*skip-file|type:\s*ignore\s*$)'
+unjustifiable = '(?i)#\s*(?:(?:ruff|flake8):\s*noqa\b|mypy:\s*(?:ignore-errors|disable-error-code)|pylint:\s*skip-file|pyright:\s*(?:basic|report\w+\s*=)|type:\s*ignore\s*$)'
 # Names what it silences and says why after `--`.
 justified = '(?:noqa:\s*[A-Z]+[0-9]+|ignore\[[\w, -]+\]|disable=[\w, -]+|nosec\s+B[0-9]+|no cover).*\s--\s+\S'
 
