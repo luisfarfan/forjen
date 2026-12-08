@@ -18,7 +18,7 @@ nix = { version = "0.32.0", features = ["fs", "process", "signal", "feature", "h
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.11.3"
 toml = "1.2.3"
 

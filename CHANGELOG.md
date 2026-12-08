@@ -139,6 +139,7 @@ and adds a durable history of everything that ran. What is proven, and where, is
 - A run waiting for a lock of another engine, or for an identical run, wrote an event and a line on the
   terminal at every look (five a second). It writes one per reason; and a run waiting for room says
   why on the terminal whatever the reason, once per reason.
+- A time read back from the ledger could differ from the one written in its last digit.
 - TypeScript: a non-null assertion before a comparison (`a && b()! >= 0`), which the grammar reads as
   `(a && b())! >= 0`, no longer opens a condition of its own in the cognitive complexity.
 - Python: a comment between strings written one after another is a comment, not a line of code, and
