@@ -12,6 +12,11 @@ fn store(home: &Path) -> PathBuf {
     home.join("trust.json")
 }
 
+/// The commands `forjen mutate` runs: each target's test.
+fn mutation_tests(profile: &Profile) -> impl Iterator<Item = &forjen_contract::profile::MutationTarget> {
+    profile.mutation.iter().flat_map(|m| m.targets.iter())
+}
+
 /// Hash of everything FORJEN would execute for this profile: the commands, where they run, the
 /// sentinels they are tested with and the linters that produce findings.
 pub fn fingerprint(profile: &Profile) -> String {
@@ -23,6 +28,7 @@ pub fn fingerprint(profile: &Profile) -> String {
         })
         .collect();
     parts.extend(profile.findings.iter().map(|f| format!("findings\0{}\0{}\0{}", f.tool, f.run, f.cwd)));
+    parts.extend(mutation_tests(profile).map(|t| format!("mutation\0{}\0{}", t.path, t.test)));
     parts.sort();
     sha256_hex(parts.join("\n").as_bytes())
 }
@@ -62,6 +68,7 @@ pub fn describe(profile: &Profile) -> Vec<String> {
         .map(|c| format!("{}: `{}`{}", c.id, c.run, if c.cwd.is_empty() { String::new() } else { format!(" (in {})", c.cwd) }))
         .collect();
     out.extend(profile.findings.iter().map(|f| format!("{} findings: `{}`", f.tool, f.run)));
+    out.extend(mutation_tests(profile).map(|t| format!("mutation of {} ({}): `{}`", t.path, t.invariant, t.test)));
     out
 }
 
@@ -82,6 +89,13 @@ mod tests {
         assert!(!is_trusted(home.path(), "/repo", &changed), "a changed command is asked about again");
         let unrelated = Profile::from_toml(&format!("{check}\n[limits.python.source]\ncyclomatic = 10\n")).unwrap();
         assert!(is_trusted(home.path(), "/repo", &unrelated), "limits are not commands");
+        let tested = format!("{check}\n[[mutation.targets]]\npath = \"a.py\"\nfunctions = [\"f\"]\ntest = \"pytest -q a\"\ninvariant = \"money\"\n");
+        let with_mutation = Profile::from_toml(&tested).unwrap();
+        assert!(!is_trusted(home.path(), "/repo", &with_mutation), "a test command of a mutation target is something to approve");
+        grant(home.path(), "/repo", &with_mutation).unwrap();
+        let edited = Profile::from_toml(&tested.replace("pytest -q a", "pytest -q b")).unwrap();
+        assert!(!is_trusted(home.path(), "/repo", &edited), "editing it asks again");
+        assert!(describe(&with_mutation).iter().any(|line| line.contains("pytest -q a")));
         assert!(revoke(home.path(), "/repo").unwrap());
         assert!(!is_trusted(home.path(), "/repo", &profile));
     }

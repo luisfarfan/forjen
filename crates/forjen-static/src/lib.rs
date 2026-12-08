@@ -10,6 +10,7 @@ pub mod discover;
 pub mod graph;
 pub mod instructions;
 pub mod lang;
+pub mod mutate;
 pub mod packs;
 pub mod policy;
 pub mod policy_delta;

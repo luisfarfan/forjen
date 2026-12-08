@@ -12,6 +12,7 @@ mod evidence;
 mod exec;
 mod harness;
 mod materialize;
+mod mutate;
 mod render;
 mod trust;
 mod verify;
@@ -78,6 +79,15 @@ enum Command {
         /// Use this profile where the repository has none.
         #[arg(long, value_name = "FILE")]
         profile: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Break the critical functions the profile declares, one small way at a time, and check that their
+    /// tests notice.
+    Mutate {
+        /// Mutate only the declared functions this change edits, compared with this commit.
+        #[arg(long)]
+        base: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -189,6 +199,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Verify { base, only, static_only, fresh, head, profile, json } => {
             commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, json })
         }
+        Command::Mutate { base, json } => mutate::run(&ctx, mutate::Args { base, json }),
         Command::Measure { files, json } => commands::measure(&ctx, &files, json),
         Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
         Command::Guide { name } => commands::guide(&ctx, &name),

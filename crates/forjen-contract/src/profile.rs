@@ -38,6 +38,9 @@ pub struct Profile {
     pub exceptions: Vec<Exception>,
     #[serde(default, rename = "policy_change", skip_serializing_if = "Vec::is_empty")]
     pub policy_changes: Vec<PolicyChange>,
+    /// Critical functions whose tests must kill the mutants of their code (`forjen mutate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<Mutation>,
 }
 
 impl Profile {
@@ -74,7 +77,7 @@ impl Profile {
         for exc in &self.exceptions {
             exc.validate()?;
         }
-        Ok(())
+        self.mutation.as_ref().map_or(Ok(()), Mutation::validate)
     }
 
     pub fn rule(&self, name: &str) -> Rule {
@@ -383,6 +386,84 @@ pub struct Forbidden {
     pub why: String,
 }
 
+/// Selective mutation testing: the functions that hold critical logic and the tests that must notice
+/// when that logic is broken.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Mutation {
+    /// Share of the mutants of each function that its tests must kill (from 0 to 1).
+    #[serde(default = "default_min_score")]
+    pub min_score: f64,
+    #[serde(default, rename = "targets", skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<MutationTarget>,
+}
+
+impl Default for Mutation {
+    fn default() -> Self {
+        Mutation { min_score: default_min_score(), targets: Vec::new() }
+    }
+}
+
+fn default_min_score() -> f64 {
+    0.8
+}
+
+/// The critical functions of one file and the command that proves their tests.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MutationTarget {
+    /// Repository-relative path of the source file.
+    pub path: String,
+    /// Qualified names as `forjen measure` shows them: `round_half_up`, `Money.__add__`.
+    pub functions: Vec<String>,
+    /// The command line, run through `sh -c` at the repository root of a disposable copy, that has to
+    /// fail for a mutant to count as killed.
+    pub test: String,
+    /// What the functions protect (`money`, `stock`): a label shown with every finding.
+    pub invariant: String,
+}
+
+impl Mutation {
+    fn validate(&self) -> Result<(), String> {
+        if !(0.0..=1.0).contains(&self.min_score) {
+            return Err(format!("mutation.min_score must be between 0 and 1, not {}", self.min_score));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for target in &self.targets {
+            target.validate()?;
+            for function in &target.functions {
+                if !seen.insert((&target.path, function)) {
+                    return Err(format!("mutation target {:?} declares {function:?} twice", target.path));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MutationTarget {
+    fn validate(&self) -> Result<(), String> {
+        let name = format!("mutation target {:?}", self.path);
+        let clean = !self.path.is_empty()
+            && !self.path.starts_with('/')
+            && !self.path.contains(['\\', '\0', '*', '?', '[', '{'])
+            && self.path.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+        if !clean {
+            return Err(format!("{name} must be a repository-relative path to one file"));
+        }
+        if self.functions.is_empty() || self.functions.iter().any(|f| f.trim().is_empty()) {
+            return Err(format!("{name} must name the functions that hold the logic"));
+        }
+        if self.test.trim().is_empty() {
+            return Err(format!("{name} needs the test command that must fail for a mutant to count as killed"));
+        }
+        if self.invariant.trim().is_empty() {
+            return Err(format!("{name} needs an invariant: a label for what its functions protect"));
+        }
+        Ok(())
+    }
+}
+
 /// A finding the project accepts for a while. It has an owner and an end.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -495,6 +576,28 @@ expect = "test_forjen_canary"
         assert_eq!(Profile::from_toml(&p.to_toml()).unwrap(), p);
         let twice = format!("{text}\n[[check]]\nid = \"test\"\nkind = \"lint\"\nrun = \"ruff check\"\n");
         assert!(Profile::from_toml(&twice).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn mutation_targets_are_checked_when_the_profile_is_read() {
+        let good = "schema = 1\n[mutation]\nmin_score = 0.9\n[[mutation.targets]]\npath = \"src/money.py\"\nfunctions = [\"round\", \"Money.add\"]\ntest = \"pytest -q\"\ninvariant = \"money\"\n";
+        let profile = Profile::from_toml(good).unwrap();
+        assert_eq!(profile.mutation.as_ref().unwrap().min_score, 0.9);
+        assert_eq!(Profile::from_toml(&profile.to_toml()).unwrap(), profile);
+        assert_eq!(Profile::from_toml("schema = 1\n[mutation]\n").unwrap().mutation.unwrap().min_score, 0.8);
+        for (from, to) in [
+            ("min_score = 0.9", "min_score = 1.5"),
+            ("src/money.py", "../money.py"),
+            ("src/money.py", "src/*.py"),
+            ("[\"round\", \"Money.add\"]", "[]"),
+            ("[\"round\", \"Money.add\"]", "[\"round\", \"round\"]"),
+            ("test = \"pytest -q\"", "test = \" \""),
+            ("invariant = \"money\"", "invariant = \"\""),
+            ("invariant = \"money\"", ""),
+        ] {
+            assert!(good.contains(from));
+            assert!(Profile::from_toml(&good.replace(from, to)).is_err(), "{to:?} must be rejected");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub mod evidence;
 pub mod exec;
 pub mod finding;
 pub mod lock;
+pub mod mutation;
 pub mod pack;
 pub mod profile;
 pub mod report;
@@ -50,6 +51,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lock", text::<lock::Lock>()),
         ("verify-report", text::<report::VerifyReport>()),
         ("check-report", text::<report::CheckReport>()),
+        ("mutation-report", text::<mutation::MutationReport>()),
         ("certification", text::<evidence::Certification>()),
         ("language", text::<pack::LanguageDef>()),
         ("stack", text::<pack::StackDef>()),

@@ -117,6 +117,18 @@ Rules change in their own change: one that touches no measured code and records 
 For one known case use a dated `[[exception]]` instead of moving the limit for everyone.
 """
 
+mutation = """
+A critical function declared in `[mutation]` can be broken in a small way (a comparison turned over, a
+condition negated, a call removed) and its tests still pass: nobody would be told the logic is wrong.
+Fix: read the survivor lines. Each says what changed and where; write the test that fails for it. The
+usual causes are an assertion on the result alone (the side effect is never checked), a boundary value
+the test never uses, and a branch no test reaches.
+Not a fix: lowering `min_score`, removing the function from the targets, or declaring a function that
+holds no logic. A survivor that cannot be told apart from the original (an equivalent mutant) is rare:
+change the code so that the difference is observable, or explain it in the change.
+If the function "left" its path, update `mutation.targets` in the same change.
+"""
+
 protected-setting = """
 A setting moved in the unsafe direction: a coverage floor went down, a strict flag was removed, an
 ignore list grew, the step that runs the verification changed or became optional, or a setting that

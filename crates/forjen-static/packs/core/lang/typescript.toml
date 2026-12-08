@@ -106,3 +106,95 @@ returns = "return_statement"
 unwrap = ["parenthesized_expression", "as_expression", "satisfies_expression"]
 except = ["spread_element"]
 body = "body"
+
+# Mutation testing. Operators run in this order on every node of a function body, in document order.
+[mutation]
+body = "body"
+skip = ["string", "template_string", "regex", "type_annotation", "type_arguments", "decorator", "formal_parameters"]
+receivers = ["this"]
+calls = [{ kind = "call_expression", field = "function" }]
+
+[[mutation.operators]]
+action = "swap"
+name = "compare"
+kind = "binary_expression"
+field = "operator"
+pairs = [["<", "<="], ["<=", "<"], [">", ">="], [">=", ">"], ["===", "!=="], ["!==", "==="], ["==", "!="], ["!=", "=="]]
+
+[[mutation.operators]]
+action = "swap"
+name = "arithmetic"
+kind = "binary_expression"
+field = "operator"
+pairs = [["+", "-"], ["-", "+"], ["*", "/"], ["/", "*"]]
+
+[[mutation.operators]]
+action = "swap"
+name = "boolean"
+kind = "binary_expression"
+field = "operator"
+pairs = [["&&", "||"], ["||", "&&"]]
+
+[[mutation.operators]]
+action = "unwrap"
+name = "boolean"
+kind = "unary_expression"
+prefix = "!"
+description = "!x → x"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "if_statement"
+field = "condition"
+template = "(!{})"
+description = "condition → !condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "while_statement"
+field = "condition"
+template = "(!{})"
+description = "condition → !condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "do_statement"
+field = "condition"
+template = "(!{})"
+description = "condition → !condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "ternary_expression"
+field = "condition"
+template = "!({})"
+description = "condition → !condition"
+
+[[mutation.operators]]
+action = "increment"
+name = "constant"
+kind = "number"
+
+[[mutation.operators]]
+action = "swap"
+name = "constant"
+kind = "true"
+pairs = [["true", "false"]]
+
+[[mutation.operators]]
+action = "swap"
+name = "constant"
+kind = "false"
+pairs = [["false", "true"]]
+
+[[mutation.operators]]
+action = "remove"
+name = "statement"
+kind = "expression_statement"
+inner = ["call_expression", "await_expression"]
+callee = "function"
+replacement = ";"
