@@ -95,6 +95,24 @@ fn many_processes_may_open_a_ledger_that_does_not_exist_yet() {
 }
 
 #[test]
+fn a_ledger_that_is_still_being_made_reads_as_no_ledger_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), b"").unwrap();
+    assert!(Store::read_only(dir.path()).unwrap().is_none(), "a file with no tables yet is not a ledger of another version");
+    for _ in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_path_buf();
+        let look = |path: PathBuf| std::thread::spawn(move || Store::read_only(&path).map(|_| ()));
+        let make = |path: PathBuf| std::thread::spawn(move || Store::open(&path).map(|_| ()));
+        let all: Vec<_> = (0..24).map(|n| if n % 4 == 0 { make(path.clone()) } else { look(path.clone()) }).collect();
+        for one in all {
+            one.join().unwrap().unwrap();
+        }
+        assert!(Store::read_only(&path).unwrap().is_some(), "made by now, and read");
+    }
+}
+
+#[test]
 fn a_ledger_from_a_newer_version_is_refused() {
     let (dir, store) = store();
     store.conn().pragma_update(None, "user_version", 99).unwrap();
