@@ -1,0 +1,40 @@
+description = "A changed file the report says nothing about is skipped, not scored as uncovered."
+coverage = '''
+{"files": {"app/other.py": {"executed_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10], "missing_lines": []}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    return x
+'''
+"app/other.py" = '''
+def g() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    return x
+'''

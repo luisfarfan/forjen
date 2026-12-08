@@ -27,6 +27,7 @@ entity = "Service"
 max = 7
 reason = "the split is planned for next sprint"
 owner = "maintainer"
+added = "2026-05-01"
 expires = "2026-08-01"
 
 [[exception]]
@@ -36,13 +37,14 @@ entity = "Service"
 max = 60
 reason = "the split is planned for next sprint"
 owner = "maintainer"
+added = "2026-05-01"
 expires = "2026-08-01"
 '''
 
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -50,7 +52,7 @@ class Service:
 [head]
 "app/svc.py" = '''
 class Service:
-{{repeat 8}}    def op_{i}(self, amount):
+{{repeat 8}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''

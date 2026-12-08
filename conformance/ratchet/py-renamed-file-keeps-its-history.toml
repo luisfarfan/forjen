@@ -3,7 +3,7 @@ origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_rename"
 
 [base]
 "src/big.py" = '''
-{{repeat 60}}def f{i}(x):
+{{repeat 60}}def f{i}(x: int):
     a = x + {i}
     b = a * 2
     c = b - 1
@@ -18,7 +18,7 @@ origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_rename"
 
 [head]
 "src/renamed.py" = '''
-{{repeat 60}}def f{i}(x):
+{{repeat 60}}def f{i}(x: int):
     a = x + {i}
     b = a * 2
     c = b - 1

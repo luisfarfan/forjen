@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read # the gate looks for the newest commit whose run passed
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -36,22 +37,25 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: build
         run: cargo build --locked -p forjen-cli
+      # The gate as other repositories use it (action.yml), with the binary this job just built.
+      # The fingerprint is the one of the commands in forjen.toml, as `forjen trust` shows it: a
+      # change to those commands stops this job until a person reads them and updates this line.
       - name: verify
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
+        uses: ./
+        with:
+          binary: ${{ github.workspace }}/target/debug/forjen
+          fingerprint: 4d86470a786647a2bad4c0b5621deb5ceeccc3b617ac583b20bb9c543a7e6f36
+          args: --fresh
+      - name: memory limit and kernel kill, isolated in a container
         run: |
-          # The base of the change: the target branch of a pull request, or what main was before the push.
-          base=""
-          if [ -n "$BASE_REF" ]; then
-            base="origin/$BASE_REF"
-          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base="$BEFORE"
-          fi
-          ./target/debug/forjen doctor || true
-          ./target/debug/forjen trust --yes
-          if [ -n "$base" ]; then
-            ./target/debug/forjen verify --fresh --base "$base"
-          else
-            ./target/debug/forjen verify --fresh
-          fi
+          # A real kernel kills a real process for memory, inside a container with its own limit: the
+          # runner itself is never put under pressure.
+          docker run --rm --memory=256m --memory-swap=256m \
+            -v "$PWD/target/debug/forjen:/usr/local/bin/forjen:ro" \
+            -v "$PWD/scripts/evidence:/evidence:ro" \
+            ubuntu:24.04 sh /evidence/linux-memory-limit.sh
+      - name: real services, a database server, a suite and a build sharing the machine
+        run: |
+          # A throwaway PostgreSQL server in a container, a database created inside a nested run, and a
+          # build beside them: what was registered is removed, what nobody registered is named and left.
+          FORJEN="$PWD/target/debug/forjen" sh scripts/evidence/adapters.sh

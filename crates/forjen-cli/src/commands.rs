@@ -1,77 +1,23 @@
 //! The commands, one function each.
 
 use std::collections::BTreeMap;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use forjen_admission::{Admitted, Config, Gate, probe};
-use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
 use forjen_contract::exit;
 use forjen_contract::pack::Remediation;
-use forjen_contract::profile::{ExecClass, Profile};
+use forjen_contract::profile::{ExecClass, Profile, day_number};
 use forjen_contract::report::{CheckReport, Verdict};
+use forjen_static::cache::Cache;
 use forjen_static::diagnose;
 use forjen_static::policy::Policy;
 use forjen_static::vcs::Rev;
 use forjen_static::{packs, safe};
-use serde::Deserialize;
 
 use crate::context::{self, Ctx, VERSION};
-use crate::exec::Local;
-use crate::verify::{Options, Verifier};
+use crate::engine::{Never, Origin, Supervised};
+use crate::verify::{Alone, Options, Verifier};
 use crate::{evidence, harness, render, trust};
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct MachineConfig {
-    admission: AdmissionConfig,
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct AdmissionConfig {
-    enabled: bool,
-    heavy_slots: Option<u32>,
-    min_free_mb: Option<u64>,
-    max_wait_secs: Option<u64>,
-}
-
-impl Default for AdmissionConfig {
-    fn default() -> Self {
-        AdmissionConfig { enabled: true, heavy_slots: None, min_free_mb: None, max_wait_secs: None }
-    }
-}
-
-/// The admission settings of this machine: sized from its hardware unless `config.toml` says otherwise.
-fn admission(home: &Path) -> Result<Option<Config>, String> {
-    let file = home.join("config.toml");
-    let machine: MachineConfig = match std::fs::read_to_string(&file) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?,
-        Err(_) => MachineConfig::default(),
-    };
-    if !machine.admission.enabled {
-        return Ok(None);
-    }
-    let mut config = Config::auto();
-    if let Some(slots) = machine.admission.heavy_slots {
-        config.heavy_slots = slots.max(1);
-    }
-    if let Some(mb) = machine.admission.min_free_mb {
-        config.min_free_mb = mb;
-    }
-    if let Some(secs) = machine.admission.max_wait_secs {
-        config.max_wait = Duration::from_secs(secs);
-    }
-    Ok(Some(config))
-}
-
-fn gate(home: &Path) -> Result<Option<Gate>, String> {
-    match admission(home)? {
-        Some(config) => Gate::open(home, config).map(Some),
-        None => Ok(None),
-    }
-}
 
 /// The names of the packs a repository uses: its profile's, plus any asked for on the command line.
 pub fn packs_in_use(ctx: &Ctx, extra: &[String]) -> Vec<String> {
@@ -121,20 +67,52 @@ pub fn locked_packs(names: &[String]) -> Result<Vec<forjen_contract::lock::Locke
     Ok(out)
 }
 
-pub fn diagnose(ctx: &Ctx, extra_packs: &[String]) -> Result<CheckReport, String> {
+pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckReport, String> {
+    diagnose_at(ctx, extra_packs, fresh, &Reading::default())
+}
+
+/// What `check` reads besides the working tree: another commit, a coverage report of the code.
+#[derive(Default)]
+pub struct Reading<'a> {
+    pub head: Option<&'a str>,
+    pub coverage: Option<&'a Path>,
+}
+
+/// The commit `rev` names, to read the repository as it was there instead of as it is on disk.
+fn commit_to_read(ctx: &Ctx, rev: Option<&str>) -> Result<Option<String>, String> {
+    let Some(rev) = rev else {
+        return Ok(None);
+    };
+    let repo = ctx.repo.as_ref().ok_or("--head needs a git repository")?;
+    repo.resolve(rev).map(Some).ok_or_else(|| format!("{rev:?} is not a commit in this repository"))
+}
+
+/// The diagnosis of the working tree, or of a commit of the history read from git without checking it out.
+fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, reading: &Reading<'_>) -> Result<CheckReport, String> {
+    let rev = reading.head;
+    let coverage = reading.coverage.map(|path| crate::reports::given(&ctx.root, path)).transpose()?;
+    let head = commit_to_read(ctx, rev)?;
+    let at = head.clone().map_or(Rev::Worktree, Rev::Commit);
     let stacks = stacks_for(&packs_in_use(ctx, extra_packs))?;
-    let policy = match ctx.profile()? {
+    let mut policy = match ctx.profile()? {
         Some(profile) => Policy::new(profile, &context::today())?,
         None => Policy::default_for(&context::today()),
     };
+    policy.cache = Cache::from_env(fresh);
     let paths = match &ctx.repo {
-        Some(repo) => repo.paths(&Rev::Worktree)?,
+        Some(repo) => repo.paths(&at)?,
         None => safe::walk(&ctx.root, &|path| !policy.outside_dependencies(path)),
     };
-    let wanted: Vec<&String> = paths.iter().filter(|p| policy.language(p).is_some() && policy.measured(p)).collect();
-    let files = wanted.into_iter().filter_map(|p| safe::read_text(&ctx.root, p, safe::MAX_FILE_BYTES).map(|text| (p.clone(), text))).collect();
+    let wanted: Vec<String> = paths.iter().filter(|p| policy.language(p).is_some() && policy.measured(p)).cloned().collect();
+    let read = |path: &str| match (&ctx.repo, &head) {
+        (Some(repo), Some(_)) => repo.read(&at, &[path.to_string()]).ok()?.remove(path),
+        _ => safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES),
+    };
+    let files = match (&ctx.repo, &head) {
+        (Some(repo), Some(_)) => repo.read(&at, &wanted)?,
+        _ => wanted.iter().filter_map(|p| read(p).map(|text| (p.clone(), text))).collect(),
+    };
     let churn = ctx.repo.as_ref().map(|repo| repo.churn(300)).unwrap_or_default();
-    let read = |path: &str| safe::read_text(&ctx.root, path, safe::MAX_FILE_BYTES);
     diagnose::diagnose(&diagnose::Input {
         policy: &policy,
         paths: &paths,
@@ -143,13 +121,15 @@ pub fn diagnose(ctx: &Ctx, extra_packs: &[String]) -> Result<CheckReport, String
         churn: &churn,
         root: ctx.root.to_string_lossy().into_owned(),
         git: ctx.repo.is_some(),
+        head: head.clone(),
+        coverage: coverage.as_ref(),
         version: VERSION,
         stacks: &stacks,
     })
 }
 
-pub fn check(ctx: &Ctx, json: bool) -> Result<i32, String> {
-    let report = diagnose(ctx, &[])?;
+pub fn check(ctx: &Ctx, json: bool, fresh: bool, reading: &Reading<'_>) -> Result<i32, String> {
+    let report = diagnose_at(ctx, &[], fresh, reading)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
@@ -171,7 +151,8 @@ pub fn measure(ctx: &Ctx, files: &[String], json: bool) -> Result<i32, String> {
         }
         sources.push((file.clone(), text));
     }
-    let analyses = forjen_static::analyze::analyze_many(&languages, &sources, &forjen_static::analyze::Limits::default());
+    let analyses =
+        forjen_static::analyze::analyze_many(&languages, &sources, &forjen_static::analyze::Limits::default(), &forjen_static::cache::Cache::off());
     if json {
         println!("{}", serde_json::to_string_pretty(&analyses).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);
@@ -206,29 +187,33 @@ pub struct VerifyArgs {
     pub fresh: bool,
     pub head: Option<String>,
     pub profile: Option<std::path::PathBuf>,
+    pub coverage: crate::reports::Flags,
     pub json: bool,
 }
 
 pub fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<i32, String> {
     let home = context::home();
-    let gate = gate(&home)?;
-    let opts = Options { base: args.base, only: args.only, static_only: args.static_only, fresh: args.fresh, head: args.head, profile: args.profile };
-    let settle = |repo: &str, key: &str| {
-        if let Some(gate) = &gate
-            && gate.wait_for_duplicate(repo, key)
-        {
-            eprintln!("forjen: the same check was already running for this content; reusing its result if it passed");
-        }
+    let opts = Options {
+        base: args.base,
+        only: args.only,
+        static_only: args.static_only,
+        fresh: args.fresh,
+        head: args.head,
+        profile: args.profile,
+        coverage: args.coverage,
     };
-    let report = match &gate {
-        Some(gate) => Verifier { ctx, exec: &Admitted { inner: Local, gate }, home: home.clone(), opts, settle: Some(&settle) }.verify(),
-        None => Verifier { ctx, exec: &Local, home: home.clone(), opts, settle: None }.verify(),
+    let report = if opts.static_only {
+        Verifier { ctx, exec: &Never, home, opts, record: &Alone }.verify()
+    } else {
+        let engine = Supervised(Origin::locate(ctx)?);
+        Verifier { ctx, exec: &engine, home, opts, record: &engine }.verify()
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
         print!("{}", render::verify(&report, &remediation(ctx)));
     }
+    crate::ci::publish(&report, !args.json);
     Ok(report.exit_code)
 }
 
@@ -260,53 +245,116 @@ pub fn guide(ctx: &Ctx, name: &str) -> Result<i32, String> {
             print!("{text}");
             Ok(exit::PASS)
         }
-        None => Err(format!("no guide named {name:?}. Known: {}", harness::GUIDES.join(", "))),
+        None => {
+            Err(format!("no guide named {name:?}. Known: {}", harness::GUIDES.iter().chain(&harness::TOPICS).copied().collect::<Vec<_>>().join(", ")))
+        }
     }
 }
 
-pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
-    let home = context::home();
-    let repo = ctx.repo_id();
-    if revoke {
-        println!("{}", if trust::revoke(&home, &repo)? { "Approval withdrawn." } else { "There was no approval to withdraw." });
-        return Ok(exit::PASS);
+pub struct TrustArgs {
+    pub yes: bool,
+    pub revoke: bool,
+    pub fingerprint: Option<String>,
+    pub json: bool,
+}
+
+/// Asks at the terminal. Anything but a yes is a no.
+fn asked_and_agreed() -> Result<bool, String> {
+    print!("Approve them? The approval ends when any of them changes. [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+fn approval_status(home: &Path, repo: &str, profile: &Profile) -> forjen_contract::evidence::Approval {
+    let given = trust::given(home, repo, profile);
+    forjen_contract::evidence::Approval {
+        schema: forjen_contract::SCHEMA,
+        fingerprint: trust::fingerprint(profile),
+        approved: given.is_some(),
+        how: given.as_ref().map(|g| g.how.clone()).unwrap_or_default(),
+        approved_at: given.map(|g| g.at).unwrap_or_default(),
+        commands: trust::describe(profile),
     }
-    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
-    let commands = trust::describe(&profile);
-    if commands.is_empty() {
-        println!("This profile declares no commands: there is nothing to approve.");
-        return Ok(exit::PASS);
-    }
-    if trust::is_trusted(&home, &repo, &profile) {
+}
+
+/// Shows what would be approved and returns whether it already is.
+fn show_commands(ctx: &Ctx, status: &forjen_contract::evidence::Approval) {
+    if status.approved {
         println!("These commands are already approved on this machine:");
     } else {
-        println!("`forjen verify` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
+        println!("`forjen verify` and `forjen mutate` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
     }
-    for command in &commands {
+    for command in &status.commands {
         println!("  {command}");
     }
-    if trust::is_trusted(&home, &repo, &profile) {
-        return Ok(exit::PASS);
+    println!("Fingerprint of exactly these commands: {}", status.fingerprint);
+}
+
+type ApprovalState = forjen_contract::evidence::Approval;
+
+fn print_state(ctx: &Ctx, status: &ApprovalState, json: bool) -> Result<(), String> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(status).map_err(|e| e.to_string())?);
+    } else if status.commands.is_empty() {
+        println!("This profile declares no commands: there is nothing to approve.");
+    } else {
+        show_commands(ctx, status);
     }
-    let agreed = if yes {
-        true
-    } else if std::io::stdin().is_terminal() {
-        print!("Approve them? The approval ends when any of them changes. [y/N] ");
-        let _ = std::io::stdout().flush();
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
-        matches!(answer.trim(), "y" | "Y" | "yes")
-    } else {
-        return Err("not approved: run `forjen trust` in a terminal, or `forjen trust --yes` once you have read them".into());
-    };
-    if agreed {
-        trust::grant(&home, &repo, &profile)?;
-        println!("Approved.");
-        Ok(exit::PASS)
-    } else {
+    Ok(())
+}
+
+/// The way these commands may be approved by whoever asks. A refusal is written down before it is told.
+fn open_way(home: &Path, repo: &str, args: &TrustArgs, asker: &trust::Asker, fingerprint: &str) -> Result<trust::Way, String> {
+    trust::way(asker, args.yes, args.fingerprint.as_deref(), fingerprint).inspect_err(|_| {
+        let asked = match (&args.fingerprint, args.yes) {
+            (Some(_), _) => "pinned",
+            (None, true) => "yes",
+            (None, false) => "terminal",
+        };
+        trust::journal(home, repo, "refused", asked, asker, fingerprint);
+    })
+}
+
+fn withdraw_approval(home: &Path, repo: &str, asker: &trust::Asker) -> Result<i32, String> {
+    let had = trust::revoke(home, repo)?;
+    trust::journal(home, repo, "revoked", "", asker, "");
+    println!("{}", if had { "Approval withdrawn." } else { "There was no approval to withdraw." });
+    Ok(exit::PASS)
+}
+
+pub fn trust_cmd(ctx: &Ctx, args: TrustArgs) -> Result<i32, String> {
+    let home = context::home();
+    let repo = ctx.repo_id();
+    let asker = trust::Asker::here();
+    if args.revoke {
+        return withdraw_approval(&home, &repo, &asker);
+    }
+    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
+    let status = approval_status(&home, &repo, &profile);
+    let settled = status.approved || status.commands.is_empty();
+    let only_asks = args.json && !args.yes && args.fingerprint.is_none();
+    if settled || only_asks {
+        print_state(ctx, &status, args.json)?;
+        return Ok(if settled { exit::PASS } else { exit::FAIL });
+    }
+    if !args.json {
+        show_commands(ctx, &status);
+    }
+    let way = open_way(&home, &repo, &args, &asker, &status.fingerprint)?;
+    if way == trust::Way::Ask && !asked_and_agreed()? {
         println!("Not approved.");
-        Ok(exit::FAIL)
+        return Ok(exit::FAIL);
     }
+    trust::grant(&home, &repo, &profile, way.name())?;
+    trust::journal(&home, &repo, "approved", way.name(), &asker, &status.fingerprint);
+    if args.json {
+        print_state(ctx, &approval_status(&home, &repo, &profile), true)?;
+    } else {
+        println!("Approved.");
+    }
+    Ok(exit::PASS)
 }
 
 pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String> {
@@ -334,45 +382,6 @@ pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String
             }
             Ok(exit::FAIL)
         }
-    }
-}
-
-pub fn run(ctx: &Ctx, command: &[String], light: bool, label: Option<String>) -> Result<i32, String> {
-    if command.is_empty() {
-        return Err("nothing to run: forjen run -- <command>".into());
-    }
-    let line = if command.len() == 1 { command[0].clone() } else { command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ") };
-    let spec = ExecSpec {
-        label: label.unwrap_or_else(|| command[0].clone()),
-        run: line,
-        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
-        timeout: Duration::from_secs(24 * 3600),
-        class: if light { ExecClass::Light } else { ExecClass::Heavy },
-        env: Vec::new(),
-        repo: ctx.repo_id(),
-        key: String::new(),
-        passthrough: true,
-    };
-    let home = context::home();
-    let outcome = match gate(&home)? {
-        Some(gate) => Admitted { inner: Local, gate: &gate }.run(&spec),
-        None => Local.run(&spec),
-    };
-    if outcome.waited > Duration::from_secs(2) {
-        eprintln!("forjen: waited {}s for room on this machine", outcome.waited.as_secs());
-    }
-    match outcome.status {
-        ExecStatus::Exited(code) => Ok(code),
-        ExecStatus::TimedOut => Err("the command did not finish in 24 hours".into()),
-        ExecStatus::NotRun(why) => Err(format!("not run: {why}")),
-    }
-}
-
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@%+".contains(&b)) {
-        arg.to_string()
-    } else {
-        format!("'{}'", arg.replace('\'', "'\\''"))
     }
 }
 
@@ -418,12 +427,31 @@ impl Doctor<'_> {
 
     fn profile(&mut self, profile: &Profile) {
         self.say(true, format!("profile: {} check(s), mode {:?}", profile.checks.len(), profile.harness.mode).to_lowercase());
-        let needs = !profile.checks.is_empty() || !profile.findings.is_empty();
+        let needs = !trust::describe(profile).is_empty();
         let approved = !needs || trust::is_trusted(&context::home(), &self.ctx.repo_id(), profile);
         self.say(approved, "commands approved on this machine (`forjen trust`)");
         for check in &profile.checks {
             let program = check.run.split_whitespace().find(|word| !word.contains('=')).unwrap_or("");
             self.say(program.is_empty() || on_path(program) || program.contains('/'), format!("{}: `{program}` on PATH", check.id));
+        }
+        self.expiries(profile);
+    }
+
+    /// What the profile allows for a time: an entry past its date allows nothing and is to be removed or
+    /// decided again, and one about to end is said before it starts to block.
+    fn expiries(&mut self, profile: &Profile) {
+        let today = context::today();
+        let exceptions = profile.exceptions.iter().map(|e| (format!("exception for {} on {}", e.rule, e.path), e.added.as_str(), e.expires.as_str()));
+        let quarantines =
+            profile.checks.iter().filter_map(|c| c.quarantine.as_ref().map(|q| (format!("quarantine of check {}", c.id), "", q.expires.as_str())));
+        for (what, added, expires) in exceptions.chain(quarantines) {
+            let left = day_number(expires).zip(day_number(&today)).map(|(end, now)| end - now);
+            match left {
+                Some(days) if days < 0 => self.say(false, format!("{what} expired on {expires}: it allows nothing now")),
+                _ if added > today.as_str() => self.say(false, format!("{what} is dated {added}, after today: it does not apply yet")),
+                Some(days) if days <= EXPIRES_SOON_DAYS => self.say(true, format!("{what} expires in {days} day(s), on {expires}")),
+                _ => {}
+            }
         }
     }
 
@@ -447,27 +475,41 @@ impl Doctor<'_> {
     fn machine(&mut self) {
         let home = context::home();
         self.say(std::fs::create_dir_all(&home).is_ok(), format!("state directory {}", home.display()));
-        let config = match admission(&home) {
+        let config = match forjen_engine::config::Config::load(&home) {
             Err(why) => return self.say(false, why),
-            Ok(None) => return self.say(true, "resource admission is off (config.toml)"),
-            Ok(Some(config)) => config,
+            Ok(config) => config,
         };
-        let memory = probe::total_memory_mb().map_or("unknown memory".to_string(), |mb| format!("{:.0} GiB", mb as f64 / 1024.0));
-        let free = probe::free_memory_mb().map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
-        let load = probe::load().map_or("unknown".to_string(), |l| format!("{l:.1}"));
-        self.say(true, format!("machine: {} cores, {memory}; available now {free}, load {load}", probe::cores()));
-        self.say(true, format!("admission: {} heavy command(s) at a time, each needs {} MiB available", config.heavy_slots, config.min_free_mb));
-        match Gate::open(&home, config).and_then(|gate| gate.active()) {
-            Err(why) => self.say(false, format!("admission state: {why}")),
-            Ok(active) => {
-                self.say(true, format!("{} heavy command(s) running or waiting now", active.len()));
-                for lease in active {
-                    println!("       {} {} for {}s (pid {}, {})", lease.state, lease.label, lease.age_secs, lease.pid, lease.repo);
-                }
-            }
+        let picture = match forjen_engine::control::snapshot(&home, &config, 0) {
+            Err(why) => return self.say(false, format!("engine state: {why}")),
+            Ok(picture) => picture,
+        };
+        let host = &picture.host;
+        let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
+        let limits = if host.limited_by.is_empty() { String::new() } else { format!(" (limited by {})", host.limited_by) };
+        self.say(true, format!("machine: {} cores, memory {} of {} available{limits}", host.cores, known(host.available_mb), known(host.total_mb)));
+        // Without these two the engine cannot decide and refuses heavy work instead of guessing.
+        self.say(host.total_mb.is_some() && host.available_mb.is_some(), "memory can be measured here: heavy work can be admitted");
+        if !host.unknown.is_empty() {
+            self.say(true, format!("not measurable on this platform: {}", host.unknown.join(", ")));
         }
+        let capacity = &picture.capacity;
+        let admission = if config.enabled {
+            format!("{} background slot(s), role {}", capacity.slots_total, picture.role)
+        } else {
+            "off (config.toml): runs are recorded and never wait".to_string()
+        };
+        self.say(true, format!("engine: {admission}"));
+        if config.peer_slots.is_some() || !config.peers.is_empty() {
+            self.say(true, "another engine shares this machine: its locks and reservations are honoured before admitting");
+        }
+        self.say(true, format!("{} run(s) open now (`forjen engine status`)", picture.active.len()));
+        let unsupervised = picture.active.iter().filter(|run| run.supervised == Some(false)).count();
+        self.say(unsupervised == 0, format!("{unsupervised} open run(s) without a live supervisor (`forjen engine reconcile`)"));
     }
 }
+
+/// An exception or a quarantine this close to its end is said by `doctor`.
+const EXPIRES_SOON_DAYS: i64 = 14;
 
 pub fn doctor(ctx: &Ctx) -> Result<i32, String> {
     let mut doctor = Doctor { ctx, problems: 0 };
@@ -507,7 +549,7 @@ pub fn hook(agent: &str, event: &str) -> i32 {
                 return exit::PASS;
             }
             let opts = Options { static_only: true, ..Options::default() };
-            let report = Verifier { ctx: &ctx, exec: &Local, home: context::home(), opts, settle: None }.verify();
+            let report = Verifier { ctx: &ctx, exec: &Never, home: context::home(), opts, record: &Alone }.verify();
             let blocking: Vec<_> = report.quality.findings.iter().filter(|f| f.blocks()).collect();
             if report.verdict == Verdict::Fail && !blocking.is_empty() {
                 let mut reason = format!(
@@ -607,6 +649,48 @@ fn pack_file_allowed(path: &str) -> bool {
         || path == "remediation.toml"
         || (path.starts_with("stacks/") && path.ends_with(".toml"))
         || (path.starts_with("guides/") && path.ends_with(".md"))
+        || agent_file(path).is_some()
+}
+
+/// What a pack gives the agents of a repository that uses it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AgentFile {
+    /// `skills/<name>/SKILL.md`: listed in every session, read when it applies.
+    Skill,
+    /// `rules/<name>.md`: read in every session, or when one of the paths it names is touched.
+    Rule,
+}
+
+/// The skill or the rule a path of a pack is, with its name. Names are plain (`a-z`, digits, `-`,
+/// `_`), and `forjen-` is kept for what the tool itself installs.
+fn agent_file(path: &str) -> Option<(AgentFile, &str)> {
+    let (kind, name) = match path.split('/').collect::<Vec<_>>()[..] {
+        ["skills", name, "SKILL.md"] => (AgentFile::Skill, name),
+        ["rules", file] => (AgentFile::Rule, file.strip_suffix(".md")?),
+        _ => return None,
+    };
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    (plain && !name.starts_with("forjen-")).then_some((kind, name))
+}
+
+/// One skill or rule of a local pack in use: `(pack, kind, name, text)`.
+pub type FromPack = (String, AgentFile, String, String);
+
+/// The skills and rules of the local packs named, to be written where each agent reads them.
+pub fn agent_files(names: &[String]) -> Result<Vec<FromPack>, String> {
+    let mut out: Vec<FromPack> = Vec::new();
+    for pack in names.iter().filter(|n| n.as_str() != "core") {
+        let files = local_pack(pack)?;
+        validate_pack(&files)?;
+        for (path, text) in &files {
+            let Some((kind, name)) = agent_file(path) else { continue };
+            if let Some((other, ..)) = out.iter().find(|(_, k, n, _)| *k == kind && n == name) {
+                return Err(format!("packs {other} and {pack} both hold {path}: one name, one owner"));
+            }
+            out.push((pack.clone(), kind, name.to_string(), text.clone()));
+        }
+    }
+    Ok(out)
 }
 
 fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
@@ -617,7 +701,19 @@ fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pa
     }
     for (path, text) in files {
         if !pack_file_allowed(path) {
-            return Err(format!("{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml and guides/*.md"));
+            return Err(format!(
+                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md and rules/<name>.md"
+            ));
+        }
+        // What an agent will read as instructions has nothing a reviewer cannot see, and a skill says
+        // what it is for: its description is all an agent knows of it until it opens it.
+        if let Some((kind, _)) = agent_file(path) {
+            if let Some(hidden) = forjen_static::instructions::scan(path, text).first() {
+                return Err(hidden.clone());
+            }
+            if kind == AgentFile::Skill && !forjen_static::instructions::describes_itself(text) {
+                return Err(format!("{path}: a skill starts with a front matter that gives its `name` and its `description`"));
+            }
         }
         if path.starts_with("stacks/") {
             toml::from_str::<forjen_contract::pack::StackDef>(text).map_err(|e| format!("{path}: {e}"))?;
@@ -658,7 +754,7 @@ pub fn pack_add(dir: &Path) -> Result<i32, String> {
 /// no paths, no environment.
 pub fn pack_save(ctx: &Ctx, name: &str) -> Result<i32, String> {
     let profile: Profile = ctx.profile()?.ok_or("no profile here: there is nothing to save")?;
-    let report = diagnose(ctx, &[])?;
+    let report = diagnose(ctx, &[], false)?;
     let markers: Vec<String> = report.stacks.iter().flat_map(|s| s.evidence.iter()).filter(|p| !p.contains('/')).cloned().collect();
     if markers.is_empty() || profile.checks.is_empty() {
         return Err("nothing to save: the pack needs at least one declared check and one recognizable file at the root (a manifest)".into());

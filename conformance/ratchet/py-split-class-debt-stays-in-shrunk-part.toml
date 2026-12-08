@@ -24,7 +24,7 @@ enabled = false
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -32,18 +32,18 @@ class Service:
 [head]
 "app/svc.py" = '''
 class Service:
-{{repeat 5}}    def op_{i}(self, amount):
+{{repeat 5}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
 "app/extra.py" = '''
 class Helper:
-    def op_5(self, amount):
+    def op_5(self, amount: int):
         return amount + 5
 
-    def op_6(self, amount):
+    def op_6(self, amount: int):
         return amount + 6
 
-    def op_7(self, amount):
+    def op_7(self, amount: int):
         return amount + 7
 '''

@@ -1,0 +1,16 @@
+description = "Name-based, not scope-based: a read anywhere in the function counts, in a closure, a default value or a comprehension."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run() -> int:
+    captured = 1
+    default = 2
+    rows = [1, 2]
+
+    def inner(extra: int = default) -> int:
+        return captured + extra
+
+    return inner() + len([row for row in rows])
+'''

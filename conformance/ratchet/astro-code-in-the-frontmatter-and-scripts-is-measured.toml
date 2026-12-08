@@ -1,0 +1,65 @@
+description = "The frontmatter and the scripts of an Astro component are measured like any TypeScript, at the lines they are written on; JSON in a script element and the markup are not code."
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+cyclomatic = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/components/Menu.astro" = '''
+---
+const items = ["a", "b"];
+---
+<ul>{items.map((item) => <li>{item}</li>)}</ul>
+'''
+
+[head]
+"src/components/Menu.astro" = '''
+---
+const items = ["a", "b"];
+
+function label(item: string, long: boolean): string {
+  if (long && item) {
+    return item.toUpperCase();
+  }
+  if (item === "a") {
+    return "first";
+  }
+  return item;
+}
+---
+<ul>{items.map((item) => <li>{label(item, false)}</li>)}</ul>
+<script type="application/ld+json">
+{ "if": [1, 2, 3], "name": "not code" }
+</script>
+<script>
+  function toggle(open: boolean, force: boolean): boolean {
+    if (open && force) {
+      return false;
+    }
+    if (force) {
+      return true;
+    }
+    return !open;
+  }
+  toggle(true, false);
+</script>
+'''
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/components/Menu.astro"
+entity = "label"
+state = "new"
+value = 4
+
+[[expect]]
+rule = "cyclomatic"
+path = "src/components/Menu.astro"
+entity = "toggle"
+state = "new"
+value = 4

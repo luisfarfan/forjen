@@ -54,6 +54,9 @@ pub struct Lang {
     pub import_calls: Vec<Regex>,
     pub type_only_under: Option<Regex>,
     pub type_only: Option<Regex>,
+    embedded: Vec<(String, crate::embedded::Rule)>,
+    /// Identifies this definition, and the analyzer that reads it, for the analysis cache.
+    pub digest: String,
 }
 
 impl Lang {
@@ -109,7 +112,24 @@ impl Lang {
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
         let same_level = def.nodes.cognitive_same_level.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
-        Ok(Lang { def, roles, booleans, keep, same_level, suppressions, justified, unjustifiable, imports, import_calls, type_only_under, type_only })
+        let embedded = def.embedded.iter().map(|e| Ok((e.extension.clone(), crate::embedded::Rule::compile(e)?))).collect::<Result<_, String>>()?;
+        let digest = digest(&def);
+        Ok(Lang {
+            embedded,
+            def,
+            roles,
+            booleans,
+            keep,
+            same_level,
+            suppressions,
+            justified,
+            unjustifiable,
+            imports,
+            import_calls,
+            type_only_under,
+            type_only,
+            digest,
+        })
     }
 
     pub fn roles(&self, kind: &str) -> u16 {
@@ -150,8 +170,71 @@ impl Lang {
         }
     }
 
+    /// What in a path changes what the analyzer finds in the bytes of a file: the grammar its extension
+    /// selects, and whether the file is one a rule skips by name. Everything the analyzer reads from a
+    /// path goes through here, so that a cache keyed by these facts and the bytes is exact.
+    pub fn path_facts(&self, path: &str) -> String {
+        let ext = extension(path).unwrap_or("");
+        format!("{}|{}|{}", self.grammar_for(ext), self.skips_unused_imports(path), self.embedded(ext).is_some())
+    }
+
+    /// How to take apart a file of this extension, when it holds the language's code among something else.
+    pub(crate) fn embedded(&self, extension: &str) -> Option<&crate::embedded::Rule> {
+        self.embedded.iter().find(|(ext, _)| ext == extension).map(|(_, rule)| rule)
+    }
+
+    /// The unused-import rule never judges this file (a package's `__init__.py`: it only re-exports).
+    pub fn skips_unused_imports(&self, path: &str) -> bool {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        self.def.counts.unused_import.as_ref().is_some_and(|rule| rule.skip_files.iter().any(|name| name == file))
+    }
+
     pub fn grammar_for(&self, extension: &str) -> &str {
         self.def.grammars.get(extension).map(String::as_str).unwrap_or(&self.def.grammar)
+    }
+
+    /// The node kinds and fields the counted rules and the references name.
+    fn counted_names(&self) -> (Vec<&String>, Vec<&String>) {
+        let (c, r) = (&self.def.counts, &self.def.references);
+        let (mut kinds, mut fields): (Vec<&String>, Vec<&String>) = (Vec::new(), Vec::new());
+        if let Some(rule) = &c.unannotated {
+            kinds.extend(rule.functions.iter().chain(&rule.typed));
+        }
+        if let Some(rule) = &c.unused_import {
+            kinds.extend(rule.statements.iter().chain(&rule.containers).chain(&rule.binders).chain(&rule.aliased).chain(&rule.strings));
+            fields.extend([&rule.name_field, &rule.alias_field].into_iter().chain(&rule.skip_fields));
+            if let Some(exports) = &rule.exports {
+                kinds.extend(exports.statements.iter().chain(&exports.containers).chain(&exports.items));
+                fields.extend([&exports.target, &exports.value]);
+            }
+        }
+        if let Some(rule) = &c.unused_variable {
+            kinds.extend(rule.functions.iter().chain(&rule.skip_statements));
+            for target in &rule.targets {
+                kinds.extend(std::iter::once(&target.kind).chain(&target.inside));
+                fields.extend([&target.name, &target.requires]);
+            }
+            if let Some(call) = &rule.call {
+                kinds.push(&call.parent);
+                fields.push(&call.field);
+            }
+        }
+        if let Some(rule) = &c.redefinition {
+            kinds.extend(rule.scopes.iter().map(|s| &s.kind).chain(&rule.declarations));
+            fields.extend(rule.scopes.iter().map(|s| &s.body).chain([&rule.wrapped]));
+            for step in &rule.decorator_name {
+                kinds.push(&step.parent);
+                fields.push(&step.field);
+            }
+            kinds.extend([&rule.decorator]);
+        }
+        for place in r.other.iter().chain(&r.stores).chain(&r.params) {
+            kinds.push(&place.parent);
+            fields.push(&place.field);
+        }
+        kinds.extend(r.identifiers.iter().chain(&r.unpack));
+        kinds.retain(|kind| !kind.is_empty());
+        (kinds, fields)
     }
 
     /// Every node kind the definition names must exist in each grammar it is used with: a typo in a
@@ -172,9 +255,13 @@ impl Lang {
             kinds.extend(self.def.nodes.decorators.iter());
             kinds.extend(self.def.nodes.signatures.iter());
             kinds.extend(self.def.nodes.boolean_through.iter());
+            kinds.extend(self.def.nodes.boolean_displaced.iter());
             kinds.extend(self.def.names.from_parent.keys());
             kinds.extend(self.def.names.callback_of.keys());
             kinds.extend(self.def.params.ignore_kinds.iter());
+            kinds.extend(self.def.mutation.iter().flat_map(|m| m.kinds()));
+            let (counted_kinds, counted_fields) = self.counted_names();
+            kinds.extend(counted_kinds);
             kinds.sort();
             for kind in kinds {
                 if !known(kind) {
@@ -186,7 +273,9 @@ impl Lang {
             fields.extend(self.same_level.iter().map(|(_, field)| field));
             fields.extend(self.def.names.from_parent.values());
             fields.extend(self.def.names.callback_of.values());
-            for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {
+            fields.extend(self.def.mutation.iter().flat_map(|m| m.fields()));
+            fields.extend(counted_fields);
+            for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field, &self.def.body_field]) {
                 if !field.is_empty() && language.field_id_for_name(field).is_none() {
                     return Err(format!("language {}: grammar {name} has no field {field:?}", self.def.name));
                 }
@@ -194,6 +283,50 @@ impl Lang {
         }
         Ok(())
     }
+}
+
+/// A fingerprint of a language definition and of what reads it: the definition with its keys in a fixed
+/// order, the version of this crate, and the shape of each grammar it is used with.
+fn digest(def: &LanguageDef) -> String {
+    fn canonical(value: &serde_json::Value, out: &mut String) {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                for key in keys {
+                    out.push_str(&format!("{key:?}:"));
+                    canonical(&map[key], out);
+                    out.push(',');
+                }
+                out.push('}');
+            }
+            Value::Array(items) => {
+                out.push('[');
+                for item in items {
+                    canonical(item, out);
+                    out.push(',');
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut text = format!("{}\0", env!("CARGO_PKG_VERSION"));
+    let mut grammars: Vec<&str> = std::iter::once(def.grammar.as_str()).chain(def.grammars.values().map(String::as_str)).collect();
+    grammars.sort_unstable();
+    grammars.dedup();
+    for name in grammars {
+        match grammar(name) {
+            Some(language) => {
+                text.push_str(&format!("{name}:{}:{}:{}\0", language.abi_version(), language.node_kind_count(), language.field_count()))
+            }
+            None => text.push_str(&format!("{name}:none\0")),
+        }
+    }
+    canonical(&serde_json::to_value(def).unwrap_or_default(), &mut text);
+    crate::packs::sha256_hex(text.as_bytes())
 }
 
 /// The languages FORJEN can analyze structurally, by file extension.
@@ -207,7 +340,7 @@ impl Languages {
         let mut langs = Vec::new();
         let mut by_extension = HashMap::new();
         for def in defs {
-            for ext in &def.extensions {
+            for ext in def.extensions.iter().chain(def.embedded.iter().map(|e| &e.extension)) {
                 by_extension.insert(ext.clone(), langs.len());
             }
             langs.push(Lang::compile(def)?);

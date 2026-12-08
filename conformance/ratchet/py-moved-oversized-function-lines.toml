@@ -23,40 +23,40 @@ enabled = false
 
 [base]
 "app/old.py" = '''
-def legacy(value):
+def legacy(value: int):
 {{repeat 11}}    value = value * {i} + len("l{i}")
 {{end}}    return value
 
 
-def keep(value):
+def keep(value: int):
     return value
 '''
 "app/other.py" = '''
-def legacy(value):
+def legacy(value: int):
 {{repeat 11}}    value = value * {i} + len("l{i}")
 {{end}}    return value
 
 
-def keep(value):
+def keep(value: int):
     return value
 '''
 
 [head]
 "app/old.py" = '''
-def keep(value):
+def keep(value: int):
     return value
 '''
 "app/new_home.py" = '''
-def legacy(value):
+def legacy(value: int):
 {{repeat 11}}    value = value * {i} + len("l{i}")
 {{end}}    return value
 '''
 "app/other.py" = '''
-def keep(value):
+def keep(value: int):
     return value
 '''
 "app/grown.py" = '''
-def legacy(value):
+def legacy(value: int):
 {{repeat 13}}    value = value * {i} + len("l{i}")
 {{end}}    return value
 '''

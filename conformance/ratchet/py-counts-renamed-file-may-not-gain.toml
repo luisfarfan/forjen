@@ -1,0 +1,32 @@
+description = "A renamed file that gains an untyped function on the way is judged against the count of the file it was."
+
+[base]
+"app/old_name.py" = '''
+def keep(value: int) -> int:
+    return value + 1
+
+
+def keep_too(value: int) -> int:
+    return value + 2
+'''
+
+[head]
+"app/new_name.py" = '''
+def keep(value: int) -> int:
+    return value + 1
+
+
+def keep_too(value: int) -> int:
+    return value + 2
+
+
+def gained(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/new_name.py"
+entity = "gained"
+state = "grew"
+value = 1

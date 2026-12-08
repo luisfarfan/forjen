@@ -24,10 +24,10 @@ enabled = false
 [base]
 "app/orders.py" = '''
 class Orders:
-    def __init__(self, session):
+    def __init__(self, session: int):
         self.session = session
 
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -35,20 +35,20 @@ class Orders:
 [head]
 "app/orders.py" = '''
 class Orders:
-    def __init__(self, session):
+    def __init__(self, session: int):
         self.session = session
 
-{{repeat 5}}    def op_{i}(self, amount):
+{{repeat 5}}    def op_{i}(self, amount: int):
         return amount + {i}
 
-{{end}}    def op_6(self, amount):
+{{end}}    def op_6(self, amount: int):
         return amount - 6
 '''
 "app/refunds.py" = '''
 class Refunds:
-    def __init__(self, session):
+    def __init__(self, session: int):
         self.session = session
 
-    def refund(self, amount):
+    def refund(self, amount: int):
         return -amount
 '''

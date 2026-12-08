@@ -76,7 +76,7 @@ impl Ctx {
     }
 }
 
-/// State of this machine and user: trust decisions, admission, local packs.
+/// State of this machine and user: trust decisions, the engine's ledger and logs, local packs.
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("FORJEN_HOME") {
         return PathBuf::from(dir);
@@ -106,6 +106,12 @@ fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 /// Today in UTC, as `YYYY-MM-DD`. `FORJEN_TODAY` overrides it, for reproducible runs.
+/// The date was given from outside (`FORJEN_TODAY`): what is judged with it is a reproduction, not a
+/// verification of today.
+pub fn today_is_given() -> bool {
+    std::env::var_os("FORJEN_TODAY").is_some()
+}
+
 pub fn today() -> String {
     if let Ok(fixed) = std::env::var("FORJEN_TODAY") {
         return fixed;
@@ -115,7 +121,12 @@ pub fn today() -> String {
 }
 
 pub fn now() -> String {
-    let seconds = epoch();
+    stamp(epoch() as f64)
+}
+
+/// A moment given in Unix seconds, in UTC.
+pub fn stamp(at: f64) -> String {
+    let seconds = at.max(0.0) as u64;
     let (year, month, day) = civil((seconds / 86_400) as i64);
     let rest = seconds % 86_400;
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)

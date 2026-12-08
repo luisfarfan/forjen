@@ -19,3 +19,7 @@ license = "MIT"
 [[provenance]]
 what = "Ratchet semantics (base commit as baseline, lineage of moved code, per-part judgement of splits) and their conformance cases"
 source = "Designed for and exercised in the PROXIMA engineering harness; reimplemented here from the behaviour, with the author's permission"
+
+[[provenance]]
+what = "Mutation operators (comparison, arithmetic, boolean, condition, constant, removed call) and the per-function score"
+source = "Classic mutation testing (R. DeMillo, R. Lipton, F. Sayward, 1978); operator families and descriptions follow the PROXIMA engineering gate, reimplemented here at source level with the author's permission"

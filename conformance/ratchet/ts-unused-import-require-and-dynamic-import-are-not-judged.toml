@@ -1,0 +1,11 @@
+description = "An import-equals declaration, a require call and a dynamic import bind names the rule does not follow."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+import legacy = require("legacy");
+
+export const lazy = () => import("./lazy");
+export const loaded = require("./loaded");
+'''

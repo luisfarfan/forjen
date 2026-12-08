@@ -1,0 +1,17 @@
+description = "import x as x and from m import y as y say that the import is the point: they are not judged; renaming on the way (as z) is."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import os as os
+from one import first as first
+from two import second as renamed
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "renamed"
+state = "grew"
+value = 1

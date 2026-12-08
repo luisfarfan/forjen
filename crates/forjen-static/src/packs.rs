@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use forjen_contract::pack::{LanguageDef, PackManifest, Remediation, StackDef};
+use forjen_contract::profile::Rule;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -25,6 +26,9 @@ pub struct PolicyDefaults {
     pub exclude: Vec<String>,
     pub window_min_lines: u32,
     pub window_min_nodes: u32,
+    /// What a rule is before a profile says anything about it.
+    #[serde(default)]
+    pub rules: BTreeMap<String, Rule>,
     #[serde(default)]
     pub loosening: Loosening,
 }
@@ -127,4 +131,29 @@ pub fn sha256_hex(data: &[u8]) -> String {
 /// The core pack. It is part of the binary: failing to read it is a build defect, caught by the tests.
 pub fn core() -> Pack {
     Pack::embedded("core").expect("the core pack is embedded")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an agent carries in every session is paid for in every session: the block that is always
+    /// loaded and the skills' descriptions stay small, and the knowledge lives in guides read on demand.
+    #[test]
+    fn what_an_agent_always_reads_stays_within_its_budget() {
+        let pack = core();
+        let size = |path: &str| pack.files.get(path).unwrap_or_else(|| panic!("{path} is in the core pack")).len();
+        assert!(size("agents/block.md") <= 1200, "the block every session loads: {} bytes", size("agents/block.md"));
+        let (mut skills, mut guides) = (0, 0);
+        for (path, text) in &pack.files {
+            if path.starts_with("agents/skill-") {
+                skills += 1;
+                assert!(text.len() <= 700, "{path}: a skill points at its guide, it does not hold it ({} bytes)", text.len());
+            } else if path.starts_with("guides/") {
+                guides += 1;
+                assert!(text.len() <= 3500, "{path}: a guide is read whole by an agent ({} bytes)", text.len());
+            }
+        }
+        assert_eq!((skills, guides), (3, 9));
+    }
 }

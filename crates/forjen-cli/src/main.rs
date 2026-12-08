@@ -6,13 +6,18 @@ use clap::{Parser, Subcommand, ValueEnum};
 use forjen_contract::exit;
 use forjen_contract::profile::Mode;
 
+mod backtest;
+mod ci;
 mod commands;
 mod context;
+mod engine;
 mod evidence;
-mod exec;
 mod harness;
 mod materialize;
+mod mutate;
 mod render;
+mod reports;
+mod runs;
 mod trust;
 mod verify;
 
@@ -38,6 +43,16 @@ enum ModeArg {
 enum Command {
     /// Describe a repository without running anything of it: stacks, commands, debt, hotspots.
     Check {
+        /// Analyze every file again instead of reusing the analysis cache.
+        #[arg(long)]
+        fresh: bool,
+        /// Read the repository as it was at this commit, from git, instead of the working tree.
+        #[arg(long)]
+        head: Option<String>,
+        /// A coverage report of this code (coverage.py JSON or LCOV): what is complex and untested
+        /// is counted as debt too (`crap`).
+        #[arg(long, value_name = "FILE")]
+        coverage: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -69,13 +84,44 @@ enum Command {
         /// Judge quality and policy only; run none of the project's commands.
         #[arg(long = "static")]
         static_only: bool,
-        /// Run every check again instead of reusing earlier passes.
+        /// Run every check again instead of reusing earlier passes, and analyze every file again instead
+        /// of reusing the analysis cache.
         #[arg(long)]
         fresh: bool,
         /// Judge this commit instead of what is checked out (with --static).
         #[arg(long, value_name = "REV")]
         head: Option<String>,
         /// Use this profile where the repository has none.
+        #[arg(long, value_name = "FILE")]
+        profile: Option<PathBuf>,
+        /// Judge CRAP and the coverage of the changed lines with this report (coverage.py JSON or LCOV).
+        #[arg(long, value_name = "FILE")]
+        coverage: Option<PathBuf>,
+        /// The report the base's own run produced: coverage that fell is judged too.
+        #[arg(long = "base-coverage", value_name = "FILE")]
+        base_coverage: Option<PathBuf>,
+        /// Judge only the coverage rules; run nothing of the project.
+        #[arg(long = "only-coverage")]
+        only_coverage: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Break the critical functions the profile declares, one small way at a time, and check that their
+    /// tests notice.
+    Mutate {
+        /// Mutate only the declared functions this change edits, compared with this commit.
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What the static gate would have said about each of the last commits, judged against its parent.
+    /// Nothing is checked out or run: for calibrating a policy on the project's own history.
+    Backtest {
+        /// How many commits back.
+        #[arg(long, default_value_t = 20, value_name = "N")]
+        last: u32,
+        /// Judge with this profile where the commits have none.
         #[arg(long, value_name = "FILE")]
         profile: Option<PathBuf>,
         #[arg(long)]
@@ -90,7 +136,8 @@ enum Command {
     },
     /// What a rule protects and how to fix a finding of it. Without a rule: the list.
     Explain { rule: Option<String> },
-    /// The guide for a kind of work: start, improve or maintain.
+    /// A guide: start, improve or maintain for a kind of work; architecture, design, testing, security,
+    /// observability or regressions for a topic.
     Guide { name: String },
     /// Bring the files FORJEN manages here up to date. Files you edited are kept.
     Update {
@@ -98,6 +145,9 @@ enum Command {
         dry_run: bool,
         #[arg(long, short)]
         yes: bool,
+        /// Every working tree of the repository, not only this one.
+        #[arg(long)]
+        worktrees: bool,
     },
     /// Undo the last change FORJEN made to this working tree.
     Rollback,
@@ -112,11 +162,22 @@ enum Command {
         yes: bool,
     },
     /// Read and approve the commands this repository asks FORJEN to run on this machine.
+    ///
+    /// The approval is a person's: an agent cannot give it, and without a terminal the only way is the
+    /// fingerprint of exactly the commands shown.
     Trust {
+        /// Approve without being asked. Only at a terminal.
         #[arg(long, short)]
         yes: bool,
         #[arg(long)]
         revoke: bool,
+        /// Approve exactly the commands with this fingerprint, as `forjen trust` shows it: for a
+        /// pipeline, where a person wrote it after reading them.
+        #[arg(long, value_name = "ID", conflicts_with = "revoke")]
+        fingerprint: Option<String>,
+        /// The state of the approval as JSON. Alone, it approves nothing: exit 0 when approved, 1 when not.
+        #[arg(long)]
+        json: bool,
     },
     /// Whether a commit's exact tree has a full passing verification on record. Exit 0 if so.
     Certified {
@@ -124,15 +185,24 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Run a command when the machine has room, taking turns with other heavy work.
-    Run {
-        /// Do not wait for a slot: the command is light.
-        #[arg(long)]
-        light: bool,
-        #[arg(long)]
-        label: Option<String>,
-        #[arg(last = true, required = true)]
-        command: Vec<String>,
+    /// Run a command when the machine has room, taking turns with other heavy work. The run is recorded
+    /// with its output, and everything it starts is stopped when it ends.
+    Run(RunCommand),
+    /// The history of runs on this machine: what ran, how it ended, what it used and what it printed.
+    Runs {
+        #[command(subcommand)]
+        command: RunsCommand,
+    },
+    /// The machine's engine: its queue, its capacity and what an operator can ask of it.
+    Engine {
+        #[command(subcommand)]
+        command: EngineCommand,
+    },
+    /// What a run creates outside its own processes (a container, a database, a directory), so that it is
+    /// counted while it lives and released when the run ends.
+    Resource {
+        #[command(subcommand)]
+        command: ResourceCommand,
     },
     /// What this machine and this repository are missing.
     Doctor,
@@ -147,6 +217,233 @@ enum Command {
     /// Called by the agents' hooks.
     #[command(hide = true)]
     Hook { agent: String, event: String },
+    /// The supervisor of one run. Started by `forjen run`; reads its request from standard input.
+    #[command(name = "__supervise", hide = true)]
+    Supervise,
+    /// What a supervised command starts as: waits to be released, then becomes the command.
+    #[command(name = "__payload", hide = true)]
+    Payload {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+#[derive(clap::Args)]
+struct RunCommand {
+    /// Do not wait for room: the command is light. Same as `--profile light`.
+    #[arg(long)]
+    light: bool,
+    /// The resource profile to run under (`forjen engine profiles`). Default: heavy.
+    #[arg(long, value_name = "NAME", conflicts_with = "light")]
+    profile: Option<String>,
+    #[arg(long)]
+    label: Option<String>,
+    /// Its place in the queue: low, normal, high or urgent.
+    #[arg(long, value_enum, default_value = "normal")]
+    priority: PriorityArg,
+    /// Runs that name the same group never overlap.
+    #[arg(long, value_name = "GROUP")]
+    exclusive: Option<String>,
+    /// What a pass proves: a second run with the same key waits for the first instead of repeating it.
+    #[arg(long, value_name = "KEY")]
+    key: Option<String>,
+    /// Give up if there is no room after this many seconds (exit 75).
+    #[arg(long, value_name = "SECONDS")]
+    queue_timeout: Option<f64>,
+    /// Stop the command after this many seconds (exit 124).
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<f64>,
+    /// Stop the command after this many seconds without using the CPU (exit 124).
+    #[arg(long, value_name = "SECONDS")]
+    stall_timeout: Option<f64>,
+    #[arg(long, value_name = "N")]
+    min_workers: Option<u32>,
+    #[arg(long, value_name = "N")]
+    max_workers: Option<u32>,
+    /// The command is a test runner: when it fails, tests failed.
+    #[arg(long)]
+    test: bool,
+    /// Try again this many times when the machine fails and not the command.
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    retries: u32,
+    /// Write how the run ended to this file as JSON (`forjen schema run-report`).
+    #[arg(long, value_name = "FILE")]
+    report: Option<PathBuf>,
+    #[arg(last = true, required = true)]
+    command: Vec<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PriorityArg {
+    Low,
+    Normal,
+    High,
+    Urgent,
+}
+
+#[derive(Subcommand)]
+enum RunsCommand {
+    /// The runs that match, newest first.
+    List {
+        /// Only runs of this repository (its path, or the end of it).
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        state: Option<String>,
+        /// Why it did not pass: code, test, infrastructure, oom-confirmed, killed-unknown, timeout…
+        #[arg(long)]
+        class: Option<String>,
+        /// Only runs asked for in the last hours.
+        #[arg(long, value_name = "HOURS")]
+        since: Option<f64>,
+        /// Only runs of this agent session.
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        check: Option<String>,
+        /// Only the runs this run started.
+        #[arg(long, value_name = "RUN")]
+        parent: Option<String>,
+        /// Only runs that have not ended.
+        #[arg(long)]
+        open: bool,
+        #[arg(long, default_value_t = 30)]
+        limit: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Everything about one run: its events, measurements, resources and incidents.
+    Show {
+        run: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Why a run ended as it did, with the evidence, and what is not known.
+    Explain {
+        run: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What a run printed. Works while it is still running.
+    Logs {
+        run: String,
+        /// Keep printing until the run ends.
+        #[arg(long, short)]
+        follow: bool,
+        /// Only the last bytes.
+        #[arg(long, value_name = "BYTES")]
+        tail: Option<usize>,
+        /// One JSON record per line, with the stream and the time of each.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write the finished runs as JSON lines, to merge into another machine's history.
+    Export {
+        #[arg(long, value_name = "HOURS")]
+        since: Option<f64>,
+        #[arg(long, short, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
+    /// Merge another machine's export into this history. Importing twice adds nothing.
+    Import {
+        /// The export, or `-` for standard input.
+        file: String,
+    },
+    /// Record a run another system made (a CI job, a deploy): `forjen schema external-run`.
+    Observe {
+        /// The report, or `-` for standard input.
+        file: String,
+    },
+    /// Stop a run, or take it out of the queue.
+    Cancel { run: String },
+    /// Apply the retention of this machine now.
+    Prune,
+}
+
+#[derive(Subcommand)]
+enum EngineCommand {
+    /// The queue, the capacity and the open runs, for a person.
+    Status,
+    /// The same as one JSON document (`forjen schema engine-snapshot`). Changes nothing.
+    Snapshot {
+        /// How many finished runs to include.
+        #[arg(long, default_value_t = 20)]
+        history: u32,
+    },
+    /// What this engine holds, for another engine on the same machine to count.
+    Reservations,
+    /// The resource profiles of this machine.
+    Profiles,
+    /// Close the runs whose supervisors died and release what they provably left behind.
+    Reconcile {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Hold new admissions for a while. Runs already going continue.
+    Pause {
+        #[arg(long, default_value_t = 15)]
+        minutes: u32,
+    },
+    /// End a pause.
+    Resume,
+    /// Ask for one operation with an identifier of the caller: asking twice does it once.
+    Operate {
+        /// cancel, withdraw, suspend, continue, priority, pause or resume.
+        action: String,
+        /// The run it is about, when it is about one.
+        #[arg(long, default_value = "")]
+        run: String,
+        /// 32 hexadecimal characters chosen by the caller.
+        #[arg(long)]
+        id: Option<String>,
+        /// The parameters of the action as JSON: `{"level": 2}`, `{"minutes": 10}`.
+        #[arg(long, default_value = "null")]
+        params: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ResourceCommand {
+    /// Put a resource on the books of a run. Prints the token to store on the resource itself.
+    Register {
+        /// What it is: `container`, `postgres-database`, or any kind this machine has an adapter for.
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        name: String,
+        /// The run it belongs to. Default: the run this command is inside.
+        #[arg(long)]
+        run: Option<String>,
+        /// Memory it will hold, counted against the machine while it lives.
+        #[arg(long, default_value_t = 0)]
+        memory_mb: u64,
+        #[arg(long, default_value_t = 0)]
+        disk_mb: u64,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Create a private directory that is removed when the run ends. Prints its path.
+    Tempdir {
+        #[arg(long)]
+        run: Option<String>,
+    },
+    /// Say that you removed a resource yourself. Believed only if it is really gone.
+    Release {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        name: String,
+    },
+    /// The resources that are registered and not released.
+    List {
+        /// Also the released ones.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -163,13 +460,24 @@ enum PackCommand {
 
 fn main() {
     let cli = Cli::parse();
-    let _ = ctrlc::set_handler(|| {
-        exec::stop_all();
-        std::process::exit(130);
-    });
-    if let Command::Hook { agent, event } = &cli.command {
-        std::process::exit(commands::hook(agent, event));
+    match &cli.command {
+        Command::Supervise => {
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let asked = stop.clone();
+            let _ = ctrlc::set_handler(move || asked.store(true, std::sync::atomic::Ordering::Relaxed));
+            std::process::exit(forjen_engine::client::supervisor_main(stop));
+        }
+        Command::Payload { args } => std::process::exit(forjen_engine::client::payload_main(args)),
+        Command::Hook { agent, event } => std::process::exit(commands::hook(agent, event)),
+        _ => {}
     }
+    // With a run in flight an interrupt cancels it and lets the command finish its report; a second
+    // one, or one with nothing running, ends at once.
+    let _ = ctrlc::set_handler(|| {
+        if engine::stopping() || engine::interrupted() {
+            std::process::exit(130);
+        }
+    });
     let dir = cli.dir.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
     let code = match dispatch(cli, &dir) {
         Ok(code) => code,
@@ -178,42 +486,141 @@ fn main() {
             exit::UNABLE
         }
     };
-    std::process::exit(code);
+    std::process::exit(if engine::stopping() { 130 } else { code });
 }
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
     match cli.command {
-        Command::Check { json } => commands::check(&ctx, json),
-        command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
-        Command::Verify { base, only, static_only, fresh, head, profile, json } => {
-            commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, json })
+        Command::Check { fresh, head, coverage, json } => {
+            commands::check(&ctx, json, fresh, &commands::Reading { head: head.as_deref(), coverage: coverage.as_deref() })
         }
-        Command::Measure { files, json } => commands::measure(&ctx, &files, json),
-        Command::Explain { rule } => commands::explain(&ctx, rule.as_deref()),
-        Command::Guide { name } => commands::guide(&ctx, &name),
-        Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),
+        command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
+        Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
+            let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };
+            commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, coverage, json })
+        }
+        Command::Mutate { base, json } => mutate::run(&ctx, mutate::Args { base, json }),
+        command @ (Command::Measure { .. } | Command::Explain { .. } | Command::Guide { .. } | Command::Schema { .. } | Command::Backtest { .. }) => {
+            reading_command(&ctx, command)
+        }
+        Command::Trust { yes, revoke, fingerprint, json } => commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, json }),
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
-        Command::Run { light, label, command } => commands::run(&ctx, &command, light, label),
         Command::Doctor => commands::doctor(&ctx),
-        Command::Schema { name } => commands::schema(name.as_deref()),
         Command::Pack { command } => pack_command(&ctx, command),
-        Command::Hook { .. } => Ok(exit::PASS),
+        machine => machine_command(&ctx, machine),
+    }
+}
+
+/// The commands that only read and tell: they change nothing and judge no change.
+fn reading_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    match command {
+        Command::Measure { files, json } => commands::measure(ctx, &files, json),
+        Command::Explain { rule } => commands::explain(ctx, rule.as_deref()),
+        Command::Guide { name } => commands::guide(ctx, &name),
+        Command::Backtest { last, profile, json } => backtest::run(ctx, backtest::Args { last, profile, json }),
+        Command::Schema { name } => commands::schema(name.as_deref()),
+        _ => Ok(exit::PASS),
+    }
+}
+
+/// The commands about the machine and what runs on it, whatever the project.
+fn machine_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    match command {
+        Command::Run(run) => runs::run(ctx, run_args(run)),
+        Command::Runs { command } => runs_command(ctx, command),
+        Command::Engine { command } => engine_command(ctx, command),
+        Command::Resource { command } => resource_command(command),
+        // The hooks and the two internal commands were answered before a project was looked for.
+        _ => Ok(exit::PASS),
+    }
+}
+
+fn run_args(run: RunCommand) -> runs::RunArgs {
+    let priority = match run.priority {
+        PriorityArg::Low => -1,
+        PriorityArg::Normal => 0,
+        PriorityArg::High => 1,
+        PriorityArg::Urgent => 2,
+    };
+    runs::RunArgs {
+        command: run.command,
+        light: run.light,
+        profile: run.profile,
+        label: run.label,
+        priority,
+        exclusive: run.exclusive,
+        key: run.key,
+        queue_timeout: run.queue_timeout,
+        timeout: run.timeout,
+        stall_timeout: run.stall_timeout,
+        min_workers: run.min_workers,
+        max_workers: run.max_workers,
+        test: run.test,
+        retries: run.retries,
+        report: run.report,
+    }
+}
+
+fn runs_command(ctx: &context::Ctx, command: RunsCommand) -> Result<i32, String> {
+    match command {
+        RunsCommand::List { repo, state, class, since, session, check, parent, open, limit, json } => {
+            runs::list(runs::ListArgs { repo, state, class, since_hours: since, session, check, parent, open, limit, json })
+        }
+        RunsCommand::Show { run, json } => runs::show(&run, json),
+        RunsCommand::Explain { run, json } => runs::explain(&run, json),
+        RunsCommand::Logs { run, follow, tail, json } => runs::logs(&run, follow, tail, json),
+        RunsCommand::Export { since, out } => runs::export(since, out.as_deref()),
+        RunsCommand::Import { file } => runs::import(&file),
+        RunsCommand::Observe { file } => runs::observe(&file),
+        RunsCommand::Cancel { run } => runs::operate(ctx, None, "cancel", &run, serde_json::Value::Null, false),
+        RunsCommand::Prune => runs::prune(),
+    }
+}
+
+fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, String> {
+    match command {
+        EngineCommand::Status => runs::status(),
+        EngineCommand::Snapshot { history } => runs::snapshot(history),
+        EngineCommand::Reservations => runs::reservations(),
+        EngineCommand::Profiles => runs::profiles(),
+        EngineCommand::Reconcile { json } => runs::reconcile(json),
+        EngineCommand::Pause { minutes } => runs::operate(ctx, None, "pause", "", serde_json::json!({ "minutes": minutes }), false),
+        EngineCommand::Resume => runs::operate(ctx, None, "resume", "", serde_json::Value::Null, false),
+        EngineCommand::Operate { action, run, id, params, json } => {
+            let params = serde_json::from_str(&params).map_err(|e| format!("--params is not JSON: {e}"))?;
+            runs::operate(ctx, id, &action, &run, params, json)
+        }
+    }
+}
+
+fn resource_command(command: ResourceCommand) -> Result<i32, String> {
+    match command {
+        ResourceCommand::Register { kind, name, run, memory_mb, disk_mb, note } => {
+            runs::resource_register(runs::ResourceArgs { kind, name, run, memory_mb, disk_mb, note })
+        }
+        ResourceCommand::Tempdir { run } => runs::resource_tempdir(run),
+        ResourceCommand::Release { kind, name } => runs::resource_release(&kind, &name),
+        ResourceCommand::List { all, json } => runs::resource_list(all, json),
     }
 }
 
 /// The life cycle of what FORJEN writes in a repository.
 fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    let only_looks =
+        matches!(command, Command::Init { dry_run: true, .. } | Command::Update { dry_run: true, .. } | Command::Uninstall { dry_run: true, .. });
+    let _turn = if only_looks { None } else { Some(harness::turn(ctx)?) };
     let result = match command {
         Command::Init { mode, agents, packs, dry_run, yes } => {
             let mode = mode.map(|m| match m {
                 ModeArg::Versioned => Mode::Versioned,
                 ModeArg::Local => Mode::Local,
             });
-            let report = commands::diagnose(ctx, &packs)?;
+            let report = commands::diagnose(ctx, &packs, false)?;
             harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
         }
-        Command::Update { dry_run, yes } => harness::Apply { ctx, dry_run, yes }.update(),
+        Command::Update { dry_run, yes, worktrees: true } => harness::update_worktrees(ctx, dry_run, yes),
+        Command::Update { dry_run, yes, .. } => harness::Apply { ctx, dry_run, yes }.update(),
         Command::Uninstall { purge, dry_run, yes } => harness::Apply { ctx, dry_run, yes }.uninstall(purge),
         _ => harness::rollback(ctx),
     };

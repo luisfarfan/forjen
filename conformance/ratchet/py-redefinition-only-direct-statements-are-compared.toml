@@ -1,0 +1,35 @@
+description = "A declaration under a condition, a try or a with is one of several alternatives: it is not compared. Neither are imports or assignments, and the name _ is free."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import sys
+
+try:
+    import json
+except ImportError:
+    json = None
+
+if sys.platform == "win32":
+
+    def path() -> str:
+        return "\\"
+
+else:
+
+    def path() -> str:
+        return "/"
+
+
+def _() -> int:
+    return 1
+
+
+def _() -> int:
+    return 2
+
+
+limit = 1
+limit = 2
+'''

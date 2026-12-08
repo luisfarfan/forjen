@@ -11,10 +11,14 @@ use forjen_static::packs::Pack;
 use forjen_static::policy_delta::PROFILE_FILE;
 use forjen_static::vcs::Rev;
 
+use crate::commands::AgentFile;
 use crate::context::{Ctx, LOCK_FILE, VERSION};
 use crate::materialize::{self, Action, Item, Plan, Planner};
 
+/// The guides an agent gets a skill for: the three ways into a piece of work.
 pub const GUIDES: [&str; 3] = ["start", "improve", "maintain"];
+/// The guides by topic, read on demand with `forjen guide <topic>`.
+pub const TOPICS: [&str; 6] = ["architecture", "design", "testing", "security", "observability", "regressions"];
 pub const AGENTS: [&str; 2] = ["claude", "codex"];
 
 fn hook(path: &str, agent: &str, event: &str, name: &str, timeout: u64) -> Item {
@@ -33,9 +37,16 @@ fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
     Ok(Item { path, kind: ManagedKind::File, content: content.clone(), source: format!("{}/{source}", pack.name), key: String::new() })
 }
 
+/// A skill or a rule of a local pack, as a file FORJEN manages at `path`.
+fn from_pack(path: String, (pack, kind, name, text): &crate::commands::FromPack) -> Item {
+    let source = if *kind == AgentFile::Skill { format!("{pack}/skills/{name}/SKILL.md") } else { format!("{pack}/rules/{name}.md") };
+    Item { path, kind: ManagedKind::File, content: text.clone(), source, key: String::new() }
+}
+
 /// Everything FORJEN wants in this repository for this profile.
 pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
+    let given = crate::commands::agent_files(&profile.harness.packs)?;
     let block = pack.files.get("agents/block.md").ok_or("pack core: agents/block.md is missing")?;
     items.push(Item {
         path: "AGENTS.md".into(),
@@ -69,6 +80,15 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
         };
         for guide in GUIDES {
             items.push(file(format!("{skills}/forjen-{guide}/SKILL.md"), pack, &format!("agents/skill-{guide}.md"))?);
+        }
+        for skill in given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Skill) {
+            items.push(from_pack(format!("{skills}/{}/SKILL.md", skill.2), skill));
+        }
+        // Only Claude Code has a directory of rules. Other agents are sent to a rule from AGENTS.md.
+        if agent == "claude" {
+            items.extend(
+                given.iter().filter(|(_, kind, ..)| *kind == AgentFile::Rule).map(|rule| from_pack(format!(".claude/rules/{}.md", rule.2), rule)),
+            );
         }
         if profile.harness.hooks {
             items.push(hook(hooks, agent, "SessionStart", "session-start", 10));
@@ -272,6 +292,56 @@ impl Apply<'_> {
         }
         Ok(())
     }
+}
+
+/// How long a command waits for another that is changing the same repository's files.
+const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One change at a time to what FORJEN manages in a repository: two installs or updates started
+/// together (two agents opening sessions, a hook and a person) would each plan against files the other
+/// is replacing. The turn is held while the returned file lives, and the kernel frees it if the
+/// process dies.
+pub fn turn(ctx: &Ctx) -> Result<std::fs::File, String> {
+    let dir = ctx.repo_state();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("harness.lock");
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < TURN_WAIT => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "another forjen has been changing this repository's files for {}s: nothing was changed here",
+                    TURN_WAIT.as_secs()
+                ));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+}
+
+/// Brings every working tree of the repository up to date, each by its own profile. One that cannot be
+/// updated is said and the rest go on.
+pub fn update_worktrees(ctx: &Ctx, dry_run: bool, yes: bool) -> Result<(), String> {
+    let repo = ctx.repo.as_ref().ok_or("--worktrees needs a git repository")?;
+    let mut failed = Vec::new();
+    for tree in repo.worktrees() {
+        println!("== {}", tree.display());
+        let done = Ctx::locate(&tree).and_then(|here| match here.profile()? {
+            Some(_) => Apply { ctx: &here, dry_run, yes }.update(),
+            None => {
+                println!("No profile here: skipped.");
+                Ok(())
+            }
+        });
+        if let Err(why) = done {
+            println!("  not updated: {why}");
+            failed.push(tree.display().to_string());
+        }
+    }
+    if failed.is_empty() { Ok(()) } else { Err(format!("{} working tree(s) were not updated: {}", failed.len(), failed.join(", "))) }
 }
 
 pub fn rollback(ctx: &Ctx) -> Result<(), String> {

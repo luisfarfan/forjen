@@ -1,0 +1,24 @@
+description = "*args and **kwargs are parameters like the others: they must carry a type, and a bare * or / is not a parameter."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def loose(*args, **kwargs) -> None:
+    return None
+
+
+def strict(*args: int, **kwargs: str) -> None:
+    return None
+
+
+def separators(a: int, /, b: int, *, c: int) -> None:
+    return None
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "loose"
+state = "grew"
+value = 1

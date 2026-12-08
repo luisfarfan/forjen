@@ -1,0 +1,41 @@
+description = "An import binds its first component (import a.b.c binds a), its alias, or the alias of a from-import; each is judged by the name it binds."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import alpha.beta.gamma
+import delta.epsilon as zeta
+from eta import theta as iota
+from kappa import lam, mu
+
+print(lam)
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "alpha"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "zeta"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "iota"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "mu"
+state = "grew"
+value = 4

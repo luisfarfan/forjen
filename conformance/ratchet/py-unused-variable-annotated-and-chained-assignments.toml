@@ -1,0 +1,33 @@
+description = "An annotated assignment with a value counts, one without a value declares nothing, and a chain of assignments binds each name."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run() -> int:
+    typed: int = 1
+    declared: int
+    left = right = 2
+    return 0
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "typed"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "left"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "right"
+state = "grew"
+value = 3

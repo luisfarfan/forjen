@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use forjen_contract::analysis::{Analysis, Entity, EntityKind};
+use forjen_contract::analysis::{Analysis, Entity, EntityKind, Spot};
 use forjen_contract::finding::{Allowed, Finding, State};
 
 use crate::analyze::MODULE;
@@ -69,7 +69,7 @@ pub fn evaluate(policy: &Policy, base: &Snapshot, head: &Snapshot, change: &Chan
     let mut findings = Vec::new();
     findings.extend(files(&ctx, &touched));
     findings.extend(entities(&ctx, &touched));
-    findings.extend(suppressions(&ctx, &touched));
+    findings.extend(counts(&ctx, &touched));
     findings.extend(relations(&ctx)?);
     findings.extend(duplication(&ctx));
     Ok(findings.into_iter().map(|f| allow(policy, f)).collect())
@@ -248,7 +248,8 @@ fn grew(value: f64, limit: f64, before: f64, parts: Option<&[f64]>) -> bool {
 /// Share of the code lines that are function bodies. Route tables, schemas, presets and dictionaries are
 /// mostly declarations: a separate, larger size limit applies to them (`data_file_code_lines`).
 pub fn logic_share(analysis: &Analysis) -> f64 {
-    if analysis.code_lines == 0 {
+    // A component's markup is not a table of declarations: it answers to the ordinary size limit.
+    if analysis.code_lines == 0 || analysis.template_lines > 0 {
         return 1.0;
     }
     let mut functions: Vec<&Entity> = analysis.entities.iter().filter(|e| e.kind == EntityKind::Function && e.name != MODULE).collect();
@@ -340,43 +341,75 @@ fn judge_entity(ctx: &Context<'_>, path: &str, index: usize, matched: Option<&Ba
     out
 }
 
-// --- suppressions ---------------------------------------------------------------------------------------------
+// --- counted rules --------------------------------------------------------------------------------------------
 
-fn unjustified<'a>(ctx: &Context<'_>, analysis: &'a Analysis, path: &str) -> Vec<&'a forjen_contract::analysis::Suppression> {
-    if ctx.policy.kind(path) == Kind::Test || !ctx.policy.rule("suppression").enabled {
-        return Vec::new();
-    }
-    analysis.suppressions.iter().filter(|s| !s.justified).collect()
+/// The rules whose findings are counted per file, and whether tests are exempt from them. A suppression
+/// has no stable identity beyond its file, and neither does an unused import: the count is what is compared.
+/// A redefinition counts in tests too: a shadowed test never runs.
+const COUNTED: [(&str, bool); 5] =
+    [("suppression", true), ("unannotated", true), ("unused-import", true), ("unused-variable", true), ("redefinition", false)];
+
+/// One occurrence of a counted rule: its line, what it is about and what to tell about it.
+struct Counted {
+    line: u32,
+    entity: String,
+    detail: String,
 }
 
-/// Unjustified suppressions may not grow over the file (or files) they came from. This is the one place
-/// where a count is compared, because a suppression has no stable identity beyond its file.
-fn suppressions(ctx: &Context<'_>, touched: &[String]) -> Vec<Finding> {
+/// The occurrences of a rule in a file, none where the rule is off or the file is exempt.
+fn counted(ctx: &Context<'_>, rule: &str, source_only: bool, analysis: &Analysis, path: &str) -> Vec<Counted> {
+    if (source_only && ctx.policy.kind(path) == Kind::Test) || !ctx.policy.rule(rule).enabled {
+        return Vec::new();
+    }
+    if rule == "suppression" {
+        let unjustified = analysis.suppressions.iter().filter(|s| !s.justified);
+        return unjustified.map(|s| Counted { line: s.line, entity: String::new(), detail: s.text.clone() }).collect();
+    }
+    let detail = |spot: &Spot| if spot.first > 0 { format!("first declared on line {}", spot.first) } else { String::new() };
+    analysis.counts.get(rule).into_iter().flatten().map(|s| Counted { line: s.line, entity: s.name.clone(), detail: detail(s) }).collect()
+}
+
+/// Each counted rule against the file (or files) the code came from: the count may not grow. A swap of
+/// one for another in the same file nets to nothing and is not caught.
+fn counts(ctx: &Context<'_>, touched: &[String]) -> Vec<Finding> {
     let mut groups: BTreeMap<String, Vec<&String>> = BTreeMap::new();
     for path in touched {
         let key = ctx.origin.get(path).cloned().flatten().unwrap_or_else(|| format!("\u{0}new:{path}"));
         groups.entry(key).or_default().push(path);
     }
     let mut out = Vec::new();
-    for (origin, paths) in groups {
-        let before = ctx.base.get(&origin).map_or(0, |base| unjustified(ctx, base, &origin).len());
-        let after: Vec<(&String, &forjen_contract::analysis::Suppression)> =
-            paths.iter().flat_map(|p| unjustified(ctx, &ctx.head[*p], p).into_iter().map(move |s| (*p, s))).collect();
-        if after.len() <= before {
-            continue;
-        }
-        let fresh: Vec<_> = after.iter().filter(|(p, s)| ctx.change.edits(p, s.line, s.line)).cloned().collect();
-        let shown = if fresh.is_empty() { after.clone() } else { fresh };
-        for (path, item) in shown.into_iter().take((after.len() - before).max(1)) {
-            let mut finding = Finding::new("suppression", path, item.line, "", State::Grew);
-            finding.value = Some(after.len() as f64);
-            finding.before = Some(before as f64);
-            finding.limit = Some(before as f64);
-            finding.detail = item.text.clone();
-            out.push(finding);
+    for (rule, source_only) in COUNTED {
+        for (origin, paths) in &groups {
+            out.extend(grown(ctx, rule, source_only, origin, paths));
         }
     }
     out
+}
+
+/// The findings of one rule for one group of files that descend from the same base file.
+fn grown(ctx: &Context<'_>, rule: &str, source_only: bool, origin: &str, paths: &[&String]) -> Vec<Finding> {
+    let before = ctx.base.get(origin).map_or(0, |base| counted(ctx, rule, source_only, base, origin).len());
+    let after: Vec<(&String, Counted)> =
+        paths.iter().flat_map(|p| counted(ctx, rule, source_only, &ctx.head[*p], p).into_iter().map(move |c| (*p, c))).collect();
+    if after.len() <= before {
+        return Vec::new();
+    }
+    let total = after.len();
+    let fresh: Vec<usize> = (0..total).filter(|i| ctx.change.edits(after[*i].0, after[*i].1.line, after[*i].1.line)).collect();
+    let shown: Vec<usize> = if fresh.is_empty() { (0..total).collect() } else { fresh };
+    shown
+        .into_iter()
+        .take((total - before).max(1))
+        .map(|i| {
+            let (path, item) = &after[i];
+            let mut finding = Finding::new(rule, path, item.line, &item.entity, State::Grew);
+            finding.value = Some(total as f64);
+            finding.before = Some(before as f64);
+            finding.limit = Some(before as f64);
+            finding.detail = item.detail.clone();
+            finding
+        })
+        .collect()
 }
 
 // --- relations ------------------------------------------------------------------------------------------------

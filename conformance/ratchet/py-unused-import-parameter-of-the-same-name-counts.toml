@@ -1,0 +1,12 @@
+description = "A function parameter named like the import counts as a use: the import of a fixture a test function asks for by name."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from fixtures import database
+
+
+def test_it(database: object) -> None:
+    assert database
+'''

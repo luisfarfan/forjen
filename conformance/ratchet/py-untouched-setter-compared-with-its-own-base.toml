@@ -29,12 +29,12 @@ class Box:
         return 1
 
     @size.setter
-    def size(self, value):
+    def size(self, value: int):
 {{repeat 9}}        value = value + {i}
 {{end}}        self.v = value
 
 
-def other(x):
+def other(x: int):
     return x
 '''
 
@@ -46,11 +46,11 @@ class Box:
         return 1
 
     @size.setter
-    def size(self, value):
+    def size(self, value: int):
 {{repeat 9}}        value = value + {i}
 {{end}}        self.v = value
 
 
-def other(x):
+def other(x: int):
     return x + 1
 '''

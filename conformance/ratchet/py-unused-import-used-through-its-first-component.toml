@@ -1,0 +1,11 @@
+description = "import a.b.c is used by any use of a, and an aliased import by its alias."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import os.path
+import collections.abc as abc_types
+
+print(os.getcwd(), abc_types)
+'''

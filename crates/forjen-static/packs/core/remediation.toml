@@ -117,6 +117,18 @@ Rules change in their own change: one that touches no measured code and records 
 For one known case use a dated `[[exception]]` instead of moving the limit for everyone.
 """
 
+mutation = """
+A critical function declared in `[mutation]` can be broken in a small way (a comparison turned over, a
+condition negated, a call removed) and its tests still pass: nobody would be told the logic is wrong.
+Fix: read the survivor lines. Each says what changed and where; write the test that fails for it. The
+usual causes are an assertion on the result alone (the side effect is never checked), a boundary value
+the test never uses, and a branch no test reaches.
+Not a fix: lowering `min_score`, removing the function from the targets, or declaring a function that
+holds no logic. A survivor that cannot be told apart from the original (an equivalent mutant) is rare:
+change the code so that the difference is observable, or explain it in the change.
+If the function "left" its path, update `mutation.targets` in the same change.
+"""
+
 protected-setting = """
 A setting moved in the unsafe direction: a coverage floor went down, a strict flag was removed, an
 ignore list grew, the step that runs the verification changed or became optional, or a setting that
@@ -124,4 +136,76 @@ loosens a tool (a per-file ignore, a rule switched off) appeared in a configurat
 Fix: restore the value and fix what made you want to change it. To change a protected setting on
 purpose, update its `[[protected]]` entry in a change of its own. To accept a loosening of a tool,
 declare an `[[exception]]` for `protected-setting` on that file, with a reason, an owner and a date.
+"""
+
+unannotated = """
+A function with a parameter that declares no type: its callers cannot tell what it accepts, and neither
+can the type checker. The return type is not required; the receiver of a method (`self`, `cls`) is exempt.
+Fix: write the type of each parameter, including `*args` and `**kwargs`. If the type is genuinely open,
+say so with `object` or a protocol rather than leaving it out.
+Not a fix: `Any` on every parameter, which hides the same gap behind an annotation.
+"""
+
+unused-import = """
+A module imports a name that nothing in it uses. The import costs start-up time, hides what the module
+really depends on and keeps a dependency alive after its last use is gone.
+Fix: delete the import. If the module exists to re-export it, say so: `from m import x as x`, or list the
+name in `__all__`. A `# noqa` does not make an unused import acceptable.
+"""
+
+unused-variable = """
+A name is assigned in a function and never read there (nor in what the function contains). The value is
+computed for nothing, or the code that was meant to use it is missing.
+Fix: delete the assignment, or use the value. If a call is only wanted for its effect, call it without
+assigning. A name that must exist and stays unused starts with an underscore.
+"""
+
+redefinition = """
+A function or class is declared a second time in the same scope: the first one can never be reached, and
+a reader does not know which of the two is meant.
+Fix: delete the dead declaration, or give the two different names. Overloads, property setters and
+registered implementations are versions of one name and are not counted.
+"""
+
+crap = """
+A function that is both complex and poorly covered: its CRAP score, cyclomatic complexity squared times
+the untested share cubed, plus the complexity, is over the limit. Complex code is only as risky as it is
+untested. It is reported for a function the change wrote that is new or more complex, and for one whose
+coverage fell from what the base's own report measured.
+Fix: add the tests that run the branches of the function, or make it simpler (guard clauses, a lookup
+table, smaller functions) so that less of it needs testing. Run the test suite again and pass the new
+coverage report to `forjen verify --coverage`.
+Not a fix: tests that call the function without asserting anything, or marking lines as not to be measured.
+"""
+
+dead-pointer = """
+An instruction file an agent reads (`AGENTS.md`, `CLAUDE.md`, a rule, a skill) sends its reader to a
+file that is not in the repository: a path in backticks, the target of a link or an `@import`. Before
+this change it did not: the pointer is new, or the change removed or renamed what it names. An agent
+that follows it finds nothing, or decides without what it was meant to read.
+Fix: point at where the file is now, or remove the sentence that depends on it. Paths that name no
+file of this repository (a command, a branch, a URL, a path with a placeholder, a file of another
+repository) are not judged.
+Not a fix: wrapping the path in a code fence so that it is read as an example.
+"""
+
+session-load = """
+What an agent carries into every session here grew past the size the profile allows: the instruction
+files of the root and what they import, the rules that are not tied to paths, and the name and
+description of each skill. All of it is read before any work is asked for, in every session, and what
+is always present is what gets skimmed. The finding names the file that grew the most.
+Fix: move what is needed only sometimes to where it is read on demand: a rule tied to the paths it is
+about, the body of a skill, a guide the instructions point to, the instructions of a subdirectory. Keep
+in the root files what every task needs.
+Not a fix: raising the maximum in the same change (the base's profile judges it), or splitting a file
+into several that are all loaded anyway.
+"""
+
+diff-coverage = """
+Of the executable lines this change wrote, too few ran in the test suite: the finding is one for the whole
+change, with how many of how many were covered. The rule reports without blocking until the project
+declares it in its profile.
+Fix: test the behaviour the new lines add, then pass the new coverage report to `forjen verify --coverage`.
+Lines the report does not list (comments, signatures, code excluded from measurement) are not counted.
+Not a fix: adding the files to the coverage tool's omit list; that is a protected setting.
 """

@@ -87,6 +87,10 @@
           "description": "A required check blocks; it must be `effective` to do so.",
           "type": "boolean"
         },
+        "resources": {
+          "description": "The resource profile of the machine's engine this command runs under (`test-suite`, `build`,\n`compile`, `container`, or one the machine defines). Empty: `heavy` or `light`, by `class`.",
+          "type": "string"
+        },
         "run": {
           "description": "The command line, run through `sh -c` in `cwd`.",
           "type": "string"
@@ -208,8 +212,15 @@
           },
           "type": "array"
         },
+        "session_load": {
+          "description": "What an agent carries into every session here, by file: the instructions loaded before any\nwork is asked for. What is read on demand (a rule scoped to paths, the body of a skill, the\ninstructions of a subdirectory) is not in it.",
+          "items": {
+            "$ref": "#/$defs/SessionFile"
+          },
+          "type": "array"
+        },
         "warnings": {
-          "description": "Suspicious content in instruction files (hidden Unicode), as `path:line: what`.",
+          "description": "What is wrong in instruction files (hidden characters, pointers to files that are not there), as\n`path:line: what`.",
           "items": {
             "type": "string"
           },
@@ -288,6 +299,57 @@
       ],
       "type": "object"
     },
+    "Repeated": {
+      "description": "The same logic written twice: where each copy is.",
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "other_line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "other_path": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "other_path",
+        "other_line",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "SessionFile": {
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "bytes"
+      ],
+      "type": "object"
+    },
     "Signature": {
       "additionalProperties": false,
       "description": "How FORJEN recognizes that the command did its work: a count greater than zero in its output.",
@@ -305,6 +367,49 @@
       },
       "required": [
         "pattern"
+      ],
+      "type": "object"
+    },
+    "Spread": {
+      "description": "How one measure is spread over all the code that has it: where the limits stand against the code.",
+      "properties": {
+        "count": {
+          "description": "How many functions, classes or files were measured.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "p50": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p90": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p99": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "metric",
+        "count",
+        "p50",
+        "p90",
+        "p99",
+        "max"
       ],
       "type": "object"
     },
@@ -342,6 +447,22 @@
       },
       "type": "object"
     },
+    "cycle_count": {
+      "default": 0,
+      "description": "How many groups of files import each other in a circle, and the first of them.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "cycles": {
+      "items": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "type": "array"
+    },
     "debt": {
       "items": {
         "$ref": "#/$defs/Debt"
@@ -367,6 +488,13 @@
     "harness": {
       "$ref": "#/$defs/HarnessState"
     },
+    "head": {
+      "description": "The commit that was read, when it was not the working tree.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "hotspots": {
       "items": {
         "$ref": "#/$defs/Hotspot"
@@ -386,6 +514,13 @@
       },
       "type": "array"
     },
+    "repeated": {
+      "description": "The longest groups of repeated logic.",
+      "items": {
+        "$ref": "#/$defs/Repeated"
+      },
+      "type": "array"
+    },
     "root": {
       "type": "string"
     },
@@ -393,6 +528,12 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "spread": {
+      "items": {
+        "$ref": "#/$defs/Spread"
+      },
+      "type": "array"
     },
     "stacks": {
       "items": {

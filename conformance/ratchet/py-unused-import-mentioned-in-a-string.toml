@@ -1,0 +1,22 @@
+description = "A word of any string literal that is the name counts as a use: a string annotation, a patched target, a docstring."
+
+[base]
+
+[head]
+"app/m.py" = '''
+"""Builds things with helpers."""
+from one import Annotated
+from two import patched
+from three import helpers
+from four import elsewhere
+
+value: "Annotated[int, 1]" = 1
+TARGET = "pkg.mod.patched"
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "elsewhere"
+state = "grew"
+value = 1

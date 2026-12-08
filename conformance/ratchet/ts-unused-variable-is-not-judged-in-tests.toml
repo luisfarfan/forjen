@@ -1,0 +1,11 @@
+description = "The unused-variable rule applies to source, not to tests."
+
+[base]
+
+[head]
+"src/a.spec.ts" = '''
+it("works", () => {
+  const wasted = 1;
+  expect(1).toBe(1);
+});
+'''

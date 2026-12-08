@@ -1,0 +1,38 @@
+description = "The markup of an Astro component counts for the size of its file, under the ordinary limit however little of it is logic."
+profile = '''
+schema = 1
+
+[limits.typescript.source]
+file_code_lines = 6
+data_file_code_lines = 100
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"src/pages/about.astro" = '''
+---
+const title = "About";
+---
+<h1>{title}</h1>
+'''
+
+[head]
+"src/pages/about.astro" = '''
+---
+const title = "About";
+---
+<h1>{title}</h1>
+<p>one</p>
+<p>two</p>
+<p>three</p>
+<p>four</p>
+'''
+
+[[expect]]
+rule = "file_code_lines"
+path = "src/pages/about.astro"
+entity = ""
+state = "now-exceeds"
+value = 8

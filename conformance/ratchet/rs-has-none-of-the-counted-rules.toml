@@ -1,0 +1,17 @@
+description = "A language whose definition declares none of the counted rules produces none: the Rust compiler already says what is unused."
+
+[base]
+
+[head]
+"src/lib.rs" = '''
+use std::collections::HashMap;
+
+pub fn run(input: u32) -> u32 {
+    let wasted = 1;
+    input
+}
+
+pub fn run(input: u32) -> u32 {
+    input
+}
+'''

@@ -26,11 +26,29 @@ generated = ["**/*_pb2.py"]     # generated code: not measured
 [limits.python.source]          # overrides the language pack; kinds: source, test
 cyclomatic = 12
 function_code_lines = 60
+crap = 30                       # needs a coverage report; the pack's default for Python and TypeScript
 
 [rules.duplication]
 enabled = true
 blocking = true                 # false: reported as advisory
 min_lines = 8
+
+[rules.unused-import]           # unannotated, unused-import, unused-variable, redefinition, suppression
+enabled = false                 # the counted rules can be switched off one by one
+
+[rules.session-load]
+max = 24000                     # bytes of instructions every session of an agent carries; no default
+
+[rules.dead-pointer]            # an instruction file may not start pointing to a file that is not there
+enabled = true                  # the default
+
+[coverage]                      # where the reports are, when --coverage is not given
+report = "coverage.json"        # coverage.py JSON or LCOV, relative to the root, never through a link
+base_report = "base-coverage.json"   # what the base's own run produced
+
+[rules.diff-coverage]
+min = 0.8                       # the share of changed executable lines that must run
+min_lines = 10                  # fewer changed executable lines than this are not judged
 
 [[check]]
 id = "test"
@@ -90,13 +108,92 @@ entity = "Importer.run"         # required for rules about a function or class
 max = 31                        # the ceiling: beyond it the exception does not apply
 reason = "state machine pending its planned redesign"   # at least six words
 owner = "maintainer"
-expires = "2026-06-30"
+added = "2026-05-01"            # the day it was written; dated after today it does not apply yet
+expires = "2026-08-01"          # at most 120 days after `added`; past it, it allows nothing
 
 [[policy_change]]               # the audit trail of a loosening
 date = "2026-01-15"
 owner = "maintainer"
 reason = "generated clients moved out of the measured tree"
 ```
+
+## Mutation testing
+
+Critical logic (money, stock, permissions) deserves tests that fail when the logic is broken, not only
+tests that run it. Declare the functions that hold it and the command that tests them; `forjen mutate`
+breaks each function in small ways and reports the breaks the tests let through.
+
+```toml
+[mutation]
+min_score = 0.8                 # each function: killed mutants over mutants, default 0.8
+
+[[mutation.targets]]
+path = "src/core/money.py"
+functions = ["round_half_up", "Money.__add__"]   # as `forjen measure` names them
+test = "python -m pytest -q -p no:cacheprovider tests/unit/core/test_money.py"
+invariant = "money"             # required: what these functions protect, shown with every finding
+```
+
+- `test` runs through `sh -c` at the root of a disposable copy of the working tree. It has to fail for a
+  mutant to count as killed: use the narrowest command that exercises the functions, and one that does
+  not pick up another copy of the code (an editable install pointing at the original tree would test the
+  unmutated files).
+- A function that holds no logic yields no mutant and is reported: declare the function that holds it.
+- The test commands are approved with `forjen trust` like the checks, and editing one asks again.
+- `mutation` is not a `[[check]]`: `forjen verify` does not run it (it is expensive and checks take no
+  base reference). Run `forjen mutate --base <ref>` in CI next to `forjen verify`; see
+  [commands.md](commands.md#forjen-mutate---base-rev---json).
+## Counted rules
+
+Five rules compare a count per file instead of a value per function: `suppression` (unjustified
+suppressions), `unannotated` (functions with a parameter that declares no type), `unused-import`,
+`unused-variable` and `redefinition` (a function or class declared twice in one scope). A file's count
+may not grow over the file it comes from (through renames, moves and splits); old debt in a file is not
+charged, and a swap (one fixed, one added in the same file) nets to zero. When the count grows, the
+findings point at the lines the change wrote.
+
+| Rule | Python | TypeScript | Tests |
+| --- | --- | --- | --- |
+| `unannotated` | yes | no (the compiler's job) | not judged |
+| `unused-import` | module-level imports | top-level imports | not judged |
+| `unused-variable` | assigned in a function, never read | declared with a value in a function, no other identifier of the name | not judged |
+| `redefinition` | yes | no | judged: a test declared twice never runs its first body |
+
+The readings are deliberately lenient where a stricter one would need the type checker. A Python import
+counts as used if any string literal of the file mentions its name as a word (string annotations,
+`mock.patch("pkg.name")`, docstrings), if `__all__` lists it, or if a parameter has its name (a pytest
+fixture); `__init__.py` is never judged; imports under `try`, `if TYPE_CHECKING` or inside functions are
+not. A TypeScript name counts as used if any identifier of the file has its text, so a write-only
+variable passes. A Python function that uses `global`, `nonlocal`, `locals()` or `vars()` is not judged
+for unused variables; a name starting with an underscore never is. An unused variable of a nested
+function is reported once.
+
+An `[[exception]]` for a counted rule needs `max`, the highest count it allows in that file; `entity`
+may name one item. A language whose definition has no section for a rule has none of these findings
+(Rust leaves them to its compiler).
+
+## Coverage
+
+With a coverage report FORJEN judges two more rules (`forjen verify --coverage FILE`, or
+`[coverage] report` in the profile; the flags win):
+
+- `crap`: the change-risk score of a function, `cc² × (1 − coverage)³ + cc`, where `cc` is its cyclomatic
+  complexity and `coverage` the share of the executable lines of its body that the report says ran. The
+  limit is `limits.<lang>.source.crap` of the file's own language, 30 for Python and TypeScript; Rust has
+  none and tests are never judged. It is reported for a function the change wrote or edited that is
+  **new or more complex** than before (a function that only moved, unchanged, is not new). With
+  `--base-coverage` it is also reported for any function whose coverage fell from what the base's run
+  measured and crossed the limit: by ten points or more, or by any amount when the function moved or was
+  edited. An `[[exception]]` for `crap` needs `entity` and `max`, the highest score it allows.
+- `diff-coverage`: of the executable lines the change wrote in source files the report names, the share
+  that ran, as **one** finding for the whole change. It needs `min` (default 0.8) and at least
+  `min_lines` changed executable lines (default 10). It reports without blocking until the profile
+  declares `[rules.diff-coverage]`; a declared rule blocks unless it says `blocking = false`, and takes
+  `min` and `min_lines` from the default where it names none.
+
+Only the lines a report lists as executed or missing are used. A file the report does not name is skipped,
+not scored as uncovered: leaving a file out of coverage is a setting of the coverage tool, so protect it
+with a `[[protected]]` entry. `[coverage]` paths are never read through a link or outside the repository.
 
 ## Which profile applies
 

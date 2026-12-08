@@ -69,6 +69,93 @@ suffixes = [".py", "/__init__.py"]
 roots = ["", "src"]
 type_only_under = '^if\s+(?:typing\.)?TYPE_CHECKING\b'
 
+# What a name is where it stands: the rules that follow names (unused imports and variables) read it.
+[references]
+identifiers = ["identifier"]
+# `a, *b = …` assigns both: an identifier inside these stands where the whole pattern stands.
+unpack = ["pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern"]
+# Not a reference to a variable: a member name, a keyword argument, what a definition names, a global
+# declaration, the names an import brings.
+other = [
+  { parent = "attribute", field = "attribute" },
+  { parent = "keyword_argument", field = "name" },
+  { parent = "function_definition", field = "name" },
+  { parent = "class_definition", field = "name" },
+  { parent = "global_statement" },
+  { parent = "nonlocal_statement" },
+  { parent = "dotted_name" },
+  { parent = "aliased_import" },
+]
+stores = [
+  { parent = "assignment", field = "left" },
+  { parent = "augmented_assignment", field = "left" },
+  { parent = "for_statement", field = "left" },
+  { parent = "for_in_clause", field = "left" },
+  { parent = "named_expression", field = "name" },
+  { parent = "as_pattern_target" },
+]
+params = [
+  { parent = "parameters" },
+  { parent = "lambda_parameters" },
+  { parent = "typed_parameter" },
+  { parent = "default_parameter", field = "name" },
+  { parent = "typed_default_parameter", field = "name" },
+]
+
+# Counted per file: the count may not grow. Where a rule is judged and where it is not (tests, a module
+# that only re-exports) is deliberate; see the conformance cases.
+
+# Every parameter declares its type; the return type is not required.
+[counts.unannotated]
+functions = ["function_definition"]
+typed = ["typed_parameter", "typed_default_parameter"]
+
+# A module-level import that nothing mentions. Lenient on purpose: a word of any string literal that is
+# the name counts (string annotations, `mock.patch("pkg.name")`, documentation), and so do `__all__` and a
+# parameter of the same name (a pytest fixture). Imports under `try`, `if` or in a function are not judged.
+[counts.unused-import]
+statements = ["import_statement", "import_from_statement"]
+binders = ["dotted_name"]
+aliased = ["aliased_import"]
+skip_fields = ["module_name"]
+skip_files = ["__init__.py"]
+explicit_reexport = true
+params_count = true
+strings = ["string_content"]
+
+[counts.unused-import.exports]
+name = "__all__"
+statements = ["assignment", "augmented_assignment"]
+target = "left"
+value = "right"
+containers = ["list", "tuple"]
+items = ["string"]
+
+# A name assigned in a function (`x = …`, `x: int = …`, `except E as x`) and never read in it, nor in the
+# functions inside it. A function that rebinds names it does not own (`global`) or reads them by text
+# (`locals()`) is not judged.
+[counts.unused-variable]
+functions = ["function_definition"]
+exempt_prefix = "_"
+skip_statements = ["global_statement", "nonlocal_statement"]
+skip_calls = ["locals", "vars"]
+call = { parent = "call", field = "function" }
+targets = [
+  { kind = "assignment", name = "left", requires = "right" },
+  { kind = "as_pattern_target", inside = ["as_pattern", "except_clause"] },
+]
+
+# A function or class declared again in the same scope. An overload, a property setter or a registered
+# implementation is another version of the same name.
+[counts.redefinition]
+scopes = [{ kind = "module" }, { kind = "class_definition", body = "body" }]
+declarations = ["function_definition", "class_definition"]
+wrapped = "definition"
+decorator = "decorator"
+decorator_name = [{ parent = "call", field = "function" }, { parent = "attribute", field = "attribute" }]
+exempt_decorators = ["overload", "setter", "getter", "deleter", "register"]
+exempt_names = ["_"]
+
 [limits.source]
 file_code_lines = 500
 data_file_code_lines = 1000
@@ -79,6 +166,8 @@ cyclomatic = 15
 cognitive = 20
 nesting = 4
 params = 7
+# Risk of a function: complexity against the share of its lines the tests run (needs a coverage report).
+crap = 30
 
 [limits.test]
 file_code_lines = 1500
@@ -88,3 +177,100 @@ function_code_lines = 150
 cyclomatic = 15
 cognitive = 20
 nesting = 4
+
+# Mutation testing. Operators run in this order on every node of a function body, in document order.
+[mutation]
+body = "body"
+skip = ["string", "concatenated_string", "type", "decorator", "parameters", "lambda_parameters"]
+receivers = ["self", "cls"]
+calls = [{ kind = "call", field = "function" }]
+
+[[mutation.operators]]
+action = "swap"
+name = "compare"
+kind = "comparison_operator"
+field = "operators"
+pairs = [["<", "<="], ["<=", "<"], [">", ">="], [">=", ">"], ["==", "!="], ["!=", "=="], ["in", "not in"], ["not in", "in"], ["is", "is not"], ["is not", "is"]]
+
+[[mutation.operators]]
+action = "swap"
+name = "arithmetic"
+kind = "binary_operator"
+field = "operator"
+pairs = [["+", "-"], ["-", "+"], ["*", "/"], ["/", "*"]]
+
+[[mutation.operators]]
+action = "swap"
+name = "boolean"
+kind = "boolean_operator"
+field = "operator"
+pairs = [["and", "or"], ["or", "and"]]
+
+[[mutation.operators]]
+action = "unwrap"
+name = "boolean"
+kind = "not_operator"
+prefix = "not"
+description = "not x → x"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "if_statement"
+field = "condition"
+template = "not ({})"
+description = "condition → not condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "elif_clause"
+field = "condition"
+template = "not ({})"
+description = "condition → not condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "while_statement"
+field = "condition"
+template = "not ({})"
+description = "condition → not condition"
+
+[[mutation.operators]]
+action = "negate"
+name = "condition"
+kind = "conditional_expression"
+index = 1
+template = "not ({})"
+description = "condition → not condition"
+
+[[mutation.operators]]
+action = "increment"
+name = "constant"
+kind = "integer"
+
+[[mutation.operators]]
+action = "increment"
+name = "constant"
+kind = "float"
+
+[[mutation.operators]]
+action = "swap"
+name = "constant"
+kind = "true"
+pairs = [["True", "False"]]
+
+[[mutation.operators]]
+action = "swap"
+name = "constant"
+kind = "false"
+pairs = [["False", "True"]]
+
+[[mutation.operators]]
+action = "remove"
+name = "statement"
+kind = "expression_statement"
+inner = ["call", "await"]
+callee = "function"
+replacement = "pass"

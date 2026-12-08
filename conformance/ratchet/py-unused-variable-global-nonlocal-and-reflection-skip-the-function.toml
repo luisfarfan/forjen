@@ -1,0 +1,36 @@
+description = "A function that rebinds names it does not own (global, nonlocal) or reads its names by text (locals, vars) is not judged at all."
+
+[base]
+
+[head]
+"app/m.py" = '''
+COUNTER = 0
+
+
+def bump() -> None:
+    global COUNTER
+    COUNTER = 1
+    wasted = 2
+
+
+def make() -> int:
+    total = 0
+
+    def add() -> None:
+        nonlocal total
+        total = 1
+        other = 2
+
+    add()
+    return 0
+
+
+def dump() -> dict:
+    hidden = 1
+    return locals()
+
+
+def dump_vars() -> dict:
+    hidden = 1
+    return vars()
+'''

@@ -221,6 +221,7 @@ fn proposal(
         cwd: project.dir.to_string(),
         required: true,
         class: if matches!(kind, CheckKind::Test | CheckKind::Build) { ExecClass::Heavy } else { ExecClass::Light },
+        resources: String::new(),
         paths: if project.dir.is_empty() { Vec::new() } else { vec![format!("{}/**", project.dir)] },
         timeout_secs: None,
         deterministic: true,

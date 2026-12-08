@@ -12,7 +12,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-forjen-contract = { version = "0.1.0", path = "../forjen-contract" }
+forjen-contract = { version = "0.2.0-rc.1", path = "../forjen-contract" }
 globset = "0.4.22"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }

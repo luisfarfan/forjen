@@ -8,6 +8,7 @@ path = "ruff.toml"
 entity = "per-file-ignores"
 reason = "generated protobuf stubs cannot follow the naming rules; tracked in the tooling backlog"
 owner = "platform"
+added = "2026-05-01"
 expires = "2026-08-01"
 '''
 

@@ -2,6 +2,7 @@
 
 use forjen_contract::analysis::{Analysis, Entity, EntityKind};
 use forjen_static::analyze::{Limits, MODULE, analyze, analyze_many};
+use forjen_static::cache::Cache;
 use forjen_static::lang::Languages;
 
 fn run(path: &str, text: &str) -> Analysis {
@@ -213,6 +214,75 @@ fn typescript_fine_points_match_the_reference() {
     assert_eq!(a.entities.len(), 11);
 }
 
+const TYPESCRIPT_WHO_OWNS_WHAT: &str = r#"class Box {
+  toggle(rows: Row[]): void {
+    if (this.all()) this.clear();
+    else for (const r of rows) if (!r.done) this.pick(r);
+  }
+
+  open(req: Req): void {
+    req.onsuccess = () => {
+      if (req.result) this.ready();
+    };
+  }
+}
+
+const spy = mock(function (this: Box) {
+  return this;
+});
+
+@Sealed()
+/** Stays with the class it documents. */
+class Late {}
+
+describe.each(CASES)('box %s', () => {
+  const build = (size: number) => new Box(size);
+});
+"#;
+
+#[test]
+fn typescript_callbacks_chains_and_decorators_match_the_reference() {
+    let a = run("src/box.ts", TYPESCRIPT_WHO_OWNS_WHAT);
+    let numbers = |name: &str| {
+        let e = entity(&a, name);
+        (e.line, e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params)
+    };
+    // `else for` is not an `else if`: the loop is a level deeper, like the block it stands for.
+    assert_eq!(numbers("Box.toggle"), (2, 4, 4, 7, 3, 1));
+    // A callback assigned to a property inside a function is part of that function, not an entity.
+    assert_eq!(numbers("Box.open"), (7, 5, 2, 2, 1, 1));
+    // `this: Box` types the receiver: it is not an argument.
+    assert_eq!(numbers("spy"), (14, 3, 1, 0, 0, 0));
+    // A comment between a decorator and its class does not separate them.
+    let late = entity(&a, "Late");
+    assert_eq!((late.line, late.code_lines), (18, 2));
+    // `describe.each(cases)(…)` is a test block like `describe(…)`: only what it defines is measured.
+    assert_eq!(numbers("build"), (23, 1, 1, 0, 0, 1));
+    assert_eq!(a.entities.len(), 6);
+}
+
+#[test]
+fn a_non_null_assertion_before_a_comparison_does_not_open_a_condition_of_its_own() {
+    // The grammar reads `a && b()! >= 0` as `(a && b())! >= 0`: the operator is still part of the
+    // condition around the comparison, as the reference counts it.
+    let source = "class Form {\n  plain = computed(() => this.a() && (this.b() || (this.c() && this.d() >= 0)));\n  asserted = computed(() => this.a() && (this.b() || (this.c() && this.d()! >= 0)));\n  alone = computed(() => this.a() && this.d()! >= 0);\n  mixed = computed(() => (this.p() ?? 0) > 0 && (this.c() || this.d()! >= 0));\n}\n";
+    let a = run("src/form.ts", source);
+    let numbers = |name: &str| (entity(&a, name).cyclomatic, entity(&a, name).cognitive);
+    assert_eq!(numbers("Form.plain"), (4, 1));
+    assert_eq!(numbers("Form.asserted"), numbers("Form.plain"));
+    assert_eq!(numbers("Form.alone"), (2, 1));
+    assert_eq!(numbers("Form.mixed"), (4, 2), "the `??` under a comparison is a condition of its own; the alternatives in parentheses are not");
+}
+
+#[test]
+fn a_comment_between_strings_written_one_after_another_is_not_code() {
+    let source = "def script(path):\n    return (\n        \"import sys\\n\"\n        # Why the next line is there.\n        f\"sys.path.insert(0, {path!r})\\n\"  # noqa: E501\n\n        \"raise SystemExit(0)\\n\"\n    )\n\n\ndef text():\n    return \"\"\"one\n\n# not a comment: part of the value\nthree\"\"\"\n";
+    let a = run("src/script.py", source);
+    assert_eq!(entity(&a, "script").code_lines, 6, "eight lines, less the comment and the empty one");
+    assert_eq!(entity(&a, "text").code_lines, 5, "every line of one string is code");
+    assert_eq!(a.suppressions.len(), 1, "a comment between the strings is read as a comment: {:?}", a.suppressions);
+}
+
 #[test]
 fn python_entities_and_metrics() {
     let a = run("src/service.py", PYTHON);
@@ -410,10 +480,21 @@ fn hostile_input_is_bounded() {
     let big = "x = 1\n".repeat(600_000);
     assert!(analyze(lang, "a.py", &big, &Limits::default()).error.unwrap().contains("larger"));
     let deep = format!("x = {}1{}\n", "(".repeat(5000), ")".repeat(5000));
-    let out = analyze_many(&langs, &[("deep.py".into(), deep)], &Limits::default());
+    let out = analyze_many(&langs, &[("deep.py".into(), deep)], &Limits::default(), &Cache::off());
     assert!(out["deep.py"].error.as_ref().unwrap().contains("deeper"));
     let broken = run("b.py", "def f(:\n   retur 3 +\nclass (\n");
     assert!(broken.code_lines > 0, "a file that does not parse cleanly is still measured");
     let binary = analyze(lang, "c.py", "\u{0}\u{1}\u{2}\u{fffd}\u{fffd}", &Limits::default());
     assert_eq!(binary.error, None);
+}
+
+#[test]
+fn a_function_knows_where_its_body_begins() {
+    let python = run("a.py", "@decorator\ndef f(\n    a: int,\n) -> int:\n    \"\"\"Docs.\"\"\"\n    return a\n");
+    assert_eq!(entity(&python, "f").body_line, 5, "the first line of the body, a docstring included");
+    let typescript = run("a.ts", "export function f(\n  a: number,\n): number {\n  return a;\n}\nexport const g = (a: number) => a;\n");
+    assert_eq!(entity(&typescript, "f").body_line, 3, "the line the body block opens on");
+    assert_eq!(entity(&typescript, "g").body_line, 6, "an expression body");
+    let class = run("b.py", "class C:\n    x = 1\n");
+    assert!(class.entities.iter().all(|e| e.body_line == 0), "only functions have one");
 }

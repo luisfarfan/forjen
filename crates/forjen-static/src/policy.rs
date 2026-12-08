@@ -6,6 +6,7 @@ use forjen_contract::profile::{Exception, Profile, Rule};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use crate::analyze::Limits;
+use crate::cache::Cache;
 use crate::lang::{Lang, Languages};
 use crate::packs::{self, PolicyDefaults};
 
@@ -30,6 +31,8 @@ pub struct Policy {
     pub defaults: PolicyDefaults,
     /// ISO date used to expire exceptions and quarantines.
     pub today: String,
+    /// Where analyses are kept. Off unless the caller turns it on: judging is a pure function of its inputs.
+    pub cache: Cache,
     include: Option<GlobSet>,
     exclude: GlobSet,
     always_excluded: GlobSet,
@@ -67,6 +70,7 @@ impl Policy {
             generated: globs(&sources.generated)?,
             language_tests,
             today: today.into(),
+            cache: Cache::off(),
             profile,
             languages,
             defaults,
@@ -122,18 +126,33 @@ impl Policy {
         declared.or_else(|| def.def.limits.get(kind.as_str()).and_then(|l| l.get(metric))).copied()
     }
 
+    /// What the profile says about a rule; where it says nothing, the pack's default. A rule the profile
+    /// declares takes its thresholds from the default when it names none.
     pub fn rule(&self, name: &str) -> Rule {
-        self.profile.rule(name)
+        let default = self.defaults.rules.get(name);
+        match self.profile.rules.get(name) {
+            None => default.cloned().unwrap_or_default(),
+            Some(declared) => {
+                let mut rule = declared.clone();
+                if let Some(default) = default {
+                    rule.min = rule.min.or(default.min);
+                    rule.min_lines = rule.min_lines.or(default.min_lines);
+                }
+                rule
+            }
+        }
     }
 
-    /// The exception in force for a finding, if any: same rule, matching path and entity, not expired,
-    /// and the value within its ceiling.
+    /// The exception in force for a finding, if any: same rule, matching path and entity, already added
+    /// and not expired (one dated in the future would stretch its own life), and the value within its
+    /// ceiling.
     pub fn exception(&self, rule: &str, path: &str, entity: &str, value: Option<f64>) -> Option<&Exception> {
         self.profile.exceptions.iter().find(|exception| {
             exception.rule == rule
                 && exception.path == path
                 && (exception.entity.is_empty() || exception.entity == entity)
                 && exception.expires.as_str() >= self.today.as_str()
+                && exception.added.as_str() <= self.today.as_str()
                 && exception.max.is_none_or(|max| value.unwrap_or(0.0) <= max)
         })
     }
@@ -179,8 +198,20 @@ mod tests {
     }
 
     #[test]
+    fn diff_coverage_reports_until_declared_and_keeps_its_default_thresholds() {
+        let undeclared = Policy::default_for("2026-06-01").rule("diff-coverage");
+        assert!((undeclared.min, undeclared.min_lines, undeclared.blocking) == (Some(0.8), Some(10), false));
+        let declared = policy("schema = 1\n[rules.diff-coverage]\nmin_lines = 20\n").rule("diff-coverage");
+        assert!((declared.min, declared.min_lines, declared.blocking) == (Some(0.8), Some(20), true), "declaring the rule makes it block");
+        let quiet = policy("schema = 1\n[rules.diff-coverage]\nblocking = false\n").rule("diff-coverage");
+        assert!((quiet.min, quiet.min_lines, quiet.blocking) == (Some(0.8), Some(10), false));
+        assert_eq!(Policy::default_for("2026-06-01").limit("python", Kind::Source, "crap"), Some(30.0));
+        assert_eq!(Policy::default_for("2026-06-01").limit("rust", Kind::Source, "crap"), None);
+    }
+
+    #[test]
     fn exceptions_expire_and_have_a_ceiling() {
-        let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"src/a.py\"\nentity = \"run\"\nreason = \"state machine pending its planned redesign\"\nowner = \"o\"\nexpires = \"2026-06-01\"\nmax = 30\n";
+        let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"src/a.py\"\nentity = \"run\"\nreason = \"state machine pending its planned redesign\"\nowner = \"o\"\nadded = \"2026-03-01\"\nexpires = \"2026-06-01\"\nmax = 30\n";
         let p = policy(text);
         assert!(p.exception("cyclomatic", "src/a.py", "run", Some(25.0)).is_some());
         assert!(p.exception("cyclomatic", "src/a.py", "run", Some(31.0)).is_none());

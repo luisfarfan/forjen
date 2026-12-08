@@ -1,0 +1,20 @@
+description = "A test declared twice never runs its first body: redefinitions count in tests, unlike the other counted rules."
+
+[base]
+
+[head]
+"tests/test_m.py" = '''
+def test_it() -> None:
+    assert True
+
+
+def test_it() -> None:
+    assert 1
+'''
+
+[[expect]]
+rule = "redefinition"
+path = "tests/test_m.py"
+entity = "test_it"
+state = "grew"
+value = 1

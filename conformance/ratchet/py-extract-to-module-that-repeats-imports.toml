@@ -26,7 +26,7 @@ enabled = false
 {{repeat 4}}import mod{i}
 {{end}}{{repeat 4}}USE{i} = mod{i}
 {{end}}{{repeat 7}}
-def step_{i}(value):
+def step_{i}(value: int):
     value = value * {i} + 2
     value = value - len("a{i}")
     value = value + 3
@@ -38,7 +38,7 @@ def step_{i}(value):
 {{repeat 4}}import mod{i}
 {{end}}{{repeat 4}}USE{i} = mod{i}
 {{end}}{{repeat 5}}
-def step_{i}(value):
+def step_{i}(value: int):
     value = value * {i} + 2
     value = value - len("a{i}")
     value = value + 3
@@ -48,13 +48,13 @@ def step_{i}(value):
 {{repeat 4}}import mod{i}
 {{end}}{{repeat 4}}USE{i} = mod{i}
 {{end}}
-def step_6(value):
+def step_6(value: int):
     value = value * 6 + 2
     value = value - len("a6")
     value = value + 3
     return value
 
-def step_7(value):
+def step_7(value: int):
     value = value * 7 + 2
     value = value - len("a7")
     value = value + 3

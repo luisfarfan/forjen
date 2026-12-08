@@ -1,0 +1,39 @@
+description = "A split whose parts together hold more untyped functions than the original is a finding."
+
+[base]
+"app/big.py" = '''
+def legacy(raw):
+    total = raw + 1
+    total = total * 2
+    total = total - 3
+    total = total + 4
+    return total
+
+
+def stays(value: int) -> int:
+    return value
+'''
+
+[head]
+"app/big.py" = '''
+def stays(value: int) -> int:
+    return value
+'''
+"app/moved.py" = '''
+def legacy(raw):
+    total = raw + 1
+    total = total * 2
+    total = total - 3
+    total = total + 4
+    return total
+
+
+def extra(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/moved.py"
+state = "grew"
+value = 2

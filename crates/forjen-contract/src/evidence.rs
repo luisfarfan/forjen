@@ -73,6 +73,9 @@ pub struct CheckResult {
     pub reason: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output_tail: String,
+    /// The run of the machine's ledger that produced this result (`forjen runs show`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
 }
 
 /// How much of the project a verification covered.
@@ -83,6 +86,20 @@ pub enum Scope {
     Full,
     /// Only the checks the change touches. Never a certification.
     Selected,
+}
+
+/// Whether the commands a profile declares are approved on this machine: `forjen trust --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct Approval {
+    pub schema: u32,
+    /// Identifies exactly the commands shown. It changes when any of them does.
+    pub fingerprint: String,
+    pub approved: bool,
+    /// How the approval in force was given: `terminal`, `yes` or `pinned`. Empty when there is none or
+    /// when it predates this record.
+    pub how: String,
+    pub approved_at: String,
+    pub commands: Vec<String>,
 }
 
 /// A record that a full verification passed for an exact tree.

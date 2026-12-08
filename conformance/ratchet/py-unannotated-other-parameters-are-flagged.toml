@@ -1,0 +1,20 @@
+description = "A parameter without a type is a finding at its function, named by its qualified name; a typed one, with or without a default, is not."
+
+[base]
+
+[head]
+"app/m.py" = '''
+class Box:
+    def put(self, item, count: int = 1) -> None:
+        return None
+
+    def take(self, item: str, count: int = 1) -> None:
+        return None
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "Box.put"
+state = "grew"
+value = 1

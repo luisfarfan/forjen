@@ -1,0 +1,14 @@
+description = "A rule disabled in the profile reports nothing."
+profile = '''
+schema = 1
+
+[rules.unused-import]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+import os
+'''

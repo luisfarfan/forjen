@@ -10,12 +10,24 @@ Every command accepts `-C DIR`. Exit codes are the contract:
 
 `forjen run` returns the exit code of the command it ran.
 
-## `forjen check [--json]`
+## `forjen check [--fresh] [--head REV] [--coverage FILE] [--json]`
 
 Reads the repository and reports: stacks, the commands it found (none is run), the kinds of
 verification that are missing, code size per language, debt (what is over its limits today), hotspots
-(over the limits *and* changing often), duplication, the state of the harness and what it could not
-see. Works outside git. Always exits `0` unless it cannot read the directory.
+(over the limits *and* changing often), how each measure is spread over the product code (the value
+half of it, nine tenths and 99 in 100 stay within, and the largest: what a limit would cost before it
+is set), the longest groups of repeated logic, the files that import each other in a circle, the
+state of the harness and what it could not see. Works outside git. Always exits `0` unless it cannot
+read the directory. `--fresh` analyzes every file again instead of reusing the analysis cache.
+
+`--head REV` reads the repository as it was at that commit, from git, without checking it out: the
+same report for any point of the history (how recent the changes of a hotspot are is still counted
+from the current history).
+
+`--coverage FILE` (coverage.py JSON or LCOV) adds to the debt the functions whose complexity against
+their coverage is over the `crap` limit, in product code. A report that names none of the measured
+files is said, not read as "nothing is risky". What every session of an agent carries here is always
+reported, by file: see `session-load` in `forjen explain`.
 
 ## `forjen init [--mode versioned|local] [--agents a,b] [--dry-run] [--yes]`
 
@@ -23,32 +35,107 @@ Writes a profile (if there is none) and the files each agent reads. Shows the pl
 terminal it needs `--yes`. Existing files are extended (a marked block, a hook entry), never replaced;
 a file FORJEN does not own is kept and reported. See [harness.md](harness.md).
 
-## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE] [--json]`
+## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE] [--coverage FILE [--base-coverage FILE] [--only-coverage]] [--json]`
 
 The verdict on the current change: uncommitted work if there is any, else `HEAD`, against the
 merge-base with the integration branch.
 
 - `--static`: quality and policy only. Runs none of the project's commands. Fast enough for a hook.
 - `--only CHECK`: a partial run. Certifies nothing.
-- `--fresh`: ignore remembered passes and certifications.
+- `--fresh`: ignore remembered passes and certifications, and analyze every file again instead of reusing
+  the analysis cache (what is found is still kept).
 - `--head REV` (with `--static`): judge a commit from history instead of what is checked out. Nothing is
   checked out and nothing is written. This is how a past change is replayed, for instance to compare
   FORJEN with another gate before adopting it.
 - `--profile FILE`: the profile to use where the repository has none of its own, instead of the one
   local mode keeps. A repository's own `forjen.toml` always wins.
 - `--base REV`: compare with this commit.
+- `--coverage FILE`: also judge `crap` and `diff-coverage` with this coverage report (coverage.py JSON,
+  or LCOV; the format is told from the first character). Without a report coverage is not judged.
+  Paths in the report are read relative to the repository root. A report that cannot be read or is not
+  coverage data makes the verdict *unable to judge* (exit `126`), never a pass. A report that names no
+  file FORJEN measures is reported under "Not seen". A run that was given a report is never answered from
+  an earlier certification.
+- `--base-coverage FILE`: the report the base's own run produced. With it, a function whose coverage fell
+  from what the base measured is judged too, even if the change did not touch it.
+- `--only-coverage`: judge only `crap` and `diff-coverage`, and run nothing of the project.
+- The profile can name the reports once, under `[coverage]`; the flags take precedence
+  ([profile.md](profile.md#coverage)).
 
 A full pass on a clean commit is recorded as a certification of that commit's tree.
+
+On GitHub Actions (`GITHUB_ACTIONS=true`) each finding is also printed as an annotation at its file and
+line (an error when it blocks, a warning when it is noted), and the verdict, the findings and the
+checks are appended to the summary of the job. With `--json` only the summary is written: the output
+stays one document.
+
+## `forjen mutate [--base REV] [--json]`
+
+Selective mutation testing of the critical functions the profile declares under `[mutation]` (see
+[profile.md](profile.md#mutation-testing)). For each function FORJEN breaks the code one small way at a
+time, in a disposable copy of the working tree, and runs the target's `test` command: if it still
+passes, the tests did not notice the break (the mutant *survived*).
+
+- Without `--base`, every declared function is mutated. With `--base REV`, only the declared functions
+  whose lines the change edits (uncommitted work included), plus the functions that a declared one
+  calls directly or through up to three calls and that the change edits: in its own file (`f()`,
+  `self.f()`, `Class.f()`) and in the files of the repository its file imports, so a helper extracted
+  to another module stays under the tests of the function that calls it ([what is followed and what is
+  not](limitations.md)). A declared function that `REV` had at its path and the head no longer has is a
+  finding (`critical function … left …`): the declaration must move with the code.
+- The commands are the repository's own, so `forjen mutate` refuses (exit `126`, nothing runs) until
+  they are approved, like `verify`. The `test` of each target is part of what `forjen trust` shows and
+  fingerprints.
+- Every distinct `test` runs once without a mutant first (the baseline). If it fails, nothing can be
+  judged: exit `126`. A mutant gets `10 × baseline + 5 s`; one that hangs or times out counts as killed.
+  A mutant that makes the file stop parsing is skipped and not counted (`skipped` in the report).
+- Each function is judged alone: its score (killed over mutants, three decimals) must not be below
+  `min_score`. A declared function that has no mutant, or that the file does not have, fails too.
+- Output: one line per survivor, `path:line: [mutation] <function>: the tests still pass with
+  <description> (<operator>)`, a line per failed function, and a summary on stderr. `--json` prints the
+  `mutation-report` document (`forjen schema mutation-report`). Exit `0` pass, `1` fail, `126` could not
+  judge.
+
+It costs one process per mutant, so it is a command for CI or for a change to critical code, not for
+every save; it is not part of `verify`. Run it next to it:
+
+```sh
+forjen verify
+forjen mutate --base origin/main
+```
+
+Operators (how the code is broken) are data in the `[mutation]` section of each language definition of
+the core pack (`forjen schema language`). Mutants come in this order: the nodes of the function body in
+document order, and on each node the operators in the order the definition lists them.
 
 ## `forjen certified [REV] [--json]`
 
 Exit `0` if the tree of `REV` (default `HEAD`) has a certification on record, `1` if not. The same tree
 reached through a rebase or a merge is the same certification.
 
-## `forjen trust [--yes] [--revoke]`
+## `forjen trust [--yes] [--fingerprint ID] [--revoke] [--json]`
 
-Lists the commands the profile would run and records your approval for this repository on this
-machine. The approval ends when any command, working directory or canary changes.
+Lists the commands the profile would run, with the fingerprint that identifies exactly those commands,
+and records your approval for this repository on this machine. The approval ends when any command,
+working directory or canary changes.
+
+The approval is a person's, and who may give it depends on who asks:
+
+| Who runs it | `forjen trust` | `--yes` | `--fingerprint ID` |
+| --- | --- | --- | --- |
+| A person at a terminal | asks, and takes the answer | approves | approves if `ID` is the fingerprint shown |
+| A script or a pipeline (no terminal) | refused | refused | approves if `ID` is the fingerprint shown |
+| An agent (Claude Code, Codex) | refused | refused | refused |
+
+- In a pipeline, a person reads the commands once and writes the fingerprint into the pipeline's
+  definition. When a command changes, the fingerprint no longer matches and the job stops until a person
+  reads the new commands and updates it, in a change that goes through review like any other.
+- An agent is recognised by the marker it sets in its environment. A person who works through an agent
+  approves in a terminal of their own.
+- `--json` alone approves nothing: it prints the state (`approval` schema: fingerprint, whether it is
+  approved, how and when, the commands) and exits 0 when approved, 1 when not.
+- Every approval, withdrawal and refused attempt is appended to `approvals.jsonl` in FORJEN's home, with
+  who asked and how. See the [threat model](threat-model.md) for what this does and does not prevent.
 
 ## `forjen measure FILE… [--json]`
 
@@ -56,27 +143,110 @@ The numbers behind a finding: every function and class FORJEN sees in the files,
 complexities, nesting and parameters. Nothing is judged. Useful to see why a limit was crossed and to
 compare FORJEN with another tool.
 
-## `forjen explain [RULE]` · `forjen guide start|improve|maintain`
+## `forjen backtest [--last N] [--profile FILE] [--json]`
 
-The remedy for a rule; the guide for a kind of work. Both come from the packs.
+What the static gate would have said about each of the last `N` commits (20 by default), each judged
+against its first parent. Nothing is checked out and nothing of the project runs. It is how a policy
+is calibrated on a project's own history before it blocks anything: how many commits would have been
+stopped, and by which rules. Always exits `0`; `--json` prints the `backtest-report` document.
 
-## `forjen update [--dry-run] [--yes]` · `forjen rollback` · `forjen uninstall [--purge] [--dry-run] [--yes]`
+## `forjen explain [RULE]` · `forjen guide NAME`
 
-`update` brings managed files to the content of the installed version, keeping edited ones.
+The remedy for a rule; a guide. Both come from the packs. The guides: `start`, `improve` and
+`maintain` for a kind of work (each also installed as a skill for the agents), and `architecture`,
+`design`, `testing`, `security`, `observability` and `regressions` by topic, read on demand.
+
+## `forjen update [--worktrees] [--dry-run] [--yes]` · `forjen rollback` · `forjen uninstall [--purge] [--dry-run] [--yes]`
+
+`update` brings managed files to the content of the installed version, keeping edited ones. With
+`--worktrees` it does so in every working tree of the repository, each by its own profile, and goes on
+past one that cannot be updated (exit `126`, naming it).
+
+Commands that change what FORJEN manages in a repository take turns: one started while another is at
+work waits for it up to a minute, then gives up without changing anything.
 `rollback` undoes the last change FORJEN made to this working tree; a file changed since is left alone.
 `uninstall` removes what the lock lists and nothing else; `forjen.toml` is yours and stays. `--purge`
 also removes the local-mode profile and the evidence kept for the repository.
 
-## `forjen run [--light] [--label NAME] -- COMMAND…`
+## `forjen run [OPTIONS] -- COMMAND…`
 
-Runs a command with its output on your terminal, after waiting for a slot if it is heavy (the default).
-Waiting longer than the configured limit ends with `126` and the command not run.
+Runs a command as a supervised run of the machine's [execution engine](engine.md): it waits until the
+machine has room, its output goes to your terminal and to the run's log, what it used is measured, and
+everything it started is stopped when it ends. One argument is given to `sh -c`; several are executed
+as they are.
+
+| Option | Meaning |
+| --- | --- |
+| `--profile NAME` | The resource profile (`forjen engine profiles`). Default `heavy` |
+| `--light` | Do not wait for room. Same as `--profile light` |
+| `--label NAME` | How the run is named in the history. Default: the command's first word |
+| `--priority low\|normal\|high\|urgent` | Its place in the queue |
+| `--exclusive GROUP` | Runs that name the same group never overlap |
+| `--key KEY` | What a pass proves: a second run with the same key waits for the first and reuses it |
+| `--queue-timeout S` | Give up when there is no room after this long (exit `75`) |
+| `--timeout S` | Stop the command after this long (exit `124`) |
+| `--stall-timeout S` | Stop it after this long without using the CPU (exit `124`) |
+| `--min-workers N`, `--max-workers N` | Bounds on the width it is admitted with (`FORJEN_WORKERS`) |
+| `--test` | The command is a test runner: when it fails, tests failed |
+| `--retries N` | Try again when the machine failed and not the command |
+| `--report FILE` | Write how it ended as JSON (`run-report` schema) |
+
+Exit code: the command's own when it ran; `75` no room within the wait, `124` time limit, `125`
+rejected or lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
+is printed once each time it changes. Ctrl-C cancels the run and stops everything it started.
+
+## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune`
+
+The history of runs on this machine.
+
+- `runs list [--repo R] [--state S] [--class C] [--since HOURS] [--session ID] [--check ID] [--parent RUN]
+  [--open] [--limit N] [--json]`: the runs that match, newest first. A repository is named by its path
+  or the end of it.
+- `runs show RUN [--json]`: everything about one run: who asked, on what code, its events,
+  measurements, resources, incidents and the runs it started. A run is named by its identifier or the
+  beginning of it.
+- `runs explain RUN [--json]`: why it ended as it did, with the evidence, and what is not known.
+- `runs logs RUN [--follow] [--tail BYTES] [--json]`: what it printed, also while it is running.
+- `runs export [--since HOURS] [-o FILE]` and `runs import FILE`: merge the history of machines.
+  Importing twice adds nothing.
+- `runs observe FILE`: record a run another system made (`external-run` schema).
+- `runs cancel RUN`: stop a run, or take it out of the queue.
+- `runs prune`: apply the retention of this machine now.
+
+## `forjen engine status|snapshot|reservations|profiles|reconcile|pause|resume|operate`
+
+- `engine status`: the machine as admission sees it, what each profile would get now, and the open
+  runs. `engine snapshot` is the same as one JSON document (`engine-snapshot` schema) and changes
+  nothing, not even a ledger that does not exist yet.
+- `engine profiles`: the resource profiles of this machine.
+- `engine reconcile [--json]`: close the runs whose supervisors died, release what they provably left
+  behind, and list what exists that nobody registered.
+- `engine pause [--minutes M]` and `engine resume`: hold new admissions. Runs already going continue.
+- `engine operate ACTION [--run RUN] --id ID [--params JSON] [--json]`: one operation (`cancel`,
+  `withdraw`, `suspend`, `continue`, `priority`, `pause`, `resume`) with an identifier chosen by the
+  caller: asking twice does it once (`engine-operation` schema). Exit `1` when it is refused.
+- `engine reservations`: what this engine holds, for another engine of the machine to count.
+
+## `forjen resource register|tempdir|release|list`
+
+What a run creates outside its own processes. See [engine.md](engine.md#resources).
+
+- `resource register --kind K --name N [--memory-mb M] [--disk-mb D] [--run RUN] [--note TEXT]`: puts
+  it on the books of the run (by default the one this command is inside) and prints the token to
+  store on the resource itself.
+- `resource tempdir [--run RUN]`: creates a private directory that is removed with the run.
+- `resource release --kind K --name N`: says you removed it yourself. Believed only if its adapter
+  sees it gone: an adapter that cannot look right now (its service is down) has not seen that, and
+  the resource stays on the books. For a kind this machine has no adapter for, your word is all
+  there is, and the record says so.
+- `resource list [--all] [--json]`: what is registered and not released.
 
 ## `forjen doctor`
 
 Checks git, history depth, the integration branch, the profile, consent, the programs the checks need,
-the harness version, and the machine: cores, memory, slots, what is running or waiting. Exit `1` if
-something needs attention.
+the harness version, and the machine: cores, memory, slots, what is running or waiting. It names every
+exception and quarantine that has expired (a problem: it allows nothing and is to be removed or decided
+again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
 
 ## `forjen pack list|show NAME|save NAME|add DIR`
 
@@ -84,19 +254,34 @@ See [harness.md](harness.md#packs).
 
 ## `forjen schema [NAME]`
 
-Prints a JSON Schema: `profile`, `lock`, `verify-report`, `check-report`, `certification`, `language`,
-`stack`, `pack`.
+Prints a JSON Schema. Without a name, the list. See [contracts.md](contracts.md).
 
 ## Machine configuration
 
 `$FORJEN_HOME/config.toml` (default `~/.local/state/forjen/config.toml`), optional:
 
-```toml
-[admission]
-enabled = true
-heavy_slots = 2        # default: min(cores / 4, memory / 8 GiB), at least 1
-min_free_mb = 2048     # a heavy command starts only with this much memory available
-max_wait_secs = 1800
-```
+The `[engine]` table and everything under it is described in [engine.md](engine.md#configuration).
+The `[admission]` table of the first version (`enabled`, `heavy_slots`, `min_free_mb`,
+`max_wait_secs`) is still read and means the same.
 
-`FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs.
+`FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs. A verification
+judged as of a given day says so and certifies nothing: on an earlier day an exception that ended is
+alive again.
+
+## The analysis cache
+
+`verify` and `check` keep what the analyzer found in each file under
+`${FORJEN_CACHE_DIR:-${XDG_CACHE_HOME:-~/.cache}/forjen}/analysis/v1/`, so that the next run does not
+parse the same bytes again. An entry is keyed by the language definition (with the version of FORJEN),
+what in the path changes the result (the grammar an extension selects, `__init__.py`), the limits the
+analyzer ran with and the file's bytes, so a hit is exactly what analyzing would give: nothing is trusted
+by file name or date. Entries are written atomically; any trouble with the cache (a corrupt entry, a
+read-only or full disk, no home directory) is a miss, never an error. A file that could not be analyzed
+is not kept.
+
+- `--fresh` ignores what is kept (and writes what it finds).
+- `FORJEN_CACHE=off` neither reads nor writes it.
+- The directory is bounded: 512 MiB by default (`FORJEN_CACHE_MAX_MIB` changes it). Past the cap the
+  oldest entries, by modification time (a hit refreshes it), are removed, at most once per process and
+  only after a run that added entries; a size estimate kept next to them says when the directory needs
+  to be scanned at all. Deleting the directory is always safe.

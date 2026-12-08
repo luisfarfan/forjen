@@ -1,0 +1,41 @@
+description = "Rust has no CRAP limit in its definition: an untested complex function is not scored."
+coverage = '''
+SF:src/lib.rs
+DA:2,0
+DA:3,0
+DA:4,0
+DA:5,0
+DA:6,0
+DA:7,0
+DA:8,0
+DA:9,0
+DA:10,0
+DA:11,0
+end_of_record
+'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+enabled = false
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"src/lib.rs" = '''
+pub fn classify(amount: i32) -> &'static str {
+    if amount < 0 {
+        return "refund";
+    }
+    if amount == 0 {
+        return "free";
+    }
+    if amount < 100 {
+        return "small";
+    }
+    "large"
+}
+'''

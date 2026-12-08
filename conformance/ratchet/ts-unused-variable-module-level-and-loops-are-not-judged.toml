@@ -1,0 +1,14 @@
+description = "A declaration at module level or the variable of a for-of loop is not judged."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+const moduleLevel = 1;
+
+export function run(items: number[]): number {
+  for (const item of items) {
+  }
+  return 0;
+}
+'''

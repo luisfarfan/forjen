@@ -1,0 +1,18 @@
+description = "An import nothing uses is a finding on its line; the one the code uses is not."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import os
+import sys
+
+print(sys.argv)
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "os"
+state = "grew"
+value = 1

@@ -8,13 +8,15 @@ use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use forjen_contract::analysis::{Analysis, Entity, EntityKind, Import, Suppression, Window};
+use forjen_contract::analysis::{Analysis, Entity, EntityKind, Import, Spot, Suppression, Window};
 use sha2::{Digest, Sha256};
 use tree_sitter::{Node, Parser};
 
+use crate::cache::Cache;
 use crate::lang::{Lang, Languages, extension, grammar, role};
 use crate::packs::hex;
 use crate::read::{Measure, Reader};
+use crate::{counts, names};
 
 /// Name of the entity that stands for control flow at module level (a script body).
 pub const MODULE: &str = "<module>";
@@ -37,14 +39,38 @@ impl Default for Limits {
 /// Analyzes one file. Problems are reported in `Analysis::error`, never as a panic.
 pub fn analyze(lang: &Lang, path: &str, text: &str, limits: &Limits) -> Analysis {
     let mut out = Analysis { path: path.into(), lang: lang.def.name.clone(), ..Analysis::default() };
-    match parse_and_walk(lang, path, text, limits, &mut out) {
-        Ok(()) => out,
+    // Code inside another format: only the code is read, where it stands.
+    let split = lang.embedded(extension(path).unwrap_or("")).map(|rule| rule.split(text));
+    let (text, template) = split.as_ref().map_or((text, None), |split| (split.code.as_str(), Some(&split.words)));
+    match parse_and_walk(lang, &Input { path, text, template }, limits, &mut out) {
+        Ok(()) => {
+            if let Some(split) = split {
+                (out.code_lines, out.template_lines) = (split.lines, split.template_lines);
+            }
+            out
+        }
         Err(error) => Analysis { path: path.into(), lang: lang.def.name.clone(), error: Some(error), ..Analysis::default() },
     }
 }
 
-/// Analyzes many files in parallel. Files of unknown languages are skipped.
-pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limits) -> BTreeMap<String, Analysis> {
+/// Analyzes one file, from the cache when it holds exactly this analysis.
+fn analyze_cached(lang: &Lang, path: &str, text: &str, limits: &Limits, cache: &Cache) -> Analysis {
+    let Some(key) = cache.key(lang, path, text, limits) else {
+        return analyze(lang, path, text, limits);
+    };
+    if let Some(mut hit) = cache.get(&key) {
+        // The same bytes under another name: the analysis is the same, the path is not.
+        hit.path = path.into();
+        return hit;
+    }
+    let found = analyze(lang, path, text, limits);
+    cache.put(&key, &found);
+    found
+}
+
+/// Analyzes many files in parallel. Files of unknown languages are skipped. What the cache holds is not
+/// analyzed again; what is analyzed is kept.
+pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limits, cache: &Cache) -> BTreeMap<String, Analysis> {
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(2, usize::from).min(8).min(files.len().max(1));
     let mut out = BTreeMap::new();
@@ -62,7 +88,7 @@ pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limi
                                 break;
                             };
                             if let Some(lang) = langs.for_path(path) {
-                                done.push(analyze(lang, path, text, limits));
+                                done.push(analyze_cached(lang, path, text, limits, cache));
                             }
                         }
                         done
@@ -76,10 +102,19 @@ pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limi
             }
         }
     });
+    cache.trim();
     out
 }
 
-fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mut Analysis) -> Result<(), String> {
+/// What is read: the code of a file and, when it was embedded, the words of what surrounded it.
+struct Input<'a> {
+    path: &'a str,
+    text: &'a str,
+    template: Option<&'a std::collections::HashSet<String>>,
+}
+
+fn parse_and_walk(lang: &Lang, input: &Input<'_>, limits: &Limits, out: &mut Analysis) -> Result<(), String> {
+    let (path, text) = (input.path, input.text);
     if text.len() > limits.max_bytes {
         return Err(format!("larger than {} bytes", limits.max_bytes));
     }
@@ -109,6 +144,7 @@ fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mu
         imports: Vec::new(),
         suppressions: Vec::new(),
         windows: Vec::new(),
+        counted: BTreeMap::new(),
         shapes: HashMap::new(),
         callbacks: std::collections::HashSet::new(),
         generated: false,
@@ -127,6 +163,13 @@ fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mu
     out.suppressions = walker.suppressions;
     out.windows = walker.windows;
     out.generated = walker.generated;
+    let found = names::find(lang, bytes, root, &names::File { path, template: input.template });
+    walker.counted.entry("unused-import".into()).or_default().extend(found.unused_imports);
+    walker.counted.entry("unused-variable".into()).or_default().extend(found.unused_variables);
+    out.counts = walker.counted.into_iter().filter(|(_, spots)| !spots.is_empty()).collect();
+    for spots in out.counts.values_mut() {
+        spots.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
+    }
     Ok(())
 }
 
@@ -162,6 +205,8 @@ struct Walker<'a> {
     imports: Vec<Import>,
     suppressions: Vec<Suppression>,
     windows: Vec<Window>,
+    /// Occurrences of the counted rules found while walking, by rule.
+    counted: BTreeMap<String, Vec<Spot>>,
     shapes: HashMap<usize, (u64, u32)>,
     /// Function entities that are not members of a class: callbacks named after what holds them,
     /// functions inside the values of its fields.
@@ -204,7 +249,9 @@ impl<'a> Walker<'a> {
             return;
         }
         // Every line of a string that spans several is code, the blank ones too: it is one value.
-        if node.child_count() == 0 || roles & role::STRING != 0 {
+        // Strings written one after another are several: a comment between two of them is a comment.
+        let one_value = roles & role::STRING != 0 && !self.joins_strings(node);
+        if node.child_count() == 0 || one_value {
             if node.end_byte() > node.start_byte() {
                 let (start, end) = Reader::rows(node);
                 for row in start..=end.min(self.code.len() - 1) {
@@ -217,6 +264,11 @@ impl<'a> Walker<'a> {
         for child in node.children(&mut cursor) {
             self.mark_code(child);
         }
+    }
+
+    fn joins_strings(&self, node: Node<'_>) -> bool {
+        let mut cursor = node.walk();
+        node.children(&mut cursor).any(|child| self.reader().roles(child) & role::STRING != 0)
     }
 
     /// A statement that is only a string and comes first in its body documents it.
@@ -267,6 +319,7 @@ impl<'a> Walker<'a> {
         if roles & role::COMMENT != 0 {
             return;
         }
+        self.record_redefinitions(node);
         if roles & role::IMPORT != 0 {
             self.import(node, type_only);
         }
@@ -287,7 +340,7 @@ impl<'a> Walker<'a> {
                 if !(direct && self.reader().is_member(node)) {
                     self.callbacks.insert(self.entities.len());
                 }
-                self.function(node, &qualified, name_id);
+                self.function(node, &qualified, name_id, in_function);
                 // A callback named after the call that takes it is not a namespace for what it holds.
                 if name_id.is_some() || !name.ends_with(" callback") {
                     own_scope = Some(qualified);
@@ -298,22 +351,7 @@ impl<'a> Walker<'a> {
         {
             let qualified = qualify(scope, &name);
             class_index = Some(self.entities.len());
-            let (start, end) = self.reader().extent(node);
-            self.entities.push(Entity {
-                kind: EntityKind::Class,
-                name: qualified.clone(),
-                line: start as u32 + 1,
-                end: end as u32 + 1,
-                code_lines: self.reader().size(self.lang.outer(node)),
-                span_lines: self.reader().size(self.lang.outer(node)),
-                cyclomatic: 0,
-                cognitive: 0,
-                nesting: 0,
-                params: 0,
-                methods: 0,
-                hash: self.hash(&[node], name_id),
-                member_hashes: Vec::new(),
-            });
+            self.class_entity(node, &qualified, name_id);
             own_scope = Some(qualified);
         }
         if roles & role::BLOCK != 0 && inside {
@@ -325,23 +363,59 @@ impl<'a> Walker<'a> {
             self.collect(child, scope, inside, type_only);
         }
         if let Some(index) = class_index {
-            let prefix = format!("{}.", self.entities[index].name);
-            let mut members: Vec<String> = self.entities[index + 1..]
-                .iter()
-                .enumerate()
-                .filter(|(offset, _)| !self.callbacks.contains(&(index + 1 + offset)))
-                .map(|(_, e)| e)
-                .filter(|e| e.kind == EntityKind::Function)
-                .filter(|e| e.name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('.')))
-                .map(|e| e.hash.clone())
-                .collect();
-            members.sort();
-            self.entities[index].methods = members.len() as u32 + self.signatures(node);
-            self.entities[index].member_hashes = members;
+            self.close_class(index, node);
         }
     }
 
-    fn function(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>) {
+    /// The class entity, before what it holds is known.
+    fn class_entity(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>) {
+        let (start, end) = self.reader().extent(node);
+        self.entities.push(Entity {
+            kind: EntityKind::Class,
+            name: qualified.into(),
+            line: start as u32 + 1,
+            end: end as u32 + 1,
+            body_line: 0,
+            code_lines: self.reader().size(self.lang.outer(node)),
+            span_lines: self.reader().size(self.lang.outer(node)),
+            cyclomatic: 0,
+            cognitive: 0,
+            nesting: 0,
+            params: 0,
+            methods: 0,
+            hash: self.hash(&[node], name_id),
+            member_hashes: Vec::new(),
+        });
+    }
+
+    /// What the class holds, once its members have been read: how many methods and which.
+    fn close_class(&mut self, index: usize, node: Node<'_>) {
+        let prefix = format!("{}.", self.entities[index].name);
+        let mut members: Vec<String> = self.entities[index + 1..]
+            .iter()
+            .enumerate()
+            .filter(|(offset, _)| !self.callbacks.contains(&(index + 1 + offset)))
+            .map(|(_, e)| e)
+            .filter(|e| e.kind == EntityKind::Function)
+            .filter(|e| e.name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('.')))
+            .map(|e| e.hash.clone())
+            .collect();
+        members.sort();
+        self.entities[index].methods = members.len() as u32 + self.signatures(node);
+        self.entities[index].member_hashes = members;
+    }
+
+    fn record_redefinitions(&mut self, node: Node<'_>) {
+        let found = counts::redefinitions(&self.reader(), node);
+        if !found.is_empty() {
+            self.counted.entry("redefinition".into()).or_default().extend(found);
+        }
+    }
+
+    fn function(&mut self, node: Node<'_>, qualified: &str, name_id: Option<usize>, nested: bool) {
+        if let Some(spot) = counts::unannotated(&self.reader(), node, qualified, nested) {
+            self.counted.entry("unannotated".into()).or_default().push(spot);
+        }
         let mut measure = Measure { cyclomatic: 1, cognitive: 0, nesting: 0 };
         self.reader().visit(node, 0, 0, true, &mut measure);
         let (start, end) = self.reader().extent(node);
@@ -350,6 +424,7 @@ impl<'a> Walker<'a> {
             name: qualified.into(),
             line: start as u32 + 1,
             end: end as u32 + 1,
+            body_line: node.child_by_field_name(&self.lang.def.body_field).map_or(0, |body| body.start_position().row as u32 + 1),
             code_lines: self.reader().own_lines(node),
             span_lines: self.reader().size(self.lang.outer(node)),
             cyclomatic: measure.cyclomatic,
@@ -410,6 +485,7 @@ impl<'a> Walker<'a> {
             name: MODULE.into(),
             line: first.start_position().row as u32 + 1,
             end: Reader::rows(*last).1 as u32 + 1,
+            body_line: 0,
             code_lines: statements.iter().map(|s| self.reader().span(*s)).sum(),
             span_lines: statements.iter().map(|s| self.reader().span(*s)).sum(),
             cyclomatic: measure.cyclomatic,

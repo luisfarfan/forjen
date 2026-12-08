@@ -10,7 +10,7 @@ Order matters more than dates. Each step is entered only with evidence from the 
 3. **Second and third adopters, unrelated codebases.** What was specific to the first adopter shows up
    here. Exit: adoption without changes to the core.
 4. **Reach.** Windows; Go structural analysis; reliable change coverage; local packs able to carry
-   canary templates for more tools; a GitHub Action wrapper.
+   canary templates for more tools.
 5. **Distribution.** Signed release assets, Homebrew and `cargo binstall`, reproducible-build
    verification, SBOM.
 6. **Opening.** Repository made public only after: a security review by someone other than the author,

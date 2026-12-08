@@ -3,7 +3,7 @@ origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_moved_funct
 
 [base]
 "src/a.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -15,7 +15,7 @@ def stays():
     return 1
 '''
 "src/c.py" = '''
-def heavy(x):
+def heavy(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -33,7 +33,7 @@ def stays():
     return 1
 '''
 "src/b.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -45,7 +45,7 @@ def stays():
     return 1
 '''
 "src/d.py" = '''
-def heavy(x):
+def heavy(x: int):
     if x == 0:
         return 0
 {{repeat 16}}    elif x == {i}:

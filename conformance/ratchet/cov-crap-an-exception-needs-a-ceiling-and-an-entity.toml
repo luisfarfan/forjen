@@ -1,0 +1,30 @@
+description = "An exception for crap without max is rejected, like one for any measured rule."
+invalid_profile = true
+profile = '''
+schema = 1
+
+[[exception]]
+rule = "crap"
+path = "app/rules.py"
+entity = "classify"
+reason = "decision table pending its planned replacement"
+owner = "maintainer"
+added = "2026-05-01"
+expires = "2026-08-01"
+'''
+
+[base]
+
+[head]
+"app/rules.py" = '''
+def classify(amount: int) -> str:
+    if amount < 0:
+        return "refund"
+    if amount == 0:
+        return "free"
+    if amount < 100:
+        return "small"
+    if amount < 1000:
+        return "medium"
+    return "large"
+'''

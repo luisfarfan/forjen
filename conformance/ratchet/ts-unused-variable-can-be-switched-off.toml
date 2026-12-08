@@ -1,0 +1,17 @@
+description = "A rule disabled in the profile reports nothing."
+profile = '''
+schema = 1
+
+[rules.unused-variable]
+enabled = false
+'''
+
+[base]
+
+[head]
+"src/a.ts" = '''
+export function run(): number {
+  const wasted = 1;
+  return 0;
+}
+'''
