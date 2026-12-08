@@ -55,7 +55,12 @@ and its usual commands), remediation texts, guides, and the skills and rules a t
 its repositories to have. Nothing in a pack is executed.
 
 - `core` is embedded in the binary. Its provenance is in `pack.toml`.
-- Local packs live in `$FORJEN_HOME/packs/`. `forjen pack add DIR` validates and copies one;
+- Local packs live in `$FORJEN_HOME/packs/`. `FORJEN_HOME` (by default `$XDG_STATE_HOME/forjen`, else
+  `.local/state/forjen` in the home directory) is the user's own state outside any repository: what
+  `forjen trust` approved (`approvals.jsonl`), local packs and the scratch copies a verification makes.
+  It no longer places the engine's queue (ledger, logs and settings): where that is does not depend
+  on the environment, see [engine.md](engine.md#one-queue-per-machine).
+- `forjen pack add DIR` validates and copies a pack into it;
   `forjen pack save NAME` writes one from the commands the current repository declares, so that the
   next project of the same kind starts from them.
 - A local pack may hold `pack.toml`, `remediation.toml`, `stacks/*.toml`, `guides/*.md`,

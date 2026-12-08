@@ -1,4 +1,4 @@
-# Limitations and known gaps (0.2.0-rc.1)
+# Limitations and known gaps (0.2.0)
 
 Stated plainly, so that nobody has to discover them.
 
@@ -97,8 +97,12 @@ Stated plainly, so that nobody has to discover them.
   not mutated. Neither are the arguments of Rust macros.
 - The test command runs in a copy without `.git`, with the same limits as the canary copy. Modification
   times of the mutated file are set into the future so that build caches see each mutant as new.
-- Not classified as a policy change: removing a `[mutation]` target or lowering `min_score` is not
-  reported as a loosening of the profile.
+- A function is followed from one profile to the next by its path and name, and by its `invariant` when it
+  moved or was renamed in the same change: a renamed critical function is followed only when it is shown to
+  have left the code and the change declares a function that is shown to be in the code now and not before,
+  under the same invariant and with the same test command. That is a judgement of the profile's text and of whether the names
+  exist, not of what the new function does; what cannot be read counts as not shown. `min_score` is compared
+  only when both profiles declare functions.
 
 ## Harness
 
@@ -112,8 +116,46 @@ Stated plainly, so that nobody has to discover them.
 The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short:
 
 - It supervises; it does not sandbox. A command runs with the user's permissions.
-- One queue per home. `FORJEN_HOME` pointed elsewhere is another queue whose reservations the first
-  does not see (the machine's memory is still measured for real in both).
+- One queue per machine, declared in `/etc/forjen/engine.toml`, or one per user in the home the user
+  database gives them. A queue apart (`FORJEN_ISOLATED_ENGINE`) is another queue whose reservations the others
+  do not see (the machine's memory is still measured for real in all); where the machine declares its queue it
+  is refused unless the machine file says `isolation = "allow"`. The check for runs of another queue on the
+  same machine reads the process table, sees only supervisors whose command has started and whose command line
+  is exactly the supervisor's, and is a net for honest mistakes, not a security boundary. Where `/proc` is
+  mounted with `hidepid` it cannot see other users' processes.
+- The group that shares a queue is trusted with the ledger: its members can read each other's runs and
+  logs, cancel and pause each other's runs, misreport them and withhold history. They cannot change the
+  queue's settings, which are `/etc/forjen/config.toml`, root's. They cannot make another user's FORJEN
+  run a command, write or remove outside the queue, or signal a process that does not name the run.
+- A shared queue is laid out by root (`ledger/`, `logs/` and `tmp/` in a directory only root writes in):
+  FORJEN has no command that does it, and a queue made any other way is refused with the commands that
+  make it right.
+- Between the last check of a process and the signal sent to it there is an instant in which its number
+  could pass to another process. The check (number, start time and, where the ledger is shared, the
+  run named in its environment) is repeated before each signal; it is not atomic.
+- An adapter's `release` is given the name the ledger recorded. In a shared queue a member can write
+  that name, so an adapter must prove what it removes with the token kept in the resource itself (as
+  the shipped ones do) and treat the name as data.
+- In a shared queue, reconciliation signals a process only if its own environment names the run
+  (`FORJEN_RUN_ID`, read from `/proc`, so Linux only). Otherwise the process is reported and the run is
+  left `orphaned`; on macOS a shared queue never signals. Each user's own maintenance closes that user's
+  orphans and removes that user's logs, and the record of a log that its owner has not yet removed stays
+  in the history until then.
+- A queue belongs to one machine. It is bound by the machine's identifier (`/etc/machine-id`, `kern.uuid`);
+  a machine without one (many containers have none) is not checked.
+- Disk and tmpfs are counted from what a profile or a registered resource says it will use. The engine
+  does not measure what a run writes; only an adapter measures a resource, and only in the dimensions it
+  names. The container adapter reports memory only.
+- Under pressure the engine records and, if asked (`under_pressure = "shed"`, off by default), stops the
+  last background run to start, one per grace period. It does not find which run caused the pressure and
+  cannot be faster than the kernel's own killer.
+- With no scheduled `forjen engine maintain`, what a dead run left on a machine nobody asks stays until
+  the next run asks for room. The scheduler units are verified by tests of their text; installing them on
+  a real launchd or systemd is a step of the operator.
+- Other machines are reached through a command that the queue's settings name (`ssh` or a virtual
+  machine's shell). There is no federation: each machine admits only on itself, a run's log is read where
+  it was written, and an export is trusted for what it says happened elsewhere, within limits: an answer
+  over 256 MiB is refused, and `runs sync` takes only runs whose `origin` is the remote's declared one.
 - A kill for memory is confirmed only with a readable kernel log that names a process of the run.
   Anything else is `killed-unknown`, with the counters that were read.
 - The command line of a run is not stored, so the history cannot start a run again.
@@ -123,4 +165,6 @@ The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short
 
 ## Distribution
 
-- Pre-release: no package-manager formulas, no signed binaries. Release assets carry SHA-256 checksums.
+- Before 1.0: no package-manager formulas, no signed binaries. Release assets carry SHA-256 checksums, and
+  the installer and the action can pin the exact archive (`FORJEN_SHA256`, `sha256`), which a checksum
+  published beside the archive cannot do on its own.

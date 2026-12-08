@@ -13,9 +13,9 @@ Order matters more than dates. Each step is entered only with evidence from the 
    canary templates for more tools.
 5. **Distribution.** Signed release assets, Homebrew and `cargo binstall`, reproducible-build
    verification, SBOM.
-6. **Opening.** Repository made public only after: a security review by someone other than the author,
-   the contracts frozen as `schema = 1` with a compatibility promise, and documentation tried by a
-   newcomer end to end.
+6. **Opening.** The repository is public. What this step asked for stays as the exit for 1.0: a security
+   review by someone other than the author, the contracts frozen as `schema = 1` with a compatibility
+   promise, and documentation tried by a newcomer end to end.
 
 Not on the roadmap, on purpose: a hosted service, telemetry, a single quality score, an agent
 orchestrator, a rules marketplace.

@@ -143,6 +143,12 @@ invariant = "money"             # required: what these functions protect, shown 
 - `mutation` is not a `[[check]]`: `forjen verify` does not run it (it is expensive and checks take no
   base reference). Run `forjen mutate --base <ref>` in CI next to `forjen verify`; see
   [commands.md](commands.md#forjen-mutate---base-rev---json).
+- A change cannot stop a function from being critical by editing the profile alongside its code. Removing a
+  function from `[[mutation.targets]]`, changing the `test` command of one, or lowering `min_score` while
+  functions are declared, is a loosening ([below](#which-profile-applies)). `forjen mutate --base` also judges
+  with the higher of the base's and the head's `min_score`, and fails a change that stops declaring a function
+  the base declared while the function is still in its file.
+
 ## Counted rules
 
 Five rules compare a count per file instead of a value per function: `suppression` (unjustified
@@ -204,9 +210,36 @@ the base has none. If both exist and differ, each difference is classified:
 | --- | --- | --- |
 | tightens | a lower limit, a new check, a new protected setting | accepted |
 | neutral | a command reworded with its proof intact, harness changes | accepted; the command must be approved and proven again |
-| loosens | a higher limit, a new exclusion or exception, a check made optional or removed, `accept_exit_code` added | a `policy-loosening` finding, unless the change touches no measured code **and** adds a `[[policy_change]]` entry |
+| loosens | a higher limit, a new exclusion or exception, a check made optional or removed, `accept_exit_code` added, a function removed from `[[mutation.targets]]`, a changed `test` command of a target, a lower `mutation.min_score`, a `[coverage]` report no longer named | a `policy-loosening` finding, unless the change touches no measured code **and** adds a `[[policy_change]]` entry |
 
 Deleting the profile is a loosening.
+
+The three that protect evidence and critical code, in detail:
+
+- **A critical function** stops being one only by a decision. Removing a function from
+  `[[mutation.targets]]` is a loosening (`mutation.targets`), so it goes alone, in a change that touches no
+  measured code, with a `[[policy_change]]` entry. The exception is a function that moved or was renamed
+  in the same change. It is followed, and the difference is neutral and shown in the report as
+  `… is now …`, only when all of these are shown: the function is no longer in its file in the code of
+  the change, the change declares another function that is in the code of the change and was not in the
+  code it started from, and that function has the same `invariant` and the same `test` command as the
+  one it replaces. A function that was already there is another function named in its place, not the
+  one that left. Anything that cannot be
+  read (a file that does not parse, one that cannot be fetched, a language the profile does not know)
+  counts as not shown, on either side. A function that is still in its file and is dropped from the
+  profile is a loosening even if another is added, and so is a successor that is not in the code or that
+  is proven by another command. Declaring a new function tightens.
+- **The `test` command of a declared function** is its proof, so changing it is a loosening
+  (`mutation.targets`): the new command may be one that no mutant survives. Changing only the
+  `invariant` (the name of what the function protects) is neutral and is seen in the report as `… is now
+  called …`.
+- **`mutation.min_score`** lower than the base's is a loosening, higher is a tightening. It is compared
+  only when both profiles declare functions: with none on one side there is nothing the score protects. An
+  unwritten score is the default, 0.8.
+- **The reports `[coverage]` names** (`report`, `base_report`) are evidence every verification owes: a
+  report the profile names that cannot be read makes the verdict *unable to judge* (exit `126`), not a
+  pass. Not naming one any more is therefore a loosening (`coverage.report`, `coverage.base_report`),
+  naming one that was not named is a tightening, and naming another path is neutral.
 
 ## Protected settings
 

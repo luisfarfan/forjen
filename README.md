@@ -29,7 +29,7 @@ How to fix:
     Fix: return early for the cases that end the function (guard clauses); replace a chain of …
 ```
 
-Status: **0.2.0-rc.1, a release candidate.** The engine and the CLI are implemented and tested (see
+Status: **0.2.0, before 1.0.** The engine and the CLI are implemented and tested (see
 [What is proven](#what-is-proven)). Use in real projects is just starting; nothing here claims field
 maturity it does not have.
 
@@ -79,9 +79,15 @@ FORJEN is one static binary with no runtime dependencies (no Python, no Node). I
 # from a checkout (Rust toolchain pinned in rust-toolchain.toml)
 cargo install --locked --path crates/forjen-cli
 
-# or a pinned release asset, verified against its checksum
-scripts/install.sh v0.2.0-rc.1
+# or a pinned release asset, verified against its checksum (the repository is public: no token needed)
+scripts/install.sh v0.2.0
+
+# the same, and the archive must also be exactly the one whose SHA-256 you pinned
+FORJEN_SHA256=<sha256 of the archive for your platform> scripts/install.sh v0.2.0
 ```
+
+The installer needs `curl` and `sha256sum` or `shasum`. In GitHub Actions the same pin is the `sha256` input
+of `action.yml` ([docs/integration.md](docs/integration.md)).
 
 macOS and Linux are supported. Windows is not yet: see [docs/limitations.md](docs/limitations.md).
 
@@ -112,8 +118,8 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 | `forjen guide NAME` | A guide for a kind of work (`start`, `improve`, `maintain`) or a topic (`architecture`, `design`, `testing`, `security`, `observability`, `regressions`) |
 | `forjen backtest` | What the static gate would have said about each of the last commits |
 | `forjen run -- CMD` | Runs a command under the engine: admitted when the machine has room, supervised, recorded |
-| `forjen runs …` | The history: list, show, explain, logs, export, import, observe, cancel, prune |
-| `forjen engine …` | The machine: status, snapshot, profiles, reconcile, pause, resume |
+| `forjen runs …` | The history: list, show, explain, logs, export, import, observe, cancel, prune, sync, current. `--remote MACHINE` asks another machine |
+| `forjen engine …` | The machine: status, snapshot, profiles, reconcile, pause, resume, maintain, schedule |
 | `forjen resource …` | What a run creates outside its processes, so that it is released with it |
 | `forjen doctor` | What this machine and this repository are missing |
 | `forjen pack list\|show\|save\|add` | Local packs of reusable knowledge |
@@ -146,7 +152,7 @@ already has and holds them to account.
 | The analyzer, per language | unit and integration tests in `crates/forjen-static` |
 | The CLI end to end | `crates/forjen-cli/tests/cli.rs`: real repositories, real git, the built binary |
 | Hostile repositories | `crates/forjen-cli/tests/adversarial.rs`: hostile git config, links, traversal, forged locks, oversized input |
-| The execution engine | `crates/forjen-engine`: admission as a pure function, and real processes that compete, hang, die, are cancelled and leave things behind. On Linux, under a real memory limit and a real kernel kill ([docs/validation.md](docs/validation.md)) |
+| The execution engine | `crates/forjen-engine`: admission as a pure function, and real processes that compete, hang, die, are cancelled and leave things behind. On Linux, in containers: under a real memory limit and a real kernel kill (run by the pipeline), and with two real users sharing one queue (`scripts/evidence/shared-queue.sh`, run by hand; [docs/validation.md](docs/validation.md) says what has been run) |
 | The contracts | versioned JSON Schemas in [`schemas/`](schemas), with a drift test |
 | FORJEN on itself | this repository is verified by its own `forjen.toml` |
 
