@@ -725,9 +725,9 @@ impl Verifier<'_> {
                         None => repo.read(rev?, &wanted).ok()?.remove(path),
                     };
                     let Some(text) = text else {
-                        return Some(false);
+                        return Some(None);
                     };
-                    forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.has(function))
+                    forjen_static::mutate::Source::parse(policy.languages.for_path(path)?, path, &text).ok().map(|source| source.body(function))
                 };
                 report.policy = policy_delta::deltas(before, after, &policy.languages, &in_code);
                 findings.extend(policy_delta::judge(&report.policy, before, Some(after), touches_code));

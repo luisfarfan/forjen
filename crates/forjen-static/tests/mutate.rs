@@ -38,6 +38,26 @@ fn python_yields_the_reference_mutants_in_order() {
 }
 
 #[test]
+fn the_body_of_a_function_is_the_same_under_another_name_or_in_another_place() {
+    let langs = Languages::core();
+    let body = |path: &str, text: &str, function: &str| Source::parse(langs.for_path(path).unwrap(), path, text).unwrap().body(function);
+    let take = body("stock.py", STOCK, "take").unwrap();
+    assert!(take.starts_with("if qty <= 0:\n    raise ValueError") && take.ends_with("return stock - qty"), "{take:?}");
+    // Renamed, and moved into a class at another indentation: the same body.
+    let renamed = STOCK.replace("def take(", "def withdraw(");
+    assert_eq!(body("stock.py", &renamed, "withdraw").as_ref(), Some(&take));
+    let method = format!("class Shelf:\n{}", STOCK.lines().skip(6).map(|line| format!("    {line}\n")).collect::<String>());
+    assert_eq!(body("shelf.py", &method, "Shelf.take").as_ref(), Some(&take));
+    // One operator apart is another body, and so is the same text at an indentation of its own.
+    assert_ne!(body("stock.py", &STOCK.replace("qty <= 0", "qty < 0"), "take").unwrap(), take);
+    let dedented = STOCK.replace("        raise ValueError(\"short\")", "    raise ValueError(\"short\")");
+    assert_ne!(body("stock.py", &dedented, "take").unwrap(), take);
+    assert_eq!(body("stock.py", STOCK, "missing"), None);
+    let braces = "export function total(a: number, b: number): number {\n  return a + b;\n}\n";
+    assert_eq!(body("total.ts", braces, "total").unwrap(), "{\n  return a + b;\n}");
+}
+
+#[test]
 fn a_mutant_is_a_byte_range_and_applies_to_the_text() {
     let langs = Languages::core();
     let source = Source::parse(langs.for_path("stock.py").unwrap(), "stock.py", STOCK).unwrap();
