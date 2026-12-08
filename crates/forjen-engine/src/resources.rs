@@ -106,21 +106,39 @@ pub fn register(conn: &Connection, request: &Request<'_>) -> Result<Lease, Strin
 
 /// Creates a private directory for a run and registers it. It is removed when the run ends.
 pub fn tempdir(conn: &Connection, home: &Path, run: &str) -> Result<(PathBuf, Lease), String> {
-    use std::os::unix::fs::DirBuilderExt;
-    let dir = home.join("tmp").join(format!("{}-{}", &run[..run.len().min(8)], &new_id()[..8]));
+    let leaf = format!("{}-{}", &run[..run.len().min(8)], &new_id()[..8]);
+    let dir = home.join("tmp").join(&leaf);
+    let failed = |error: std::io::Error| format!("{}: {error}", dir.display());
     // The area is of whoever may use the queue; each run's directory is of its own user alone.
-    crate::sys::make_dirs(home, &home.join("tmp"), crate::sys::modes(home).dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let area = crate::sys::make_dirs(home, &home.join("tmp"), crate::sys::modes(home).area).map_err(failed)?;
+    if crate::authority::is_shared(home) && !area_is_safe(home, &area) {
+        // Whoever owns the area can put another directory in the place of this run's, and read what it writes.
+        return Err(format!(
+            "{} was made by another user of this queue: the machine's administrator makes it (`install -d -m 3770 -g GROUP {0}`)",
+            home.join("tmp").display()
+        ));
+    }
+    let mine = area.own(&leaf, 0o700).map_err(failed)?;
     let name = dir.to_string_lossy().into_owned();
     let lease = register(conn, &Request { note: OWN_TEMPDIR, ..Request::named(run, TEMPDIR, &name) });
-    let lease = lease.and_then(|lease| std::fs::write(dir.join(MARKER), &lease.token).map(|()| lease).map_err(|e| e.to_string()));
+    let lease = lease.and_then(|lease| mine.write(MARKER, 0o600, lease.token.as_bytes()).map(|()| lease).map_err(|e| e.to_string()));
     match lease {
         Ok(lease) => Ok((dir, lease)),
         Err(error) => {
-            let _ = std::fs::remove_dir(&dir);
+            let _ = area.remove_tree(&leaf);
             Err(error)
         }
     }
+}
+
+/// The temporary area of a shared queue belongs to the administrator (root, or whoever owns the
+/// queue's directory) or to this user.
+fn area_is_safe(home: &Path, area: &crate::sys::Dir) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(owner) = area.owner() else {
+        return false;
+    };
+    owner == 0 || owner == crate::sys::effective_uid() || std::fs::metadata(home).is_ok_and(|queue| queue.uid() == owner)
 }
 
 fn adapter_env(view: &ResourceView, token: &str) -> Vec<(String, String)> {
@@ -199,9 +217,18 @@ fn measured(config: &Config, view: &ResourceView, token: &str) -> Used {
     }
 }
 
-fn remove(config: &Config, view: &ResourceView, token: &str) -> Result<(), String> {
+fn remove(config: &Config, home: &Path, view: &ResourceView, token: &str) -> Result<(), String> {
     if view.kind == TEMPDIR {
-        return std::fs::remove_dir_all(&view.name).map_err(|e| format!("could not be removed: {e}"));
+        // By name inside the engine's own area, entered without following a link: the probe proved that
+        // is where it is, and nothing is removed anywhere else.
+        let (dir, area) = (Path::new(&view.name), home.join("tmp"));
+        let leaf = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|_| dir.parent() == Some(&area))
+            .ok_or("it is outside this engine's own temporary area")?;
+        let removed = crate::sys::Dir::open(home).and_then(|queue| queue.enter("tmp")).and_then(|area| area.remove_tree(leaf));
+        return removed.map_err(|e| format!("could not be removed: {e}"));
     }
     let adapter = config.resources.get(&view.kind).filter(|adapter| !adapter.release.is_empty()).ok_or("its adapter has no release command")?;
     match run_tool(&adapter.release, &adapter_env(view, token), limit(adapter)) {
@@ -218,7 +245,7 @@ pub fn release(conn: &Connection, config: &Config, home: &Path, view: &ResourceV
         Probe::Unproven(why) => ("pending", Used::default(), format!("left untouched: {why}")),
         Probe::Owned => {
             let usage = measured(config, view, token);
-            match remove(config, view, token) {
+            match remove(config, home, view, token) {
                 Err(why) => ("pending", usage, why),
                 Ok(()) if probe(config, home, view, token) == Probe::Gone => ("released", usage, String::new()),
                 Ok(()) => ("pending", usage, "its release command ran and it is still there".to_string()),

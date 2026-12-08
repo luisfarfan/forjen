@@ -32,11 +32,13 @@ pub fn command_line(remote: &Remote, args: &[String]) -> String {
 }
 
 fn settings(name: &str) -> Result<Remote, String> {
-    let config = Config::load(&context::queue()?.dir)?;
+    let queue = context::queue()?.dir;
+    let config = Config::load(&queue)?;
     let known = || config.remotes.keys().cloned().collect::<Vec<_>>().join(", ");
     config.remotes.get(name).cloned().ok_or_else(|| {
         if config.remotes.is_empty() {
-            format!("no machine named `{name}`: this queue's config.toml declares none (`[engine.remotes.{name}]`)")
+            let file = forjen_engine::config::settings_file(&queue);
+            format!("no machine named `{name}`: {} declares none (`[engine.remotes.{name}]`)", file.display())
         } else {
             format!("no machine named `{name}`: this queue knows {}", known())
         }
@@ -73,7 +75,10 @@ pub fn without_remote(args: &[String]) -> Vec<String> {
     out
 }
 
-/// The output of a FORJEN command on the other machine, within its time limit.
+/// The most another machine's answer may take in memory here.
+const ANSWER_MAX: u64 = 256 * 1024 * 1024;
+
+/// The output of a FORJEN command on the other machine, within its time limit and that size.
 fn capture(name: &str, remote: &Remote, args: &[String]) -> Result<Vec<u8>, String> {
     let mut child = reach(remote, args)
         .stdin(Stdio::null())
@@ -83,8 +88,11 @@ fn capture(name: &str, remote: &Remote, args: &[String]) -> Result<Vec<u8>, Stri
         .map_err(|e| format!("machine `{name}`: cannot start {}: {e}", remote.command[0]))?;
     let (mut stdout, mut stderr) = (child.stdout.take().ok_or("no output pipe")?, child.stderr.take().ok_or("no error pipe")?);
     let reader = std::thread::spawn(move || {
+        // One byte past the most that is taken: enough to know there was more.
         let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
+        let _ = stdout.by_ref().take(ANSWER_MAX + 1).read_to_end(&mut bytes);
+        // The rest is read and dropped, so that the other side is not left writing into a full pipe.
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
         bytes
     });
     let errors = std::thread::spawn(move || {
@@ -106,6 +114,9 @@ fn capture(name: &str, remote: &Remote, args: &[String]) -> Result<Vec<u8>, Stri
         }
     };
     let (bytes, errors) = (reader.join().unwrap_or_default(), errors.join().unwrap_or_default());
+    if bytes.len() as u64 > ANSWER_MAX {
+        return Err(format!("machine `{name}` answered with more than {} MiB: ask for less with --since", ANSWER_MAX / 1024 / 1024));
+    }
     if !status.success() {
         let said = errors.lines().last().unwrap_or("it said nothing");
         return Err(format!(
@@ -129,7 +140,8 @@ fn sync_one(store: &mut Store, name: &str, remote: &Remote, since_hours: Option<
         args.extend(["--since".to_string(), format!("{hours:.3}")]);
     }
     let bytes = capture(name, remote, &args)?;
-    let done = ledger::import(store, &mut std::io::BufReader::new(bytes.as_slice())).map_err(|why| format!("machine `{name}`: {why}"))?;
+    let origin = Some(remote.origin.as_str()).filter(|origin| !origin.is_empty());
+    let done = ledger::import(store, &mut std::io::BufReader::new(bytes.as_slice()), origin).map_err(|why| format!("machine `{name}`: {why}"))?;
     store::set_meta(store.conn(), &key, &began.to_string())?;
     Ok(done)
 }
@@ -142,7 +154,8 @@ pub fn sync(names: &[String], since_hours: Option<f64>) -> Result<i32, String> {
     let config = Config::load(&queue)?;
     let chosen: Vec<String> = if names.is_empty() { config.remotes.keys().cloned().collect() } else { names.to_vec() };
     if chosen.is_empty() {
-        return Err("there is no machine to bring runs from: this queue's config.toml declares none (`[engine.remotes.NAME]`)".into());
+        let file = forjen_engine::config::settings_file(&queue);
+        return Err(format!("there is no machine to bring runs from: {} declares none (`[engine.remotes.NAME]`)", file.display()));
     }
     let mut store = Store::open(&queue)?;
     let mut failed = 0;

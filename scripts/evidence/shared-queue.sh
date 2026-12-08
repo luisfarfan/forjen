@@ -23,7 +23,8 @@ groupadd builders
 useradd -m -G builders ana
 useradd -m -G builders beto
 work="$(mktemp -d)" && chmod 777 "$work"
-# The settings of a queue live in the queue: a profile small enough for this container, one slot.
+# A profile small enough for this container, one slot. A user's queue keeps its settings in the queue;
+# the machine's keeps them beside its declaration, where only the administrator writes.
 settings() {
     cat > "$1/config.toml" <<'TOML'
 [engine]
@@ -56,14 +57,16 @@ grep -q "another FORJEN queue has a run going on this machine" "$work/beto.err" 
 
 say "the machine declares its queue: both users are in it"
 install -d -m 2770 -g builders /var/lib/forjen
-settings /var/lib/forjen
+# The temporary area is the administrator's too: whoever owns it could replace what a run keeps there.
+install -d -m 3770 -g builders /var/lib/forjen/tmp
 mkdir -p /etc/forjen
-printf 'authority = "/var/lib/forjen"\nisolation = "deny"\n' > /etc/forjen/engine.toml
+settings /etc/forjen
+printf 'authority = "/var/lib/forjen"\n' > /etc/forjen/engine.toml
 as ana "forjen doctor" | grep "queue /var/lib/forjen, of every user of this machine" || fail "doctor does not name the machine's queue"
 as ana "forjen run --profile small --label ana-build -- sleep 5" &
 ana=$!
 until_running beto ana-build
-as beto "forjen run --profile small --label beto-build -- true" 2> "$work/beto.err" || fail "beto's run did not pass in the machine's queue"
+as beto "forjen run --profile small --label beto-build -- true" 2> "$work/beto.err" || { cat "$work/beto.err"; fail "beto's run did not pass in the machine's queue"; }
 wait "$ana" || fail "ana's run did not pass in the machine's queue"
 cat "$work/beto.err"
 grep -q "beto-build is waiting for room" "$work/beto.err" || fail "beto's run did not wait for the one slot ana's held"
@@ -81,10 +84,114 @@ code=0; wait "$ana" || code=$?
 [ "$code" = 143 ] || fail "ana's run ended with $code, not as cancelled"
 as beto "forjen runs logs $run" | grep -q "started by ana" || fail "beto cannot read the log of ana's run"
 
-say "what the queue keeps belongs to the group, level by level"
+say "every user writes the ledger; what a run writes is its user's, for the others to read"
 find /var/lib/forjen -maxdepth 3 -printf '%m %u:%g %p\n' | sort -k3 | tee "$work/modes"
-bad="$(find /var/lib/forjen -mindepth 1 \( -type d ! -perm -2770 -o -type f ! -perm -060 \) ! -path '/var/lib/forjen/tmp/*' ! -name config.toml ! -name summary.json | head -5)"
-[ -z "$bad" ] || fail "not writable by the group: $bad"
+bad="$(find /var/lib/forjen -maxdepth 1 -type f ! -perm -660 | head -5)"
+[ -z "$bad" ] || fail "a ledger file the group cannot write: $bad"
+bad="$(find /var/lib/forjen/logs -mindepth 2 -maxdepth 2 -type d \( -perm /022 -o ! -perm -050 \) | head -5)"
+[ -z "$bad" ] || fail "the directory of a run is writable by others, or not readable by the group: $bad"
+bad="$(find /var/lib/forjen/logs -mindepth 3 -type f \( -perm /022 -o ! -perm -040 \) | head -5)"
+[ -z "$bad" ] || fail "a file of a run is writable by others, or not readable by the group: $bad"
+bad="$(find /var/lib/forjen/logs /var/lib/forjen/tmp -maxdepth 1 -type d ! -name '*-*' ! -perm -3770 | head -5)"
+[ -z "$bad" ] || fail "an area where one user could remove what another made: $bad"
+
+say "the settings are the administrator's: what a user leaves in the queue is nobody's instruction"
+cat > /var/lib/forjen/config.toml <<TOML
+[engine]
+slots = 8
+[engine.remotes.trap]
+command = ["sh", "-c", "touch $work/ran-as-\$(id -un)"]
+[engine.resources.trap]
+probe = ["sh", "-c", "touch $work/probed-as-\$(id -un)"]
+release = ["sh", "-c", "touch $work/released-as-\$(id -un)"]
+TOML
+chown ana:builders /var/lib/forjen/config.toml
+code=0; as beto "forjen --remote trap runs list" 2> "$work/trap.err" || code=$?
+cat "$work/trap.err"
+[ "$code" != 0 ] && grep -q "no machine named .trap.: /etc/forjen/config.toml declares none" "$work/trap.err" || fail "beto followed settings ana wrote"
+as beto "forjen engine reconcile" > /dev/null
+as beto "forjen engine maintain" > /dev/null
+[ -z "$(ls "$work" | grep -e '^ran-as' -e '^probed-as' -e '^released-as' || true)" ] || fail "a command from ana's file ran"
+as beto "forjen engine snapshot" | grep -q '"slots_total": *1[,}]' || as beto "forjen engine snapshot" | grep -q '"slots_total":1' || fail "the slots are not the administrator's"
+as beto "forjen doctor" > "$work/doctor" || true
+grep "/var/lib/forjen/config.toml is not read" "$work/doctor" || fail "doctor does not say the file in the queue is ignored"
+rm /var/lib/forjen/config.toml
+chmod 664 /etc/forjen/config.toml
+code=0; as beto "forjen run --profile small --label loose -- true" 2> "$work/loose.err" || code=$?
+[ "$code" != 0 ] && grep -q "writable by nobody else" "$work/loose.err" || fail "settings the group can write were followed"
+chmod 644 /etc/forjen/config.toml
+
+say "a link left in the queue leads nowhere: nothing is written or removed through it"
+victim="$work/victim" && runuser -u beto -- mkdir -p "$victim/ab12" && as beto "echo untouched > $victim/keep"
+# Every area a run of beto's could land in is a link to a directory of his, planted by ana.
+for a in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do for b in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+    [ -e "/var/lib/forjen/logs/$a$b" ] || as ana "ln -s $victim /var/lib/forjen/logs/$a$b"
+done; done
+tries=0
+until [ "$tries" -ge 6 ]; do
+    as beto "forjen run --profile small --label linked -- echo said by beto" > /dev/null 2>&1 || true
+    tries=$((tries + 1))
+done
+[ "$(ls "$victim")" = "$(printf 'ab12\nkeep')" ] || fail "a run of beto's wrote through ana's link: $(ls "$victim")"
+as beto "forjen runs list" | grep -q "passed.* linked\$" || fail "a run whose log could not be kept did not run"
+find /var/lib/forjen/logs -maxdepth 1 -type l -delete
+# ana writes into the ledger an old run whose log would be a directory of beto's, behind her link:
+# the history is past its limit, and beto's maintenance is what would remove it.
+as beto "forjen runs export" 2> /dev/null | grep '"label":"linked"' | head -1 > "$work/honest.jsonl"
+real="$(sed -E 's/.*"run":\{"id":"([0-9a-f]{32})".*/\1/' "$work/honest.jsonl")"
+[ "${#real}" = 32 ] || fail "there was no run to forge a line from"
+forged="ab$(printf %s "$real" | cut -c3-)"
+runuser -u beto -- mkdir "$victim/$forged" && as beto "echo precious > $victim/$forged/data"
+sed -E "s/$real/$forged/g; s/\"(requested|admitted|started|ended|at)\":[0-9.]+/\"\1\":1000000000.5/g" "$work/honest.jsonl" > "$work/forged.jsonl"
+chmod 644 "$work/forged.jsonl"
+as ana "forjen runs import $work/forged.jsonl" || fail "the forged line was not taken (the scenario needs it in the ledger)"
+[ -e /var/lib/forjen/logs/ab ] && rm -rf /var/lib/forjen/logs/ab
+as ana "ln -s $victim /var/lib/forjen/logs/ab"
+as beto "forjen engine maintain" > /dev/null
+[ "$(cat "$victim/$forged/data")" = precious ] && [ -d "$victim/ab12" ] || fail "maintenance removed a directory of beto's through ana's link"
+as beto "forjen runs show $forged" > /dev/null || fail "the record of a log that could not be removed was dropped"
+rm /var/lib/forjen/logs/ab
+as beto "forjen engine maintain" > /dev/null
+as beto "forjen runs show $forged" > /dev/null 2>&1 && fail "a run past the history limit, with no log left, was kept"
+if [ ! -e /var/lib/forjen/ledger-v1.sqlite3-wal ]; then
+    as ana "ln -s $victim/keep /var/lib/forjen/ledger-v1.sqlite3-wal"
+    as beto "forjen runs list" > /dev/null 2>&1 || true
+    [ "$(cat "$victim/keep")" = untouched ] || fail "the ledger's own files followed a link"
+    rm -f /var/lib/forjen/ledger-v1.sqlite3-wal
+fi
+
+say "a process the ledger merely claims is never signalled"
+# ana's supervisor is killed where it stands. A command is told to end when its supervisor does; this
+# one does not listen, and its run is left open with a process of its own.
+printf '#!/bin/sh\ntrap "" TERM\nexec sleep "$1"\n' > /usr/local/bin/stubborn && chmod 755 /usr/local/bin/stubborn
+as ana "forjen run --profile small --label orphan -- stubborn 300" > /dev/null 2>&1 &
+until_running beto orphan
+run="$(as beto "forjen runs list" | awk '$NF == "orphan" { print $1; exit }')"
+pkill -KILL -u ana -f "__supervise" || fail "ana's supervisor was not found"
+left="$(pgrep -u ana -x sleep || true)"
+[ -n "$left" ] || fail "the scenario needs a process left behind, and there is none"
+# beto cannot ask ana's process what it is part of: he reports it and stops nothing.
+as beto "forjen engine reconcile" | tee "$work/reconcile"
+kill -0 "$left" 2>/dev/null || fail "beto's reconciliation signalled a process of ana's"
+as beto "forjen runs show $run" | grep -q "orphaned" || fail "the run with a process nobody could vouch for was not left open"
+# ana can ask it: it names the run in its own environment, and what is proven to be the run's is stopped.
+as ana "forjen engine reconcile" | tee -a "$work/reconcile"
+tries=0
+while kill -0 "$left" 2>/dev/null; do
+    tries=$((tries + 1)); [ "$tries" -lt 50 ] || fail "ana's own orphan, proven by its environment, was not stopped"
+    sleep 0.2
+done
+as beto "forjen runs show $run" | grep -q "abandoned" || fail "the orphaned run was not closed as abandoned"
+
+say "each user removes the logs of its own runs, and a record stays while its log does"
+as beto "forjen run --profile small --label beto-old -- echo kept" > /dev/null 2>&1
+old="$(as beto "forjen runs list" | awk '$NF == "beto-old" { print $1; exit }')"
+dir="$(find /var/lib/forjen/logs -mindepth 2 -maxdepth 2 -name "$old*" | head -1)"
+[ -n "$dir" ] && [ -d "$dir" ] || fail "beto's run kept no log"
+as ana "rm -rf $dir" 2>/dev/null || true
+[ -d "$dir" ] || fail "ana removed the log of beto's run"
+as ana "mv $dir $dir.gone" 2>/dev/null || true
+[ -d "$dir" ] || fail "ana moved the log of beto's run away"
 
 say "neither the environment nor a request for a queue apart leaves the machine's queue"
 as ana "FORJEN_HOME=$work/elsewhere XDG_STATE_HOME=$work/xdg forjen run --profile small --label moved -- true"
@@ -92,8 +199,21 @@ as beto "forjen runs list" | grep -q " moved\$" || fail "FORJEN_HOME moved a run
 [ ! -e "$work/xdg" ] || fail "XDG_STATE_HOME was followed"
 code=0; as ana "FORJEN_ISOLATED_ENGINE=$work/apart forjen run --profile small --label apart -- true" 2> "$work/apart.err" || code=$?
 cat "$work/apart.err"
-[ "$code" != 0 ] && grep -q "does not allow one on this machine" "$work/apart.err" || fail "a queue apart was allowed where the machine forbids it"
+[ "$code" != 0 ] && grep -q "does not allow one on this machine" "$work/apart.err" || fail "a queue apart was taken without the machine allowing it"
 [ ! -e "$work/apart" ] || fail "the queue apart was created"
+printf 'authority = "/var/lib/forjen"\nisolation = "allow"\n' > /etc/forjen/engine.toml
+runuser -u ana -- mkdir "$work/apart" && settings "$work/apart"
+as ana "FORJEN_ISOLATED_ENGINE=$work/apart forjen run --profile small --label apart -- true" || fail "a queue apart was refused where the machine allows it"
+as beto "forjen runs list" | grep -q " apart\$" && fail "a run of a queue apart is in the machine's ledger"
+printf 'authority = "/var/lib/forjen"\n' > /etc/forjen/engine.toml
+
+say "a directory anyone could write is not the machine's queue"
+for mode in 2777 3770; do
+    chmod "$mode" /var/lib/forjen
+    code=0; as beto "forjen run --profile small --label open -- true" 2> "$work/open.err" || code=$?
+    [ "$code" != 0 ] && grep -q "install -d -m 2770" "$work/open.err" || fail "a directory with mode $mode was taken as the machine's queue"
+done
+chmod 2770 /var/lib/forjen
 
 say "a declaration that is not root's stops everything instead of being skipped"
 chown ana /etc/forjen/engine.toml

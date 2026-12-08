@@ -126,19 +126,36 @@ impl Closing<'_> {
         if rebooted {
             return self.abandon(row, &format!("the machine restarted while it was {was}"), false);
         }
-        let mine = owned(row, table);
+        let mut mine = owned(row, table);
         let loose = unrecorded(row, table, &mine);
-        if !loose.is_empty() {
-            let detail = serde_json::json!({ "pids": loose, "why": "in the run's process group, but not recorded by its supervisor: left running" });
-            store::incident(self.store.conn(), Some(&row.view.id), "unproven-processes", detail)?;
-            self.report.unproven.push(Unproven { run: row.view.id.clone(), pids: loose.clone() });
+        // Every member of a shared queue writes its ledger: what it records about a process is a
+        // claim. The process's own environment is not. One that does not name the run there, or that
+        // cannot be asked, is never signalled: it keeps the run open and is named.
+        let claimed: Vec<i32> = if crate::authority::is_shared(self.home) {
+            mine.keys().copied().filter(|pid| procs::names_run(*pid, &row.view.id) != Some(true)).collect()
+        } else {
+            Vec::new()
+        };
+        mine.retain(|pid, _| !claimed.contains(pid));
+        for (pids, why) in [
+            (&loose, "in the run's process group, but not recorded by its supervisor: left running"),
+            (
+                &claimed,
+                "recorded as part of the run in a ledger several users write, and not confirmed by the process itself (its environment does not name the run, or is not this user's to read): left running",
+            ),
+        ] {
+            if !pids.is_empty() {
+                store::incident(self.store.conn(), Some(&row.view.id), "unproven-processes", serde_json::json!({ "pids": pids, "why": why }))?;
+                self.report.unproven.push(Unproven { run: row.view.id.clone(), pids: pids.clone() });
+            }
         }
-        if mine.is_empty() {
+        if mine.is_empty() && claimed.is_empty() {
             return self.abandon(row, &format!("its supervisor ended while it was {was}, without closing it"), !loose.is_empty());
         }
-        if self.config.orphans != "terminate" {
+        if self.config.orphans != "terminate" || mine.is_empty() {
             if store::update(self.store.conn(), &row.view.id, "ended IS NULL AND state != 'orphaned'", &[("state", &"orphaned")])? {
-                store::event(self.store.conn(), &row.view.id, "orphaned", serde_json::json!({ "pids": mine.keys().collect::<Vec<_>>() }))?;
+                let pids: Vec<&i32> = mine.keys().chain(&claimed).collect();
+                store::event(self.store.conn(), &row.view.id, "orphaned", serde_json::json!({ "pids": pids }))?;
             }
             self.report.orphaned.push(row.view.id.clone());
             return Ok(());
@@ -147,7 +164,7 @@ impl Closing<'_> {
         self.report.processes_stopped += stopped;
         let survived = mine.len() as u32 - stopped;
         let reason = format!("its supervisor ended while it was {was}; {stopped} process(es) proven to be its own were stopped");
-        self.abandon(row, &reason, survived > 0 || !loose.is_empty())
+        self.abandon(row, &reason, survived > 0 || !loose.is_empty() || !claimed.is_empty())
     }
 }
 

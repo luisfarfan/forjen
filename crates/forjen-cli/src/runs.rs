@@ -383,7 +383,7 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
 
 pub fn import(path: &str) -> Result<i32, String> {
     let mut store = Store::open(&context::queue()?.dir)?;
-    let done = ledger::import(&mut store, &mut input(path)?)?;
+    let done = ledger::import(&mut store, &mut input(path)?, None)?;
     println!("imported {} run(s); {} were already here or not finished where they came from", done.added, done.skipped);
     Ok(exit::PASS)
 }
@@ -510,9 +510,11 @@ pub fn reservations() -> Result<i32, String> {
 /// Closes the runs whose supervisors died and releases what they provably left behind.
 pub fn reconcile(as_json: bool, adopt: bool) -> Result<i32, String> {
     let home = context::queue()?.dir;
-    let (store, config) = (Store::open(&home)?, Config::load(&home)?);
+    let (mut store, config) = (Store::open(&home)?, Config::load(&home)?);
     if adopt {
-        let closed = forjen_engine::store::adopt_machine(store.conn(), &forjen_engine::host::machine_id())?;
+        // All of it or none: a queue half taken over would belong to neither machine.
+        let machine = forjen_engine::host::machine_id();
+        let closed = store.atomically(|conn| forjen_engine::store::adopt_machine(conn, &machine))?;
         eprintln!("forjen: this queue is now this machine's; {closed} run(s) the other machine left open were closed as abandoned");
     }
     let report = reconcile::everything(&store, &config, &home)?;

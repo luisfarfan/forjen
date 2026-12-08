@@ -32,43 +32,181 @@ pub fn new_id() -> String {
 }
 
 /// The permissions of what the engine creates in a queue's directory: for its user alone, or for the
-/// group of a queue the machine's users share.
+/// users of a queue the machine shares.
+///
+/// In a shared queue its users write one ledger, and each writes the logs of its own runs for the
+/// others to read. Nobody writes inside what belongs to a run of another user, and in the areas
+/// nobody removes or renames what another user made (they carry the sticky bit).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Modes {
+    /// The ledger: every member writes it.
+    pub ledger: u32,
+    /// A file of one run: its user writes it, the others read it.
     pub file: u32,
-    pub dir: u32,
+    /// A directory where every member makes things (`logs/`, `tmp/`).
+    pub area: u32,
+    /// The directory of one run.
+    pub run: u32,
 }
 
 pub fn modes(queue: &Path) -> Modes {
-    if crate::authority::is_shared(queue) { Modes { file: 0o660, dir: 0o2770 } } else { Modes { file: 0o600, dir: 0o700 } }
+    if crate::authority::is_shared(queue) {
+        Modes { ledger: 0o660, file: 0o640, area: 0o3770, run: 0o2750 }
+    } else {
+        Modes { ledger: 0o600, file: 0o600, area: 0o700, run: 0o700 }
+    }
+}
+
+/// A directory held open. What is made, opened or removed through it is in that directory, whatever
+/// becomes of the path that led there, and a link is never followed: in a queue several users write,
+/// one of them cannot send another's writes or removals anywhere else.
+pub struct Dir(std::os::fd::OwnedFd);
+
+fn mode_bits(mode: u32) -> nix::sys::stat::Mode {
+    nix::sys::stat::Mode::from_bits_truncate(mode as nix::libc::mode_t)
+}
+
+impl Dir {
+    /// The queue's own directory: the way to it is the administrator's, or the user's.
+    pub fn open(path: &Path) -> std::io::Result<Dir> {
+        use nix::fcntl::OFlag;
+        Ok(Dir(nix::fcntl::open(path, OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC, mode_bits(0))?))
+    }
+
+    /// A directory that is in this one already.
+    pub fn enter(&self, name: &str) -> std::io::Result<Dir> {
+        use nix::fcntl::OFlag;
+        let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        Ok(Dir(nix::fcntl::openat(&self.0, name, flags, mode_bits(0))?))
+    }
+
+    /// The directory `name` in this one, made with `mode` (whatever the umask says) when it is not there.
+    pub fn make(&self, name: &str, mode: u32) -> std::io::Result<Dir> {
+        let made = match nix::sys::stat::mkdirat(&self.0, name, mode_bits(mode)) {
+            Ok(()) => true,
+            Err(nix::errno::Errno::EEXIST) => false,
+            Err(error) => return Err(error.into()),
+        };
+        let dir = self.enter(name)?;
+        if made {
+            nix::sys::stat::fchmod(&dir.0, mode_bits(mode))?;
+        }
+        Ok(dir)
+    }
+
+    /// The user the directory belongs to.
+    pub fn owner(&self) -> std::io::Result<u32> {
+        Ok(nix::sys::stat::fstat(&self.0)?.st_uid)
+    }
+
+    /// The directory of one run: made now, or the one this user made before. One that somebody else
+    /// put in its place is refused: what a run writes goes where its user decided.
+    pub fn own(&self, name: &str, mode: u32) -> std::io::Result<Dir> {
+        let dir = self.make(name, mode)?;
+        if dir.owner()? != effective_uid() {
+            return Err(std::io::Error::other(format!("`{name}` was made by another user: nothing is written through it")));
+        }
+        Ok(dir)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        nix::sys::stat::fstatat(&self.0, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW).is_ok()
+    }
+
+    fn file(&self, name: &str, flags: nix::fcntl::OFlag, mode: u32) -> std::io::Result<File> {
+        use nix::fcntl::OFlag;
+        use std::os::unix::fs::PermissionsExt;
+        let fresh = !self.has(name);
+        let file = File::from(nix::fcntl::openat(&self.0, name, flags | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC, mode_bits(mode))?);
+        if fresh && flags.contains(OFlag::O_CREAT) {
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        Ok(file)
+    }
+
+    /// Opens a file to add to, creating it with `mode` whatever the umask says.
+    pub fn append(&self, name: &str, mode: u32) -> std::io::Result<File> {
+        use nix::fcntl::OFlag;
+        self.file(name, OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_APPEND, mode)
+    }
+
+    /// Writes a whole file, creating it with `mode` whatever the umask says.
+    pub fn write(&self, name: &str, mode: u32, bytes: &[u8]) -> std::io::Result<()> {
+        use nix::fcntl::OFlag;
+        use std::io::Write;
+        self.file(name, OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC, mode)?.write_all(bytes)
+    }
+
+    pub fn read(&self, name: &str) -> std::io::Result<File> {
+        self.file(name, nix::fcntl::OFlag::O_RDONLY, 0)
+    }
+
+    pub fn remove(&self, name: &str) -> std::io::Result<()> {
+        Ok(nix::unistd::unlinkat(&self.0, name, nix::unistd::UnlinkatFlags::NoRemoveDir)?)
+    }
+
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        let mut listing = nix::dir::Dir::from_fd(self.0.try_clone()?)?;
+        let names = listing.iter().filter_map(|entry| entry.ok()?.file_name().to_str().ok().map(str::to_string));
+        Ok(names.filter(|name| name != "." && name != "..").collect())
+    }
+
+    /// Removes `name` and what is in it. A link is removed as the entry it is, wherever it points.
+    pub fn remove_tree(&self, name: &str) -> std::io::Result<()> {
+        self.remove_within(name, 16)
+    }
+
+    fn remove_within(&self, name: &str, depth: u8) -> std::io::Result<()> {
+        use nix::unistd::{UnlinkatFlags, unlinkat};
+        let Ok(inside) = self.enter(name) else {
+            return match unlinkat(&self.0, name, UnlinkatFlags::NoRemoveDir) {
+                Ok(()) | Err(nix::errno::Errno::ENOENT) => Ok(()),
+                Err(error) => Err(error.into()),
+            };
+        };
+        if depth == 0 {
+            return Err(std::io::Error::other("directories nested too deep to be the engine's own"));
+        }
+        for entry in inside.names()? {
+            inside.remove_within(&entry, depth - 1)?;
+        }
+        Ok(unlinkat(&self.0, name, UnlinkatFlags::RemoveDir)?)
+    }
 }
 
 /// Creates `path` and every directory missing between it and `base`, each with `mode` whatever the
-/// umask of the process says. What already exists keeps the permissions it has.
-pub fn make_dirs(base: &Path, path: &Path, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+/// umask of the process says. What already exists keeps the permissions it has, and must be a
+/// directory itself: a link in its place is not followed.
+pub fn make_dirs(base: &Path, path: &Path, mode: u32) -> std::io::Result<Dir> {
     let rest = path.strip_prefix(base).map_err(|_| std::io::Error::other("not inside the queue's directory"))?;
-    let mut dir = base.to_path_buf();
+    let mut dir = Dir::open(base)?;
     for part in rest.components() {
-        dir.push(part);
-        match std::fs::DirBuilder::new().mode(mode).create(&dir) {
-            Ok(()) => std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode))?,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
+        let name = match part {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        };
+        dir = dir.make(name.ok_or_else(|| std::io::Error::other("not a plain name inside the queue's directory"))?, mode)?;
     }
-    Ok(())
+    Ok(dir)
 }
 
-/// Opens a file to add to, creating it with `mode` whatever the umask says.
+/// Opens a file to add to, creating it with `mode` whatever the umask says. A link where the file
+/// should be is never followed, to an existing file or to a new one.
 pub fn append_to(path: &Path, mode: u32) -> std::io::Result<File> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let fresh = !path.exists();
-    let file = File::options().create(true).append(true).mode(mode).open(path)?;
-    if fresh {
-        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    let nofollow = nix::fcntl::OFlag::O_NOFOLLOW.bits();
+    // What is there is opened as it is: asking to create a file that exists is one more thing a
+    // directory's protections can refuse.
+    match File::options().append(true).custom_flags(nofollow).open(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        opened => return opened,
     }
-    Ok(file)
+    match File::options().create_new(true).append(true).mode(mode).custom_flags(nofollow).open(path) {
+        Ok(file) => file.set_permissions(std::fs::Permissions::from_mode(mode)).map(|()| file),
+        // Somebody else made it in between.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => File::options().append(true).custom_flags(nofollow).open(path),
+        Err(error) => Err(error),
+    }
 }
 
 /// The user this process acts as.

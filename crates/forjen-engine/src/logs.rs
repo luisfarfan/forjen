@@ -17,7 +17,7 @@ use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::redact::Redactor;
-use crate::sys::{Modes, append_to, make_dirs};
+use crate::sys::{Dir, Modes, make_dirs};
 
 const SEGMENT_BYTES: u64 = 1024 * 1024;
 /// A line longer than this is stored as several records.
@@ -50,7 +50,8 @@ pub fn run_dir(root: &Path, run: &str) -> Option<PathBuf> {
 }
 
 pub struct Writer {
-    dir: PathBuf,
+    /// The run's own directory, held open: `None` once the log is lost.
+    dir: Option<Dir>,
     /// For the user alone, or for the group of a queue the machine shares: see [`crate::sys::modes`].
     modes: Modes,
     began: Instant,
@@ -68,8 +69,7 @@ pub struct Writer {
 impl Writer {
     pub fn create(root: &Path, run: &str, cap_mb: u64, redactor: Redactor) -> Writer {
         let mut writer = Writer {
-            // A name that is not a run's gets a directory that cannot be created: its log is reported lost.
-            dir: run_dir(root, run).unwrap_or_else(|| root.join("logs").join("\0")),
+            dir: None,
             modes: crate::sys::modes(root),
             began: Instant::now(),
             redactor,
@@ -81,8 +81,15 @@ impl Writer {
             partial: [Vec::new(), Vec::new()],
             summary: Summary { state: "none".into(), ..Summary::default() },
         };
-        if let Err(error) = make_dirs(root, &writer.dir, writer.modes.dir) {
-            writer.fail(&error);
+        // The area is of whoever may use the queue; the run's own directory is of its user.
+        let made = match run_dir(root, run).as_deref().and_then(Path::parent) {
+            Some(area) => make_dirs(root, area, writer.modes.area).and_then(|area| area.own(run, writer.modes.run)),
+            // A name that is not a run's has no directory: its log is reported lost.
+            None => Err(std::io::Error::other("not the name of a run")),
+        };
+        match made {
+            Ok(dir) => writer.dir = Some(dir),
+            Err(error) => writer.fail(&error),
         }
         writer
     }
@@ -104,8 +111,8 @@ impl Writer {
         self.summary.bytes
     }
 
-    fn segment_path(&self, number: u32) -> PathBuf {
-        self.dir.join(format!("{number:06}.log"))
+    fn place(&self) -> std::io::Result<&Dir> {
+        self.dir.as_ref().ok_or_else(|| std::io::Error::other("the run has no log directory"))
     }
 
     fn rotate(&mut self) -> std::io::Result<()> {
@@ -117,13 +124,13 @@ impl Writer {
         let head = (self.cap / 4 / SEGMENT_BYTES).max(1) as usize;
         while self.kept.iter().map(|(_, bytes)| bytes).sum::<u64>() + SEGMENT_BYTES > self.cap && self.kept.len() > head {
             let (number, bytes) = self.kept.remove(head);
-            std::fs::remove_file(self.segment_path(number))?;
+            self.place()?.remove(&segment_name(number))?;
             self.summary.dropped_bytes += bytes;
             self.summary.state = "truncated".into();
         }
         self.segment += 1;
         self.segment_bytes = 0;
-        self.current = Some(append_to(&self.segment_path(self.segment), self.modes.file)?);
+        self.current = Some(self.place()?.append(&segment_name(self.segment), self.modes.file)?);
         Ok(())
     }
 
@@ -182,29 +189,34 @@ impl Writer {
         if self.current.take().is_some() {
             self.kept.push((self.segment, self.segment_bytes));
         }
-        for (number, _) in &self.kept {
-            let _ = compress(&self.segment_path(*number));
-        }
-        if let Ok(text) = serde_json::to_string(&self.summary) {
-            let _ = std::fs::write(self.dir.join("summary.json"), text);
+        if let Some(dir) = &self.dir {
+            for (number, _) in &self.kept {
+                let _ = compress(dir, &segment_name(*number));
+            }
+            if let Ok(text) = serde_json::to_string(&self.summary) {
+                let _ = dir.write("summary.json", self.modes.file, text.as_bytes());
+            }
         }
         self.summary.clone()
     }
 }
 
-/// Replaces a segment by its compressed form. A failure leaves the plain segment, which reads the same.
-fn compress(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let target = path.with_extension("log.gz");
-    // Whoever could read the segment can read its compressed form, and nobody else.
-    let mode = std::fs::metadata(path)?.permissions().mode() & 0o660;
-    let mut encoder = GzEncoder::new(append_to(&target, mode)?, Compression::fast());
-    std::io::copy(&mut File::open(path)?, &mut encoder)?;
-    encoder.finish()?;
-    std::fs::remove_file(path)
+fn segment_name(number: u32) -> String {
+    format!("{number:06}.log")
 }
 
-/// The segments of a run in order, each with its number.
+/// Replaces a segment by its compressed form. A failure leaves the plain segment, which reads the same.
+fn compress(dir: &Dir, name: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut plain = dir.read(name)?;
+    // Whoever could read the segment can read its compressed form, and nobody else.
+    let mode = plain.metadata()?.permissions().mode() & 0o660;
+    let mut encoder = GzEncoder::new(dir.append(&format!("{name}.gz"), mode)?, Compression::fast());
+    std::io::copy(&mut plain, &mut encoder)?;
+    encoder.finish()?;
+    dir.remove(name)
+}
+
 fn segments(dir: &Path) -> Vec<(u32, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -285,9 +297,20 @@ pub fn disk_bytes(root: &Path, run: &str) -> u64 {
     entries.flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum()
 }
 
-/// Removes a run's log. Its record in the ledger stays.
+/// Removes a run's log; its record in the ledger stays. True when nothing of it is left on disk. In a
+/// queue its users share, the log of another user's run is not this user's to remove.
 pub fn remove(root: &Path, run: &str) -> bool {
-    run_dir(root, run).is_some_and(|dir| std::fs::remove_dir_all(dir).is_ok())
+    if run_dir(root, run).is_none() {
+        return true;
+    }
+    // Down from the queue's directory one name at a time: a link left where an area should be leads nowhere.
+    match Dir::open(root).and_then(|queue| queue.enter("logs")).and_then(|logs| logs.enter(&run[..2])) {
+        Ok(area) => {
+            let _ = area.remove_tree(run);
+            !area.has(run)
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 
 #[cfg(test)]
@@ -382,6 +405,16 @@ mod tests {
         w.close();
         assert!(remove(root.path(), "ab06"));
         assert!(read(root.path(), "ab06", 0).is_empty() && root.path().join("logs").is_dir());
-        assert!(!remove(root.path(), "ab06"));
+        assert!(remove(root.path(), "ab06"), "nothing of it is left, however often it is asked");
+        // What cannot be removed is said: its record is what still knows there is a log.
+        let mut w = writer(root.path(), "ab07", 4);
+        w.write(0, b"x\n");
+        w.close();
+        let area = root.path().join("logs").join("ab");
+        std::fs::set_permissions(&area, std::os::unix::fs::PermissionsExt::from_mode(0o500)).unwrap();
+        let gone = remove(root.path(), "ab07");
+        std::fs::set_permissions(&area, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        // Root removes whatever the permissions say.
+        assert!(!gone || crate::sys::effective_uid() == 0);
     }
 }

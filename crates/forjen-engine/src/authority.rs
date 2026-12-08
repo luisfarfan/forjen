@@ -104,21 +104,40 @@ impl Inputs {
     }
 }
 
+/// The text of a file only the machine's administrator can have written: it and the directory it is
+/// in belong to `owner` and nobody else may write them. `None` when there is no such file. The file is
+/// opened once, without following a link, and what is checked is what is read.
+pub fn trusted_text(file: &Path, owner: u32) -> Result<Option<String>, String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let refused = |what: &str| {
+        // Ignoring it would quietly give every user settings of their own: nothing runs until it is right.
+        format!("{}: {what} must belong to root and be writable by nobody else. Nothing runs until it is", file.display())
+    };
+    let opened = std::fs::File::options().read(true).custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits()).open(file);
+    let mut opened = match opened {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error} (a link is not followed here)", file.display())),
+    };
+    let meta = opened.metadata().map_err(|e| format!("{}: {e}", file.display()))?;
+    if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(refused("this file decides how every user of this machine runs work: it"));
+    }
+    let place = file.parent().and_then(|dir| std::fs::symlink_metadata(dir).ok());
+    if !place.is_some_and(|dir| dir.is_dir() && dir.uid() == owner && dir.mode() & 0o022 == 0) {
+        return Err(refused("the directory it is in"));
+    }
+    let mut text = String::new();
+    opened.read_to_string(&mut text).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(Some(text))
+}
+
 fn read_system(inputs: &Inputs) -> Result<Option<SystemFile>, String> {
     let file = &inputs.system_file;
-    let meta = match std::fs::metadata(file) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{}: {error}", file.display())),
+    let Some(text) = trusted_text(file, inputs.trusted_uid)? else {
+        return Ok(None);
     };
-    if meta.uid() != inputs.trusted_uid || meta.mode() & 0o022 != 0 {
-        // Ignoring it would quietly give every user a queue of their own: nothing runs until it is right.
-        return Err(format!(
-            "{} decides where every user of this machine queues: it must belong to root and be writable by nobody else. Nothing runs until it is",
-            file.display()
-        ));
-    }
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let system: SystemFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     if !matches!(system.isolation.as_str(), "" | "allow" | "deny") {
         return Err(format!("{}: isolation is `{}`: it is `allow` or `deny`", file.display(), system.isolation));
@@ -126,10 +145,19 @@ fn read_system(inputs: &Inputs) -> Result<Option<SystemFile>, String> {
     Ok(Some(system))
 }
 
-/// True for a directory several users can keep one queue in: its group may write, and what is made
-/// inside stays in that group.
+/// Where the settings of the machine's queue are: beside its declaration, in the administrator's
+/// hands. The users who share the queue can write inside its directory, and settings name commands
+/// that every one of them runs.
+pub fn machine_settings() -> PathBuf {
+    Path::new(SYSTEM_FILE).with_file_name("config.toml")
+}
+
+/// True for a directory several users can keep one queue in: its group may write, what is made inside
+/// stays in that group, and nobody outside the group may write. It is not sticky: the ledger is one
+/// file every one of its users opens to write, which Linux refuses in a sticky directory to all but
+/// the file's owner (`fs.protected_regular`).
 pub fn is_shared(dir: &Path) -> bool {
-    std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.mode() & 0o2070 == 0o2070)
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir() && meta.mode() & 0o2070 == 0o2070 && meta.mode() & 0o1002 == 0)
 }
 
 fn machine_queue(file: &Path, dir: PathBuf) -> Result<Authority, String> {
@@ -151,9 +179,11 @@ fn machine_queue(file: &Path, dir: PathBuf) -> Result<Authority, String> {
 pub fn resolve_from(inputs: &Inputs) -> Result<Authority, String> {
     let system = read_system(inputs)?;
     if let Some(asked) = inputs.isolated.as_ref().filter(|dir| !dir.is_empty()) {
-        if system.as_ref().is_some_and(|system| system.isolation == "deny") {
+        // A machine that declares its queue has decided that every run goes through it: a queue apart
+        // is then something its administrator allows, not something any process may ask for.
+        if system.as_ref().is_some_and(|system| system.isolation != "allow") {
             return Err(format!(
-                "{ISOLATED_ENV} asks for a queue apart, and {} does not allow one on this machine: every run here goes through the machine's queue",
+                "{ISOLATED_ENV} asks for a queue apart, and {} does not allow one on this machine (`isolation = \"allow\"`): every run here goes through the machine's queue",
                 inputs.system_file.display()
             ));
         }
@@ -262,6 +292,40 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_queue_is_of_its_group_and_of_nobody_else() {
+        let machine = Machine::new();
+        let declare = |mode: u32| machine.declare(&format!("authority = '{}'\n", machine.shared(mode).display()), 0o644);
+        // Anyone on the machine could write it; its group could not; what is made inside would leave
+        // the group; or only the owner of the ledger could open it again.
+        for mode in [0o2777, 0o2750, 0o0770, 0o3770] {
+            declare(mode);
+            assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("not a directory its users can share"), "{mode:o}");
+        }
+        declare(0o2770);
+        assert_eq!(resolve_from(&machine.inputs(None)).unwrap().scope, Scope::Machine);
+    }
+
+    #[test]
+    fn the_declaration_is_read_where_it_is_and_from_a_directory_only_its_owner_writes() {
+        let machine = Machine::new();
+        let text = format!("authority = '{}'\n", machine.shared(0o2770).display());
+        machine.declare(&text, 0o644);
+        let (file, etc) = (machine.dir.path().join("etc/engine.toml"), machine.dir.path().join("etc"));
+        // A link where the file should be is not followed, wherever it points.
+        let real = machine.dir.path().join("real.toml");
+        std::fs::rename(&file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("a link is not followed"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(&real, &file).unwrap();
+        assert!(resolve_from(&machine.inputs(None)).is_ok());
+        // Whoever may write the directory may put another file in its place.
+        std::fs::set_permissions(&etc, std::fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(resolve_from(&machine.inputs(None)).unwrap_err().contains("the directory it is in"));
+        assert_eq!(trusted_text(&etc.join("absent.toml"), 0).unwrap(), None);
+    }
+
+    #[test]
     fn a_queue_apart_is_asked_for_by_name_and_a_machine_can_forbid_it() {
         let machine = Machine::new();
         let apart = machine.dir.path().join("sandbox");
@@ -270,7 +334,10 @@ mod tests {
         assert!(resolve_from(&machine.inputs(Some("relative"))).unwrap_err().contains("full path"));
         let dir = machine.shared(0o2770);
         machine.declare(&format!("authority = '{}'\n", dir.display()), 0o644);
-        assert_eq!(resolve_from(&asked).unwrap().scope, Scope::Isolated, "allowed unless the machine says otherwise");
+        // A machine that declares its queue means every run: a queue apart is its administrator's to allow.
+        assert!(resolve_from(&asked).unwrap_err().contains("does not allow one"));
+        machine.declare(&format!("authority = '{}'\nisolation = 'allow'\n", dir.display()), 0o644);
+        assert_eq!(resolve_from(&asked).unwrap().scope, Scope::Isolated);
         machine.declare(&format!("authority = '{}'\nisolation = 'deny'\n", dir.display()), 0o644);
         assert!(resolve_from(&asked).unwrap_err().contains("does not allow one"));
         assert_eq!(resolve_from(&machine.inputs(None)).unwrap().scope, Scope::Machine);

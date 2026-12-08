@@ -205,6 +205,15 @@ pub struct Config {
     pub correlation: BTreeMap<String, String>,
 }
 
+fn of_machine(home: &Path) -> bool {
+    crate::authority::resolve().is_ok_and(|queue| queue.scope == crate::authority::Scope::Machine && queue.dir == home)
+}
+
+/// The file the settings of the queue in `home` are read from.
+pub fn settings_file(home: &Path) -> PathBuf {
+    if of_machine(home) { crate::authority::machine_settings() } else { home.join("config.toml") }
+}
+
 impl Default for Config {
     fn default() -> Config {
         Config {
@@ -252,13 +261,29 @@ struct Legacy {
 }
 
 impl Config {
-    /// Reads `<home>/config.toml`. A missing file is the defaults; a file that does not parse is an
-    /// error, because guessing the limits of a machine is how it gets saturated.
+    /// The settings of the queue in `home`. A missing file is the defaults; a file that does not parse
+    /// is an error, because guessing the limits of a machine is how it gets saturated.
+    ///
+    /// A queue of one user keeps them in `<home>/config.toml`. The machine's queue is written by every
+    /// user who shares it, and settings name commands each of them runs: its settings are the
+    /// administrator's, beside the declaration, and a `config.toml` inside the queue is not read.
     pub fn load(home: &Path) -> Result<Config, String> {
+        if of_machine(home) {
+            return Config::of_machine(&crate::authority::machine_settings(), 0);
+        }
         let file = home.join("config.toml");
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(_) => return Config::default().finish(),
+        Config::parse(&file, std::fs::read_to_string(&file).ok(), true)
+    }
+
+    /// The settings of a queue its users share: a file that `owner` alone can have written.
+    pub fn of_machine(file: &Path, owner: u32) -> Result<Config, String> {
+        Config::parse(file, crate::authority::trusted_text(file, owner)?, false)
+    }
+
+    /// `environment`: whether the process may say what kind of machine this is. Not on a queue it shares.
+    fn parse(file: &Path, text: Option<String>, environment: bool) -> Result<Config, String> {
+        let Some(text) = text else {
+            return Config::default().finish(environment);
         };
         let machine: MachineFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut config = machine.engine.unwrap_or_default();
@@ -268,13 +293,17 @@ impl Config {
             config.memory_floor_mb = old.min_free_mb.unwrap_or(config.memory_floor_mb);
             config.queue_timeout_secs = old.max_wait_secs.unwrap_or(config.queue_timeout_secs);
         }
-        config.finish().map_err(|e| format!("{}: {e}", file.display()))
+        config.finish(environment).map_err(|e| format!("{}: {e}", file.display()))
     }
 
     /// Applies the environment and checks the values.
-    fn finish(mut self) -> Result<Config, String> {
-        if let Ok(role) = std::env::var("FORJEN_ENGINE_ROLE") {
+    fn finish(mut self, environment: bool) -> Result<Config, String> {
+        if let Some(role) = std::env::var("FORJEN_ENGINE_ROLE").ok().filter(|_| environment) {
             self.role = role;
+        }
+        // With none, the first figure that says "critical" would already stop a run: it takes a second look.
+        if self.pressure_grace_secs == 0 {
+            return Err("engine.pressure_grace_secs is 0: it is at least 1".into());
         }
         if !matches!(self.role.as_str(), "workstation" | "ci") {
             return Err(format!("engine.role is `{}`: it is `workstation` or `ci`", self.role));
@@ -337,6 +366,25 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(home.path().join("config.toml"), text).unwrap();
         Config::load(home.path())
+    }
+
+    #[test]
+    fn the_settings_of_a_shared_queue_are_the_administrators_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let etc = tempfile::tempdir().unwrap();
+        let (file, me) = (etc.path().join("config.toml"), nix::unistd::Uid::effective().as_raw());
+        std::fs::set_permissions(etc.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Config::of_machine(&file, me).unwrap().enabled, "no file is the defaults");
+        std::fs::write(&file, "[engine]\nslots = 3\n[engine.remotes.ci]\ncommand = ['ssh', 'ci']\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let config = Config::of_machine(&file, me).unwrap();
+        assert_eq!((config.slots, config.remotes.len()), (Some(3), 1));
+        // Settings name commands every user of the queue runs: nobody but the administrator writes them.
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(Config::of_machine(&file, me).unwrap_err().contains("writable by nobody else"));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(Config::of_machine(&file, me + 1).unwrap_err().contains("must belong to root"));
+        assert!(load("[engine]\npressure_grace_secs = 0\n").unwrap_err().contains("at least 1"));
     }
 
     #[test]

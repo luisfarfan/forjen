@@ -257,6 +257,16 @@ fn read(row: &Row<'_>) -> rusqlite::Result<RunRow> {
     })
 }
 
+/// The ledger by the real path of its directory. It is opened refusing links, and that refusal covers
+/// the whole path: the way to the queue may go through one (the administrator's, or the system's own),
+/// the ledger itself is the file in the directory and never what a link left there points to.
+fn in_place(file: &Path) -> PathBuf {
+    match (file.parent().and_then(|dir| dir.canonicalize().ok()), file.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => file.to_path_buf(),
+    }
+}
+
 pub struct Store {
     conn: Connection,
     pub dir: PathBuf,
@@ -273,7 +283,7 @@ impl Store {
         let file = dir.join(FILE);
         // The file exists with its permissions before SQLite opens it: the journal files SQLite makes
         // beside it take theirs from it, and in a queue several users share each must be able to write them.
-        crate::sys::append_to(&file, crate::sys::modes(dir).file).map_err(|e| format!("{}: {e}", file.display()))?;
+        crate::sys::append_to(&file, crate::sys::modes(dir).ledger).map_err(|e| format!("{}: {e}", file.display()))?;
         // Several processes may open a ledger that does not exist yet at the same moment. Creating it
         // and switching its journal need the file to themselves for an instant, and SQLite answers
         // "locked" to the others at once instead of waiting: they try again.
@@ -292,7 +302,9 @@ impl Store {
 
     /// A connection with the tables in place, or the version of a ledger too new to be read.
     fn prepare(file: &Path) -> rusqlite::Result<Result<Connection, i64>> {
-        let mut conn = Connection::open(file)?;
+        let flags =
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let mut conn = Connection::open_with_flags(in_place(file), flags)?;
         conn.busy_timeout(Duration::from_secs(10))?;
         let mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -325,7 +337,8 @@ impl Store {
         if !file.is_file() {
             return Ok(None);
         }
-        let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("{}: {e}", file.display()))?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(in_place(&file), flags).map_err(|e| format!("{}: {e}", file.display()))?;
         sql(conn.busy_timeout(Duration::from_secs(2)))?;
         let version: i64 = sql(conn.query_row("PRAGMA user_version", [], |row| row.get(0)))?;
         if version != VERSION {
@@ -872,12 +885,57 @@ mod tests {
             // The ledger and the journal files SQLite keeps beside it: another user must write all of them.
             assert_eq!(mode(&entry.path()) & 0o660, 0o660, "{}", entry.path().display());
         }
-        let logs = shared.join("logs").join("ab").join("abcd");
-        crate::sys::make_dirs(&shared, &logs, crate::sys::modes(&shared).dir).unwrap();
-        assert_eq!((mode(&shared.join("logs")), mode(&logs)), (0o2770, 0o2770), "every level, whatever the umask");
-        crate::sys::append_to(&logs.join("0.log"), crate::sys::modes(&shared).file).unwrap();
-        assert_eq!(mode(&logs.join("0.log")), 0o660);
+        // Every user makes things in the areas; what a run writes is its user's, for the others to read.
+        let modes = crate::sys::modes(&shared);
+        let (area, run) = (shared.join("logs").join("ab"), shared.join("logs").join("ab").join("abcd"));
+        let made = crate::sys::make_dirs(&shared, &area, modes.area).unwrap();
+        made.own("abcd", modes.run).unwrap();
+        let mine = made.own("abcd", modes.run).unwrap();
+        assert_eq!((mode(&shared.join("logs")), mode(&area), mode(&run)), (0o3770, 0o3770, 0o2750), "every level, whatever the umask");
+        drop(mine.append("0.log", modes.file).unwrap());
+        mine.write("summary.json", modes.file, b"{}").unwrap();
+        assert_eq!((mode(&run.join("0.log")), mode(&run.join("summary.json"))), (0o640, 0o640));
         assert!(crate::sys::make_dirs(&shared, parent.path(), 0o700).is_err(), "only inside the queue");
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_link_left_in_the_queue() {
+        let parent = tempfile::tempdir().unwrap();
+        let (queue, elsewhere) = (parent.path().join("queue"), parent.path().join("elsewhere"));
+        std::fs::create_dir_all(queue.join("logs")).unwrap();
+        std::fs::create_dir(&elsewhere).unwrap();
+        let victim = elsewhere.join("victim");
+        std::fs::write(&victim, "untouched").unwrap();
+        std::fs::create_dir(elsewhere.join("ab12")).unwrap();
+        let logs = crate::sys::Dir::open(&queue.join("logs")).unwrap();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, queue.join("logs").join(name)).unwrap();
+        // A file that exists, a file that does not, and a directory: none is reached through the link.
+        link(&victim, "a.log");
+        link(&victim, "summary.json");
+        link(&elsewhere.join("made"), "b.log");
+        link(&elsewhere, "run");
+        link(&elsewhere, "ab");
+        assert!(logs.append("a.log", 0o600).is_err());
+        assert!(logs.write("summary.json", 0o600, b"replaced").is_err());
+        assert!(logs.write("b.log", 0o600, b"made").is_err());
+        assert!(logs.read("a.log").is_err());
+        assert!(logs.own("run", 0o700).is_err() && logs.enter("run").is_err());
+        assert!(crate::sys::make_dirs(&queue, &queue.join("logs").join("ab").join("abcd"), 0o700).is_err());
+        assert!(crate::sys::append_to(&queue.join("logs").join("a.log"), 0o600).is_err());
+        // Nor is anything removed on the other side: the log of run `ab12` is not `elsewhere/ab12`.
+        assert!(!crate::logs::remove(&queue, "ab12"), "what is in the way is not removed through, and is said");
+        logs.remove_tree("ab").unwrap();
+        logs.remove_tree("run").unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        let left: Vec<_> = std::fs::read_dir(&elsewhere).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(left.len(), 2, "nothing was made or removed on the other side: {left:?}");
+        // And the ledger is the file in the directory, not what a link there points to.
+        let real = parent.path().join("real");
+        drop(Store::open(&real).unwrap());
+        let posing = parent.path().join("posing");
+        std::fs::create_dir(&posing).unwrap();
+        std::os::unix::fs::symlink(real.join(FILE), posing.join(FILE)).unwrap();
+        assert!(Store::open(&posing).is_err() && Store::read_only(&posing).is_err());
     }
 
     #[test]

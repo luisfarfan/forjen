@@ -487,6 +487,12 @@ impl Doctor<'_> {
             }
         };
         self.say(true, format!("queue {}, {whose}", queue.dir.display()));
+        let settings = forjen_engine::config::settings_file(&queue.dir);
+        let inside = queue.dir.join("config.toml");
+        if settings != inside && std::fs::symlink_metadata(&inside).is_ok() {
+            // Whoever may use the queue can write there: what it says is nobody's instruction.
+            self.say(false, format!("{} is not read: the settings of a queue its users share are {}", inside.display(), settings.display()));
+        }
         let config = match forjen_engine::config::Config::load(&queue.dir) {
             Err(why) => return self.say(false, why),
             Ok(config) => config,
@@ -497,6 +503,14 @@ impl Doctor<'_> {
         };
         let (fine, maintenance) = crate::schedule::standing(&queue.dir);
         self.say(fine, maintenance);
+        if queue.scope == forjen_engine::authority::Scope::User && forjen_engine::procs::others_hidden() {
+            // A queue of another user is found by its supervisor's process: here it cannot be seen.
+            let how = format!("declare one queue in {} for every user", forjen_engine::authority::SYSTEM_FILE);
+            self.say(
+                false,
+                format!("this machine hides the processes of other users (hidepid): a queue of another user would not be counted; {how}"),
+            );
+        }
         for other in &picture.queue.foreign {
             // Two queues on one machine admit without counting each other. Runs wait for one another, and
             // the cure is one queue for the machine.

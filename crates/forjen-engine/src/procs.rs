@@ -59,12 +59,47 @@ pub struct Supervisor {
     pub isolated: bool,
 }
 
-/// Reads a supervisor out of a command line: `forjen __supervise --queue NAME [--isolated]`.
-pub fn supervisor_of(pid: i32, user: &str, args: &[&str]) -> Option<Supervisor> {
-    let at = args.iter().skip(1).position(|arg| *arg == "__supervise")? + 1;
-    let rest = &args[at + 1..];
-    let queue = rest.iter().position(|arg| *arg == "--queue").and_then(|flag| rest.get(flag + 1)).map_or(String::new(), |name| (*name).to_string());
-    Some(Supervisor { pid, user: user.to_string(), queue, isolated: rest.contains(&"--isolated") })
+/// Reads a supervisor out of a command line, which is exactly `forjen __supervise --queue NAME
+/// [--isolated]`: a process that merely carries those words among its arguments is not one. `exact`
+/// says the arguments are the process's own, one by one; a listing that joins them with spaces cannot
+/// tell where the program's path ends, and the words are then looked for after it.
+pub fn supervisor_of(pid: i32, user: &str, args: &[&str], exact: bool) -> Option<Supervisor> {
+    let at = if exact { 1 } else { args.iter().skip(1).position(|arg| *arg == "__supervise")? + 1 };
+    let name = |text: &str| text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let (queue, isolated) = match args.get(at..)? {
+        // A FORJEN from before queues had names.
+        ["__supervise"] => ("", false),
+        ["__supervise", "--queue", queue] if name(queue) => (*queue, false),
+        ["__supervise", "--queue", queue, "--isolated"] if name(queue) => (*queue, true),
+        _ => return None,
+    };
+    Some(Supervisor { pid, user: user.to_string(), queue: queue.to_string(), isolated })
+}
+
+/// Whether a process says, in its own environment, that it is part of a run. Only its user (or root)
+/// can read that, and nobody else could have put it there. `None` where it cannot be read.
+pub fn names_run(pid: i32, run: &str) -> Option<bool> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let environment = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let wanted = format!("FORJEN_RUN_ID={run}");
+    Some(environment.split(|byte| *byte == 0).any(|entry| entry == wanted.as_bytes()))
+}
+
+/// True where a user cannot see the processes of the others (`/proc` mounted with `hidepid`): a
+/// supervisor of another user's queue is then invisible, and so is the work it has going.
+pub fn others_hidden() -> bool {
+    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|mounts| hides_others(&mounts))
+}
+
+fn hides_others(mounts: &str) -> bool {
+    mounts.lines().any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let hidden =
+            |options: &str| options.split(',').any(|option| option.starts_with("hidepid=") && !matches!(option, "hidepid=0" | "hidepid=off"));
+        fields.get(1) == Some(&"/proc") && fields.get(3).is_some_and(|options| hidden(options))
+    })
 }
 
 /// Every supervisor on the machine, whoever started it.
@@ -210,9 +245,9 @@ pub mod linux {
             let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
             let line = std::fs::read(entry.path().join("cmdline")).ok()?;
             let text = String::from_utf8_lossy(&line);
-            let args: Vec<&str> = text.split('\0').collect();
+            let args: Vec<&str> = text.trim_end_matches('\0').split('\0').collect();
             let user = entry.metadata().map(|meta| format!("uid {}", meta.uid())).unwrap_or_default();
-            super::supervisor_of(pid, &user, &args)
+            super::supervisor_of(pid, &user, &args, true)
         });
         seen.collect()
     }
@@ -260,12 +295,12 @@ pub mod bsd {
     }
 
     pub fn supervisors() -> Vec<super::Supervisor> {
-        let Some(text) = capture("/bin/ps", &["-A", "-o", "pid=,user=,args="], Duration::from_secs(5)) else {
+        let Some(text) = capture("/bin/ps", &["-A", "-ww", "-o", "pid=,user=,args="], Duration::from_secs(5)) else {
             return Vec::new();
         };
         let seen = text.lines().filter_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
-            super::supervisor_of(fields.first()?.parse().ok()?, fields.get(1)?, fields.get(2..)?)
+            super::supervisor_of(fields.first()?.parse().ok()?, fields.get(1)?, fields.get(2..)?, false)
         });
         seen.collect()
     }
@@ -343,15 +378,34 @@ mod tests {
 
     #[test]
     fn a_supervisor_is_read_from_its_command_line_whatever_the_binary_is_called() {
-        let seen = supervisor_of(7, "ana", &["/opt/forjen/0.2.0/forjen", "__supervise", "--queue", "0123456789abcdef"]).unwrap();
-        assert_eq!(seen, Supervisor { pid: 7, user: "ana".into(), queue: "0123456789abcdef".into(), isolated: false });
-        assert!(supervisor_of(8, "ana", &["forjen", "__supervise", "--queue", "aa", "--isolated"]).unwrap().isolated);
+        const QUEUE: &str = "0123456789abcdef";
+        let seen = supervisor_of(7, "ana", &["/opt/forjen/0.2.0/forjen", "__supervise", "--queue", QUEUE], true).unwrap();
+        assert_eq!(seen, Supervisor { pid: 7, user: "ana".into(), queue: QUEUE.into(), isolated: false });
+        assert!(supervisor_of(8, "ana", &["forjen", "__supervise", "--queue", QUEUE, "--isolated"], true).unwrap().isolated);
         // A path with spaces, as `ps` prints it; and a FORJEN from before queues had names.
-        assert_eq!(supervisor_of(9, "ana", &["/Users/ana/my", "tools/forjen", "__supervise", "--queue", "bb"]).unwrap().queue, "bb");
-        assert_eq!(supervisor_of(10, "ana", &["forjen", "__supervise"]).unwrap().queue, "");
+        assert_eq!(supervisor_of(9, "ana", &["/Users/ana/my", "tools/forjen", "__supervise", "--queue", QUEUE], false).unwrap().queue, QUEUE);
+        assert_eq!(supervisor_of(10, "ana", &["forjen", "__supervise"], true).unwrap().queue, "");
         for other in [&["forjen", "run", "--", "make"][..], &["__supervise"], &["sh", "-c", "sleep 1"], &[]] {
-            assert_eq!(supervisor_of(11, "ana", other), None, "{other:?}");
+            assert_eq!(supervisor_of(11, "ana", other, true), None, "{other:?}");
         }
+        // Carrying the words among its arguments does not make a process a supervisor.
+        for posing in [
+            &["sh", "-c", "sleep 1", "__supervise", "--queue", QUEUE][..],
+            &["forjen", "__supervise", "--queue", QUEUE, "--", "sleep", "1"],
+            &["forjen", "__supervise", "--queue", "../../etc"],
+            &["forjen", "__supervise", "--queue"],
+        ] {
+            assert_eq!(supervisor_of(12, "ana", posing, true), None, "{posing:?}");
+        }
+        assert_eq!(supervisor_of(13, "ana", &["grep", "__supervise", "--queue", QUEUE, "log.txt"], false), None);
+    }
+
+    #[test]
+    fn a_machine_that_hides_other_users_processes_is_recognised() {
+        assert!(hides_others("proc /proc proc rw,nosuid,nodev,noexec,relatime,hidepid=invisible 0 0\n"));
+        assert!(hides_others("sysfs /sys sysfs rw 0 0\nproc /proc proc rw,hidepid=2,gid=27 0 0\n"));
+        assert!(!hides_others("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"));
+        assert!(!hides_others("proc /proc proc rw,hidepid=off 0 0\nproc /srv/jail/proc proc rw,hidepid=2 0 0\n"));
     }
 
     #[test]
