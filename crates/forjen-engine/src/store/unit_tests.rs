@@ -99,6 +99,10 @@ fn a_ledger_that_is_still_being_made_reads_as_no_ledger_yet() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(FILE), b"").unwrap();
     assert!(Store::read_only(dir.path()).unwrap().is_none(), "a file with no tables yet is not a ledger of another version");
+    let foreign = tempfile::tempdir().unwrap();
+    Connection::open(foreign.path().join(FILE)).unwrap().execute_batch("CREATE TABLE other (x)").unwrap();
+    let refused = Store::read_only(foreign.path()).err().expect("tables and no version: not a ledger in the making");
+    assert!(refused.contains("ledger version 0"), "{refused}");
     for _ in 0..5 {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_path_buf();
