@@ -41,6 +41,8 @@ pub struct Report {
     pub unproven: Vec<Unproven>,
     pub resources_released: u32,
     pub resources_pending: u32,
+    /// What exists on the machine, of a kind an adapter lists, that no run registered. Never removed.
+    pub unowned: Vec<resources::Unowned>,
 }
 
 /// The recorded processes of a run that are still the same processes.
@@ -179,9 +181,10 @@ pub fn dead_runs(store: &Store, config: &Config, home: &Path, only: Option<&str>
 /// Everything a person asks for with `forjen engine reconcile`: dead runs, then what they left registered.
 pub fn everything(store: &Store, config: &Config, home: &Path) -> Result<Report, String> {
     let mut report = dead_runs(store, config, home, None, 0)?;
-    let Released { released, pending } = resources::reconcile(store, config, home);
+    let Released { released, pending } = resources::reconcile(store, config, home, 0.0);
     report.resources_released += released;
     report.resources_pending += pending;
+    report.unowned = resources::unowned(store.conn(), config);
     Ok(report)
 }
 

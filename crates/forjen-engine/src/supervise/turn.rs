@@ -171,6 +171,7 @@ impl<'a> Turn<'a> {
             };
             if reaped.is_none_or(|at| at.elapsed() >= REAP_EVERY) {
                 let _ = reconcile::dead_runs(&self.run.store, &self.run.config, self.run.home(), None, std::process::id() as i32);
+                crate::resources::sweep_when_due(&self.run.store, &self.run.config, self.run.home());
                 reaped = Some(Instant::now());
             }
             if began.elapsed() >= limit {

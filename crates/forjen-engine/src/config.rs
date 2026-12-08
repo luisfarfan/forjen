@@ -104,6 +104,9 @@ pub struct Adapter {
     pub release: Vec<String>,
     /// Prints the megabytes the resource occupies now.
     pub usage: Vec<String>,
+    /// Prints everything of this kind that exists on the machine, one per line: its name and, after a
+    /// tab, the megabytes it occupies. What nobody registered is reported as unowned and never removed.
+    pub list: Vec<String>,
     pub timeout_secs: Option<u64>,
 }
 

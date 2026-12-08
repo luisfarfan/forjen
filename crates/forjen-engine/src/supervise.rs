@@ -450,6 +450,7 @@ impl Supervisor {
             return exit::REJECTED;
         }
         ledger::prune_when_due(&self.store, &self.config, self.home());
+        resources::sweep_when_due(&self.store, &self.config, self.home());
         let (outcome, survivors) = match Turn::of(self).wait() {
             Ok(workers) => self.run(workers),
             Err(not_run) => (not_run, false),

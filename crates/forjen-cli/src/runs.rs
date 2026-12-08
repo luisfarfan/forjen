@@ -499,6 +499,10 @@ pub fn reconcile(as_json: bool) -> Result<i32, String> {
     for unproven in &report.unproven {
         println!("  not touched: processes {:?} may be what run {} left, and nothing proves it", unproven.pids, &unproven.run[..8]);
     }
+    for found in &report.unowned {
+        let size = found.usage_mb.map_or("size unknown".to_string(), |mb| format!("{mb} MiB"));
+        println!("  not touched: {} `{}` ({size}) exists and no run registered it", found.kind, found.name);
+    }
     Ok(exit::PASS)
 }
 

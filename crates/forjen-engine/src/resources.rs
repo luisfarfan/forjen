@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use forjen_contract::run::ResourceView;
 use rusqlite::Connection;
+use serde::Serialize;
 
 use crate::config::{Adapter, Config};
 use crate::store::{self, Store};
@@ -219,11 +220,61 @@ pub fn release_for_run(store: &Store, config: &Config, home: &Path, run: &str) -
     release_all(store, config, home, leases)
 }
 
-/// Releases what runs that already ended left behind, and looks again at what was pending.
-pub fn reconcile(store: &Store, config: &Config, home: &Path) -> Released {
-    let condition = "released IS NULL AND run NOT IN (SELECT id FROM runs WHERE ended IS NULL)";
-    let leases = store::resources(store.conn(), condition, &[]).unwrap_or_default();
+/// Releases what runs that ended more than `settled` seconds ago left behind, and looks again at what
+/// was pending. A run that is ending right now is releasing its own: nobody else steps in yet.
+pub fn reconcile(store: &Store, config: &Config, home: &Path, settled: f64) -> Released {
+    let condition = "released IS NULL AND run IN (SELECT id FROM runs WHERE ended IS NOT NULL AND ended <= ?1)";
+    let leases = store::resources(store.conn(), condition, &[&(now() - settled)]).unwrap_or_default();
     release_all(store, config, home, leases)
+}
+
+/// Something of a kind this machine has an adapter for, that exists and that no run registered.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Unowned {
+    pub kind: String,
+    pub name: String,
+    pub usage_mb: Option<u64>,
+}
+
+/// What exists on the machine that nobody registered, as the adapters list it. It is never removed:
+/// nothing proves whose it is. It is named, with its size, so that a person can decide.
+pub fn unowned(conn: &Connection, config: &Config) -> Vec<Unowned> {
+    let mut out = Vec::new();
+    for (kind, adapter) in config.resources.iter().filter(|(_, adapter)| !adapter.list.is_empty()) {
+        let Some((0, text)) = run_tool(&adapter.list, &[], limit(adapter)) else { continue };
+        let known: Vec<String> =
+            store::resources(conn, "kind = ?1 AND released IS NULL", &[kind]).unwrap_or_default().into_iter().map(|(view, _)| view.name).collect();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let (name, size) = line.split_once('\t').unwrap_or((line, ""));
+            if !known.iter().any(|registered| registered == name.trim()) {
+                out.push(Unowned { kind: kind.clone(), name: name.trim().to_string(), usage_mb: size.trim().parse().ok() });
+            }
+        }
+    }
+    out
+}
+
+/// How long a run has been over before others release what it left.
+const SETTLED: f64 = 60.0;
+const SWEEP_EVERY: f64 = 60.0;
+
+/// The sweep of the machine, at most once a minute, from whichever supervisor notices it is due:
+/// what ended runs left is released where ownership is proven, and what nobody registered is put on
+/// record the first time it is seen.
+pub fn sweep_when_due(store: &Store, config: &Config, home: &Path) {
+    let conn = store.conn();
+    let last = store::meta(conn, "swept_at").and_then(|text| text.parse::<f64>().ok()).unwrap_or(0.0);
+    if now() - last < SWEEP_EVERY || store::set_meta(conn, "swept_at", &now().to_string()).is_err() {
+        return;
+    }
+    reconcile(store, config, home, SETTLED);
+    for found in unowned(conn, config) {
+        let detail = serde_json::json!({ "kind": found.kind, "name": found.name, "usage_mb": found.usage_mb });
+        let seen = store::incidents(conn, "kind = 'unowned-resource' AND detail = ?1", &[&detail.to_string()]).is_ok_and(|known| !known.is_empty());
+        if !seen {
+            let _ = store::incident(conn, None, "unowned-resource", detail);
+        }
+    }
 }
 
 /// Measures what the resources of a running run occupy, where their adapter can tell.
@@ -261,6 +312,7 @@ mod tests {
             probe: sh(format!("[ -e {file} ] || exit 3; [ \"$(cat {file})\" = \"$FORJEN_RESOURCE_TOKEN\" ]")),
             release: sh(format!("rm {file}")),
             usage: sh("echo 300".into()),
+            list: sh(format!("for f in {}/*; do [ -e \"$f\" ] && printf '%s\\t7\\n' \"$(basename \"$f\")\"; done; true", dir.display())),
             timeout_secs: Some(5),
         };
         Config { resources: [("box".to_string(), adapter)].into(), ..Config::default() }
@@ -319,7 +371,7 @@ mod tests {
         assert!(state(&store, TEMPDIR).2.contains("marker"));
         // Looking again later changes nothing either, and a pending resource that went away is noticed.
         std::fs::remove_file(dir.path().join("shared")).unwrap();
-        assert_eq!(reconcile(&store, &config, home.path()), Released { released: 1, pending: 2 });
+        assert_eq!(reconcile(&store, &config, home.path(), 0.0), Released { released: 1, pending: 2 });
         assert_eq!(state(&store, "box").0, "lost");
     }
 
@@ -339,5 +391,36 @@ mod tests {
         assert!(released_by_owner(store.conn(), &config, home.path(), "box", "a").is_err());
         end(&store, "run1");
         assert!(register(store.conn(), &ask("run1", "box", "b")).err().unwrap().contains("already ended"));
+    }
+
+    #[test]
+    fn what_nobody_registered_is_named_with_its_size_and_left_alone() {
+        let (home, store) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let config = boxes(dir.path());
+        let lease = register(store.conn(), &Request { run: "run1", kind: "box", name: "mine", memory_mb: 512, disk_mb: 0, note: "" }).unwrap();
+        std::fs::write(dir.path().join("mine"), &lease.token).unwrap();
+        std::fs::write(dir.path().join("someone-elses"), "another token").unwrap();
+        let stranger = Unowned { kind: "box".into(), name: "someone-elses".into(), usage_mb: Some(7) };
+        assert_eq!(unowned(store.conn(), &config), std::slice::from_ref(&stranger));
+        // The sweep records it once, and releases nothing of a run that only just ended.
+        end(&store, "run1");
+        sweep_when_due(&store, &config, home.path());
+        store::set_meta(store.conn(), "swept_at", "0").unwrap();
+        sweep_when_due(&store, &config, home.path());
+        let incidents = store::incidents(store.conn(), "kind = 'unowned-resource'", &[]).unwrap();
+        assert_eq!(incidents.len(), 1, "{incidents:?}");
+        assert_eq!(incidents[0].detail["name"], "someone-elses");
+        assert!(
+            dir.path().join("someone-elses").exists() && dir.path().join("mine").exists(),
+            "the run ended a moment ago: its own closer releases it"
+        );
+        // Once the run has been over for a while, anyone's sweep releases what it left.
+        store.conn().execute("UPDATE runs SET ended = ended - 120 WHERE id = 'run1'", []).unwrap();
+        store::set_meta(store.conn(), "swept_at", "0").unwrap();
+        sweep_when_due(&store, &config, home.path());
+        assert!(!dir.path().join("mine").exists());
+        assert!(dir.path().join("someone-elses").exists(), "what is not proven to be ours is never removed");
+        assert_eq!(unowned(store.conn(), &config), [stranger]);
     }
 }
