@@ -33,27 +33,51 @@ pub fn real_machine() -> Sampler {
     std::sync::Arc::new(host::sample)
 }
 
-/// The machine now: the shared sample while it is fresh, a new measurement otherwise.
-pub fn fresh_host(conn: &Connection, disk: &Path, measure: &Sampler) -> Result<HostSample, String> {
+const OOM_SEEN: &str = "oom_seen";
+
+/// Writes down that the kernel was seen to kill for memory, for every admission of this boot. Whoever
+/// sees it says so at once: a count that only shows in the next sample would let a run in meanwhile.
+pub fn note_oom_kill(conn: &Connection, boot: &str, at: f64) {
+    let _ = store::set_meta(conn, OOM_SEEN, &format!("{at} {boot}"));
+}
+
+fn oom_seen(conn: &Connection, boot: &str) -> Option<f64> {
+    let text = store::meta(conn, OOM_SEEN)?;
+    let (at, seen_on) = text.split_once(' ')?;
+    (seen_on == boot).then(|| at.parse().ok()).flatten()
+}
+
+/// The machine now: the shared sample while it is no older than `ttl`, a new measurement otherwise.
+fn host_within(conn: &Connection, disk: &Path, measure: &Sampler, ttl: f64) -> Result<HostSample, String> {
     let previous = store::host_sample(conn);
     let at = now();
-    if let Some(sample) = previous.as_ref().filter(|sample| sample.at <= at && at - sample.at <= SAMPLE_TTL) {
-        return Ok(sample.clone());
+    if let Some(sample) = previous.as_ref().filter(|sample| sample.at <= at && at - sample.at <= ttl) {
+        return Ok(HostSample { oom_seen_at: oom_seen(conn, &sample.boot), ..sample.clone() });
     }
     let mut host = measure(disk);
-    // A kill for memory is dated when its count is seen to rise, and remembered from sample to sample.
+    // A kill for memory is dated when its count is seen to rise.
     let same_boot = previous.as_ref().filter(|sample| sample.boot == host.boot);
-    let rose = same_boot.and_then(|sample| sample.oom_kills).zip(host.oom_kills).is_some_and(|(before, now)| now > before);
-    host.oom_seen_at = if rose { Some(host.at) } else { host.oom_seen_at.or(same_boot.and_then(|sample| sample.oom_seen_at)) };
-    if rose {
+    if same_boot.and_then(|sample| sample.oom_kills).zip(host.oom_kills).is_some_and(|(before, now)| now > before) {
+        note_oom_kill(conn, &host.boot, host.at);
         let _ = store::incident(conn, None, "oom-kill-seen", serde_json::json!({ "count": host.oom_kills }));
     }
+    host.oom_seen_at = oom_seen(conn, &host.boot);
     let comparable = previous.filter(|sample| sample.boot == host.boot && host.at - sample.at <= TICKS_MAX_AGE);
     if let (Some(before), Some(ticks)) = (comparable.as_ref().and_then(|sample| sample.cpu_ticks.as_ref()), host.cpu_ticks.as_ref()) {
         host.cpu_busy = host::cpu_busy(before, ticks);
     }
     store::put_host_sample(conn, &host)?;
     Ok(host)
+}
+
+/// The machine now: the shared sample while it is fresh, a new measurement otherwise.
+pub fn fresh_host(conn: &Connection, disk: &Path, measure: &Sampler) -> Result<HostSample, String> {
+    host_within(conn, disk, measure, SAMPLE_TTL)
+}
+
+/// A measurement taken now, however fresh the shared one is: for a moment that goes on a run's record.
+pub fn measured_now(conn: &Connection, disk: &Path, measure: &Sampler) -> Result<HostSample, String> {
+    host_within(conn, disk, measure, -1.0)
 }
 
 /// The machine as last measured by anyone, without writing: for commands that only look.
@@ -394,5 +418,30 @@ mod tests {
         let broken = Config { peers: vec![peer("legacy", "exit 1"), peer("other", "echo not-json")], ..Config::default() };
         assert!(peers(store.conn(), &broken).silent_peer);
         assert_eq!(peers(store.conn(), &Config::default()), Outside::default());
+    }
+
+    #[test]
+    fn a_kill_for_memory_is_known_to_every_admission_from_the_moment_it_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let kills = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(4));
+        let counter = kills.clone();
+        let machine: Sampler = std::sync::Arc::new(move |_| HostSample {
+            at: now(),
+            boot: "boot-1".into(),
+            oom_kills: Some(counter.load(std::sync::atomic::Ordering::Relaxed)),
+            ..HostSample::default()
+        });
+        assert_eq!(measured_now(store.conn(), dir.path(), &machine).unwrap().oom_seen_at, None, "a count nobody saw rise dates nothing");
+        // The count rises between two measurements: it is dated at the second.
+        kills.store(5, std::sync::atomic::Ordering::Relaxed);
+        let seen = measured_now(store.conn(), dir.path(), &machine).unwrap();
+        assert_eq!(seen.oom_seen_at, Some(seen.at));
+        assert_eq!(store::incidents(store.conn(), "kind = 'oom-kill-seen'", &[]).unwrap().len(), 1);
+        // A supervisor that saw a kill says so at once, and a sample that is still fresh carries it.
+        note_oom_kill(store.conn(), "boot-1", seen.at + 1.0);
+        assert_eq!(fresh_host(store.conn(), dir.path(), &machine).unwrap().oom_seen_at, Some(seen.at + 1.0));
+        note_oom_kill(store.conn(), "another-boot", seen.at + 2.0);
+        assert_eq!(fresh_host(store.conn(), dir.path(), &machine).unwrap().oom_seen_at, None, "a kill of another boot says nothing about this one");
     }
 }

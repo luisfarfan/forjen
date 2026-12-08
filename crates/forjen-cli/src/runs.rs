@@ -170,7 +170,11 @@ pub fn list(args: ListArgs) -> Result<i32, String> {
         class: named(&args.class, FailureClass::parse, "failure class", &classes)?,
         since: args.since_hours.map(|hours| sys::now() - hours * 3600.0),
         parent: args.parent,
-        session: args.session.as_deref().map(ledger::session_digest),
+        // A session is named by its identifier or by the digest the history shows for it.
+        session: args.session.as_deref().map(|given| {
+            let is_digest = given.len() == 8 && given.bytes().all(|b| b.is_ascii_hexdigit());
+            if is_digest { given.to_string() } else { ledger::session_digest(given) }
+        }),
         check: args.check,
         open: args.open,
         limit: args.limit,

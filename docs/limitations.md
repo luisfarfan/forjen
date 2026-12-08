@@ -13,9 +13,11 @@ Stated plainly, so that nobody has to discover them.
 
 ## Platforms
 
-- macOS and Linux. **Windows is not supported**: process groups, the shell used for commands and the
-  disposable copy assume POSIX. The code compiles the platform-specific parts conditionally, but nothing
-  is tested there.
+- macOS and Linux. **Windows is not supported, and FORJEN does not build there**: the execution engine
+  is made of POSIX process groups, sessions and signals.
+- What each platform can and cannot measure is a table in [engine.md](engine.md#platforms). The short
+  version: on macOS the CPU in use is taken from the load average, and there is no evidence of kills
+  for memory.
 - The disposable copy uses `cp -c` (APFS clones) on macOS and `cp --reflink=auto` on Linux. On a file
   system without copy-on-write, proving a command's effectiveness copies the working tree in full, once
   per change of the command, its tool or a lockfile.
@@ -90,11 +92,19 @@ Stated plainly, so that nobody has to discover them.
 - In local mode the agent files are per working tree: each new worktree needs `forjen init --yes`.
 - Hooks are help, not enforcement. See [threat-model.md](threat-model.md).
 
-## Admission
+## Execution engine
 
-- Capacity is a count of heavy commands plus a free-memory floor. It does not measure what each command
-  actually uses, and it knows nothing about work started outside FORJEN.
-- One queue per user per machine. No fairness between repositories beyond first come, first served.
+The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short:
+
+- It supervises; it does not sandbox. A command runs with the user's permissions.
+- One queue per home. `FORJEN_HOME` pointed elsewhere is another queue whose reservations the first
+  does not see (the machine's memory is still measured for real in both).
+- A kill for memory is confirmed only with a readable kernel log that names a process of the run.
+  Anything else is `killed-unknown`, with the counters that were read.
+- The command line of a run is not stored, so the history cannot start a run again.
+- Fairness between repositories is the order of asking and the priority given; there are no quotas.
+- It has run on one workstation class and on hosted CI runners. Long soak under many agents has not
+  happened yet.
 
 ## Distribution
 

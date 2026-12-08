@@ -131,6 +131,7 @@ fn measured(run: &RunView, samples: &[Sample]) -> (Vec<String>, Vec<String>) {
             evidence.push(format!("its processes peaked at {peak} MiB, above the {reserved} MiB its profile reserves"))
         }
         (Some(peak), Some(reserved)) => evidence.push(format!("its processes peaked at {peak} MiB of the {reserved} MiB reserved")),
+        (Some(0), None) => unknown.push("what its processes used: it ended before they could be measured".into()),
         (Some(peak), None) => evidence.push(format!("its processes peaked at {peak} MiB (it was not admitted against memory)")),
         (None, _) if run.started.is_some() => {
             unknown.push("what its processes used: it ended before it was measured, or the process table could not be read".into())

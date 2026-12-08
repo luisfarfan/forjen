@@ -136,10 +136,75 @@ The remedy for a rule; the guide for a kind of work. Both come from the packs.
 `uninstall` removes what the lock lists and nothing else; `forjen.toml` is yours and stays. `--purge`
 also removes the local-mode profile and the evidence kept for the repository.
 
-## `forjen run [--light] [--label NAME] -- COMMAND…`
+## `forjen run [OPTIONS] -- COMMAND…`
 
-Runs a command with its output on your terminal, after waiting for a slot if it is heavy (the default).
-Waiting longer than the configured limit ends with `126` and the command not run.
+Runs a command as a supervised run of the machine's [execution engine](engine.md): it waits until the
+machine has room, its output goes to your terminal and to the run's log, what it used is measured, and
+everything it started is stopped when it ends. One argument is given to `sh -c`; several are executed
+as they are.
+
+| Option | Meaning |
+| --- | --- |
+| `--profile NAME` | The resource profile (`forjen engine profiles`). Default `heavy` |
+| `--light` | Do not wait for room. Same as `--profile light` |
+| `--label NAME` | How the run is named in the history. Default: the command's first word |
+| `--priority low\|normal\|high\|urgent` | Its place in the queue |
+| `--exclusive GROUP` | Runs that name the same group never overlap |
+| `--key KEY` | What a pass proves: a second run with the same key waits for the first and reuses it |
+| `--queue-timeout S` | Give up when there is no room after this long (exit `75`) |
+| `--timeout S` | Stop the command after this long (exit `124`) |
+| `--stall-timeout S` | Stop it after this long without using the CPU (exit `124`) |
+| `--min-workers N`, `--max-workers N` | Bounds on the width it is admitted with (`FORJEN_WORKERS`) |
+| `--test` | The command is a test runner: when it fails, tests failed |
+| `--retries N` | Try again when the machine failed and not the command |
+| `--report FILE` | Write how it ended as JSON (`run-report` schema) |
+
+Exit code: the command's own when it ran; `75` no room within the wait, `124` time limit, `125`
+rejected or lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
+is printed once each time it changes. Ctrl-C cancels the run and stops everything it started.
+
+## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune`
+
+The history of runs on this machine.
+
+- `runs list [--repo R] [--state S] [--class C] [--since HOURS] [--session ID] [--check ID] [--parent RUN]
+  [--open] [--limit N] [--json]`: the runs that match, newest first. A repository is named by its path
+  or the end of it.
+- `runs show RUN [--json]`: everything about one run: who asked, on what code, its events,
+  measurements, resources, incidents and the runs it started. A run is named by its identifier or the
+  beginning of it.
+- `runs explain RUN [--json]`: why it ended as it did, with the evidence, and what is not known.
+- `runs logs RUN [--follow] [--tail BYTES] [--json]`: what it printed, also while it is running.
+- `runs export [--since HOURS] [-o FILE]` and `runs import FILE`: merge the history of machines.
+  Importing twice adds nothing.
+- `runs observe FILE`: record a run another system made (`external-run` schema).
+- `runs cancel RUN`: stop a run, or take it out of the queue.
+- `runs prune`: apply the retention of this machine now.
+
+## `forjen engine status|snapshot|reservations|profiles|reconcile|pause|resume|operate`
+
+- `engine status`: the machine as admission sees it, what each profile would get now, and the open
+  runs. `engine snapshot` is the same as one JSON document (`engine-snapshot` schema) and changes
+  nothing, not even a ledger that does not exist yet.
+- `engine profiles`: the resource profiles of this machine.
+- `engine reconcile [--json]`: close the runs whose supervisors died, release what they provably left
+  behind, and list what exists that nobody registered.
+- `engine pause [--minutes M]` and `engine resume`: hold new admissions. Runs already going continue.
+- `engine operate ACTION [--run RUN] --id ID [--params JSON] [--json]`: one operation (`cancel`,
+  `withdraw`, `suspend`, `continue`, `priority`, `pause`, `resume`) with an identifier chosen by the
+  caller: asking twice does it once (`engine-operation` schema). Exit `1` when it is refused.
+- `engine reservations`: what this engine holds, for another engine of the machine to count.
+
+## `forjen resource register|tempdir|release|list`
+
+What a run creates outside its own processes. See [engine.md](engine.md#resources).
+
+- `resource register --kind K --name N [--memory-mb M] [--disk-mb D] [--run RUN] [--note TEXT]`: puts
+  it on the books of the run (by default the one this command is inside) and prints the token to
+  store on the resource itself.
+- `resource tempdir [--run RUN]`: creates a private directory that is removed with the run.
+- `resource release --kind K --name N`: says you removed it yourself. Believed only if it is gone.
+- `resource list [--all] [--json]`: what is registered and not released.
 
 ## `forjen doctor`
 
@@ -153,20 +218,15 @@ See [harness.md](harness.md#packs).
 
 ## `forjen schema [NAME]`
 
-Prints a JSON Schema: `profile`, `lock`, `verify-report`, `check-report`, `mutation-report`,
-`certification`, `language`, `stack`, `pack`.
+Prints a JSON Schema. Without a name, the list. See [contracts.md](contracts.md).
 
 ## Machine configuration
 
 `$FORJEN_HOME/config.toml` (default `~/.local/state/forjen/config.toml`), optional:
 
-```toml
-[admission]
-enabled = true
-heavy_slots = 2        # default: min(cores / 4, memory / 8 GiB), at least 1
-min_free_mb = 2048     # a heavy command starts only with this much memory available
-max_wait_secs = 1800
-```
+The `[engine]` table and everything under it is described in [engine.md](engine.md#configuration).
+The `[admission]` table of the first version (`enabled`, `heavy_slots`, `min_free_mb`,
+`max_wait_secs`) is still read and means the same.
 
 `FORJEN_TODAY=YYYY-MM-DD` fixes the date used for expiries, for reproducible runs.
 
