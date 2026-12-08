@@ -121,6 +121,9 @@ impl Sandbox {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             // Whoever runs the tests, the commands under test are run by nobody in particular.
+            // The tests may themselves run in a pipeline: what they start is not in one unless it says so.
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_STEP_SUMMARY")
             .env_remove("CLAUDECODE")
             .env_remove("CODEX_THREAD_ID")
             .envs(env.iter().copied())

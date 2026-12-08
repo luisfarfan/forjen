@@ -92,6 +92,9 @@ impl Lab {
             .env("FORJEN_HOME", self.dir.path().join("home"))
             .env("COUNTER", self.dir.path().join("counter"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            // The tests may themselves run in a pipeline: what they start is not in one unless it says so.
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_STEP_SUMMARY")
             .env_remove("CLAUDECODE")
             .env_remove("CODEX_THREAD_ID")
             .stdin(Stdio::null())

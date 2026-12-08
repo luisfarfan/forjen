@@ -59,6 +59,9 @@ impl Sandbox {
             .env("FORJEN_CACHE_DIR", self.outside("cache"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            // The tests may themselves run in a pipeline: what they start is not in one unless it says so.
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_STEP_SUMMARY")
             .env_remove("CLAUDECODE")
             .env_remove("CODEX_THREAD_ID")
             .output()
