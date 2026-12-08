@@ -26,7 +26,7 @@ enabled = false
 
 [head]
 "tests/test_big.py" = '''
-{{repeat 8}}def step_{i}(value):
+{{repeat 8}}def step_{i}(value: int):
     value = value * {i} + 2
     value = value - len("a{i}")
     value = value + 3

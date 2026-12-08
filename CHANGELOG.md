@@ -6,6 +6,19 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- Four counted rules, ratcheted per file like `suppression` (the count may not grow, through renames and
+  splits): `unannotated` (Python functions with a parameter that declares no type), `unused-import`
+  (Python and TypeScript), `unused-variable` (Python and TypeScript) and `redefinition` (a function or
+  class declared twice in one scope; Python). Each can be switched off with `rules.<name>.enabled`, and an
+  exception for one needs `max`. Their readings are the lenient ones of the gate they come from, and
+  they live in the language definitions (`[counts.*]`, `[references]`), so a pack can declare them for
+  another language; Rust declares none. One deliberate difference: an unused variable in a nested
+  function is reported once, not once per enclosing function as the reference does (a known bug of it).
+  Names in findings are cut at 80 characters, like every entity name of FORJEN.
+- 75 conformance cases for them; a case may state the `value` a finding reports.
+
 ### Fixed
 
 - TypeScript: a callback assigned to a property inside a function (`request.onsuccess = () => …`) is

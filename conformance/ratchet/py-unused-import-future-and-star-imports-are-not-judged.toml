@@ -1,0 +1,9 @@
+description = "from __future__ import and a star import bind nothing the rule can follow."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from __future__ import annotations
+from one import *
+'''

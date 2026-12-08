@@ -2,7 +2,7 @@ description = "A function over a limit may be edited while it does not grow; whe
 
 [base]
 "src/shrinks.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 17}}    elif x == {i}:
@@ -10,7 +10,7 @@ def tangled(x):
 {{end}}    return -1
 '''
 "src/grows.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -20,7 +20,7 @@ def tangled(x):
 
 [head]
 "src/shrinks.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 16}}    elif x == {i}:
@@ -28,7 +28,7 @@ def tangled(x):
 {{end}}    return -1
 '''
 "src/grows.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 16}}    elif x == {i}:

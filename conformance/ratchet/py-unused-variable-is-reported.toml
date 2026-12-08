@@ -1,0 +1,19 @@
+description = "A name assigned in a function and never read is a finding; one that is read is not; a name starting with an underscore is meant to be unused."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run() -> int:
+    wasted = 1
+    _ignored = 2
+    used = 3
+    return used
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "wasted"
+state = "grew"
+value = 1

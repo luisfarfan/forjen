@@ -2,7 +2,7 @@ description = "Editing a file does not charge the debt of the functions the chan
 
 [base]
 "src/app.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:
@@ -16,7 +16,7 @@ def other():
 
 [head]
 "src/app.py" = '''
-def tangled(x):
+def tangled(x: int):
     if x == 0:
         return 0
 {{repeat 15}}    elif x == {i}:

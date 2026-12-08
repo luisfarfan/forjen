@@ -1,0 +1,12 @@
+description = "The unused-import rule applies to source, not to tests."
+
+[base]
+
+[head]
+"src/a.spec.ts" = '''
+import { helper } from "./helper";
+
+it("works", () => {
+  expect(1).toBe(1);
+});
+'''

@@ -1,0 +1,38 @@
+description = "A new file has nothing to compare with: each of its untyped functions is a finding."
+
+[base]
+
+[head]
+"app/new.py" = '''
+def one(raw):
+    return raw
+
+
+def two(raw):
+    return raw
+
+
+def three(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/new.py"
+entity = "one"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unannotated"
+path = "app/new.py"
+entity = "two"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unannotated"
+path = "app/new.py"
+entity = "three"
+state = "grew"
+value = 3

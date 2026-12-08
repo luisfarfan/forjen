@@ -1,0 +1,29 @@
+description = "Only imports directly in the module are judged: one under try, under TYPE_CHECKING, under a condition or inside a function or class is not."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from typing import TYPE_CHECKING
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+if TYPE_CHECKING:
+    from one import Checked
+
+if yaml:
+    import two
+
+
+def run() -> int:
+    import three
+
+    return 1
+
+
+class Box:
+    import four
+'''

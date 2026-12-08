@@ -1,0 +1,55 @@
+description = "A change that leaves an import unused, adds a bare suppression, declares a function twice and adds a function with an untyped parameter is judged by all four counted rules."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
+
+[base]
+"app/m.py" = '''
+import json
+
+
+def load(raw: str) -> dict:
+    return json.loads(raw)
+'''
+
+[head]
+"app/m.py" = '''
+import json
+import os
+
+
+def load(raw: str) -> dict:
+    return json.loads(raw)  # noqa
+
+
+def load(raw: str) -> dict:
+    return {}
+
+
+def shape(raw):
+    return raw
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "os"
+state = "grew"
+value = 1
+
+[[expect]]
+rule = "suppression"
+path = "app/m.py"
+state = "grew"
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "load"
+state = "grew"
+value = 1
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "shape"
+state = "grew"
+value = 1

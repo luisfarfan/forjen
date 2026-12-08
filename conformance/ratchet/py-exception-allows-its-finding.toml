@@ -42,7 +42,7 @@ expires = "2026-08-01"
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -50,7 +50,7 @@ class Service:
 [head]
 "app/svc.py" = '''
 class Service:
-{{repeat 7}}    def op_{i}(self, amount):
+{{repeat 7}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''

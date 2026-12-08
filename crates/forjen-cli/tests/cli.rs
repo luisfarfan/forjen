@@ -45,8 +45,8 @@ content = "x"
 expect = "canary.flag"
 "#;
 
-const SIMPLE: &str = "def add(a, b):\n    return a + b\n";
-const BRANCHY: &str = "def pick(a):\n    if a == 1:\n        return 1\n    if a == 2:\n        return 2\n    if a == 3:\n        return 3\n    if a == 4:\n        return 4\n    if a == 5:\n        return 5\n    return 0\n";
+const SIMPLE: &str = "def add(a: int, b: int) -> int:\n    return a + b\n";
+const BRANCHY: &str = "def pick(a: int) -> int:\n    if a == 1:\n        return 1\n    if a == 2:\n        return 2\n    if a == 3:\n        return 3\n    if a == 4:\n        return 4\n    if a == 5:\n        return 5\n    return 0\n";
 
 impl Sandbox {
     fn new() -> Sandbox {
@@ -148,7 +148,7 @@ impl Sandbox {
 #[test]
 fn commands_run_only_once_approved() {
     let s = Sandbox::project(PROFILE);
-    s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a, b):\n    return a - b\n"));
+    s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"));
     s.commit("feat: sub");
     let first = s.forjen(&["verify", "--json"]);
     assert_eq!(first.code, 126, "{}", first.out);
@@ -168,7 +168,7 @@ fn commands_run_only_once_approved() {
 fn a_pass_is_certified_and_not_repeated() {
     let s = Sandbox::project(PROFILE);
     s.forjen(&["trust", "--yes"]);
-    s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a, b):\n    return a - b\n"));
+    s.write("src/app.py", &format!("{SIMPLE}\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"));
     s.commit("feat: sub");
     assert_eq!(s.forjen(&["certified"]).code, 1);
     let first = s.forjen(&["verify", "--json"]);
@@ -192,7 +192,7 @@ fn a_pass_is_certified_and_not_repeated() {
     assert_eq!(docs["checks"][0]["reused"], true, "{docs}");
     assert_eq!(s.runs(), 1);
     // A change inside it: the check runs again.
-    s.write("src/app.py", &format!("{SIMPLE}\n\ndef mul(a, b):\n    return a * b\n"));
+    s.write("src/app.py", &format!("{SIMPLE}\n\ndef mul(a: int, b: int) -> int:\n    return a * b\n"));
     s.commit("feat: mul");
     let code = s.forjen(&["verify", "--json"]).json();
     assert_eq!(code["checks"][0]["reused"], false);

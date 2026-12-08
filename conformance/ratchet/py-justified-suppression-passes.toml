@@ -6,7 +6,7 @@ origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_counts"
 import json
 
 
-def load(raw):
+def load(raw: int):
     return json.loads(raw)
 '''
 
@@ -15,6 +15,6 @@ def load(raw):
 import json
 
 
-def load(raw):
+def load(raw: int):
     return json.loads(raw)  # noqa: S301 -- the payload is our own fixed table
 '''

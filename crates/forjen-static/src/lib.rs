@@ -4,12 +4,14 @@
 pub mod analyze;
 pub mod change;
 pub mod clones;
+mod counts;
 pub mod diagnose;
 pub mod diff;
 pub mod discover;
 pub mod graph;
 pub mod instructions;
 pub mod lang;
+mod names;
 pub mod packs;
 pub mod policy;
 pub mod policy_delta;

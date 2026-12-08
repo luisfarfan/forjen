@@ -1,0 +1,14 @@
+description = "TypeScript is typed by its compiler: untyped parameters and repeated declarations are not counted by FORJEN."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+export function run(input) {
+  return input;
+}
+
+export function run(input) {
+  return input;
+}
+'''

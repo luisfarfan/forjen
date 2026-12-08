@@ -59,6 +59,13 @@ pub struct LanguageDef {
     pub suppressions: Suppressions,
     #[serde(default)]
     pub imports: ImportRules,
+    /// The findings counted per file besides size and complexity. A language without a section simply
+    /// has none of them (a compiled language leaves them to its compiler).
+    #[serde(default)]
+    pub counts: Counts,
+    /// What an identifier in this language is to the code around it, for the rules that follow names.
+    #[serde(default)]
+    pub references: References,
     /// Default limits: `limits.<source|test>.<metric>`.
     #[serde(default)]
     pub limits: LangLimits,
@@ -257,6 +264,199 @@ pub struct Suppressions {
     /// A suppression is justified when the comment also matches this (names its codes and gives a reason).
     #[serde(default)]
     pub justified: String,
+}
+
+/// `[counts.<rule>]`: how a language says what each counted rule looks for. Each rule is judged per file
+/// by the ratchet: the count may not grow.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Counts {
+    /// Functions with a parameter that declares no type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unannotated: Option<Unannotated>,
+    #[serde(default, rename = "unused-import", skip_serializing_if = "Option::is_none")]
+    pub unused_import: Option<UnusedImport>,
+    #[serde(default, rename = "unused-variable", skip_serializing_if = "Option::is_none")]
+    pub unused_variable: Option<UnusedVariable>,
+    /// A function or class declared again in the same scope: the first one can never run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redefinition: Option<Redefinition>,
+}
+
+/// A node kind and, when it matters, the field of the parent the node sits in.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub parent: String,
+    /// Empty: any child of `parent`.
+    #[serde(default)]
+    pub field: String,
+}
+
+/// Every parameter of a function declares its type (the return type is not required, the receiver of a
+/// method is exempt: `params.skip`). Only functions that are not nested in another are judged.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Unannotated {
+    /// Kinds of the functions judged (a lambda is not).
+    pub functions: Vec<String>,
+    /// Kinds of parameters that declare a type.
+    pub typed: Vec<String>,
+}
+
+/// A name imported at the top of a file and never mentioned.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnusedImport {
+    /// Statements directly under the root that import names.
+    pub statements: Vec<String>,
+    /// Nodes inside a statement that group the names (`import_clause`, `named_imports`).
+    #[serde(default)]
+    pub containers: Vec<String>,
+    /// Nodes that bind a name by themselves: the name is their text up to the first dot.
+    pub binders: Vec<String>,
+    /// Nodes that bind a name and may rename it: `name` and, when renamed, `alias`.
+    #[serde(default)]
+    pub aliased: Vec<String>,
+    #[serde(default = "name_field")]
+    pub name_field: String,
+    #[serde(default = "alias_field")]
+    pub alias_field: String,
+    /// Fields of a statement that name where the import comes from, not what it brings.
+    #[serde(default)]
+    pub skip_fields: Vec<String>,
+    /// File names (without directory) never judged: a module that exists to re-export.
+    #[serde(default)]
+    pub skip_files: Vec<String>,
+    /// `import x as x` says it re-exports: it is not judged.
+    #[serde(default)]
+    pub explicit_reexport: bool,
+    /// The finding sits on the line of the name, not of the statement.
+    #[serde(default)]
+    pub line_of_name: bool,
+    /// A parameter named like the import counts as a mention (a test fixture imported to be injected).
+    #[serde(default)]
+    pub params_count: bool,
+    /// Nodes holding the text of a string literal. A word of any string that is the imported name counts
+    /// as a mention: string annotations, patched targets, documentation.
+    #[serde(default)]
+    pub strings: Vec<String>,
+    /// The names a module lists as its interface count as mentioned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exports: Option<Exports>,
+}
+
+fn name_field() -> String {
+    "name".into()
+}
+
+fn alias_field() -> String {
+    "alias".into()
+}
+
+/// A module-level list of names (`__all__ = ["a", "b"]`).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Exports {
+    pub name: String,
+    pub statements: Vec<String>,
+    pub target: String,
+    pub value: String,
+    /// Kinds of the list literal that may hold the names.
+    pub containers: Vec<String>,
+    /// Kinds of the string literals inside it.
+    pub items: Vec<String>,
+}
+
+/// A name assigned inside a function and never read there (nor in what it contains).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnusedVariable {
+    /// Kinds of the functions that are scopes.
+    pub functions: Vec<String>,
+    pub targets: Vec<Target>,
+    /// Names that start like this are meant to be unused.
+    #[serde(default)]
+    pub exempt_prefix: String,
+    /// A function holding one of these statements is not judged: it rebinds names it does not own.
+    #[serde(default)]
+    pub skip_statements: Vec<String>,
+    /// A function that calls one of these is not judged: it reads its names by their text.
+    #[serde(default)]
+    pub skip_calls: Vec<String>,
+    /// The call node and the field holding the callee, for `skip_calls`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<Position>,
+}
+
+/// A node that binds a name to a value inside a function.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub kind: String,
+    /// Field of the node holding the name (an identifier, not a pattern). Empty: its first named child.
+    #[serde(default)]
+    pub name: String,
+    /// Field that must be present: a declaration without a value binds nothing yet.
+    #[serde(default)]
+    pub requires: String,
+    /// Kinds the node must sit in, nearest first (`except … as e` is a target inside a handler).
+    #[serde(default)]
+    pub inside: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Redefinition {
+    /// Nodes whose direct statements are compared, and the field holding them (empty: the node itself).
+    pub scopes: Vec<Scope>,
+    /// Kinds of the declarations compared.
+    pub declarations: Vec<String>,
+    /// Field of a decorated definition (`nodes.wrapper`) that holds the declaration.
+    #[serde(default)]
+    pub wrapped: String,
+    /// Kind of a decorator, and how to reach its name: each step follows `field` of a node of that kind
+    /// until none applies, the text then is the name (`@a.b(c).register` is `register`).
+    #[serde(default)]
+    pub decorator: String,
+    #[serde(default)]
+    pub decorator_name: Vec<Position>,
+    /// A declaration with one of these decorators is another version of the same name (an overload, a
+    /// property setter), not a redefinition.
+    #[serde(default)]
+    pub exempt_decorators: Vec<String>,
+    #[serde(default)]
+    pub exempt_names: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub kind: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// What an identifier is where it stands. Anything not listed is a read.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct References {
+    /// Leaf kinds that are an identifier.
+    #[serde(default)]
+    pub identifiers: Vec<String>,
+    /// Places that are not a reference to a variable: member names, keywords, what a definition names,
+    /// the names an import brings.
+    #[serde(default)]
+    pub other: Vec<Position>,
+    /// Places that assign: a write, not a read.
+    #[serde(default)]
+    pub stores: Vec<Position>,
+    /// Places that declare a parameter.
+    #[serde(default)]
+    pub params: Vec<Position>,
+    /// Nodes that unpack: an identifier inside one stands where the node stands (`a, *b = …`).
+    #[serde(default)]
+    pub unpack: Vec<String>,
 }
 
 /// How import text maps to files, for cycles and boundaries.

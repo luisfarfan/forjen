@@ -1,0 +1,18 @@
+description = "A method of a class nested in a class is judged under its qualified name."
+
+[base]
+
+[head]
+"app/m.py" = '''
+class Outer:
+    class Inner:
+        def run(self, value) -> int:
+            return 1
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "Outer.Inner.run"
+state = "grew"
+value = 1

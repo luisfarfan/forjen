@@ -1,0 +1,15 @@
+description = "A rule disabled in the profile reports nothing."
+profile = '''
+schema = 1
+
+[rules.unannotated]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def shape(raw):
+    return raw
+'''

@@ -154,6 +154,50 @@ impl Lang {
         self.def.grammars.get(extension).map(String::as_str).unwrap_or(&self.def.grammar)
     }
 
+    /// The node kinds and fields the counted rules and the references name.
+    fn counted_names(&self) -> (Vec<&String>, Vec<&String>) {
+        let (c, r) = (&self.def.counts, &self.def.references);
+        let (mut kinds, mut fields): (Vec<&String>, Vec<&String>) = (Vec::new(), Vec::new());
+        if let Some(rule) = &c.unannotated {
+            kinds.extend(rule.functions.iter().chain(&rule.typed));
+        }
+        if let Some(rule) = &c.unused_import {
+            kinds.extend(rule.statements.iter().chain(&rule.containers).chain(&rule.binders).chain(&rule.aliased).chain(&rule.strings));
+            fields.extend([&rule.name_field, &rule.alias_field].into_iter().chain(&rule.skip_fields));
+            if let Some(exports) = &rule.exports {
+                kinds.extend(exports.statements.iter().chain(&exports.containers).chain(&exports.items));
+                fields.extend([&exports.target, &exports.value]);
+            }
+        }
+        if let Some(rule) = &c.unused_variable {
+            kinds.extend(rule.functions.iter().chain(&rule.skip_statements));
+            for target in &rule.targets {
+                kinds.extend(std::iter::once(&target.kind).chain(&target.inside));
+                fields.extend([&target.name, &target.requires]);
+            }
+            if let Some(call) = &rule.call {
+                kinds.push(&call.parent);
+                fields.push(&call.field);
+            }
+        }
+        if let Some(rule) = &c.redefinition {
+            kinds.extend(rule.scopes.iter().map(|s| &s.kind).chain(&rule.declarations));
+            fields.extend(rule.scopes.iter().map(|s| &s.body).chain([&rule.wrapped]));
+            for step in &rule.decorator_name {
+                kinds.push(&step.parent);
+                fields.push(&step.field);
+            }
+            kinds.extend([&rule.decorator]);
+        }
+        for place in r.other.iter().chain(&r.stores).chain(&r.params) {
+            kinds.push(&place.parent);
+            fields.push(&place.field);
+        }
+        kinds.extend(r.identifiers.iter().chain(&r.unpack));
+        kinds.retain(|kind| !kind.is_empty());
+        (kinds, fields)
+    }
+
     /// Every node kind the definition names must exist in each grammar it is used with: a typo in a
     /// definition would otherwise silently measure nothing.
     pub fn validate(&self) -> Result<(), String> {
@@ -175,6 +219,8 @@ impl Lang {
             kinds.extend(self.def.names.from_parent.keys());
             kinds.extend(self.def.names.callback_of.keys());
             kinds.extend(self.def.params.ignore_kinds.iter());
+            let (counted_kinds, counted_fields) = self.counted_names();
+            kinds.extend(counted_kinds);
             kinds.sort();
             for kind in kinds {
                 if !known(kind) {
@@ -186,6 +232,7 @@ impl Lang {
             fields.extend(self.same_level.iter().map(|(_, field)| field));
             fields.extend(self.def.names.from_parent.values());
             fields.extend(self.def.names.callback_of.values());
+            fields.extend(counted_fields);
             for field in fields.into_iter().chain([&self.def.params.field, &self.def.params.single_field]) {
                 if !field.is_empty() && language.field_id_for_name(field).is_none() {
                     return Err(format!("language {}: grammar {name} has no field {field:?}", self.def.name));

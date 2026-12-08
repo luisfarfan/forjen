@@ -1,0 +1,17 @@
+description = "Weaker than the Python rule on purpose: a write, an increment, a property of the same name or a use in a closure all count as a use, so a write-only variable passes."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+export function run(box: { size: number }): number {
+  let written = 1;
+  written = 2;
+  let counted = 0;
+  counted++;
+  const size = 3;
+  const captured = 4;
+  const later = () => captured;
+  return box.size + later();
+}
+'''

@@ -51,6 +51,9 @@ struct Expect {
     entity: Option<String>,
     #[serde(default)]
     state: Option<String>,
+    /// The value the finding reports (the count, for a counted rule).
+    #[serde(default)]
+    value: Option<f64>,
     /// The finding is reported but does not block (exception in force, advisory rule).
     #[serde(default)]
     allowed: bool,
@@ -135,9 +138,10 @@ fn run(case: &Case) -> Result<(), String> {
                 && f.path == e.path
                 && e.entity.as_ref().is_none_or(|x| &f.entity == x)
                 && e.state.as_ref().is_none_or(|x| serde_json::to_value(f.state).unwrap().as_str() == Some(x.as_str()))
+                && e.value.is_none_or(|x| f.value == Some(x))
         });
         if !hit {
-            return Err(format!("no finding {} {} entity={:?} state={:?}\n{}", e.rule, e.path, e.entity, e.state, shown()));
+            return Err(format!("no finding {} {} entity={:?} state={:?} value={:?}\n{}", e.rule, e.path, e.entity, e.state, e.value, shown()));
         }
     }
     Ok(())

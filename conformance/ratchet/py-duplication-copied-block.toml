@@ -9,7 +9,7 @@ min_lines = 6
 
 [base]
 "app/one.py" = '''
-def price(order):
+def price(order: int):
     subtotal = sum(line["qty"] * line["unit"] for line in order["lines"])
     discount = subtotal * order.get("discount", 0)
     taxed = (subtotal - discount) * (1 + order.get("tax", 0.18))
@@ -21,7 +21,7 @@ def price(order):
 
 [head]
 "app/one.py" = '''
-def price(order):
+def price(order: int):
     subtotal = sum(line["qty"] * line["unit"] for line in order["lines"])
     discount = subtotal * order.get("discount", 0)
     taxed = (subtotal - discount) * (1 + order.get("tax", 0.18))
@@ -31,7 +31,7 @@ def price(order):
     return rounded
 '''
 "app/two.py" = '''
-def quote(cart):
+def quote(cart: int):
     subtotal = sum(line["qty"] * line["unit"] for line in cart["lines"])
     discount = subtotal * cart.get("discount", 0)
     taxed = (subtotal - discount) * (1 + cart.get("tax", 0.18))
@@ -41,7 +41,7 @@ def quote(cart):
     return rounded
 '''
 "app/three.py" = '''
-def total(cart):
+def total(cart: int):
     return round(sum(cart["lines"]), 2)
 '''
 

@@ -23,7 +23,7 @@ enabled = false
 
 [base]
 "app/rules.py" = '''
-def triage(x):
+def triage(x: int):
     if x == 0:
         return 0
 {{repeat 6}}    elif x == {i}:
@@ -33,7 +33,7 @@ def triage(x):
 
 [head]
 "app/rules.py" = '''
-def triage(x):
+def triage(x: int):
     if x == 0:
         return 0
 {{repeat 6}}    elif x == {i}:
@@ -41,7 +41,7 @@ def triage(x):
 {{end}}    return -1
 '''
 "app/copy.py" = '''
-def triage(x):
+def triage(x: int):
     if x == 0:
         return 0
 {{repeat 6}}    elif x == {i}:

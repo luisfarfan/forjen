@@ -1,0 +1,35 @@
+description = "An attribute that happens to be called like the import, a keyword argument and an assignment to the name are not uses of it."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import one
+import two
+import three
+
+value = 1
+print(value.one, two=2)
+three = 3
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "one"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "two"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "three"
+state = "grew"
+value = 3

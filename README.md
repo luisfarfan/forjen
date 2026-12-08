@@ -121,7 +121,7 @@ Reference: [docs/commands.md](docs/commands.md) · [docs/profile.md](docs/profil
 ## What it measures
 
 Function, class and file size; cyclomatic and cognitive complexity; nesting; parameters; duplicated
-logic; new suppressions; import cycles; declared architectural boundaries; protected settings; and
+logic; new suppressions, untyped parameters, unused imports and variables and redefinitions; import cycles; declared architectural boundaries; protected settings; and
 the *new* findings of any linter that can write SARIF, ESLint JSON or Cargo JSON. There is no single
 score: each finding names one thing, where it is, what it was before and how to fix it.
 
@@ -136,7 +136,7 @@ already has and holds them to account.
 
 | Claim | Evidence in this repository |
 | --- | --- |
-| The ratchet's semantics | 112 conformance cases in [`conformance/`](conformance/README.md), each traceable to the reference behaviour it was specified from |
+| The ratchet's semantics | 187 conformance cases in [`conformance/`](conformance/README.md), each traceable to the reference behaviour it was specified from |
 | The analyzer, per language | unit and integration tests in `crates/forjen-static` |
 | The CLI end to end | `crates/forjen-cli/tests/cli.rs`: real repositories, real git, the built binary |
 | Hostile repositories | `crates/forjen-cli/tests/adversarial.rs`: hostile git config, links, traversal, forged locks, oversized input |

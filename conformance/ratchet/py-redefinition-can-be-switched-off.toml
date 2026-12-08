@@ -1,0 +1,19 @@
+description = "A rule disabled in the profile reports nothing."
+profile = '''
+schema = 1
+
+[rules.redefinition]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def load() -> int:
+    return 1
+
+
+def load() -> int:
+    return 2
+'''

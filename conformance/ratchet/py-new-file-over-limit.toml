@@ -26,7 +26,7 @@ enabled = false
 
 [head]
 "app/big.py" = '''
-{{repeat 8}}def step_{i}(value):
+{{repeat 8}}def step_{i}(value: int):
     value = value * {i} + 2
     value = value - len("a{i}")
     value = value + 3
@@ -34,7 +34,7 @@ enabled = false
 
 {{end}}'''
 "app/small.py" = '''
-def fine(value):
+def fine(value: int):
     value = value * 2
     value = value - 1
     value = value + 3

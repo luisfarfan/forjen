@@ -1,0 +1,16 @@
+description = "A parameter called self in a function that is not a method is not a receiver: it must be typed."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def lone(self) -> int:
+    return 1
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "lone"
+state = "grew"
+value = 1

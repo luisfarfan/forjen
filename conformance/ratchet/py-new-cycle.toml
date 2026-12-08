@@ -23,7 +23,7 @@ from pkg import b
 '''
 "src/pkg/b.py" = '''
 from pkg import a
-x = 1
+x = a
 '''
 "src/pkg/c.py" = '''
 from pkg import d

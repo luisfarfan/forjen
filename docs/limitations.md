@@ -33,9 +33,10 @@ Stated plainly, so that nobody has to discover them.
 - **Coverage is not ingested.** Change coverage is deliberately absent until it can be made reliable
   across tools; use a `[[protected]]` entry on the coverage floor the project already enforces.
 - No secret scanning of its own. Ratchet the findings of a scanner through `[[findings]]`.
-- No rules for missing type annotations, unused names or redefinitions, and no change-risk score
-  (complexity against coverage) or mutation testing. The first three are a linter's work: ratchet its
-  findings through `[[findings]]`.
+- Unused names are read by text, not by scope (see [the counted rules](profile.md#counted-rules)): a
+  Python import mentioned in any string counts as used, and a TypeScript name counts as used if any
+  identifier of the file repeats it. A project that wants the strict reading ratchets its linter's
+  findings through `[[findings]]`. `.astro` files are not analyzed. There is no mutation testing.
 - Every verification measures the whole measured code of the head again; there is no cache of analyses
   between runs. On a repository of 5,000 Python files that is about two seconds.
 

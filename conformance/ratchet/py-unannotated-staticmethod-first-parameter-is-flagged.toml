@@ -1,0 +1,22 @@
+description = "A static method has no receiver: its first parameter must be typed unless it is literally called self, cls or mcs."
+
+[base]
+
+[head]
+"app/m.py" = '''
+class Tools:
+    @staticmethod
+    def twice(value) -> int:
+        return value * 2
+
+    @staticmethod
+    def thrice(value: int) -> int:
+        return value * 3
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+entity = "Tools.twice"
+state = "grew"
+value = 1

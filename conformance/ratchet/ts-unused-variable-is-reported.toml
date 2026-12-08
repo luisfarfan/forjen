@@ -1,0 +1,37 @@
+description = "A const, let or var with a value inside a function whose name no other identifier of the function repeats is a finding; names starting with an underscore, destructuring and declarations without a value are not judged."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+export function run(input: number): number {
+  const wasted = 1;
+  let alsoWasted = input;
+  var oldStyle = 2;
+  const _ignored = 3;
+  const { picked } = { picked: 1 };
+  let pending;
+  return input;
+}
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "wasted"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "alsoWasted"
+state = "grew"
+value = 3
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "oldStyle"
+state = "grew"
+value = 3

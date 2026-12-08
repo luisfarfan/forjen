@@ -1,0 +1,16 @@
+description = "Only the function an outer scope exposes is judged: a function defined inside another, and the methods of a class defined inside one, are not."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def outer(items: list) -> int:
+    def inner(item):
+        return item
+
+    class Local:
+        def method(self, value):
+            return value
+
+    return len([inner(i) for i in items]) + len([Local])
+'''

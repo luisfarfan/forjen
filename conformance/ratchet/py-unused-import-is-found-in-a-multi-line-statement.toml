@@ -1,0 +1,21 @@
+description = "Names of a parenthesized import are found one by one."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from one import (
+    first,
+    second as other,
+    third,
+)
+
+print(first, third)
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "app/m.py"
+entity = "other"
+state = "grew"
+value = 1

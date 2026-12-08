@@ -1,0 +1,23 @@
+description = "A class defined inside a function is a scope too."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def build() -> int:
+    class Local:
+        def run(self) -> int:
+            return 1
+
+        def run(self) -> int:
+            return 2
+
+    return Local().run()
+'''
+
+[[expect]]
+rule = "redefinition"
+path = "app/m.py"
+entity = "run"
+state = "grew"
+value = 1

@@ -1,0 +1,51 @@
+description = "An overload, a property getter and setter and a registered implementation are versions of one name, not a redefinition."
+
+[base]
+
+[head]
+"app/m.py" = '''
+import functools
+import typing
+from typing import overload
+
+
+@overload
+def convert(value: int) -> int: ...
+
+
+@typing.overload
+def convert(value: str) -> str: ...
+
+
+def convert(value: int | str) -> int | str:
+    return value
+
+
+class Box:
+    @property
+    def size(self) -> int:
+        return 1
+
+    @size.setter
+    def size(self, value: int) -> None:
+        self.value = value
+
+    @size.deleter
+    def size(self) -> None:
+        self.value = 0
+
+
+@functools.singledispatch
+def render(value: object) -> str:
+    return ""
+
+
+@render.register(int)
+def render(value: int) -> str:
+    return str(value)
+
+
+@render.register(str)
+def render(value: str) -> str:
+    return value
+'''

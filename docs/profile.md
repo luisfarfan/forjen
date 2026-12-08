@@ -32,6 +32,9 @@ enabled = true
 blocking = true                 # false: reported as advisory
 min_lines = 8
 
+[rules.unused-import]           # unannotated, unused-import, unused-variable, redefinition, suppression
+enabled = false                 # the counted rules can be switched off one by one
+
 [[check]]
 id = "test"
 kind = "test"                   # build | format | lint | types | test | security | custom
@@ -97,6 +100,35 @@ date = "2026-01-15"
 owner = "maintainer"
 reason = "generated clients moved out of the measured tree"
 ```
+
+## Counted rules
+
+Five rules compare a count per file instead of a value per function: `suppression` (unjustified
+suppressions), `unannotated` (functions with a parameter that declares no type), `unused-import`,
+`unused-variable` and `redefinition` (a function or class declared twice in one scope). A file's count
+may not grow over the file it comes from (through renames, moves and splits); old debt in a file is not
+charged, and a swap (one fixed, one added in the same file) nets to zero. When the count grows, the
+findings point at the lines the change wrote.
+
+| Rule | Python | TypeScript | Tests |
+| --- | --- | --- | --- |
+| `unannotated` | yes | no (the compiler's job) | not judged |
+| `unused-import` | module-level imports | top-level imports | not judged |
+| `unused-variable` | assigned in a function, never read | declared with a value in a function, no other identifier of the name | not judged |
+| `redefinition` | yes | no | judged: a test declared twice never runs its first body |
+
+The readings are deliberately lenient where a stricter one would need the type checker. A Python import
+counts as used if any string literal of the file mentions its name as a word (string annotations,
+`mock.patch("pkg.name")`, docstrings), if `__all__` lists it, or if a parameter has its name (a pytest
+fixture); `__init__.py` is never judged; imports under `try`, `if TYPE_CHECKING` or inside functions are
+not. A TypeScript name counts as used if any identifier of the file has its text, so a write-only
+variable passes. A Python function that uses `global`, `nonlocal`, `locals()` or `vars()` is not judged
+for unused variables; a name starting with an underscore never is. An unused variable of a nested
+function is reported once.
+
+An `[[exception]]` for a counted rule needs `max`, the highest count it allows in that file; `entity`
+may name one item. A language whose definition has no section for a rule has none of these findings
+(Rust leaves them to its compiler).
 
 ## Which profile applies
 

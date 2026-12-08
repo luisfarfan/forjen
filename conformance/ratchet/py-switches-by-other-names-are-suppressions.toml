@@ -3,7 +3,7 @@ origin = "forjen: found replaying real commits beside the gate it was extracted 
 
 [base]
 "app/m.py" = '''
-def pick(flag):
+def pick(flag: int):
     return 1 if flag else 2
 '''
 "app/n.py" = '''
@@ -15,7 +15,7 @@ Y = 1
 
 [head]
 "app/m.py" = '''
-def pick(flag):
+def pick(flag: int):
     return 1 if flag else 2  # pragma: no branch
 '''
 "app/n.py" = '''

@@ -27,7 +27,7 @@ exclude = ["app/generated/**"]
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -35,7 +35,7 @@ class Service:
 [head]
 "app/generated/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -46,3 +46,11 @@ from app.generated.svc import Service
 [[expect]]
 rule = "scope-escape"
 path = "app/generated/svc.py"
+
+# The stub imports a name nothing in the file mentions and does not say it re-exports (`as Service`):
+# the count of unused imports grew, as it does in the gate this case comes from.
+[[expect]]
+rule = "unused-import"
+path = "app/svc.py"
+entity = "Service"
+state = "grew"

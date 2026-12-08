@@ -1,0 +1,14 @@
+description = "A name a module lists in __all__ (as a list, a tuple or an addition) is part of its interface: it is mentioned."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from one import first
+from two import second
+from three import third
+
+__all__ = ["first"]
+__all__ += ["second"]
+__all__: tuple = ("third",)
+'''

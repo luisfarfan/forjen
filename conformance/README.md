@@ -21,6 +21,7 @@ rule = "cyclomatic"
 path = "src/a.py"
 entity = "run"               # optional
 state = "grew"               # optional: new | now-exceeds | grew
+value = 3                    # optional: the value the finding reports (the count, for a counted rule)
 allowed = false              # true: reported but not blocking
 ```
 

@@ -1,0 +1,36 @@
+description = "A decorator exempts nothing: a decorated function, an overload or a property setter with an untyped parameter is a finding."
+
+[base]
+
+[head]
+"app/m.py" = '''
+from typing import overload
+
+
+@overload
+def convert(value: int) -> int: ...
+
+
+@overload
+def convert(value: str) -> str: ...
+
+
+def convert(value):
+    return value
+
+
+class Box:
+    @property
+    def size(self) -> int:
+        return 1
+
+    @size.setter
+    def size(self, value) -> None:
+        return None
+'''
+
+[[expect]]
+rule = "unannotated"
+path = "app/m.py"
+state = "grew"
+value = 2

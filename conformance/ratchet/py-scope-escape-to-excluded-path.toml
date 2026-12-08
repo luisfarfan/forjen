@@ -27,7 +27,7 @@ exclude = ["app/generated/**"]
 [base]
 "app/svc.py" = '''
 class Service:
-{{repeat 6}}    def op_{i}(self, amount):
+{{repeat 6}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''
@@ -35,7 +35,7 @@ class Service:
 [head]
 "app/generated/svc.py" = '''
 class Service:
-{{repeat 9}}    def op_{i}(self, amount):
+{{repeat 9}}    def op_{i}(self, amount: int):
         return amount + {i}
 
 {{end}}'''

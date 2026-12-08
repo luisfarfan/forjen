@@ -1,0 +1,17 @@
+description = "A parameter is declared, not read: assigning to it without reading it is an unused variable."
+
+[base]
+
+[head]
+"app/m.py" = '''
+def run(value: int) -> int:
+    value = 2
+    return 0
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "app/m.py"
+entity = "value"
+state = "grew"
+value = 1

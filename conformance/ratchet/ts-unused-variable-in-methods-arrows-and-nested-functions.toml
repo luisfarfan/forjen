@@ -1,0 +1,59 @@
+description = "Methods, accessors and arrow functions are scopes; an unused variable in a function inside another is reported once."
+
+[base]
+
+[head]
+"src/a.ts" = '''
+export class Box {
+  run(): number {
+    const inMethod = 1;
+    return 0;
+  }
+
+  get size(): number {
+    const inAccessor = 1;
+    return 0;
+  }
+}
+
+export const arrow = (): number => {
+  const inArrow = 1;
+  return 0;
+};
+
+export function outer(): number {
+  function inner(): number {
+    const nested = 1;
+    return 0;
+  }
+  return inner();
+}
+'''
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "inMethod"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "inAccessor"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "inArrow"
+state = "grew"
+value = 4
+
+[[expect]]
+rule = "unused-variable"
+path = "src/a.ts"
+entity = "nested"
+state = "grew"
+value = 4

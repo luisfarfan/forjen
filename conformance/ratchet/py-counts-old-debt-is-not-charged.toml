@@ -1,0 +1,27 @@
+description = "A file that already had an unannotated function and an unused import may be edited elsewhere without answering for them."
+
+[base]
+"app/m.py" = '''
+import os
+
+
+def shape(raw):
+    return raw
+
+
+def other(value: int) -> int:
+    return value
+'''
+
+[head]
+"app/m.py" = '''
+import os
+
+
+def shape(raw):
+    return raw
+
+
+def other(value: int) -> int:
+    return value + 1
+'''
