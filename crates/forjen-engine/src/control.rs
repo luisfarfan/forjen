@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use forjen_contract::run::{Admits, Capacity, HostView, Operation, Pause, QueueView, RunState, Snapshot};
+use forjen_contract::run::{Admits, Capacity, HostView, Operation, Pause, QueueView, RunKind, RunState, Snapshot};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -272,10 +272,16 @@ pub fn snapshot(queue: &Authority, config: &Config, history: u32) -> Result<Snap
     picture.host = host_view(&sample);
     picture.capacity = capacity(conn, config, &sample)?;
     picture.pause = store::pause(conn);
-    for (position, row) in store::open_runs(conn)?.into_iter().enumerate() {
+    let mut position = 0;
+    for row in store::open_runs(conn)? {
         let mut view = row.view.clone();
-        view.supervised = Some(reconcile::supervised(&row, &boot));
-        view.position = view.state.is_waiting().then_some(position as u32 + 1);
+        // A run another system reported is supervised there and queues there, not here: it has no
+        // supervisor to lose and holds no place in this queue.
+        if view.kind == RunKind::Supervised {
+            position += 1;
+            view.supervised = Some(reconcile::supervised(&row, &boot));
+            view.position = view.state.is_waiting().then_some(position);
+        }
         picture.active.push(view);
     }
     picture.recent =
@@ -399,6 +405,22 @@ mod tests {
         mine(&store, "aaaa0001", "running");
         mine(&store, "bbbb0002", "queued");
         store::update(store.conn(), "aaaa0001", "", &[("exclusive", &"suite")]).unwrap();
+        let job = forjen_contract::run::ExternalRun {
+            source: "ci".into(),
+            source_id: "run-9/job-1".into(),
+            label: "deploy".into(),
+            state: RunState::Running,
+            class: None,
+            reason: String::new(),
+            exit_code: None,
+            requested: 1.0,
+            started: Some(2.0),
+            ended: None,
+            code: Default::default(),
+            requester: Default::default(),
+            parent: None,
+        };
+        let observed = crate::ledger::observe(store.conn(), "ci", &job).unwrap();
         run(&mut store, ask(1, "pause", "", serde_json::json!({ "minutes": 5 })));
         drop(store);
         let before = std::fs::read(home.path().join(store::FILE)).unwrap();
@@ -407,9 +429,13 @@ mod tests {
         assert_eq!(std::fs::read(home.path().join(store::FILE)).unwrap(), before, "looking changes nothing");
         assert!(picture.ledger && picture.pause.is_some());
         assert_eq!(
-            picture.active.iter().map(|run| (run.id.as_str(), run.supervised, run.position)).collect::<Vec<_>>(),
+            picture.active.iter().filter(|run| run.id != observed).map(|run| (run.id.as_str(), run.supervised, run.position)).collect::<Vec<_>>(),
             [("aaaa0001", Some(true), None), ("bbbb0002", Some(true), Some(2))]
         );
+        // A job a pipeline reports as running is open here, and nobody's orphan: doctor must not send
+        // `engine reconcile` after it, which never closes it.
+        let job = picture.active.iter().find(|run| run.id == observed).expect("the observed run is open");
+        assert_eq!((job.kind, job.supervised), (RunKind::Observed, None));
         assert_eq!(
             (picture.capacity.slots_used, picture.capacity.slots_total, picture.capacity.workers, picture.capacity.reserved_mb),
             (1, 1, 4, 4096)

@@ -566,7 +566,9 @@ impl Doctor<'_> {
         if config.peer_slots.is_some() || !config.peers.is_empty() {
             self.say(true, "another engine shares this machine: its locks and reservations are honoured before admitting");
         }
-        self.say(true, format!("{} run(s) open now (`forjen engine status`)", picture.active.len()));
+        let observed = picture.active.iter().filter(|run| run.kind == forjen_contract::run::RunKind::Observed).count();
+        let elsewhere = if observed == 0 { String::new() } else { format!(", {observed} of them reported by other systems") };
+        self.say(true, format!("{} run(s) open now{elsewhere} (`forjen engine status`)", picture.active.len()));
         let unsupervised = picture.active.iter().filter(|run| run.supervised == Some(false)).count();
         self.say(unsupervised == 0, format!("{unsupervised} open run(s) without a live supervisor (`forjen engine reconcile`)"));
     }
