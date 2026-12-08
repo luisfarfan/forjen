@@ -129,10 +129,11 @@ build="$(sed -n 's/.*"id": *"\([0-9a-f]\{8\}\).*/\1/p' "$work/build.json" | head
 forjen runs explain "$build" > "$work/build-explained"
 cat "$work/build-explained"
 # One admission decided for both. Where there is room for two, the record of the build names the session
-# it ran beside; on a machine of two cores there is room for one, and the record says what it waited for.
+# it ran beside; on a small machine there is room for one, and the record says what it waited for: the
+# cores of a machine of two, the one background slot of a machine of four.
 if grep -q "at the same time: .* session " "$work/build-explained"; then
     echo "the build ran beside the session"
-elif grep -q "waited .* because CPU reservations are full" "$work/build-explained"; then
+elif grep -Eq "waited .* because (CPU reservations are full|heavy slots are reserved)" "$work/build-explained"; then
     echo "the build waited for the session: this machine has room for one"
 else
     fail "the build's record shows neither the session it ran beside nor the wait for it"
