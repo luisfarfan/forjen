@@ -91,12 +91,21 @@ say "a container nobody registers, started before anything else"
 "$docker" run -d --name "$stranger" --label forjen.token=not-on-any-book "$image" sleep 600 >/dev/null
 
 say "the session (server, suite, what each leaves) while a build runs beside it"
+# The session asks first and the build only once the session is on record: the order of the queue is
+# the order of asking, so on a machine with room for one it is always the build that waits.
+forjen run --profile service --label session --report "$work/session.json" -- sh "$work/session.sh" &
+session_client=$!
+tries=0
+until forjen runs list | grep -q " session\$"; do
+    tries=$((tries + 1)); [ "$tries" -lt 60 ] || fail "the session was never recorded"
+    sleep 1
+done
 # The build ends when the suite has run: where the machine has room for both, they are certain to
 # have run together. Where it has room for one, the build waits for the session in the queue.
 forjen run --profile bundle --label frontend-build --report "$work/build.json" -- \
     sh -c "n=0; until [ -e '$work/after-suite' ] || [ \$n -ge 300 ]; do n=\$((n + 1)); sleep 1; done; echo 'bundle: built'" &
 build_client=$!
-forjen run --profile service --label session --report "$work/session.json" -- sh "$work/session.sh"
+wait "$session_client" || fail "the session did not pass"
 wait "$build_client" || fail "the build that ran beside the session did not pass"
 
 cat "$work/after-suite"
