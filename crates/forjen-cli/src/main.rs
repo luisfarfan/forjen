@@ -468,14 +468,22 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Guide { name } => commands::guide(&ctx, &name),
         Command::Trust { yes, revoke } => commands::trust_cmd(&ctx, yes, revoke),
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
-        Command::Run(run) => runs::run(&ctx, run_args(run)),
-        Command::Runs { command } => runs_command(&ctx, command),
-        Command::Engine { command } => engine_command(&ctx, command),
-        Command::Resource { command } => resource_command(command),
         Command::Doctor => commands::doctor(&ctx),
         Command::Schema { name } => commands::schema(name.as_deref()),
         Command::Pack { command } => pack_command(&ctx, command),
-        Command::Hook { .. } | Command::Supervise | Command::Payload { .. } => Ok(exit::PASS),
+        machine => machine_command(&ctx, machine),
+    }
+}
+
+/// The commands about the machine and what runs on it, whatever the project.
+fn machine_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> {
+    match command {
+        Command::Run(run) => runs::run(ctx, run_args(run)),
+        Command::Runs { command } => runs_command(ctx, command),
+        Command::Engine { command } => engine_command(ctx, command),
+        Command::Resource { command } => resource_command(command),
+        // The hooks and the two internal commands were answered before a project was looked for.
+        _ => Ok(exit::PASS),
     }
 }
 

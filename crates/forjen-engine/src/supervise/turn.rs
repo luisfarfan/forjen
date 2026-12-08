@@ -1,0 +1,183 @@
+//! The wait of a run for its turn: from its request until it may start, or until it ends without
+//! having run.
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use forjen_contract::run::{FailureClass, RunState};
+
+use super::{POLL, REAP_EVERY, Supervisor, ledger_failed, lock_peer_slot, rejected, verdict};
+use crate::admit::{Decision, Outside};
+use crate::classify::Verdict;
+use crate::host::{self, HostSample};
+use crate::store::{self, RunRow};
+use crate::sys::now;
+use crate::{procs, queue, reconcile};
+
+/// What one look at the queue says.
+enum Step {
+    Go(u32),
+    Wait(String),
+}
+
+pub struct Turn<'a> {
+    run: &'a mut Supervisor,
+    /// The identical run this one has been waiting for.
+    twin: Option<String>,
+}
+
+impl<'a> Turn<'a> {
+    pub fn of(run: &'a mut Supervisor) -> Turn<'a> {
+        Turn { run, twin: None }
+    }
+
+    /// A reason to stop waiting that has nothing to do with room.
+    fn told_to_leave(&self) -> Result<Option<Verdict>, String> {
+        let cancelled = |reason: &str| Some(verdict(RunState::Cancelled, FailureClass::Cancellation, None, reason));
+        if self.run.options.stop.load(Ordering::Relaxed) {
+            return Ok(cancelled("forjen was interrupted while the run waited"));
+        }
+        if self.run.options.client_gone.load(Ordering::Relaxed) {
+            return Ok(cancelled("whoever asked for the run went away while it waited"));
+        }
+        Ok(match store::get(self.run.store.conn(), self.run.id())?.map(|row| row.cancel) {
+            Some(1) => cancelled("cancelled by an operator while it waited"),
+            Some(2) => Some(verdict(RunState::Withdrawn, FailureClass::Cancellation, None, "withdrawn from the queue by an operator")),
+            _ => None,
+        })
+    }
+
+    fn note_wait(&self, reason: &str) -> Result<(), String> {
+        if self
+            .run
+            .set("ended IS NULL AND state IN ('requested', 'queued', 'held') AND reason != ?1", &[("state", &"queued"), ("reason", &reason)])?
+        {
+            self.run.event("waiting", serde_json::json!({ "reason": reason }));
+            // Whoever asked sees why nothing is happening yet, instead of a silent terminal.
+            eprintln!("forjen: {} is waiting for room: {reason} (run {})", self.run.request.label, crate::admit::short(self.run.id()));
+        }
+        Ok(())
+    }
+
+    /// One attempt. With another engine on the machine, a background run also takes one of its locks
+    /// first, so that the two engines never both run background work in the same room.
+    fn try_admit(&mut self, host: &HostSample, outside: Outside) -> Result<Decision, String> {
+        let shared = self.run.config.peer_slots.clone().filter(|_| !self.run.profile.interactive);
+        if let (Some(slots), None) = (&shared, &self.run.slot) {
+            let glance = queue::turn(self.run.store.conn(), &self.run.config, host, outside)?.decide(self.run.id());
+            if matches!(glance, Decision::Start(_)) {
+                self.run.slot = lock_peer_slot(slots);
+                if self.run.slot.is_none() {
+                    let reason = "heavy slots are held by another engine on this machine";
+                    self.note_wait(reason)?;
+                    return Ok(Decision::Wait(reason.into()));
+                }
+            }
+        }
+        let id = self.run.request.id.clone();
+        let decision = queue::attempt(&mut self.run.store, &self.run.config, host, outside, &id)?;
+        if !matches!(decision, Decision::Start(_)) {
+            self.run.slot = None;
+        }
+        Ok(decision)
+    }
+
+    /// The run that asked for this one, when this process descends from one of its processes and it
+    /// holds a reservation: what it asks for runs inside the room it already has. Waiting for room of
+    /// its own would wait for the very run that is waiting for it.
+    fn holding_parent(&self) -> Option<RunRow> {
+        let parent = store::get(self.run.store.conn(), self.run.request.parent.as_deref()?).ok()??;
+        let holds = matches!(parent.view.state, RunState::Running | RunState::Admitted) && parent.view.memory_mb.is_some();
+        if !holds || parent.boot != host::boot_id() {
+            return None;
+        }
+        let table = procs::table()?;
+        let above = procs::ancestors(&table, std::process::id() as i32);
+        let theirs = |p: &&procs::Proc| p.group == parent.group || parent.members.get(&p.pid).is_some_and(|start| *start == p.start);
+        above.iter().any(theirs).then_some(parent)
+    }
+
+    fn admit_without_waiting(&self, workers: u32) -> Result<u32, Verdict> {
+        self.run.set("ended IS NULL", &[("state", &"admitted"), ("admitted", &now()), ("workers", &workers)]).map_err(ledger_failed)?;
+        Ok(workers)
+    }
+
+    /// Another open run that is proving the same thing and asked first. This one waits for it instead
+    /// of doing the same work at the same time.
+    fn earlier_twin(&self) -> Result<Option<String>, String> {
+        if self.run.request.key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.run.store.conn();
+        let Some(mine) = store::get(conn, self.run.id())? else {
+            return Ok(None);
+        };
+        let first = "ended IS NULL AND dedup_key = ?1 AND id != ?2 AND (requested < ?3 OR (requested = ?3 AND id < ?2))";
+        let twins = store::select(conn, first, &[&self.run.request.key, &self.run.request.id, &mine.view.requested])?;
+        Ok(twins.into_iter().map(|row| row.view.id).find(|id| Some(id) != self.run.request.parent.as_ref()))
+    }
+
+    /// The end of a run that never had to run: the twin it waited for passed.
+    fn proved_by(&self, twin: &str) -> Option<Verdict> {
+        let passed = store::get(self.run.store.conn(), twin).ok()??.view.state == RunState::Passed;
+        if !passed {
+            return None;
+        }
+        let _ = self.run.set("ended IS NULL", &[("reused_from", &twin)]);
+        let reason = format!("run {} proved the same while this one waited", crate::admit::short(twin));
+        Some(Verdict { state: RunState::Reused, class: None, exit_code: Some(0), signal: None, reason })
+    }
+
+    /// One look at whether the run may start.
+    fn step(&mut self) -> Result<Step, Verdict> {
+        if let Some(other) = self.earlier_twin().map_err(ledger_failed)? {
+            let reason = format!("the same proof is already running (job {})", crate::admit::short(&other));
+            self.note_wait(&reason).map_err(ledger_failed)?;
+            self.twin = Some(other);
+            return Ok(Step::Wait(reason));
+        }
+        if let Some(verdict) = self.twin.take().and_then(|other| self.proved_by(&other)) {
+            return Err(verdict);
+        }
+        let widest = self.run.request.max_workers.unwrap_or(self.run.profile.max_workers).clamp(1, self.run.profile.max_workers.max(1));
+        if !self.run.config.enabled || !self.run.profile.admitted {
+            return self.admit_without_waiting(widest).map(Step::Go);
+        }
+        if let Some(parent) = self.holding_parent() {
+            self.run.event("inherited", serde_json::json!({ "parent": parent.view.id }));
+            return self.admit_without_waiting(widest.min(parent.view.workers.unwrap_or(1))).map(Step::Go);
+        }
+        let host = queue::fresh_host(self.run.store.conn(), self.run.home(), &self.run.options.measure).map_err(ledger_failed)?;
+        let outside = queue::peers(self.run.store.conn(), &self.run.config);
+        match self.try_admit(&host, outside).map_err(ledger_failed)? {
+            Decision::Start(workers) => Ok(Step::Go(workers)),
+            Decision::Reject(reason) => Err(rejected(reason)),
+            Decision::Wait(reason) => Ok(Step::Wait(reason)),
+        }
+    }
+
+    /// Waits for room. Returns the number of workers the run may use, or how it ended without running.
+    pub fn wait(mut self) -> Result<u32, Verdict> {
+        let began = Instant::now();
+        let limit = Duration::from_secs_f64(self.run.request.queue_timeout.unwrap_or(self.run.config.queue_timeout_secs as f64).max(0.0));
+        let mut reaped: Option<Instant> = None;
+        loop {
+            if let Some(leave) = self.told_to_leave().map_err(ledger_failed)? {
+                return Err(leave);
+            }
+            let waiting_for = match self.step()? {
+                Step::Go(workers) => return Ok(workers),
+                Step::Wait(reason) => reason,
+            };
+            if reaped.is_none_or(|at| at.elapsed() >= REAP_EVERY) {
+                let _ = reconcile::dead_runs(&self.run.store, &self.run.config, self.run.home(), None, std::process::id() as i32);
+                reaped = Some(Instant::now());
+            }
+            if began.elapsed() >= limit {
+                let reason = format!("no room within {:.0}s: {waiting_for}", limit.as_secs_f64());
+                return Err(verdict(RunState::Expired, FailureClass::Admission, None, reason));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
