@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn a_branch_names_its_ticket() {
         assert_eq!(task_of("feat/prx-123-login"), "PRX-123");
-        assert_eq!(task_of("luisfarfan/ABC-9"), "ABC-9");
+        assert_eq!(task_of("someone/ABC-9"), "ABC-9");
         assert_eq!(task_of("main"), "");
         assert_eq!(task_of("release-2026"), "");
         assert_eq!(task_of("fix-2-things/abc-12"), "ABC-12");
