@@ -40,9 +40,47 @@ keeps what is its own.
   integration queue, Linear, browser and observability tooling. FORJEN packs carry data and never run
   anything; those capabilities keep their entries in `capabilities.json` (kinds `hook`, `mcp`, `tool`,
   `plugin`, `workflow`) and their own installers.
-- **The registry's own metadata**: `validation`, `notes`, `origin`, `previous_source`, `generator`,
-  `used_by`, `match`, and the two `placement: local` entries stay in `capabilities.json`, which keeps
-  describing everything Engineering owns; for skills, rules and commands it points to the pack.
+- **The registry's own metadata**: `validation`, `notes`, `previous_source`, `generator`, `match`, and
+  the two `placement: local` entries stay in `capabilities.json`, which keeps describing everything
+  Engineering owns; for skills, rules and commands it points to the pack. Three fields move into the
+  pack's entries because FORJEN acts on them: `origin` (a `vendored` or `third-party` skill is never
+  rewritten or merged by the lab, only retired), `used_by` (an item an active item uses is not retired)
+  and `critical` (never proposed for retirement, and never retired).
+
+## Checked against Engineering's registry
+
+The table above was checked by converting Engineering's registry, read only, at commit `db1ed340`, with
+a throwaway converter that applies it, and running FORJEN on the result. Nothing in Engineering was
+changed. What was found:
+
+- **146 capabilities.** 92 skill entries become 90 skills (two retired entries share a name with
+  another, and one name is both retired and active: the active one is kept), 16 rule folders become 25
+  rule files, and 1 command. 34 entries are adapters and stay with Engineering: 15 hooks, 9 MCP servers,
+  7 tools, 2 plugins, 1 workflow.
+- **`forjen pack add` refuses the pack and names every file it refuses**, which is what a pack is
+  for: it carries data, read and shown to an agent, and nothing hidden or run.
+  - `design-taste-frontend`: 151 images (`jpg`, `png`, `webp`). A pack carries text.
+  - `impeccable`: one executable file. A pack never runs anything.
+  - `break-ui`: a zero-width joiner inside an emoji (`CATALOG.md`, line 26).
+  - `improve-animations`: four zero-width spaces before code fences (`PLAN-TEMPLATE.md`).
+  These four stay with Engineering's installer, or a person removes what FORJEN refuses (for the last
+  two the characters carry no meaning). Relaxing the check for invisible characters is not offered: it
+  is the protection against instructions a reviewer cannot see. That decision is a person's, recorded in
+  `DECISIONS.md`.
+- **Without those four, the pack is added: 181 files.** `forjen pack lint` passes for each of the 21
+  repositories of `catalog.txt` with their tags. The budgets hold: the most rules a repository receives is
+  19,998 of 20,000 bytes (`proxima-admin`, at the limit), the most descriptions 13,525 of 15,000
+  characters.
+- **The lint was calibrated on it.** Two checks reported what was not wrong: a pointer to `scripts/x`
+  in a skill that has no `scripts/` of its own is the repository's, not a missing file of the skill
+  (more than 40 per repository before); and prose that names a secret (`token: lib/tokens.css`,
+  `Authorization: Bearer $TOKEN`) is now a warning, while a value in the shape of a credential is still
+  an error. Twelve such warnings per repository remain, none a credential.
+
+What the converter must do, as checked: skip retired items' files (a retired entry has none), keep the
+active entry when names repeat, expand each rule folder into `rules/<tag>-<file>.md` with the folder's
+`consumers` and `excludes` on each rule, carry `origin`, `used_by` and `critical`, and leave every kind
+but `skill`, `rules` and `command` in the registry.
 
 ## Steps
 
@@ -50,9 +88,10 @@ Each step names how it is checked and how it is undone.
 
 ### 0. Prerequisites
 
-- Phase 4 closed. A FORJEN release that contains this change, installed on the machines and **pinned in
-  CI first**. FORJEN 0.3.0 refuses a profile with `[harness] tags` and a pack with entries it does not
-  know: raising the pin before any profile gains tags is what keeps CI from failing.
+- Phase 4 closed. FORJEN 0.4.0 (the release that contains this change), installed on the machines and
+  **pinned in CI first**. FORJEN 0.3.0 refuses a profile with `[harness] tags` and a pack with entries it
+  does not know: raising the pin before any profile gains tags is what keeps CI from failing.
+- A person decides, in `DECISIONS.md`, what happens to the four skills FORJEN refuses (above).
 - Undo: lower the pin. Nothing else has changed yet.
 
 ### 1. The pack, in shadow
@@ -91,7 +130,11 @@ Each step names how it is checked and how it is undone.
 
 - `fleet.toml` from `catalog.txt`; repositories move in small groups; `forjen fleet status` runs in
   Engineering's CI (exit `1` on drift, `126` when a repository cannot be read).
-- A change to a skill is a new version of the pack: `forjen pack add`, then `forjen fleet apply`.
+- A change to a skill is a new version of the pack: `forjen pack add`, then `forjen fleet apply`. Each
+  version is kept read-only and checked before it is reused; a version number is never given to other
+  contents, and a pack is replaced whole or not at all. `fleet apply` updates each repository in its own
+  turn (the lock `forjen update` takes there), so two machines or agents updating one repository wait for
+  each other.
 - Undo: `forjen pack rollback engineering [--to V]`, then `forjen fleet apply`; per repository as in
   step 3.
 
@@ -100,7 +143,12 @@ Each step names how it is checked and how it is undone.
 - `forjen lab opportunities --pack engineering`, `propose`, `evaluate`, `review` by a person, `publish
   --to packs/engineering`, and the change goes through review in Engineering like any other commit
   before `pack add`.
-- Optional: SkillOpt-Sleep as the `modify` extension, with `max_tokens` set and the `handoff` backend.
+- A skill created this way goes only to the repositories named with `--consumers`, never to every
+  repository; retiring one leaves its entry as `retired`, so the fleet removes it from each repository
+  on the next `fleet apply`.
+- Optional: SkillOpt-Sleep as the `modify` extension, with `max_tokens = 0` and the `handoff` backend: it
+  calls no model, writes its prompts, and `forjen lab extend … --resume DIR` goes on once someone has
+  answered them.
 - Undo: revert the commit in Engineering, or `forjen pack rollback`.
 
 ### 6. Retiring the scripts
@@ -119,6 +167,8 @@ from the profiles (the fleet manifest names every repository that has them), put
 
 ## Pending, on Engineering's side
 
-- The converter from `capabilities.json` and the tag folders to `packs/engineering/` (step 1).
+- The converter from `capabilities.json` and the tag folders to `packs/engineering/` (step 1), following
+  the rules checked above.
+- The decision on the four skills FORJEN refuses.
 - Suites written from `bench-capabilities.py`'s cases, reviewed by a person (step 2).
 - Removing the scripts (step 6), and the decision record for each step in `DECISIONS.md`.

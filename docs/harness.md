@@ -126,6 +126,20 @@ A pack that changes takes a new version: `pack add` refuses other contents under
 `forjen pack history NAME` lists them and `forjen pack rollback NAME [--to VERSION]` brings one back.
 Repositories follow with `forjen update`.
 
+- **A version never changes.** A kept version is written apart, renamed into place and made read-only,
+  with the digest of its contents. It is checked before it is reused or brought back: a copy that changed
+  after it was kept is refused, and `history` says it is damaged. A version number once given to some
+  contents is never given to others, even after the pack moved on.
+- **A replacement is whole or nothing.** The new contents are written beside the pack and renamed into
+  place; a replacement stopped between its two renames is finished or undone the next time the pack is
+  read.
+- **One writer at a time.** `pack add`, `save` and `rollback` take turns across processes (the
+  machine-wide lock of packs), and `fleet apply` updates each repository in that repository's own turn,
+  the one `forjen update` takes.
+- **Nothing is left out in silence.** A pack is read file by file, and what cannot be read (a link, a
+  special file, a path that is not allowed, a file over 2 MiB, one that is not UTF-8 text, an executable)
+  is refused with every such file named. Only `.git` and `.DS_Store` are passed over.
+
 `fleet.toml` names the repositories a team distributes to:
 
 ```toml

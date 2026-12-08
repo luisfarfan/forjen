@@ -248,6 +248,13 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Export { since_days, out } => perf::export(since_days, out.as_deref()),
         LabCommand::Import { file } => perf::import(&file),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
+        change => life(change),
+    }
+}
+
+/// The commands of a proposal's life: proposed, judged, reviewed, published; and what feeds them.
+fn life(asked: LabCommand) -> Result<i32, String> {
+    match asked {
         LabCommand::Propose { number, from, pack, kind, skill, summary, source, give } => {
             let origin = proposals::Origin { pack: pack.unwrap_or_default(), source, given: give.distribution() };
             match (number, from) {
@@ -264,6 +271,8 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Extend { name, pack, skill, input, give, resume } => {
             extend::run(&name, &pack, skill.as_deref(), input.as_deref(), give.distribution(), resume.as_deref())
         }
+        // Every other command is read by `command`, which hands only these on.
+        _ => Err("not a command of a proposal's life".into()),
     }
 }
 

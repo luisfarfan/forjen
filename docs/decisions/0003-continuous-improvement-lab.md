@@ -53,6 +53,23 @@ tools belong in FORJEN, how, and how far may a loop that improves skills go by i
    extension formats, as pure functions over strings and contract types: no file system, no process.
    `forjen-cli` reads files, keeps the store and runs extensions. The contract types (`lab-session`,
    `lab-report`, `lab-proposal`, `lab-evaluation`, `lab-review`) are versioned schemas like every other.
+9. **Governance is the pack's, and the lab writes it.** (Added in hardening.) A proposal carries the
+   entries of `pack.toml` it will write, and its evaluation checks them again: a new skill goes to the
+   repositories named, never to all by default; a retired skill keeps its entry as `retired`, so each
+   repository loses it on the next update; a merge takes the union of consumers and the intersection of
+   requirements; a `critical` skill, or one an active item uses, is not retired; a `vendored` or
+   `third-party` skill is not rewritten by the lab. Proposals can work on a pack's source directory
+   that is not installed.
+10. **Three levels of evidence, and each kind needs its own.** (Added in hardening.) `structural` (the
+    candidate is well formed and holds no hidden characters, credentials or broken budgets),
+    `no-regression` (no case it held is lost) and `improvement` (cases gained, or replayed answers better
+    with an interval above zero and p < 0.05). A retirement needs `structural`; every other kind
+    `no-regression`. The evaluation pins the digests of the candidate, the whole pack, the suites and the
+    evidence, and the review records the level it approved.
+11. **Usage is not usefulness, and performance is observed before it is optimized.** (Added in
+    hardening.) A skill never invoked where it was available is shown, never called useless, and is only
+    a question for a person. The performance lab groups and compares runs; it changes no pipeline, and an
+    experiment with too few runs says *insufficient evidence*.
 
 ## Alternatives not taken
 

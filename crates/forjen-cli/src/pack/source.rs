@@ -41,51 +41,76 @@ impl Refusal {
     }
 }
 
+/// What a walk of the pack found so far: the files taken, and those refused with their reason.
+#[derive(Default)]
+struct Found {
+    files: BTreeMap<String, String>,
+    refused: BTreeMap<Refusal, Vec<String>>,
+}
+
+impl Found {
+    fn count(&self) -> usize {
+        self.files.len() + self.refused.values().map(Vec::len).sum::<usize>()
+    }
+
+    /// Takes or refuses one file.
+    fn file(&mut self, dir: &Path, path: String, meta: &std::fs::Metadata) {
+        match judge(dir, &path, meta) {
+            Ok(text) => {
+                self.files.insert(path, text);
+            }
+            Err(why) => self.refused.entry(why).or_default().push(path),
+        }
+    }
+
+    /// Every refusal, by reason, with the files named (the first twelve of each).
+    fn refusal(self, dir: &Path) -> String {
+        let mut out = format!("{} cannot be added as it is; nothing was left out quietly:", dir.display());
+        for (why, mut paths) in self.refused {
+            paths.sort();
+            let shown: Vec<&str> = paths.iter().take(12).map(String::as_str).collect();
+            let more = paths.len().saturating_sub(shown.len());
+            out.push_str(&format!("\n  {} file(s) {}: {}", paths.len(), why.says(), shown.join(", ")));
+            if more > 0 {
+                out.push_str(&format!(" and {more} more"));
+            }
+        }
+        out
+    }
+}
+
+/// Reads one directory of the pack: its files are judged, its directories returned to be read next.
+fn directory(dir: &Path, rel: &str, found: &mut Found) -> Result<Vec<String>, String> {
+    let here = if rel.is_empty() { dir.to_path_buf() } else { dir.join(rel) };
+    let mut below = Vec::new();
+    for entry in std::fs::read_dir(&here).map_err(|e| format!("{}: {e}", here.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", here.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if PASSED_OVER.contains(&name.as_str()) {
+            continue;
+        }
+        let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+        let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| format!("{path}: {e}"))?;
+        if meta.is_dir() {
+            below.push(path);
+        } else {
+            found.file(dir, path, &meta);
+        }
+        if found.count() > MAX_FILES {
+            return Err(format!("{}: more than {MAX_FILES} files is not a pack", dir.display()));
+        }
+    }
+    Ok(below)
+}
+
 /// Every file of the pack in `dir`, by its path in the pack, or every reason it is not one.
 pub fn read(dir: &Path) -> Result<BTreeMap<String, String>, String> {
-    let mut files = BTreeMap::new();
-    let mut refused: BTreeMap<Refusal, Vec<String>> = BTreeMap::new();
+    let mut found = Found::default();
     let mut pending = vec![String::new()];
     while let Some(rel) = pending.pop() {
-        let here = if rel.is_empty() { dir.to_path_buf() } else { dir.join(&rel) };
-        let entries = std::fs::read_dir(&here).map_err(|e| format!("{}: {e}", here.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", here.display()))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if PASSED_OVER.contains(&name.as_str()) {
-                continue;
-            }
-            let path = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| format!("{path}: {e}"))?;
-            if meta.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            match judge(dir, &path, &meta) {
-                Ok(text) => {
-                    files.insert(path, text);
-                }
-                Err(why) => refused.entry(why).or_default().push(path),
-            }
-            if files.len() + refused.values().map(Vec::len).sum::<usize>() > MAX_FILES {
-                return Err(format!("{}: more than {MAX_FILES} files is not a pack", dir.display()));
-            }
-        }
+        pending.extend(directory(dir, &rel, &mut found)?);
     }
-    if refused.is_empty() {
-        return Ok(files);
-    }
-    let mut out = format!("{} cannot be added as it is; nothing was left out quietly:", dir.display());
-    for (why, mut paths) in refused {
-        paths.sort();
-        let shown: Vec<&str> = paths.iter().take(12).map(String::as_str).collect();
-        let more = paths.len().saturating_sub(shown.len());
-        out.push_str(&format!("\n  {} file(s) {}: {}", paths.len(), why.says(), shown.join(", ")));
-        if more > 0 {
-            out.push_str(&format!(" and {more} more"));
-        }
-    }
-    Err(out)
+    if found.refused.is_empty() { Ok(found.files) } else { Err(found.refusal(dir)) }
 }
 
 fn judge(dir: &Path, path: &str, meta: &std::fs::Metadata) -> Result<String, Refusal> {

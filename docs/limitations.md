@@ -1,4 +1,4 @@
-# Limitations and known gaps (0.3.0)
+# Limitations and known gaps (0.4.0)
 
 Stated plainly, so that nobody has to discover them.
 
@@ -121,6 +121,11 @@ Stated plainly, so that nobody has to discover them.
   local packs give.
 - A profile with `[harness] tags`, or a pack with distribution entries, is refused by FORJEN 0.3.0 and
   earlier: pin the new version in CI before using them.
+- A pack carries text: images, binaries and executable files are refused (with their names), and so are
+  files with characters a reviewer cannot see. Skills that need them stay with the team's installer.
+- The pack lint tells a credential from prose that names a secret by the value's shape (a known token
+  format, a key block, a password in a URL, a long random value): a credential that looks like a word is
+  only a warning.
 
 ## Improvement lab
 
@@ -131,9 +136,21 @@ Stated plainly, so that nobody has to discover them.
   durations use medians for that reason, and still cannot tell the two apart.
 - Commands are kept as shapes: the lab cannot say what a command was about, nor replay a session.
 - Replayed cases need answers given from outside (`--answers`): the lab does not run an agent.
-- Reviews rely on the account name (`USER`) and the markers agents set. A person can review under
-  another account; an agent that hides its markers is not detected. The review is a record of who
-  decided, not a proof.
+- A review needs a person: an author never reviews their own proposal (by account name, `USER`), an agent
+  that sets its markers is refused, and without a terminal the reviewer pins the fingerprint of the
+  evaluation they read. An agent that hides its markers and is handed a fingerprint is not detected: the
+  review records who decided and how, it does not prove a person was there.
+- "Improvement" is shown by cases gained or by replayed answers given from outside; the lab does not
+  produce the answers, so it can only be as honest as the answers it is given (they are kept, digested
+  and pinned in the evaluation).
+- Which skills were available is looked at when a session is read, not when it ran: a skill added or
+  removed in between is seen as it is now. Readings more than two days from a session's end are not used
+  for retirement.
+- Extensions were checked at SkillOpt 0.2.0 and SkillLens 0.1.0 (see [lab.md](lab.md#extensions)).
+  SkillLens's extraction needs a model and was not run; it keeps no token budget for a run, and reads
+  credentials from a `.env` beside its own code, which FORJEN cannot withhold.
+- The performance lab observes runs that happened. An experiment compares two sets of runs; it does not
+  control what else changed between them, and says so only by its design.
 - The thresholds of findings and opportunities are starting points, not calibrated values.
 - Transcripts are read whole into memory, one at a time: a very large transcript costs as much memory
   as its size (a pilot over 1 GiB of transcripts peaked under 500 MiB).

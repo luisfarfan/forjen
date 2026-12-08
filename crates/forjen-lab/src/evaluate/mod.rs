@@ -232,6 +232,42 @@ pub struct Outcome {
     pub verdict: EvalVerdict,
 }
 
+/// Cases judged: of the proposal's own skills, of the others, and gained (failed before, pass now).
+#[derive(Default)]
+struct Tally {
+    own: usize,
+    other: usize,
+    gained: usize,
+}
+
+/// The document and trigger cases of the suites judged, each suite's checks pushed in order.
+fn cases(subject: &Subject, judged: &[&Suite], checks: &mut Vec<EvalCheck>) -> Tally {
+    let mut tally = Tally::default();
+    for suite in judged {
+        let own = subject.skills.contains(&suite.skill);
+        for result in [document_cases(subject, suite), trigger_cases(subject, suite)] {
+            *(if own { &mut tally.own } else { &mut tally.other }) += result.cases;
+            tally.gained += result.gained;
+            checks.push(result.check);
+        }
+    }
+    tally
+}
+
+/// The level the evidence reaches, for a candidate that is well formed. A retirement is judged by the
+/// cases of the skills that stay; any other change by its own skills' cases.
+fn level(kind: ProposalKind, cases_hold: bool, tally: &Tally, comparison: Option<&Comparison>) -> EvalLevel {
+    let judged_behaviour = if kind == ProposalKind::Retire { tally.other > 0 } else { tally.own > 0 };
+    let better = comparison.is_some_and(|c| c.delta > 0.0 && c.low > 0.0 && c.sign_p < IMPROVEMENT_P);
+    if !cases_hold || !judged_behaviour {
+        EvalLevel::Structural
+    } else if (tally.gained > 0 && kind != ProposalKind::Create) || better {
+        EvalLevel::Improvement
+    } else {
+        EvalLevel::NoRegression
+    }
+}
+
 /// Every check of an evaluation, the comparison if cases were replayed, the level the evidence reaches
 /// and the verdict.
 ///
@@ -245,30 +281,12 @@ pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, 
     let form = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);
     let retired = |skill: &str| subject.kind == ProposalKind::Retire && subject.skills.iter().any(|s| s == skill);
     let judged: Vec<&Suite> = suites.iter().filter(|s| !retired(&s.skill)).collect();
-    let (mut own_cases, mut other_cases, mut gained) = (0, 0, 0);
-    for suite in &judged {
-        for result in [document_cases(subject, suite), trigger_cases(subject, suite)] {
-            if subject.skills.contains(&suite.skill) {
-                own_cases += result.cases
-            } else {
-                other_cases += result.cases
-            }
-            gained += result.gained;
-            checks.push(result.check);
-        }
-    }
+    let mut tally = cases(subject, &judged, &mut checks);
     let (replay, comparison) = replay_cases(&judged, answers);
-    own_cases += comparison.as_ref().map_or(0, |c| c.cases as usize);
+    tally.own += comparison.as_ref().map_or(0, |c| c.cases as usize);
     checks.push(replay);
     let cases_hold = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);
-    let judged_behaviour = if subject.kind == ProposalKind::Retire { other_cases > 0 } else { own_cases > 0 };
-    let better = comparison.as_ref().is_some_and(|c| c.delta > 0.0 && c.low > 0.0 && c.sign_p < IMPROVEMENT_P);
-    let level = match () {
-        _ if !form => EvalLevel::None,
-        _ if !cases_hold || !judged_behaviour => EvalLevel::Structural,
-        _ if (gained > 0 && subject.kind != ProposalKind::Create) || better => EvalLevel::Improvement,
-        _ => EvalLevel::NoRegression,
-    };
+    let level = if form { level(subject.kind, cases_hold, &tally, comparison.as_ref()) } else { EvalLevel::None };
     let required = required(subject.kind);
     if cases_hold && level < required {
         checks.push(check(
