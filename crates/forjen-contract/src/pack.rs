@@ -76,6 +76,131 @@ pub struct LanguageDef {
     /// one level deeper, besides being measured on its own.
     #[serde(default)]
     pub nested_cognitive_counts_in_parent: bool,
+    /// How the source of this language is mutated. Without it the language has no mutation testing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<MutationDef>,
+}
+
+/// `[mutation]` of a language definition: the small edits that break logic without breaking syntax, and
+/// how a function is found and followed. Kinds and fields are the grammar's.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MutationDef {
+    /// Field of a function node holding its body: only what is inside it is mutated.
+    pub body: String,
+    /// Nodes that are never entered: text, annotations, decorators, parameter lists.
+    #[serde(default)]
+    pub skip: Vec<String>,
+    /// Names that stand for the receiver of a method (`self`, `this`): a call through one stays in the class.
+    #[serde(default)]
+    pub receivers: Vec<String>,
+    /// Nodes that are calls, and the field holding what they call.
+    #[serde(default)]
+    pub calls: Vec<MutationCall>,
+    /// Tried in this order on every node; a node can yield several mutants.
+    #[serde(default)]
+    pub operators: Vec<MutationOperator>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MutationCall {
+    pub kind: String,
+    pub field: String,
+}
+
+/// One family of mutants. `name` is the operator shown in findings; `kind` is the node it applies to.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MutationOperator {
+    /// Replaces a token with its counterpart (`<` with `<=`, `and` with `or`, `true` with `false`).
+    /// The token is the node's child at `field` (every such child), or the node itself without one.
+    Swap {
+        name: String,
+        kind: String,
+        #[serde(default)]
+        field: String,
+        /// `[from, to]`; the description is `from → to`.
+        pairs: Vec<[String; 2]>,
+    },
+    /// Replaces a condition with its negation: `template` has `{}` where the condition goes. The
+    /// condition is the node's child at `field`, or its named child number `index`.
+    Negate {
+        name: String,
+        kind: String,
+        #[serde(default)]
+        field: String,
+        #[serde(default)]
+        index: u32,
+        template: String,
+        description: String,
+    },
+    /// Replaces a prefix operation (`not x`, `!x`) with its operand.
+    Unwrap { name: String, kind: String, prefix: String, description: String },
+    /// Replaces a number with the number plus one. `suffix`: the literal may end in a type (`10u32`).
+    Increment {
+        name: String,
+        kind: String,
+        #[serde(default)]
+        suffix: bool,
+    },
+    /// Replaces a statement that only makes a call (one of `inner`) with `replacement`.
+    Remove { name: String, kind: String, inner: Vec<String>, callee: String, replacement: String },
+}
+
+impl MutationOperator {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Swap { name, .. }
+            | Self::Negate { name, .. }
+            | Self::Unwrap { name, .. }
+            | Self::Increment { name, .. }
+            | Self::Remove { name, .. } => name,
+        }
+    }
+
+    pub fn kind(&self) -> &str {
+        match self {
+            Self::Swap { kind, .. }
+            | Self::Negate { kind, .. }
+            | Self::Unwrap { kind, .. }
+            | Self::Increment { kind, .. }
+            | Self::Remove { kind, .. } => kind,
+        }
+    }
+}
+
+impl MutationDef {
+    /// Every node kind the definition names: each must exist in the grammar.
+    pub fn kinds(&self) -> Vec<&String> {
+        let mut kinds: Vec<&String> = self.skip.iter().chain(self.calls.iter().map(|c| &c.kind)).collect();
+        for operator in &self.operators {
+            kinds.push(match operator {
+                MutationOperator::Swap { kind, .. }
+                | MutationOperator::Negate { kind, .. }
+                | MutationOperator::Unwrap { kind, .. }
+                | MutationOperator::Increment { kind, .. }
+                | MutationOperator::Remove { kind, .. } => kind,
+            });
+            if let MutationOperator::Remove { inner, .. } = operator {
+                kinds.extend(inner);
+            }
+        }
+        kinds
+    }
+
+    /// Every field the definition names: each must exist in the grammar.
+    pub fn fields(&self) -> Vec<&String> {
+        let mut fields: Vec<&String> = std::iter::once(&self.body).chain(self.calls.iter().map(|c| &c.field)).collect();
+        for operator in &self.operators {
+            match operator {
+                MutationOperator::Swap { field, .. } | MutationOperator::Negate { field, .. } => fields.push(field),
+                MutationOperator::Remove { callee, .. } => fields.push(callee),
+                MutationOperator::Unwrap { .. } | MutationOperator::Increment { .. } => {}
+            }
+        }
+        fields
+    }
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.

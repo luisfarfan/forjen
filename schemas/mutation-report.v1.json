@@ -1,0 +1,225 @@
+{
+  "$defs": {
+    "MissingFunction": {
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "invariant": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "entity",
+        "invariant",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Survivor": {
+      "description": "A mutant the tests did not notice.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operator": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "operator",
+        "description"
+      ],
+      "type": "object"
+    },
+    "TargetReport": {
+      "description": "One function judged: a declared one, or a helper in the same file that it calls.",
+      "properties": {
+        "entity": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invariant": {
+          "type": "string"
+        },
+        "killed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mutants": {
+          "description": "Mutants that were run and judged.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "score": {
+          "description": "Killed over mutants, to three decimals. Absent when there was no mutant.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "skipped": {
+          "description": "Mutants left out because the changed file no longer parses.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "survived": {
+          "items": {
+            "$ref": "#/$defs/Survivor"
+          },
+          "type": "array"
+        },
+        "via": {
+          "description": "For a helper: the declared function that reaches it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "entity",
+        "invariant",
+        "mutants",
+        "killed",
+        "skipped",
+        "survived"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "oneOf": [
+        {
+          "enum": [
+            "pass",
+            "fail"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "FORJEN could not judge. Never to be read as a pass.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "base": {
+      "description": "The commit changed functions are found against. Empty without `--base`: every declared function runs.",
+      "type": "string"
+    },
+    "error": {
+      "description": "Why nothing could be judged (not approved, the tests fail without a mutant, a tool is missing).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "exit_code": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "head": {
+      "description": "Commit, or `worktree` when uncommitted changes were judged.",
+      "type": "string"
+    },
+    "missing": {
+      "description": "Declared functions the base had and the head no longer has at their path.",
+      "items": {
+        "$ref": "#/$defs/MissingFunction"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "score": {
+      "description": "Killed over mutants of all targets, to three decimals. Absent when there was no mutant.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "seconds": {
+      "format": "double",
+      "type": "number"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/$defs/TargetReport"
+      },
+      "type": "array"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "head",
+    "base",
+    "targets",
+    "missing",
+    "verdict",
+    "exit_code",
+    "seconds"
+  ],
+  "title": "MutationReport",
+  "type": "object"
+}

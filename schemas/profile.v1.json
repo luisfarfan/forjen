@@ -408,6 +408,57 @@
         }
       ]
     },
+    "Mutation": {
+      "additionalProperties": false,
+      "description": "Selective mutation testing: the functions that hold critical logic and the tests that must notice\nwhen that logic is broken.",
+      "properties": {
+        "min_score": {
+          "default": 0.8,
+          "description": "Share of the mutants of each function that its tests must kill (from 0 to 1).",
+          "format": "double",
+          "type": "number"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/MutationTarget"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "MutationTarget": {
+      "additionalProperties": false,
+      "description": "The critical functions of one file and the command that proves their tests.",
+      "properties": {
+        "functions": {
+          "description": "Qualified names as `forjen measure` shows them: `round_half_up`, `Money.__add__`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "invariant": {
+          "description": "What the functions protect (`money`, `stock`): a label shown with every finding.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repository-relative path of the source file.",
+          "type": "string"
+        },
+        "test": {
+          "description": "The command line, run through `sh -c` at the repository root of a disposable copy, that has to\nfail for a mutant to count as killed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "functions",
+        "test",
+        "invariant"
+      ],
+      "type": "object"
+    },
     "PolicyChange": {
       "additionalProperties": false,
       "description": "The audit trail of a loosened policy: a loosening without an entry is rejected.",
@@ -636,6 +687,17 @@
       },
       "description": "Overrides of the language defaults: `limits.<lang>.<source|test>.<metric>`.",
       "type": "object"
+    },
+    "mutation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Mutation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Critical functions whose tests must kill the mutants of their code (`forjen mutate`)."
     },
     "policy_change": {
       "items": {

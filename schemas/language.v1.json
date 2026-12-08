@@ -158,6 +158,245 @@
       ],
       "type": "object"
     },
+    "MutationCall": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "field"
+      ],
+      "type": "object"
+    },
+    "MutationDef": {
+      "additionalProperties": false,
+      "description": "`[mutation]` of a language definition: the small edits that break logic without breaking syntax, and\nhow a function is found and followed. Kinds and fields are the grammar's.",
+      "properties": {
+        "body": {
+          "description": "Field of a function node holding its body: only what is inside it is mutated.",
+          "type": "string"
+        },
+        "calls": {
+          "default": [],
+          "description": "Nodes that are calls, and the field holding what they call.",
+          "items": {
+            "$ref": "#/$defs/MutationCall"
+          },
+          "type": "array"
+        },
+        "operators": {
+          "default": [],
+          "description": "Tried in this order on every node; a node can yield several mutants.",
+          "items": {
+            "$ref": "#/$defs/MutationOperator"
+          },
+          "type": "array"
+        },
+        "receivers": {
+          "default": [],
+          "description": "Names that stand for the receiver of a method (`self`, `this`): a call through one stays in the class.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip": {
+          "default": [],
+          "description": "Nodes that are never entered: text, annotations, decorators, parameter lists.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "MutationOperator": {
+      "description": "One family of mutants. `name` is the operator shown in findings; `kind` is the node it applies to.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Replaces a token with its counterpart (`<` with `<=`, `and` with `or`, `true` with `false`).\nThe token is the node's child at `field` (every such child), or the node itself without one.",
+          "properties": {
+            "action": {
+              "const": "swap",
+              "type": "string"
+            },
+            "field": {
+              "default": "",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "pairs": {
+              "description": "`[from, to]`; the description is `from → to`.",
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "pairs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a condition with its negation: `template` has `{}` where the condition goes. The\ncondition is the node's child at `field`, or its named child number `index`.",
+          "properties": {
+            "action": {
+              "const": "negate",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "field": {
+              "default": "",
+              "type": "string"
+            },
+            "index": {
+              "default": 0,
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "template": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "template",
+            "description"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a prefix operation (`not x`, `!x`) with its operand.",
+          "properties": {
+            "action": {
+              "const": "unwrap",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "prefix": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "prefix",
+            "description"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a number with the number plus one. `suffix`: the literal may end in a type (`10u32`).",
+          "properties": {
+            "action": {
+              "const": "increment",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "suffix": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a statement that only makes a call (one of `inner`) with `replacement`.",
+          "properties": {
+            "action": {
+              "const": "remove",
+              "type": "string"
+            },
+            "callee": {
+              "type": "string"
+            },
+            "inner": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "replacement": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "inner",
+            "callee",
+            "replacement"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Names": {
       "additionalProperties": false,
       "description": "How an entity gets its name.",
@@ -526,6 +765,17 @@
       "default": {},
       "description": "Default limits: `limits.<source|test>.<metric>`.",
       "type": "object"
+    },
+    "mutation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MutationDef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the source of this language is mutated. Without it the language has no mutation testing."
     },
     "name": {
       "type": "string"

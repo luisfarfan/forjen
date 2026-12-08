@@ -66,7 +66,7 @@ fn admission(home: &Path) -> Result<Option<Config>, String> {
     Ok(Some(config))
 }
 
-fn gate(home: &Path) -> Result<Option<Gate>, String> {
+pub(crate) fn gate(home: &Path) -> Result<Option<Gate>, String> {
     match admission(home)? {
         Some(config) => Gate::open(home, config).map(Some),
         None => Ok(None),
@@ -280,7 +280,7 @@ pub fn trust_cmd(ctx: &Ctx, yes: bool, revoke: bool) -> Result<i32, String> {
     if trust::is_trusted(&home, &repo, &profile) {
         println!("These commands are already approved on this machine:");
     } else {
-        println!("`forjen verify` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
+        println!("`forjen verify` and `forjen mutate` will run these commands of {} on this machine, with your permissions:", ctx.root.display());
     }
     for command in &commands {
         println!("  {command}");
@@ -418,7 +418,7 @@ impl Doctor<'_> {
 
     fn profile(&mut self, profile: &Profile) {
         self.say(true, format!("profile: {} check(s), mode {:?}", profile.checks.len(), profile.harness.mode).to_lowercase());
-        let needs = !profile.checks.is_empty() || !profile.findings.is_empty();
+        let needs = !trust::describe(profile).is_empty();
         let approved = !needs || trust::is_trusted(&context::home(), &self.ctx.repo_id(), profile);
         self.say(approved, "commands approved on this machine (`forjen trust`)");
         for check in &profile.checks {
