@@ -1,0 +1,109 @@
+# The FORJEN gate as one step of a workflow of another repository:
+#
+#     - uses: actions/checkout@<sha>
+#       with: { fetch-depth: 0 }            # the gate compares against the base of the change
+#     - uses: luisfarfan/forjen@<tag or sha>
+#       with:
+#         version: v0.2.0
+#         token: ${{ secrets.FORJEN_READ_TOKEN }}
+#         fingerprint: <what `forjen trust` shows, pinned here by a person who read the commands>
+#
+# It installs the release it is told (checked against its published SHA-256), works out the base of the
+# change, presents the pinned fingerprint and runs `forjen verify`. The findings become annotations of
+# the change and the verdict the summary of the job; the exit code of the step is FORJEN's.
+#
+# A change to the commands of the profile changes their fingerprint: this step then stops (exit 126)
+# until a person reads them and updates the pinned value. Keep the workflow file where the author of a
+# change cannot edit it without review.
+name: forjen verify
+description: Judge the change of this run with FORJEN against the base it has to be compared with.
+inputs:
+  binary:
+    description: Path of a forjen binary already on the runner. Empty to download `version`.
+    default: ""
+  version:
+    description: The release to install, as its tag (v0.2.0). Needed without `binary`.
+    default: ""
+  repository:
+    description: The repository that publishes the releases.
+    default: luisfarfan/forjen
+  token:
+    description: A token that can read the releases of that repository (it is private).
+    default: ""
+  fingerprint:
+    description: The fingerprint of the commands of the profile, as `forjen trust` shows it.
+    required: true
+  args:
+    description: Extra arguments for `forjen verify` (for example `--static`, or coverage reports).
+    default: ""
+outputs:
+  base:
+    description: The commit the change was compared with, or empty when the whole tree was judged.
+    value: ${{ steps.verify.outputs.base }}
+runs:
+  using: composite
+  steps:
+    - name: install
+      id: install
+      shell: bash
+      env:
+        FORJEN_BINARY: ${{ inputs.binary }}
+        FORJEN_VERSION: ${{ inputs.version }}
+        FORJEN_REPOSITORY: ${{ inputs.repository }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        if [ -n "$FORJEN_BINARY" ]; then
+          test -x "$FORJEN_BINARY" || { echo "::error::forjen: no executable at $FORJEN_BINARY"; exit 126; }
+          echo "path=$FORJEN_BINARY" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        case "$FORJEN_VERSION" in
+          v[0-9]*) ;;
+          *) echo "::error::forjen: give the release to install as its tag (version: v0.2.0), or a binary"; exit 126 ;;
+        esac
+        case "$(uname -s)-$(uname -m)" in
+          Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+          Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
+          Darwin-arm64) target=aarch64-apple-darwin ;;
+          *) echo "::error::forjen: no release for $(uname -s) $(uname -m)"; exit 126 ;;
+        esac
+        name="forjen-$FORJEN_VERSION-$target"
+        dir="$RUNNER_TEMP/forjen-$FORJEN_VERSION"
+        mkdir -p "$dir"
+        gh release download "$FORJEN_VERSION" --repo "$FORJEN_REPOSITORY" --dir "$dir" --clobber \
+          --pattern "$name.tar.gz" --pattern "$name.tar.gz.sha256"
+        # What is run is what was published: the archive against the checksum of its release.
+        (cd "$dir" && shasum -a 256 -c "$name.tar.gz.sha256")
+        tar -xzf "$dir/$name.tar.gz" -C "$dir"
+        echo "path=$dir/$name/forjen" >> "$GITHUB_OUTPUT"
+    - name: verify
+      id: verify
+      shell: bash
+      env:
+        FORJEN: ${{ steps.install.outputs.path }}
+        FORJEN_FINGERPRINT: ${{ inputs.fingerprint }}
+        FORJEN_ARGS: ${{ inputs.args }}
+        BASE_REF: ${{ github.base_ref }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        # The base of the change: the target branch of a pull request, or what the branch was before
+        # the push. Without either (a first push, a manual run) the whole tree is judged.
+        base=""
+        if [ -n "$BASE_REF" ]; then
+          base="origin/$BASE_REF"
+        elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          base="$BEFORE"
+        fi
+        echo "base=$base" >> "$GITHUB_OUTPUT"
+        "$FORJEN" --version
+        "$FORJEN" doctor || true
+        "$FORJEN" trust --fingerprint "$FORJEN_FINGERPRINT"
+        # Word splitting is intended: `args` is a list of arguments written by the workflow's author.
+        # shellcheck disable=SC2086
+        if [ -n "$base" ]; then
+          "$FORJEN" verify --base "$base" $FORJEN_ARGS
+        else
+          "$FORJEN" verify $FORJEN_ARGS
+        fi

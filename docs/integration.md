@@ -137,6 +137,27 @@ forjen trust --fingerprint 4d86470a…     # what a person read with `forjen tru
 forjen verify --base origin/main
 ```
 
+In GitHub Actions the same three steps are one: `action.yml` at the root of this repository installs
+the release it is told (checked against the SHA-256 published with it), works out the base (the target
+of a pull request, or what the branch was before the push), presents the pinned fingerprint and runs
+`forjen verify`. Findings become annotations of the change and the verdict the summary of the job.
+
+```yaml
+- uses: actions/checkout@<sha>
+  with: { fetch-depth: 0 }
+- uses: luisfarfan/forjen@v0.2.0          # pin a tag or a commit
+  with:
+    version: v0.2.0
+    token: ${{ secrets.FORJEN_READ_TOKEN }}   # may read the releases of the private repository
+    fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
+    args: --coverage coverage.json            # optional: anything `forjen verify` takes
+```
+
+The coverage of the base, for the rules that compare it, is the consumer's to keep: upload the report
+of each green run of the target branch as an artifact named after its commit, download the one of the
+base in the job of the change, and pass both (`--coverage`, `--base-coverage`). A report that is not
+of that base and that head is refused by the profile's own keys, not by the action.
+
 **A pre-push or agent Stop hook** (fast feedback, not enforcement):
 
 ```sh

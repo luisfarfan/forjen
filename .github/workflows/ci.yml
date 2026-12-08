@@ -36,27 +36,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: build
         run: cargo build --locked -p forjen-cli
+      # The gate as other repositories use it (action.yml), with the binary this job just built.
+      # The fingerprint is the one of the commands in forjen.toml, as `forjen trust` shows it: a
+      # change to those commands stops this job until a person reads them and updates this line.
       - name: verify
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # The base of the change: the target branch of a pull request, or what main was before the push.
-          base=""
-          if [ -n "$BASE_REF" ]; then
-            base="origin/$BASE_REF"
-          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base="$BEFORE"
-          fi
-          ./target/debug/forjen doctor || true
-          # The fingerprint of the commands in forjen.toml, as `forjen trust` shows it. A change to
-          # those commands stops this job until a person reads them and updates this line.
-          ./target/debug/forjen trust --fingerprint 4d86470a786647a2bad4c0b5621deb5ceeccc3b617ac583b20bb9c543a7e6f36
-          if [ -n "$base" ]; then
-            ./target/debug/forjen verify --fresh --base "$base"
-          else
-            ./target/debug/forjen verify --fresh
-          fi
+        uses: ./
+        with:
+          binary: ${{ github.workspace }}/target/debug/forjen
+          fingerprint: 4d86470a786647a2bad4c0b5621deb5ceeccc3b617ac583b20bb9c543a7e6f36
+          args: --fresh
       - name: memory limit and kernel kill, isolated in a container
         run: |
           # A real kernel kills a real process for memory, inside a container with its own limit: the
