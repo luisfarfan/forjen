@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/forjen-contract", "crates/forjen-static", "crates/forjen-cli", "crates/forjen-engine"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/luisfarfan/forjen"
@@ -11,9 +11,9 @@ rust-version = "1.99"
 authors = ["FORJEN contributors"]
 
 [workspace.dependencies]
-forjen-contract = { path = "crates/forjen-contract", version = "0.2.0" }
-forjen-static = { path = "crates/forjen-static", version = "0.2.0" }
-forjen-engine = { path = "crates/forjen-engine", version = "0.2.0" }
+forjen-contract = { path = "crates/forjen-contract", version = "0.2.1" }
+forjen-static = { path = "crates/forjen-static", version = "0.2.1" }
+forjen-engine = { path = "crates/forjen-engine", version = "0.2.1" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

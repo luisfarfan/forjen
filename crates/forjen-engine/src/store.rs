@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 /// How long an opening ledger keeps trying while another process has the file to itself.
 const OPEN_PATIENCE: Duration = Duration::from_secs(15);
+/// The same for one that only reads: it has nothing to create, so it gives up sooner.
+const READ_PATIENCE: Duration = Duration::from_secs(2);
 
 fn busy(error: &rusqlite::Error) -> bool {
     matches!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
@@ -380,15 +382,41 @@ impl Store {
             return Ok(None);
         }
         one_name_each(dir, &file)?;
-        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let conn = Connection::open_with_flags(in_place(&file), flags).map_err(|e| format!("{}: {e}", file.display()))?;
-        sql(guard(&conn))?;
-        sql(conn.busy_timeout(Duration::from_secs(2)))?;
-        let version: i64 = sql(conn.query_row("PRAGMA user_version", [], |row| row.get(0)))?;
+        // Another process may be creating this ledger right now. For an instant SQLite answers "locked"
+        // at once while the journal is switched: that is waited for. And until the tables are committed
+        // the file has none: that is a machine with no ledger yet, not a ledger of another version.
+        let deadline = Instant::now() + READ_PATIENCE;
+        let (conn, version) = loop {
+            match Store::look(&file) {
+                Err(error) if busy(&error) && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+                looked => break looked.map_err(|e| format!("{}: {e}", file.display()))?,
+            }
+        };
+        let Some(version) = version else {
+            return Ok(None);
+        };
         if version != VERSION {
             return Err(format!("{}: ledger version {version}, this FORJEN reads version {VERSION}", file.display()));
         }
         Ok(Some(Store { conn, dir: dir.to_path_buf() }))
+    }
+
+    /// A connection that cannot write, and the version of the ledger behind it: none while the file
+    /// has no tables. A file that has tables and no version is not a ledger in the making, and keeps
+    /// its version 0 to be refused by.
+    fn look(file: &Path) -> rusqlite::Result<(Connection, Option<i64>)> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(in_place(file), flags)?;
+        guard(&conn)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        let version = {
+            // One snapshot for both answers: a new ledger commits its tables and its version together.
+            let snapshot = conn.unchecked_transaction()?;
+            let version: i64 = snapshot.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            let tables: i64 = snapshot.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))?;
+            (version != 0 || tables != 0).then_some(version)
+        };
+        Ok((conn, version))
     }
 
     /// Runs `work` holding the write lock from its first statement, so a decision and the write that
