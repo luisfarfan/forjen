@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+### Fixed
+
+- TypeScript: a callback assigned to a property inside a function (`request.onsuccess = () => …`) is
+  part of that function; `describe.each(cases)(…)` groups like `describe(…)`; `else for` nests a level
+  deeper; a typed `this` is not an argument; a comment between a decorator and its class does not
+  separate them. On three real TypeScript repositories this removed 25 metric differences and 100 of
+  the 135 functions the reference did not report.
+
 ## [0.1.0] - 2026-12-07
 
 First internal version.

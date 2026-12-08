@@ -213,6 +213,53 @@ fn typescript_fine_points_match_the_reference() {
     assert_eq!(a.entities.len(), 11);
 }
 
+const TYPESCRIPT_WHO_OWNS_WHAT: &str = r#"class Box {
+  toggle(rows: Row[]): void {
+    if (this.all()) this.clear();
+    else for (const r of rows) if (!r.done) this.pick(r);
+  }
+
+  open(req: Req): void {
+    req.onsuccess = () => {
+      if (req.result) this.ready();
+    };
+  }
+}
+
+const spy = mock(function (this: Box) {
+  return this;
+});
+
+@Sealed()
+/** Stays with the class it documents. */
+class Late {}
+
+describe.each(CASES)('box %s', () => {
+  const build = (size: number) => new Box(size);
+});
+"#;
+
+#[test]
+fn typescript_callbacks_chains_and_decorators_match_the_reference() {
+    let a = run("src/box.ts", TYPESCRIPT_WHO_OWNS_WHAT);
+    let numbers = |name: &str| {
+        let e = entity(&a, name);
+        (e.line, e.code_lines, e.cyclomatic, e.cognitive, e.nesting, e.params)
+    };
+    // `else for` is not an `else if`: the loop is a level deeper, like the block it stands for.
+    assert_eq!(numbers("Box.toggle"), (2, 4, 4, 7, 3, 1));
+    // A callback assigned to a property inside a function is part of that function, not an entity.
+    assert_eq!(numbers("Box.open"), (7, 5, 2, 2, 1, 1));
+    // `this: Box` types the receiver: it is not an argument.
+    assert_eq!(numbers("spy"), (14, 3, 1, 0, 0, 0));
+    // A comment between a decorator and its class does not separate them.
+    let late = entity(&a, "Late");
+    assert_eq!((late.line, late.code_lines), (18, 2));
+    // `describe.each(cases)(…)` is a test block like `describe(…)`: only what it defines is measured.
+    assert_eq!(numbers("build"), (23, 1, 1, 0, 0, 1));
+    assert_eq!(a.entities.len(), 6);
+}
+
 #[test]
 fn python_entities_and_metrics() {
     let a = run("src/service.py", PYTHON);

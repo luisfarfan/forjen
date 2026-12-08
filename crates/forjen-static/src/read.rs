@@ -73,7 +73,8 @@ impl<'a> Reader<'a> {
         while let Some(sibling) = previous {
             if decorators.iter().any(|kind| kind == sibling.kind()) {
                 start = sibling.start_position().row;
-            } else if sibling.is_named() {
+            } else if sibling.is_named() && self.roles(sibling) & role::COMMENT == 0 {
+                // A comment between a decorator and what it decorates does not separate them.
                 break;
             }
             previous = sibling.prev_sibling();
@@ -219,12 +220,12 @@ impl<'a> Reader<'a> {
         if self.roles(called) & role::FUNCTION != 0 {
             return Orphan::Named("iife callback".into());
         }
-        let text = clean(self.text(callee));
-        let head = text.split(['.', '(', '<']).next().unwrap_or("");
+        // `describe.each(cases)("…", fn)` is still a test block: what matters is how the callee starts.
+        let head = self.text(callee).split(['.', '(', '<']).next().unwrap_or("").trim();
         if names.transparent_calls.iter().any(|name| name == head) {
             return Orphan::Transparent;
         }
-        Orphan::Named(format!("{text} callback"))
+        Orphan::Named(format!("{} callback", clean(self.text(callee))))
     }
 
     /// The function is a member of a class: written in its body, or the value of one of its fields.
@@ -303,8 +304,9 @@ impl Reader<'_> {
         if roles & role::FUNCTION != 0 {
             return self.nested_function(child, level, depth, in_function, m);
         }
-        // `else if`: the second `if` continues the chain instead of nesting inside the first.
-        let chained = self.lang.is(node.kind(), role::CHAIN_PARENT) && roles & (role::NESTING | role::COGNITIVE) != 0;
+        // `else if`: the second `if` continues the chain instead of nesting inside the first. Any other
+        // statement under the `else` (`else for …`) is one level deeper, like the block it stands for.
+        let chained = self.links_chain(node, child);
         m.cyclomatic += u32::from(roles & role::DECISION != 0);
         if let Some(op) = self.lang.boolean_operator(child) {
             m.cyclomatic += 1;
@@ -356,13 +358,16 @@ impl Reader<'_> {
         roles & role::COGNITIVE_FLAT != 0 && !of_plain_block && !self.continues_chain(child)
     }
 
+    /// `child` is the next link of the chain `node` continues: the same kind of statement as the one
+    /// the `else` belongs to.
+    fn links_chain(&self, node: Node<'_>, child: Node<'_>) -> bool {
+        self.lang.is(node.kind(), role::CHAIN_PARENT) && node.parent().is_some_and(|owner| owner.kind() == child.kind())
+    }
+
     /// An `else` that directly holds the next `if` of a chain: the `if` carries the increment.
     pub(crate) fn continues_chain(&self, node: Node<'_>) -> bool {
-        if !self.lang.is(node.kind(), role::CHAIN_PARENT) {
-            return false;
-        }
         let mut cursor = node.walk();
-        node.children(&mut cursor).any(|c| self.lang.is(c.kind(), role::COGNITIVE))
+        node.children(&mut cursor).any(|child| self.links_chain(node, child))
     }
 }
 

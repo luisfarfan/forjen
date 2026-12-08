@@ -44,13 +44,14 @@ call_expression = "function"
 [names.from_parent]
 variable_declarator = "name"
 pair = "key"
-assignment_expression = "left"
 public_field_definition = "name"
 
 [params]
 field = "parameters"
 single_field = "parameter"
 ignore_kinds = ["comment"]
+# `function (this: Widget)` declares the type of `this`: it is not an argument.
+skip = ["this"]
 
 [shape]
 identifier = ["identifier", "shorthand_property_identifier", "shorthand_property_identifier_pattern"]
