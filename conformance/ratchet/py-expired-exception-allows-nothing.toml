@@ -27,6 +27,7 @@ entity = "Service"
 max = 7
 reason = "the split was planned for last year"
 owner = "maintainer"
+added = "2025-11-01"
 expires = "2026-01-31"
 
 [[exception]]
@@ -36,6 +37,7 @@ entity = "Service"
 max = 40
 reason = "the split was planned for last year"
 owner = "maintainer"
+added = "2025-11-01"
 expires = "2026-01-31"
 '''
 

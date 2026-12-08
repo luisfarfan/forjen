@@ -250,13 +250,14 @@
       "description": "A finding the project accepts for a while. It has an owner and an end.",
       "properties": {
         "added": {
+          "description": "ISO date the exception was written on. One dated after today does not apply yet.",
           "type": "string"
         },
         "entity": {
           "type": "string"
         },
         "expires": {
-          "description": "ISO date (`YYYY-MM-DD`). An expired exception no longer allows anything.",
+          "description": "ISO date (`YYYY-MM-DD`), at most 120 days after `added`. An expired exception no longer allows\nanything.",
           "type": "string"
         },
         "max": {
@@ -285,6 +286,7 @@
         "path",
         "reason",
         "owner",
+        "added",
         "expires"
       ],
       "type": "object"

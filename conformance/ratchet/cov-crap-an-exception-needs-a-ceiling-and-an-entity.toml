@@ -9,7 +9,8 @@ path = "app/rules.py"
 entity = "classify"
 reason = "decision table pending its planned replacement"
 owner = "maintainer"
-expires = "2099-12-31"
+added = "2026-05-01"
+expires = "2026-08-01"
 '''
 
 [base]

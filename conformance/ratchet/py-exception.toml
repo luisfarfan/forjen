@@ -10,7 +10,8 @@ entity = "tangled"
 max = 17
 reason = "state machine pending its redesign next quarter"
 owner = "maintainer"
-expires = "2026-12-31"
+added = "2026-05-01"
+expires = "2026-08-01"
 
 [[exception]]
 rule = "cyclomatic"
@@ -19,6 +20,7 @@ entity = "tangled"
 max = 17
 reason = "state machine pending its redesign next quarter"
 owner = "maintainer"
+added = "2025-11-01"
 expires = "2026-01-31"
 '''
 

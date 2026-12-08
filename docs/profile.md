@@ -102,7 +102,8 @@ entity = "Importer.run"         # required for rules about a function or class
 max = 31                        # the ceiling: beyond it the exception does not apply
 reason = "state machine pending its planned redesign"   # at least six words
 owner = "maintainer"
-expires = "2026-06-30"
+added = "2026-05-01"            # the day it was written; dated after today it does not apply yet
+expires = "2026-08-01"          # at most 120 days after `added`; past it, it allows nothing
 
 [[policy_change]]               # the audit trail of a loosening
 date = "2026-01-15"

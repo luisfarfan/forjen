@@ -497,9 +497,10 @@ pub struct Exception {
     pub entity: String,
     pub reason: String,
     pub owner: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// ISO date the exception was written on. One dated after today does not apply yet.
     pub added: String,
-    /// ISO date (`YYYY-MM-DD`). An expired exception no longer allows anything.
+    /// ISO date (`YYYY-MM-DD`), at most 120 days after `added`. An expired exception no longer allows
+    /// anything.
     pub expires: String,
     /// The exception stops applying if the value goes above this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -513,6 +514,27 @@ const MEASURED_RULES: [&str; 7] =
     ["file_code_lines", "data_file_code_lines", "suppression", "unannotated", "unused-import", "unused-variable", "redefinition"];
 /// Fewer words than this do not explain why a rule should not apply.
 const REASON_WORDS: usize = 6;
+/// The longest an exception lives. Past it the code is looked at again, and renewing is a decision.
+pub const EXCEPTION_DAYS: i64 = 120;
+
+/// The day number of an ISO date (`YYYY-MM-DD`), for telling how far apart two dates are.
+pub fn day_number(date: &str) -> Option<i64> {
+    let bytes = date.as_bytes();
+    let iso = bytes.len() == 10 && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
+    if !iso {
+        return None;
+    }
+    let (year, month, day): (i64, i64, i64) = (date[..4].parse().ok()?, date[5..7].parse().ok()?, date[8..].parse().ok()?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days from the civil calendar, with the year starting in March so that the leap day comes last.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    Some(era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year)
+}
 
 impl Exception {
     /// An exception is the way around every rule, so it is narrow by construction: one file, one entity
@@ -523,10 +545,11 @@ impl Exception {
         if self.owner.trim().is_empty() || self.expires.trim().is_empty() {
             return Err(format!("{name} needs an owner and an expiry date"));
         }
-        let date = self.expires.as_bytes();
-        let iso = date.len() == 10 && date.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() });
-        if !iso {
-            return Err(format!("{name}: expires must be a date like 2026-12-31"));
+        let (Some(added), Some(expires)) = (day_number(&self.added), day_number(&self.expires)) else {
+            return Err(format!("{name}: added and expires must be dates like 2026-12-31"));
+        };
+        if !(1..=EXCEPTION_DAYS).contains(&(expires - added)) {
+            return Err(format!("{name} must expire within {EXCEPTION_DAYS} days of the day it was added"));
         }
         if self.reason.split_whitespace().count() < REASON_WORDS {
             return Err(format!("{name} needs a reason of at least {REASON_WORDS} words"));
@@ -626,7 +649,7 @@ expect = "test_forjen_canary"
 
     #[test]
     fn exceptions_need_owner_reason_and_end() {
-        let good = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"a.py\"\nentity = \"run\"\nmax = 30\nreason = \"state machine pending its planned redesign\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
+        let good = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"a.py\"\nentity = \"run\"\nmax = 30\nreason = \"state machine pending its planned redesign\"\nowner = \"me\"\nadded = \"2029-10-01\"\nexpires = \"2030-01-01\"\n";
         Profile::from_toml(good).unwrap();
         for (from, to) in [
             ("state machine pending its planned redesign", "later"),
@@ -635,11 +658,21 @@ expect = "test_forjen_canary"
             ("max = 30\n", ""),
             ("owner = \"me\"", "owner = \"\""),
             ("2030-01-01", "soon"),
+            ("2030-01-01", "2030-02-30"),
+            // An exception lives 120 days at most, and ends after it begins.
+            ("2030-01-01", "2030-01-30"),
+            ("2030-01-01", "2029-10-01"),
+            ("2030-01-01", "2029-09-30"),
+            ("added = \"2029-10-01\"\n", ""),
         ] {
             assert!(good.contains(from));
             assert!(Profile::from_toml(&good.replace(from, to)).is_err(), "{to:?} must be rejected");
         }
-        let relation = "schema = 1\n[[exception]]\nrule = \"new-cycle\"\npath = \"a.py\"\nreason = \"the two modules merge in the next release\"\nowner = \"me\"\nexpires = \"2030-01-01\"\n";
+        Profile::from_toml(&good.replace("2030-01-01", "2030-01-29")).expect("120 days is within the limit");
+        assert_eq!(day_number("2028-03-01").unwrap() - day_number("2028-02-28").unwrap(), 2, "a leap year");
+        assert_eq!(day_number("2027-03-01").unwrap() - day_number("2027-02-28").unwrap(), 1);
+        assert_eq!(day_number("2027-01-01").unwrap() - day_number("2026-01-01").unwrap(), 365);
+        let relation = "schema = 1\n[[exception]]\nrule = \"new-cycle\"\npath = \"a.py\"\nreason = \"the two modules merge in the next release\"\nowner = \"me\"\nadded = \"2029-10-01\"\nexpires = \"2030-01-01\"\n";
         Profile::from_toml(relation).unwrap();
     }
 }

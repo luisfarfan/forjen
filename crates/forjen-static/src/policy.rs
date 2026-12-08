@@ -143,14 +143,16 @@ impl Policy {
         }
     }
 
-    /// The exception in force for a finding, if any: same rule, matching path and entity, not expired,
-    /// and the value within its ceiling.
+    /// The exception in force for a finding, if any: same rule, matching path and entity, already added
+    /// and not expired (one dated in the future would stretch its own life), and the value within its
+    /// ceiling.
     pub fn exception(&self, rule: &str, path: &str, entity: &str, value: Option<f64>) -> Option<&Exception> {
         self.profile.exceptions.iter().find(|exception| {
             exception.rule == rule
                 && exception.path == path
                 && (exception.entity.is_empty() || exception.entity == entity)
                 && exception.expires.as_str() >= self.today.as_str()
+                && exception.added.as_str() <= self.today.as_str()
                 && exception.max.is_none_or(|max| value.unwrap_or(0.0) <= max)
         })
     }
@@ -209,7 +211,7 @@ mod tests {
 
     #[test]
     fn exceptions_expire_and_have_a_ceiling() {
-        let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"src/a.py\"\nentity = \"run\"\nreason = \"state machine pending its planned redesign\"\nowner = \"o\"\nexpires = \"2026-06-01\"\nmax = 30\n";
+        let text = "schema = 1\n[[exception]]\nrule = \"cyclomatic\"\npath = \"src/a.py\"\nentity = \"run\"\nreason = \"state machine pending its planned redesign\"\nowner = \"o\"\nadded = \"2026-03-01\"\nexpires = \"2026-06-01\"\nmax = 30\n";
         let p = policy(text);
         assert!(p.exception("cyclomatic", "src/a.py", "run", Some(25.0)).is_some());
         assert!(p.exception("cyclomatic", "src/a.py", "run", Some(31.0)).is_none());
