@@ -54,6 +54,7 @@ pub struct Lang {
     pub import_calls: Vec<Regex>,
     pub type_only_under: Option<Regex>,
     pub type_only: Option<Regex>,
+    embedded: Vec<(String, crate::embedded::Rule)>,
     /// Identifies this definition, and the analyzer that reads it, for the analysis cache.
     pub digest: String,
 }
@@ -111,8 +112,10 @@ impl Lang {
         let booleans = n.boolean.iter().map(|b| (b.kind.clone(), b.operators.clone())).collect();
         let keep = def.shape.keep.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
         let same_level = def.nodes.cognitive_same_level.iter().map(|k| (k.parent.clone(), k.field.clone())).collect();
+        let embedded = def.embedded.iter().map(|e| Ok((e.extension.clone(), crate::embedded::Rule::compile(e)?))).collect::<Result<_, String>>()?;
         let digest = digest(&def);
         Ok(Lang {
+            embedded,
             def,
             roles,
             booleans,
@@ -171,7 +174,13 @@ impl Lang {
     /// selects, and whether the file is one a rule skips by name. Everything the analyzer reads from a
     /// path goes through here, so that a cache keyed by these facts and the bytes is exact.
     pub fn path_facts(&self, path: &str) -> String {
-        format!("{}|{}", self.grammar_for(extension(path).unwrap_or("")), self.skips_unused_imports(path))
+        let ext = extension(path).unwrap_or("");
+        format!("{}|{}|{}", self.grammar_for(ext), self.skips_unused_imports(path), self.embedded(ext).is_some())
+    }
+
+    /// How to take apart a file of this extension, when it holds the language's code among something else.
+    pub(crate) fn embedded(&self, extension: &str) -> Option<&crate::embedded::Rule> {
+        self.embedded.iter().find(|(ext, _)| ext == extension).map(|(_, rule)| rule)
     }
 
     /// The unused-import rule never judges this file (a package's `__init__.py`: it only re-exports).
@@ -330,7 +339,7 @@ impl Languages {
         let mut langs = Vec::new();
         let mut by_extension = HashMap::new();
         for def in defs {
-            for ext in &def.extensions {
+            for ext in def.extensions.iter().chain(def.embedded.iter().map(|e| &e.extension)) {
                 by_extension.insert(ext.clone(), langs.len());
             }
             langs.push(Lang::compile(def)?);

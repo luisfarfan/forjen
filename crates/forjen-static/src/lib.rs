@@ -11,6 +11,7 @@ pub mod coverage;
 pub mod diagnose;
 pub mod diff;
 pub mod discover;
+mod embedded;
 pub mod graph;
 pub mod instructions;
 pub mod lang;

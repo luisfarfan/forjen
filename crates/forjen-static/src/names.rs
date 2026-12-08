@@ -46,7 +46,14 @@ pub(crate) struct Names {
     pub unused_variables: Vec<Spot>,
 }
 
-pub(crate) fn find(lang: &Lang, src: &[u8], root: Node<'_>, path: &str) -> Names {
+/// The file the names are read in.
+pub(crate) struct File<'a> {
+    pub path: &'a str,
+    /// Words outside the code (the markup around embedded code): a name among them is used.
+    pub template: Option<&'a HashSet<String>>,
+}
+
+pub(crate) fn find(lang: &Lang, src: &[u8], root: Node<'_>, file: &File<'_>) -> Names {
     let counts = &lang.def.counts;
     let (imports, variables) = (counts.unused_import.as_ref(), counts.unused_variable.as_ref());
     if imports.is_none() && variables.is_none() {
@@ -66,7 +73,7 @@ pub(crate) fn find(lang: &Lang, src: &[u8], root: Node<'_>, path: &str) -> Names
     pass.visit(root, "");
     let mut out = Names { unused_variables: std::mem::take(&mut pass.spots), ..Names::default() };
     if let Some(rule) = imports {
-        out.unused_imports = pass.unused_imports(rule, root, path);
+        out.unused_imports = pass.unused_imports(rule, root, file);
     }
     out.unused_variables.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));
     out
@@ -248,8 +255,8 @@ impl<'a, 't> Pass<'a, 't> {
 
     // --- imports --------------------------------------------------------------------------------------
 
-    fn unused_imports(&self, rule: &UnusedImport, root: Node<'_>, path: &str) -> Vec<Spot> {
-        if self.lang.skips_unused_imports(path) {
+    fn unused_imports(&self, rule: &UnusedImport, root: Node<'_>, file: &File<'_>) -> Vec<Spot> {
+        if self.lang.skips_unused_imports(file.path) {
             return Vec::new();
         }
         let exported = self.exports(rule, root);
@@ -262,6 +269,7 @@ impl<'a, 't> Pass<'a, 't> {
         let mut out: Vec<Spot> = bound
             .into_iter()
             .filter(|(name, _)| !(loads.contains_key(name) || self.params.contains(name) || exported.contains(*name) || self.in_a_string(name)))
+            .filter(|(name, _)| !file.template.is_some_and(|words| words.contains(*name)))
             .map(|(name, line)| Spot { line, name: name.to_string(), first: 0 })
             .collect();
         out.sort_by(|a, b| (a.line, &a.name).cmp(&(b.line, &b.name)));

@@ -115,6 +115,9 @@ pub struct Analysis {
     pub path: String,
     pub lang: String,
     pub code_lines: u32,
+    /// Lines counted in `code_lines` that are not code of the language: the markup around embedded code.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub template_lines: u32,
     #[serde(default)]
     pub entities: Vec<Entity>,
     #[serde(default)]

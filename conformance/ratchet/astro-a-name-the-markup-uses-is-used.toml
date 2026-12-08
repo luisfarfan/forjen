@@ -1,0 +1,24 @@
+description = "In an Astro component an import used only by the markup is used; one used nowhere is a finding at its own line."
+
+[base]
+
+[head]
+"src/pages/index.astro" = '''
+---
+import Card from "../components/Card.astro";
+import { format } from "../lib/format";
+import { unused } from "../lib/other";
+
+const title = "Hello";
+---
+<Card title={title}>
+  <p>{format(title)}</p>
+</Card>
+'''
+
+[[expect]]
+rule = "unused-import"
+path = "src/pages/index.astro"
+entity = "unused"
+state = "grew"
+value = 1

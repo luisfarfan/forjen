@@ -39,8 +39,16 @@ impl Default for Limits {
 /// Analyzes one file. Problems are reported in `Analysis::error`, never as a panic.
 pub fn analyze(lang: &Lang, path: &str, text: &str, limits: &Limits) -> Analysis {
     let mut out = Analysis { path: path.into(), lang: lang.def.name.clone(), ..Analysis::default() };
-    match parse_and_walk(lang, path, text, limits, &mut out) {
-        Ok(()) => out,
+    // Code inside another format: only the code is read, where it stands.
+    let split = lang.embedded(extension(path).unwrap_or("")).map(|rule| rule.split(text));
+    let (text, template) = split.as_ref().map_or((text, None), |split| (split.code.as_str(), Some(&split.words)));
+    match parse_and_walk(lang, &Input { path, text, template }, limits, &mut out) {
+        Ok(()) => {
+            if let Some(split) = split {
+                (out.code_lines, out.template_lines) = (split.lines, split.template_lines);
+            }
+            out
+        }
         Err(error) => Analysis { path: path.into(), lang: lang.def.name.clone(), error: Some(error), ..Analysis::default() },
     }
 }
@@ -98,7 +106,15 @@ pub fn analyze_many(langs: &Languages, files: &[(String, String)], limits: &Limi
     out
 }
 
-fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mut Analysis) -> Result<(), String> {
+/// What is read: the code of a file and, when it was embedded, the words of what surrounded it.
+struct Input<'a> {
+    path: &'a str,
+    text: &'a str,
+    template: Option<&'a std::collections::HashSet<String>>,
+}
+
+fn parse_and_walk(lang: &Lang, input: &Input<'_>, limits: &Limits, out: &mut Analysis) -> Result<(), String> {
+    let (path, text) = (input.path, input.text);
     if text.len() > limits.max_bytes {
         return Err(format!("larger than {} bytes", limits.max_bytes));
     }
@@ -147,7 +163,7 @@ fn parse_and_walk(lang: &Lang, path: &str, text: &str, limits: &Limits, out: &mu
     out.suppressions = walker.suppressions;
     out.windows = walker.windows;
     out.generated = walker.generated;
-    let found = names::find(lang, bytes, root, path);
+    let found = names::find(lang, bytes, root, &names::File { path, template: input.template });
     walker.counted.entry("unused-import".into()).or_default().extend(found.unused_imports);
     walker.counted.entry("unused-variable".into()).or_default().extend(found.unused_variables);
     out.counts = walker.counted.into_iter().filter(|(_, spots)| !spots.is_empty()).collect();

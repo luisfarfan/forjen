@@ -117,6 +117,37 @@
       },
       "type": "object"
     },
+    "Embedded": {
+      "additionalProperties": false,
+      "description": "A format that holds code of a language among something else. Only the code is analyzed; the lines\naround it count for the size of the file, and a name they mention is used.",
+      "properties": {
+        "data_tag": {
+          "default": "",
+          "description": "An opening tag this pattern matches holds data, not code.",
+          "type": "string"
+        },
+        "elements": {
+          "default": [],
+          "description": "Elements whose bodies are code (`script`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "fence": {
+          "default": "",
+          "description": "The line that opens and closes a block of code at the top of the file (`---`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "extension"
+      ],
+      "type": "object"
+    },
     "Exports": {
       "additionalProperties": false,
       "description": "A module-level list of names (`__all__ = [\"a\", \"b\"]`).",
@@ -1166,6 +1197,13 @@
       "$ref": "#/$defs/Counts",
       "default": {},
       "description": "The findings counted per file besides size and complexity. A language without a section simply\nhas none of them (a compiled language leaves them to its compiler)."
+    },
+    "embedded": {
+      "description": "Files of another format that hold this language's code (a component with a script block).",
+      "items": {
+        "$ref": "#/$defs/Embedded"
+      },
+      "type": "array"
     },
     "extensions": {
       "items": {

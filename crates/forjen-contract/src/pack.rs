@@ -31,6 +31,23 @@ pub struct Provenance {
     pub license: String,
 }
 
+/// A format that holds code of a language among something else. Only the code is analyzed; the lines
+/// around it count for the size of the file, and a name they mention is used.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Embedded {
+    pub extension: String,
+    /// The line that opens and closes a block of code at the top of the file (`---`).
+    #[serde(default)]
+    pub fence: String,
+    /// Elements whose bodies are code (`script`).
+    #[serde(default)]
+    pub elements: Vec<String>,
+    /// An opening tag this pattern matches holds data, not code.
+    #[serde(default)]
+    pub data_tag: String,
+}
+
 /// `lang/<name>.toml`: everything the structural analyzer knows about a language.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +59,9 @@ pub struct LanguageDef {
     /// Extensions parsed with another registered grammar (`tsx = "tsx"`).
     #[serde(default)]
     pub grammars: BTreeMap<String, String>,
+    /// Files of another format that hold this language's code (a component with a script block).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded: Vec<Embedded>,
     /// Globs of test code.
     #[serde(default)]
     pub tests: Vec<String>,

@@ -248,7 +248,8 @@ fn grew(value: f64, limit: f64, before: f64, parts: Option<&[f64]>) -> bool {
 /// Share of the code lines that are function bodies. Route tables, schemas, presets and dictionaries are
 /// mostly declarations: a separate, larger size limit applies to them (`data_file_code_lines`).
 pub fn logic_share(analysis: &Analysis) -> f64 {
-    if analysis.code_lines == 0 {
+    // A component's markup is not a table of declarations: it answers to the ordinary size limit.
+    if analysis.code_lines == 0 || analysis.template_lines > 0 {
         return 1.0;
     }
     let mut functions: Vec<&Entity> = analysis.entities.iter().filter(|e| e.kind == EntityKind::Function && e.name != MODULE).collect();
