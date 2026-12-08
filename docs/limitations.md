@@ -34,8 +34,8 @@ Stated plainly, so that nobody has to discover them.
   across tools; use a `[[protected]]` entry on the coverage floor the project already enforces.
 - No secret scanning of its own. Ratchet the findings of a scanner through `[[findings]]`.
 - No rules for missing type annotations, unused names or redefinitions, and no change-risk score
-  (complexity against coverage) or mutation testing. The first three are a linter's work: ratchet its
-  findings through `[[findings]]`.
+  (complexity against coverage). The first are a linter's work: ratchet its findings through
+  `[[findings]]`. Mutation testing exists only for declared critical functions (`forjen mutate`).
 - Every verification measures the whole measured code of the head again; there is no cache of analyses
   between runs. On a repository of 5,000 Python files that is about two seconds.
 
@@ -50,6 +50,29 @@ Stated plainly, so that nobody has to discover them.
   base's files; if dependencies changed between both, it falls back to judging by changed lines and says
   so.
 - Evidence is local to a clone. There is no shared or remote evidence store.
+
+## Mutation testing
+
+- It costs one process per mutant (the project's test command, started again each time), so it is much
+  slower than mutating in memory inside one test session. A function with 30 mutants and a 20 s test
+  command takes about ten minutes; declare the narrowest test command that exercises the function.
+- **Helpers are followed only inside the file.** With `--base`, a changed function that a declared one
+  calls is mutated too, but only when it is in the same file and reached by a bare name, `self.f()`,
+  `Class.f()` (and the equivalents of each language) within three calls. Calls through another module,
+  an import, a re-export, a callback or an instance are not followed: a critical function that delegates
+  to a helper in another file must have that helper declared.
+- A changed function is found by the lines the change edits; a rename of the function counts as the
+  function leaving its path.
+- Mutants are text edits checked only for syntax (the file must parse as before). Equivalent mutants
+  (that change nothing observable) survive and lower the score; so does everything the tests do not run.
+- In compiled languages a mutant that does not compile (a changed literal that no longer fits its type)
+  makes the test command fail and counts as killed: Rust scores are optimistic.
+- Strings (including interpolations), annotations, decorators, parameter lists and default values are
+  not mutated. Neither are the arguments of Rust macros.
+- The test command runs in a copy without `.git`, with the same limits as the canary copy. Modification
+  times of the mutated file are set into the future so that build caches see each mutant as new.
+- Not classified as a policy change: removing a `[mutation]` target or lowering `min_score` is not
+  reported as a loosening of the profile.
 
 ## Harness
 
