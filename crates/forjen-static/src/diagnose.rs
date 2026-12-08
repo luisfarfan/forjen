@@ -8,6 +8,7 @@ use forjen_contract::report::{CheckReport, Debt, HarnessState, Hotspot, Repeated
 
 use crate::analyze::analyze_many;
 use crate::clones::{self, Snapshot};
+use crate::coverage::{Report, crap, function_share};
 use crate::diff::Tree;
 use crate::discover::{self, Discovery};
 use crate::graph::{self, Graph};
@@ -28,6 +29,8 @@ pub struct Input<'a> {
     pub git: bool,
     /// The commit that is read, when it is not the working tree.
     pub head: Option<String>,
+    /// A coverage report of this code, when one was given: what is complex and untested is debt too.
+    pub coverage: Option<&'a Report>,
     pub version: &'a str,
     /// How projects are recognized: the stacks of every pack in use.
     pub stacks: &'a [forjen_contract::pack::StackDef],
@@ -128,8 +131,38 @@ fn harness_state(input: &Input<'_>) -> HarnessState {
 
 /// What is over its limits today, by rule, and of that the complex code that keeps changing: where an
 /// improvement pays first.
-fn debt_and_hotspots(policy: &Policy, snapshot: &Snapshot, churn: &BTreeMap<String, u32>) -> (Vec<Debt>, Vec<Hotspot>) {
+/// Every function whose complexity against its coverage is over the `crap` limit, in the code a report
+/// covers. Tests are not judged by it.
+fn untested_risk(policy: &Policy, snapshot: &Snapshot, report: &Report) -> Vec<Hotspot> {
+    let mut out = Vec::new();
+    if !policy.rule("crap").enabled {
+        return out;
+    }
+    for (path, analysis) in snapshot.iter().filter(|(path, _)| policy.kind(path) == Kind::Source) {
+        let (Some(lines), Some(limit)) = (report.get(path), policy.limit(&analysis.lang, Kind::Source, "crap")) else {
+            continue;
+        };
+        for entity in analysis.entities.iter().filter(|entity| entity.kind == EntityKind::Function) {
+            let score = function_share(entity, lines).map(|share| crap(entity.cyclomatic, share));
+            if let Some(value) = score.filter(|score| *score > limit) {
+                out.push(Hotspot {
+                    path: path.clone(),
+                    entity: entity.name.clone(),
+                    line: entity.line,
+                    changes: 0,
+                    metric: "crap".into(),
+                    value,
+                    limit,
+                });
+            }
+        }
+    }
+    out
+}
+
+fn debt_and_hotspots(policy: &Policy, snapshot: &Snapshot, churn: &BTreeMap<String, u32>, coverage: Option<&Report>) -> (Vec<Debt>, Vec<Hotspot>) {
     let mut over = over_limits(policy, snapshot);
+    over.extend(coverage.map(|report| untested_risk(policy, snapshot, report)).unwrap_or_default());
     for item in &mut over {
         item.changes = churn.get(&item.path).copied().unwrap_or(0);
     }
@@ -201,7 +234,10 @@ pub fn diagnose(input: &Input<'_>) -> Result<CheckReport, String> {
         *files_by_lang.entry(analysis.lang.clone()).or_default() += 1;
         *lines_by_lang.entry(analysis.lang.clone()).or_default() += analysis.code_lines;
     }
-    let (debt, hotspots) = debt_and_hotspots(policy, &snapshot, input.churn);
+    let (debt, hotspots) = debt_and_hotspots(policy, &snapshot, input.churn, input.coverage);
+    if input.coverage.is_some_and(|report| !snapshot.keys().any(|path| report.contains_key(path))) {
+        limitations.push("the coverage report names no file that is measured here: nothing was judged with it".into());
+    }
     let (duplication_groups, repeated) = repeated_logic(policy, &snapshot);
     let (cycle_count, cycles) = import_cycles(policy, &snapshot)?;
     Ok(CheckReport {

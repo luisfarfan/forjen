@@ -49,6 +49,10 @@ enum Command {
         /// Read the repository as it was at this commit, from git, instead of the working tree.
         #[arg(long)]
         head: Option<String>,
+        /// A coverage report of this code (coverage.py JSON or LCOV): what is complex and untested
+        /// is counted as debt too (`crap`).
+        #[arg(long, value_name = "FILE")]
+        coverage: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -488,7 +492,9 @@ fn main() {
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
     match cli.command {
-        Command::Check { fresh, head, json } => commands::check(&ctx, json, fresh, head.as_deref()),
+        Command::Check { fresh, head, coverage, json } => {
+            commands::check(&ctx, json, fresh, &commands::Reading { head: head.as_deref(), coverage: coverage.as_deref() })
+        }
         command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
         Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
             let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };

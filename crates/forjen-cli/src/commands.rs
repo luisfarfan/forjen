@@ -68,7 +68,14 @@ pub fn locked_packs(names: &[String]) -> Result<Vec<forjen_contract::lock::Locke
 }
 
 pub fn diagnose(ctx: &Ctx, extra_packs: &[String], fresh: bool) -> Result<CheckReport, String> {
-    diagnose_at(ctx, extra_packs, fresh, None)
+    diagnose_at(ctx, extra_packs, fresh, &Reading::default())
+}
+
+/// What `check` reads besides the working tree: another commit, a coverage report of the code.
+#[derive(Default)]
+pub struct Reading<'a> {
+    pub head: Option<&'a str>,
+    pub coverage: Option<&'a Path>,
 }
 
 /// The commit `rev` names, to read the repository as it was there instead of as it is on disk.
@@ -81,7 +88,9 @@ fn commit_to_read(ctx: &Ctx, rev: Option<&str>) -> Result<Option<String>, String
 }
 
 /// The diagnosis of the working tree, or of a commit of the history read from git without checking it out.
-fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, rev: Option<&str>) -> Result<CheckReport, String> {
+fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, reading: &Reading<'_>) -> Result<CheckReport, String> {
+    let rev = reading.head;
+    let coverage = reading.coverage.map(|path| crate::reports::given(&ctx.root, path)).transpose()?;
     let head = commit_to_read(ctx, rev)?;
     let at = head.clone().map_or(Rev::Worktree, Rev::Commit);
     let stacks = stacks_for(&packs_in_use(ctx, extra_packs))?;
@@ -113,13 +122,14 @@ fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, rev: Option<&str>
         root: ctx.root.to_string_lossy().into_owned(),
         git: ctx.repo.is_some(),
         head: head.clone(),
+        coverage: coverage.as_ref(),
         version: VERSION,
         stacks: &stacks,
     })
 }
 
-pub fn check(ctx: &Ctx, json: bool, fresh: bool, head: Option<&str>) -> Result<i32, String> {
-    let report = diagnose_at(ctx, &[], fresh, head)?;
+pub fn check(ctx: &Ctx, json: bool, fresh: bool, reading: &Reading<'_>) -> Result<i32, String> {
+    let report = diagnose_at(ctx, &[], fresh, reading)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {

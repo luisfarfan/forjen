@@ -36,6 +36,7 @@ and adds a durable history of everything that ran. What is proven, and where, is
   run does not become the baseline), presents the pinned fingerprint and runs `verify`. With a coverage
   report it keeps it as an artifact and compares with the one the base's own run kept.
 - A verification judged as of a given day (`FORJEN_TODAY`) says so and certifies nothing.
+- `forjen check --coverage FILE` counts as debt the functions that are complex and untested (`crap`).
 - **`session-load`**: what an agent carries into every session of a repository (the instruction files
   of the root and what they import, the rules not tied to paths, the name and description of each
   skill) is measured by `forjen check`, and with `[rules.session-load] max = BYTES` in the profile a

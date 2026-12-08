@@ -792,6 +792,40 @@ fn check_names_the_files_an_agent_is_sent_to_that_are_not_there() {
 }
 
 #[test]
+fn with_a_coverage_report_check_counts_what_is_complex_and_untested() {
+    let s = Sandbox::project(&PROFILE.replace("cyclomatic = 4", "cyclomatic = 20\ncrap = 8"));
+    s.write("src/app.py", &format!("{SIMPLE}\n\n{BRANCHY}"));
+    s.commit("feat: pick");
+    let root = s.repo().canonicalize().unwrap();
+    let report = s.dir.path().join("coverage.json");
+    let write = |file: &str, executed: &[u32], missing: &[u32]| {
+        let json = format!(r#"{{"files": {{"{}/{file}": {{"executed_lines": {executed:?}, "missing_lines": {missing:?}}}}}}}"#, root.display());
+        fs::write(&report, json).unwrap();
+    };
+    let debt = |s: &Sandbox| {
+        let out = s.forjen(&["check", "--coverage", report.to_str().unwrap(), "--json"]).json();
+        let crap = out["debt"].as_array().unwrap().iter().find(|row| row["rule"] == "crap").cloned();
+        (crap, out["limitations"].to_string())
+    };
+    assert!(!s.forjen(&["check", "--json"]).out.contains("\"crap\""), "without a report nothing is said of coverage");
+    // `pick` starts on line 5; its body runs to line 15 and nothing of it ran.
+    let body: Vec<u32> = (6..=15).collect();
+    write("src/app.py", &[2], &body);
+    let (crap, _) = debt(&s);
+    let crap = crap.expect("complex and untested is debt");
+    assert_eq!((crap["count"].as_u64(), crap["worst"][0]["entity"].as_str()), (Some(1), Some("pick")), "{crap}");
+    // The same function with every line run is only as risky as it is complex.
+    write("src/app.py", &[&[2][..], &body[..]].concat(), &[]);
+    assert_eq!(debt(&s).0, None);
+    // A report of other code judged nothing, and says so.
+    write("src/other.py", &[1], &[2]);
+    let (crap, limitations) = debt(&s);
+    assert!(crap.is_none() && limitations.contains("names no file that is measured here"), "{limitations}");
+    let unreadable = s.forjen(&["check", "--coverage", "nowhere.json"]);
+    assert_eq!(unreadable.code, 126, "{}{}", unreadable.out, unreadable.err);
+}
+
+#[test]
 fn check_says_how_the_code_is_spread_what_repeats_and_what_goes_in_circles_at_any_commit() {
     let s = Sandbox::project(PROFILE);
     let first = s.git(&["rev-parse", "HEAD"]).trim().to_string();

@@ -10,7 +10,7 @@ Every command accepts `-C DIR`. Exit codes are the contract:
 
 `forjen run` returns the exit code of the command it ran.
 
-## `forjen check [--fresh] [--head REV] [--json]`
+## `forjen check [--fresh] [--head REV] [--coverage FILE] [--json]`
 
 Reads the repository and reports: stacks, the commands it found (none is run), the kinds of
 verification that are missing, code size per language, debt (what is over its limits today), hotspots
@@ -23,6 +23,11 @@ read the directory. `--fresh` analyzes every file again instead of reusing the a
 `--head REV` reads the repository as it was at that commit, from git, without checking it out: the
 same report for any point of the history (how recent the changes of a hotspot are is still counted
 from the current history).
+
+`--coverage FILE` (coverage.py JSON or LCOV) adds to the debt the functions whose complexity against
+their coverage is over the `crap` limit, in product code. A report that names none of the measured
+files is said, not read as "nothing is risky". What every session of an agent carries here is always
+reported, by file: see `session-load` in `forjen explain`.
 
 ## `forjen init [--mode versioned|local] [--agents a,b] [--dry-run] [--yes]`
 

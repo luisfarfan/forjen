@@ -45,6 +45,12 @@ fn choose(root: &Path, flag: Option<&PathBuf>, declared: &str) -> Result<Option<
     safe::resolve(root, declared).map(Some).map_err(|why| format!("[coverage]: {why}"))
 }
 
+/// One report given on the command line, for a reading of the repository that judges no change.
+pub fn given(root: &Path, path: &Path) -> Result<Report, String> {
+    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    read(path, &real.to_string_lossy())
+}
+
 fn read(path: &Path, root: &str) -> Result<Report, String> {
     let shown = path.display();
     let meta = std::fs::metadata(path).map_err(|e| format!("coverage report {shown}: {e}"))?;
