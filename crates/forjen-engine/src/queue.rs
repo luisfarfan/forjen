@@ -441,8 +441,9 @@ mod tests {
         assert!(first.cores >= 1 && first.total_mb.is_some(), "{first:?}");
         let again = fresh_host(store.conn(), dir.path(), &real_machine()).unwrap();
         assert_eq!(again.at, first.at, "a fresh sample is shared, not taken again");
-        // A time read back from the ledger is the time that was written, to the last digit.
-        for at in [1796704826.5673585_f64, 1796704826.5673583, 0.1 + 0.2, 1e-7, 4503599627370497.5] {
+        // The ledger keeps the sample as JSON: a time must come back from JSON as it went in, to the
+        // last digit, or the comparison above fails once in a while.
+        for at in [1796704826.5673585_f64, 1796704826.5673583, 0.1 + 0.2, 1e-7, 1e15 + 0.3] {
             let read: f64 = serde_json::from_str(&serde_json::to_string(&at).unwrap()).unwrap();
             assert_eq!(read.to_bits(), at.to_bits(), "{at}");
         }

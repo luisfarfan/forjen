@@ -138,22 +138,27 @@ fn imported(raw: &str, from: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// A rule's front matter ties it to some paths: it names at least one, none of them is every file, and
-/// it does not ask to be applied always. Anything else is read in every session.
-fn tied_to_paths(text: &str) -> bool {
+/// A rule's front matter ties it to some paths: under the key its own tool reads (`paths` in
+/// `.claude/rules/`, `globs` in `.cursor/rules/`) it names at least one pattern, none of them is every
+/// file, and it does not ask to be applied always. Anything else is read in every session: when in
+/// doubt a rule is counted, because the mistake that matters is counting nothing for what is carried.
+fn tied_to_paths(path: &str, text: &str) -> bool {
     let Some(front) = front_matter(text) else {
         return false;
     };
-    if field(front, "alwaysApply").is_some_and(|value| value.trim() == "true") {
+    let plain = |value: &str| value.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+    if field(front, "alwaysApply").is_some_and(|value| matches!(plain(&value).as_str(), "true" | "yes" | "on")) {
         return false;
     }
-    let Some(value) = field(front, "paths").or_else(|| field(front, "globs")) else {
+    let key = if path.starts_with(".cursor/") { "globs" } else { "paths" };
+    let Some(value) = field(front, key) else {
         return false;
     };
-    let everything = ["**", "*", "**/*", "**/**"];
+    // `**`, `./**`, `**/*.*`: a pattern made only of wildcards, separators and dots names no file in particular.
+    let everything = |pattern: &str| pattern.chars().all(|c| matches!(c, '*' | '/' | '.'));
     let mut patterns =
         value.split([',', ' ', '\t', '[', ']']).map(|part| part.trim_matches(['"', '\'', '-'])).filter(|part| !part.is_empty()).peekable();
-    patterns.peek().is_some() && patterns.all(|pattern| !everything.contains(&pattern))
+    patterns.peek().is_some() && patterns.all(|pattern| !everything(pattern))
 }
 
 /// The files `text` imports (`@path`), as paths of the repository.
@@ -179,7 +184,7 @@ pub fn session_load(paths: &[String], read: &dyn Fn(&str) -> Option<String>) -> 
     let mut out: BTreeMap<String, u64> = BTreeMap::new();
     let mut waiting: Vec<(String, usize)> = paths.iter().filter(|p| ALWAYS.contains(&p.as_str())).map(|p| (p.clone(), 0)).collect();
     for path in paths.iter().filter(|p| RULE_DIRS.iter().any(|dir| p.starts_with(dir))) {
-        if !read(path).is_some_and(|text| tied_to_paths(&text)) {
+        if !read(path).is_some_and(|text| tied_to_paths(path, &text)) {
             waiting.push((path.clone(), 0));
         }
     }
@@ -269,6 +274,11 @@ mod tests {
             (".claude/rules/30-all.md", format!("---\npaths: \"**\"\n---\n{}", "e".repeat(20))),
             (".cursor/rules/always.mdc", format!("---\nglobs:\nalwaysApply: true\n---\n{}", "f".repeat(20))),
             (".cursor/rules/ui.mdc", format!("---\nglobs: src/ui/**, *.css\nalwaysApply: false\n---\n{}", "g".repeat(20))),
+            (".cursor/rules/loud.mdc", "---\nglobs: src/**\nalwaysApply: True\n---\nj".to_string()),
+            (".cursor/rules/quoted.mdc", "---\nglobs: src/**\nalwaysApply: \"true\"\n---\nk".to_string()),
+            (".claude/rules/50-wide.md", "---\npaths: \"./**\", **/*.*\n---\nl".to_string()),
+            (".claude/rules/60-other-key.md", "---\nglobs: src/**\n---\nm".to_string()),
+            (".cursor/rules/other-key.mdc", "---\npaths: src/**\n---\nn".to_string()),
             (".claude/rules/40-more.md", "@../../docs/deep.md\n@./beside.md\n@../../../outside.md\n".to_string()),
             ("docs/deep.md", "h".repeat(70)),
             (".claude/rules/beside.md", "i".repeat(11)),
@@ -294,7 +304,17 @@ mod tests {
         assert_eq!((of(".claude/rules/30-all.md"), of(".cursor/rules/always.mdc"), of(".cursor/rules/ui.mdc")), (Some(40), Some(53), None));
         // An import is walked from the file that holds it, up and down, and never out of the repository.
         assert_eq!((of("docs/deep.md"), of(".claude/rules/beside.md")), (Some(70), Some(11)));
-        assert_eq!(load.len(), 10);
+        // Applied always however it is spelled; a pattern that is every file; the key of the other tool.
+        for carried in [
+            ".cursor/rules/loud.mdc",
+            ".cursor/rules/quoted.mdc",
+            ".claude/rules/50-wide.md",
+            ".claude/rules/60-other-key.md",
+            ".cursor/rules/other-key.mdc",
+        ] {
+            assert!(of(carried).is_some(), "{carried} is read in every session");
+        }
+        assert_eq!(load.len(), 15);
         // A file too large to read is still carried: it counts for at least what could not be read.
         let unread = session_load(&["AGENTS.md".to_string()], &|_| None);
         assert_eq!(unread, vec![("AGENTS.md".to_string(), crate::safe::MAX_FILE_BYTES)]);

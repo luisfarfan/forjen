@@ -144,7 +144,10 @@ verdict the summary of the job.
 
 The base is the newest commit already judged: the newest ancestor of the change whose push run of the
 same workflow passed, on the branch that was pushed (for a pull request, on its target: never on its
-own branch, whose runs execute whatever workflow its author pushed). A push over a red run is therefore judged together with what that run let in, instead
+own branch, whose runs execute whatever workflow its author pushed). That holds as long as the pull
+request cannot change the workflow that calls the action: on `pull_request` the workflow comes from the
+pull request itself, so the hosting service has to hold it (a required workflow or a ruleset, and
+review of changes to `.github/`). A push over a red run is therefore judged together with what that run let in, instead
 of taking it as the new baseline. Without a passing run yet it is what the branch was before the push,
 or where the change left its target. The job needs `permissions: actions: read`; without it the step
 stops with 126 rather than guess. A pull request that brings commits already judged on another branch

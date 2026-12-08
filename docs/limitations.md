@@ -1,4 +1,4 @@
-# Limitations and known gaps (0.1.0)
+# Limitations and known gaps (0.2.0-rc.1)
 
 Stated plainly, so that nobody has to discover them.
 
@@ -46,7 +46,10 @@ Stated plainly, so that nobody has to discover them.
 - `session-load` counts what the agents FORJEN knows load when a session starts (Claude Code, Codex,
   Gemini, Cursor, Copilot), read from the repository: instructions a person keeps outside it (a home
   directory, an organization's settings) are carried too and are not seen, and so is what an import
-  brings from outside the repository.
+  brings from outside the repository. A rule counts as tied to some paths only under the key its own
+  tool reads, and anything doubtful is counted as carried.
+- `dead-pointer` knows a pointer by the file that holds it: renaming an instruction file that already
+  pointed to nothing reports those pointers as new.
 - In an Astro component the frontmatter and the scripts are analyzed; expressions inside the markup are
   not (the markup counts for the size of the file and for the names it uses). A script tag that shares
   its line with other markup is read as markup.
