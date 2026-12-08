@@ -29,9 +29,17 @@ pub struct HostSample {
     pub cpu_ticks: Option<CpuTicks>,
     /// Share of the CPU in use between this sample and the one before it.
     pub cpu_busy: Option<f64>,
-    /// Linux: share of the last ten seconds some task was stalled on memory. macOS: 0, 0.5 or 1 for the
-    /// normal, warning and critical levels.
+    /// Memory pressure from 0 to 1, where 1 is critical. Linux: every task stalled on memory for a
+    /// tenth of the last ten seconds reads 1, and less in proportion. macOS: 0, 0.5 or 1 for the normal,
+    /// warning and critical levels the system reports.
     pub pressure: Option<f64>,
+    /// Memory held by tmpfs and shared segments: it cannot be reclaimed until someone deletes it.
+    pub shared_mb: Option<u64>,
+    /// Kills for memory the kernel has counted, in the memory limit this process lives under or on
+    /// the whole machine.
+    pub oom_kills: Option<u64>,
+    /// When that count was last seen to rise.
+    pub oom_seen_at: Option<f64>,
     pub limited_by: String,
     pub unknown: Vec<String>,
 }
@@ -223,11 +231,14 @@ pub mod linux {
         Some(CpuTicks { total, idle: total.saturating_sub(used), source: format!("cgroup/{cores}") })
     }
 
+    /// Percent of the last ten seconds in which every task was stalled on memory that counts as critical.
+    const CRITICAL_STALL: f64 = 10.0;
+
     fn pressure(proc: &Path) -> Option<f64> {
         let text = read(&proc.join("pressure/memory"))?;
-        let some = text.lines().find(|line| line.starts_with("some "))?;
-        let avg10: f64 = some.split_whitespace().find_map(|part| part.strip_prefix("avg10="))?.parse().ok()?;
-        Some(avg10 / 100.0)
+        let full = text.lines().find(|line| line.starts_with("full "))?;
+        let avg10: f64 = full.split_whitespace().find_map(|part| part.strip_prefix("avg10="))?.parse().ok()?;
+        Some((avg10 / CRITICAL_STALL).min(1.0))
     }
 
     pub fn fill(host: &mut HostSample, proc: &Path, cgroup: &Path) {
@@ -237,8 +248,13 @@ pub mod linux {
             host.total_mb = meminfo(&text, "MemTotal");
             host.available_mb = meminfo(&text, "MemAvailable");
             host.swap_used_mb = meminfo(&text, "SwapTotal").zip(meminfo(&text, "SwapFree")).map(|(total, free)| total.saturating_sub(free));
+            host.shared_mb = meminfo(&text, "Shmem");
         }
         host.pressure = pressure(proc);
+        host.oom_kills = oom_kills(proc, cgroup).or_else(|| host_oom_kills(proc));
+        let optional = [("memory pressure", host.pressure.is_none()), ("kills for memory", host.oom_kills.is_none())];
+        host.unknown
+            .extend(optional.iter().filter(|(_, absent)| *absent).map(|(name, _)| format!("{name} (not reported here: not part of admission)")));
         host.cpu_ticks = host_ticks(proc);
         apply(host, &limits(proc, cgroup));
     }
@@ -317,6 +333,7 @@ pub mod macos {
             _ => None,
         });
         host.unknown.push("CPU use (the load average is used instead)".into());
+        host.unknown.push("kills for memory and shared memory (macOS does not count them: not part of admission)".into());
     }
 }
 
@@ -340,7 +357,7 @@ mod tests {
             "MemTotal:       16384000 kB\nMemAvailable:    8192000 kB\nSwapTotal:       2048000 kB\nSwapFree:        1024000 kB\n",
         );
         write(root, "proc/stat", "cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 1 1 1\n");
-        write(root, "proc/pressure/memory", "some avg10=12.50 avg60=1.00 avg300=0.10 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+        write(root, "proc/pressure/memory", "some avg10=12.50 avg60=1.00 avg300=0.10 total=1\nfull avg10=2.50 avg60=0.00 avg300=0.00 total=0\n");
     }
 
     #[test]
@@ -353,7 +370,7 @@ mod tests {
         let mut host = HostSample { cores: 8, at: 100.0, ..HostSample::default() };
         linux::fill(&mut host, &dir.path().join("proc"), &dir.path().join("cg"));
         assert_eq!((host.boot.as_str(), host.load1, host.total_mb, host.available_mb), ("boot-1", Some(3.5), Some(16000), Some(8000)));
-        assert_eq!((host.swap_used_mb, host.pressure, host.cores), (Some(1000), Some(0.125), 8));
+        assert_eq!((host.swap_used_mb, host.pressure, host.cores), (Some(1000), Some(0.25), 8), "a quarter of the way to critical");
         assert_eq!(host.cpu_ticks, Some(CpuTicks { total: 1000, idle: 800, source: "proc".into() }));
         assert_eq!(host.limited_by, "");
     }

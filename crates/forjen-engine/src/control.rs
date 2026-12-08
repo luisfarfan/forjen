@@ -195,6 +195,8 @@ pub fn host_view(sample: &HostSample) -> HostView {
         swap_used_mb: sample.swap_used_mb,
         disk_free_mb: sample.disk_free_mb,
         pressure: sample.pressure,
+        shared_mb: sample.shared_mb,
+        oom_kills: sample.oom_kills,
         limited_by: sample.limited_by.clone(),
         unknown: sample.unknown.clone(),
     }

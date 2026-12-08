@@ -414,8 +414,15 @@ pub struct HostView {
     pub swap_used_mb: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_free_mb: Option<u64>,
+    /// From 0 to 1, where 1 is critical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<f64>,
+    /// Memory in tmpfs and shared segments, which cannot be reclaimed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_mb: Option<u64>,
+    /// Kills for memory the kernel has counted since it started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oom_kills: Option<u64>,
     /// The limits of the container or VM this process is in, when it is in one.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub limited_by: String,

@@ -79,9 +79,28 @@ fn interactive_limit(host: &HostSample, occupied: f64, swap: u64, total: u64) ->
     if busy { limit.min(2) } else { limit }
 }
 
+/// Memory so short that nothing may start, whoever is waiting for it: the kernel just killed for
+/// memory, or the system says its pressure is critical.
+fn critical(host: &HostSample, config: &Config) -> Option<String> {
+    let since_kill = host.oom_seen_at.map(|seen| host.at - seen).filter(|age| (0.0..config.oom_cooldown_secs as f64).contains(age));
+    if let Some(age) = since_kill {
+        let left = config.oom_cooldown_secs as f64 - age;
+        return Some(format!("critical memory pressure: the kernel killed a process for memory; waiting {left:.0}s more"));
+    }
+    let pressure = host.pressure.filter(|pressure| *pressure >= config.pressure_limit)?;
+    Some(match (pressure >= 1.0, cfg!(target_os = "macos")) {
+        (true, true) => "critical memory pressure reported by macOS".into(),
+        (true, false) => "critical memory pressure: tasks are stalled waiting for memory".into(),
+        (false, _) => "memory pressure is above the admission limit".into(),
+    })
+}
+
 /// The conditions of the machine as a whole, before counting who holds what.
 fn machine_allows(host: &HostSample, config: &Config, profile: &Profile, swap: u64, total: u64) -> Result<(), Decision> {
     let wait = |reason: &str| Err(Decision::Wait(reason.to_string()));
+    if let Some(reason) = critical(host, config) {
+        return Err(Decision::Wait(reason));
+    }
     let ceiling = f64::from((host.cores * 2).max(2));
     if host.load1.is_some_and(|load| load > ceiling) {
         return wait("host load is above the admission limit");
@@ -94,9 +113,6 @@ fn machine_allows(host: &HostSample, config: &Config, profile: &Profile, swap: u
     }
     if swap as f64 > total as f64 * config.swap_limit {
         return wait("swap pressure is above the admission limit");
-    }
-    if host.pressure.is_some_and(|pressure| pressure >= config.pressure_limit) {
-        return wait("memory pressure is above the admission limit");
     }
     if host.cpu_ticks.is_some() && host.cpu_busy.is_none() {
         return wait("waiting for a fresh CPU utilization sample");
@@ -207,6 +223,11 @@ pub fn capacity(host: &HostSample, config: &Config, running: &[Held], outside: O
     }
     if outside.silent_peer {
         return Decision::Wait("another engine on this machine did not report its reservations".into());
+    }
+    let shared_full = host.shared_mb.is_some_and(|shared| shared as f64 > total as f64 * config.shared_memory_limit);
+    if shared_full && !running.is_empty() {
+        // Waiting with nothing running would wait for ever: what fills it may not be ours to remove.
+        return Decision::Wait("tmpfs and shared memory are above the admission limit: one job at a time until it is freed".into());
     }
     let promised = running.iter().map(|held| held.memory_mb.saturating_sub(held.occupied_mb)).sum::<u64>() + outside.resources_mb + outside.peers_mb;
     let room = Room {
@@ -443,11 +464,49 @@ mod tests {
         let swapping = HostSample { swap_used_mb: Some(25 * GIB), ..host() };
         assert_eq!(decide(&swapping, &config, &[], "heavy"), wait("swap pressure is above the admission limit"));
         assert_eq!(decide(&swapping, &config, &[], "interactive"), Decision::Start(1), "a person is waiting on it");
-        let pressed = HostSample { pressure: Some(0.6), ..host() };
-        assert_eq!(decide(&pressed, &config, &[], "heavy"), wait("memory pressure is above the admission limit"));
+        let warned = HostSample { pressure: Some(0.5), ..host() };
+        assert_eq!(decide(&warned, &config, &[], "heavy"), Decision::Start(4), "a warning is not critical: the reservations decide");
+        let stricter = Config { pressure_limit: 0.5, ..Config::default() };
+        assert_eq!(decide(&warned, &stricter, &[], "heavy"), wait("memory pressure is above the admission limit"));
         let full = HostSample { disk_free_mb: Some(100), ..host() };
         assert_eq!(decide(&full, &config, &[], "heavy"), wait("disk space is below the admission limit"));
         assert_eq!(decide(&full, &config, &[], "interactive"), wait("disk space is below the admission limit"));
+    }
+
+    #[test]
+    fn critical_memory_pressure_holds_every_profile_until_it_passes() {
+        let config = Config::default();
+        let critical = HostSample { pressure: Some(1.0), ..host() };
+        for name in ["heavy", "interactive", "test-suite"] {
+            let Decision::Wait(reason) = decide(&critical, &config, &[], name) else { panic!("{name} started under critical pressure") };
+            assert!(reason.starts_with("critical memory pressure"), "{reason}");
+        }
+        // A kill by the kernel holds everything for the cooldown, counted from when it was seen.
+        let killed = |ago: f64| HostSample { at: 1000.0, oom_kills: Some(3), oom_seen_at: Some(1000.0 - ago), ..host() };
+        for name in ["heavy", "interactive"] {
+            assert_eq!(
+                decide(&killed(20.0), &config, &[], name),
+                wait("critical memory pressure: the kernel killed a process for memory; waiting 100s more")
+            );
+        }
+        assert_eq!(decide(&killed(120.0), &config, &[], "heavy"), Decision::Start(4), "the cooldown is over");
+        assert_eq!(
+            decide(&HostSample { oom_kills: Some(3), ..host() }, &config, &[], "heavy"),
+            Decision::Start(4),
+            "a count nobody saw rise says nothing about now"
+        );
+    }
+
+    #[test]
+    fn memory_that_cannot_be_reclaimed_makes_runs_go_one_at_a_time() {
+        let config = Config::default();
+        let full = HostSample { shared_mb: Some(20 * GIB), ..host() };
+        assert_eq!(decide(&full, &config, &[], "heavy"), Decision::Start(4), "with nothing running one may start, or the queue would never move");
+        let one = Held { run: "a".into(), workers: 1, memory_mb: 1024, ..Held::default() };
+        let Decision::Wait(reason) = decide(&full, &config, std::slice::from_ref(&one), "heavy") else { panic!("two at a time") };
+        assert!(reason.starts_with("tmpfs and shared memory are above the admission limit"), "{reason}");
+        let below = HostSample { shared_mb: Some(16 * GIB), ..host() };
+        assert!(matches!(decide(&below, &config, &[one], "heavy"), Decision::Start(_)));
     }
 
     #[test]

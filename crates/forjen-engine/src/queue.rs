@@ -41,6 +41,13 @@ pub fn fresh_host(conn: &Connection, disk: &Path, measure: &Sampler) -> Result<H
         return Ok(sample.clone());
     }
     let mut host = measure(disk);
+    // A kill for memory is dated when its count is seen to rise, and remembered from sample to sample.
+    let same_boot = previous.as_ref().filter(|sample| sample.boot == host.boot);
+    let rose = same_boot.and_then(|sample| sample.oom_kills).zip(host.oom_kills).is_some_and(|(before, now)| now > before);
+    host.oom_seen_at = if rose { Some(host.at) } else { host.oom_seen_at.or(same_boot.and_then(|sample| sample.oom_seen_at)) };
+    if rose {
+        let _ = store::incident(conn, None, "oom-kill-seen", serde_json::json!({ "count": host.oom_kills }));
+    }
     let comparable = previous.filter(|sample| sample.boot == host.boot && host.at - sample.at <= TICKS_MAX_AGE);
     if let (Some(before), Some(ticks)) = (comparable.as_ref().and_then(|sample| sample.cpu_ticks.as_ref()), host.cpu_ticks.as_ref()) {
         host.cpu_busy = host::cpu_busy(before, ticks);

@@ -138,9 +138,16 @@ pub struct Config {
     /// Memory that stays free for the rest of the machine, for background and for interactive work.
     pub memory_floor_mb: u64,
     pub interactive_floor_mb: u64,
-    /// No background run starts with more than this share of memory in swap, or this much pressure.
+    /// No background run starts with more than this share of memory in swap.
     pub swap_limit: f64,
+    /// Nothing starts at this much memory pressure or more, on a scale where 1 is critical. Lower it
+    /// to also wait at the warning level of macOS (0.5).
     pub pressure_limit: f64,
+    /// Nothing starts for this long after the kernel was seen to kill a process for memory.
+    pub oom_cooldown_secs: u64,
+    /// With more than this share of memory in tmpfs and shared segments, runs go one at a time: that
+    /// memory cannot be reclaimed, and whatever fills it may not be this engine's to remove.
+    pub shared_memory_limit: f64,
     pub min_disk_free_mb: u64,
     pub queue_timeout_secs: u64,
     /// `terminate`: processes of a run whose supervisor died are stopped once their ownership is
@@ -166,7 +173,9 @@ impl Default for Config {
             memory_floor_mb: 4096,
             interactive_floor_mb: 3072,
             swap_limit: 0.5,
-            pressure_limit: 0.5,
+            pressure_limit: 1.0,
+            oom_cooldown_secs: 120,
+            shared_memory_limit: 0.35,
             min_disk_free_mb: 2048,
             queue_timeout_secs: 1800,
             orphans: "terminate".into(),

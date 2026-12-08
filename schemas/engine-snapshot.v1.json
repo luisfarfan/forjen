@@ -230,14 +230,33 @@
             "null"
           ]
         },
+        "oom_kills": {
+          "description": "Kills for memory the kernel has counted since it started.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "platform": {
           "default": "",
           "type": "string"
         },
         "pressure": {
+          "description": "From 0 to 1, where 1 is critical.",
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "shared_mb": {
+          "description": "Memory in tmpfs and shared segments, which cannot be reclaimed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
