@@ -914,6 +914,83 @@ fn a_pack_chooses_what_each_repository_gets_and_keeps_its_versions() {
 }
 
 #[test]
+fn a_pack_version_never_changes_and_each_replacement_is_whole() {
+    let s = Sandbox::new();
+    let source = |n: &str, version: &str, body: &str| {
+        let dir = s.dir.path().join(format!("pack-{n}"));
+        fs::create_dir_all(dir.join("rules")).unwrap();
+        fs::write(dir.join("pack.toml"), format!("name = \"house\"\nversion = \"{version}\"\nlicense = \"private\"\n")).unwrap();
+        fs::write(dir.join("rules/style.md"), body).unwrap();
+        dir.to_string_lossy().into_owned()
+    };
+    let add = |dir: &str| s.forjen(&["pack", "add", dir]);
+    assert_eq!(add(&source("a", "1.0.0", "A\n")).code, 0);
+    assert_eq!(add(&source("b", "1.1.0", "B\n")).code, 0);
+    let reused = add(&source("c", "1.0.0", "C\n"));
+    assert!(reused.code != 0 && reused.err.contains("meant other contents"), "{}", reused.err);
+
+    // What was kept is read-only, and a copy changed after it was kept is never restored.
+    let history = s.home().join("pack-history/house");
+    let kept = fs::read_dir(&history).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("1.0.0-")).unwrap().path();
+    let file = kept.join("rules/style.md");
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
+    let mut writable = fs::metadata(&file).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    writable.set_readonly(false);
+    fs::set_permissions(&file, writable).unwrap();
+    fs::write(&file, "tampered\n").unwrap();
+    let back = s.forjen(&["pack", "rollback", "house", "--to", "1.0.0"]);
+    assert!(back.code != 0 && back.err.contains("changed after it was kept"), "{}", back.err);
+    assert!(s.forjen(&["pack", "history", "house"]).out.contains("damaged"));
+    fs::write(&file, "A\n").unwrap();
+    assert_eq!(s.forjen(&["pack", "rollback", "house", "--to", "1.0.0"]).code, 0);
+
+    // A replacement stopped between its renames leaves the previous pack aside, and it comes back.
+    let packs = s.home().join("packs");
+    fs::rename(packs.join("house"), packs.join(".house.old")).unwrap();
+    let show = s.forjen(&["pack", "show", "house"]);
+    assert_eq!(show.code, 0, "{}", show.err);
+    assert!(show.out.contains("1.0.0"), "{}", show.out);
+    assert!(!s.forjen(&["pack", "list"]).out.contains(".house"), "what is set aside is not a pack");
+
+    // Several adds at once take turns: each is whole, the others are kept.
+    let dirs: Vec<String> = (0..6).map(|n| source(&format!("p{n}"), &format!("2.0.{n}"), &format!("P{n}\n"))).collect();
+    let running: Vec<_> = dirs
+        .iter()
+        .map(|dir| {
+            std::process::Command::new(env!("CARGO_BIN_EXE_forjen"))
+                .args(["pack", "add", dir])
+                .env("FORJEN_HOME", s.home())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in running {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let installed = fs::read_to_string(packs.join("house/rules/style.md")).unwrap();
+    let version = fs::read_to_string(packs.join("house/pack.toml")).unwrap();
+    let n = installed.trim().trim_start_matches('P');
+    assert!(version.contains(&format!("2.0.{n}")), "the installed rule and manifest are of one version: {version} {installed}");
+    let listed = s.forjen(&["pack", "history", "house"]).out;
+    for other in (0..6).filter(|o| o.to_string() != n) {
+        assert!(listed.contains(&format!("2.0.{other}")), "2.0.{other} was kept: {listed}");
+    }
+    assert!(fs::read_dir(&packs).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".new")));
+
+    // A file a pack cannot hold is named, not left out.
+    let binary = source("bin", "3.0.0", "D\n");
+    fs::create_dir_all(format!("{binary}/skills/a/assets")).unwrap();
+    fs::write(format!("{binary}/skills/a/SKILL.md"), "---\nname: a\ndescription: d\n---\n").unwrap();
+    fs::write(format!("{binary}/skills/a/assets/logo.png"), [0x89, 0x50, 0x4e, 0x47, 0x00]).unwrap();
+    let refused = add(&binary);
+    assert!(refused.code != 0 && refused.err.contains("skills/a/assets/logo.png"), "{}", refused.err);
+}
+
+#[test]
 fn a_fleet_says_where_each_repository_stands_and_updates_those_that_lag() {
     let s = Sandbox::new();
     let pack = s.dir.path().join("pack");

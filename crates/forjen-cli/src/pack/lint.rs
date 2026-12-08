@@ -7,7 +7,7 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::pack::{Level, LintFinding, LintReport, PackManifest, Receiver, Status};
-use forjen_engine::redact::Redactor;
+use forjen_engine::redact::{Redactor, Shape};
 use forjen_lab::evaluate::{MAX_DESCRIPTION, front_matter};
 use forjen_lab::similarity;
 
@@ -66,7 +66,10 @@ fn pointers(all: &BTreeMap<String, String>, files: &[PackFile], out: &mut Vec<Li
         let base = format!("skills/{}/", file.name);
         for (line, raw) in forjen_static::instructions::dead(&path, &file.text, &|p| all.contains_key(p) || all.contains_key(&format!("{base}{p}"))) {
             let first = raw.trim_start_matches("./").split('/').next().unwrap_or("");
-            if OWN_DIRS.contains(&first) || raw.starts_with("./") {
+            // `scripts/x.py` may be the repository's: it is the skill's own only when the skill keeps a
+            // directory of that name, or says `./`.
+            let own = OWN_DIRS.contains(&first) && all.keys().any(|p| p.starts_with(&format!("{base}{first}/")));
+            if own || raw.starts_with("./") {
                 out.push(finding(Level::Error, &format!("{path}:{line}"), format!("points to {raw}, which the pack does not hold")));
             }
         }
@@ -78,13 +81,12 @@ fn secrets(all: &BTreeMap<String, String>, out: &mut Vec<LintFinding>) {
     for (path, text) in all {
         let mut redactor = Redactor::new(&[], std::iter::empty());
         for (index, line) in text.lines().enumerate() {
-            if redactor.line(0, line) != line {
-                out.push(finding(
-                    Level::Error,
-                    &format!("{path}:{}", index + 1),
-                    "looks like a secret (the value is not shown): keep it out of the pack",
-                ));
-            }
+            let (level, message) = match redactor.shape(0, line) {
+                None => continue,
+                Some(Shape::Credential) => (Level::Error, "holds a credential (the value is not shown): keep it out of the pack"),
+                Some(Shape::Named) => (Level::Warning, "names a secret beside a value that does not look like one: check that it is not one"),
+            };
+            out.push(finding(level, &format!("{path}:{}", index + 1), message));
         }
     }
 }

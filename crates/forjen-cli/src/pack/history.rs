@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use forjen_contract::exit;
-use forjen_static::{packs, safe};
+use forjen_static::packs;
 use serde::{Deserialize, Serialize};
 
 use crate::context;
@@ -51,15 +51,40 @@ fn stored(name: &str, version: &str, sha: &str) -> PathBuf {
 }
 
 /// Puts a version aside, once.
+/// A kept copy as it is on disk, if it is still exactly what was kept.
+fn kept(name: &str, version: &str, sha: &str) -> Result<BTreeMap<String, String>, String> {
+    let place = stored(name, version, sha);
+    let files = super::source::read(&place).map_err(|why| format!("the kept copy of {name} {version} cannot be read: {why}"))?;
+    if identity(&files) != sha {
+        return Err(format!("the kept copy of {name} {version} is not what was kept: it was changed after it was kept"));
+    }
+    Ok(files)
+}
+
+/// Keeps a version once, whole and read-only: written apart, then renamed into place. A copy already
+/// kept is checked, never written over.
 fn keep(name: &str, files: &BTreeMap<String, String>, event: &str) -> Result<(), String> {
     let (version, sha) = (version_of(files), identity(files));
     let place = stored(name, &version, &sha);
-    if !place.exists() {
+    if place.exists() {
+        kept(name, &version, &sha)?;
+    } else {
+        let staging = dir(name).join(format!(".{version}-{}.{}", &sha[..12], std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
         for (path, text) in files {
-            crate::materialize::write_atomic(&place.join(path), text.as_bytes())?;
+            let file = staging.join(path);
+            crate::materialize::write_atomic(&file, text.as_bytes())?;
+            read_only(&file)?;
         }
+        std::fs::rename(&staging, &place).map_err(|e| format!("{}: {e}", place.display()))?;
     }
     note(name, &Entry { at: context::now(), version, sha256: sha, event: event.into() })
+}
+
+fn read_only(path: &std::path::Path) -> Result<(), String> {
+    let mut permissions = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Before a pack is replaced: a change needs a new version, and the version replaced is kept.
@@ -74,6 +99,13 @@ pub fn before_replacing(name: &str, current: &BTreeMap<String, String>, next: &B
     if was == will {
         return Err(format!(
             "pack {name} {was} is on this machine with other contents: give the new contents a new version (the lock of each repository records it, and going back needs them apart)"
+        ));
+    }
+    let sha = identity(next);
+    if let Some(other) = entries(name).iter().find(|e| e.version == will && e.sha256 != sha) {
+        return Err(format!(
+            "pack {name} {will} meant other contents on this machine ({}): a version once given is never given to other contents",
+            &other.sha256[..12.min(other.sha256.len())]
         ));
     }
     keep(name, current, "replaced")?;
@@ -92,13 +124,15 @@ pub fn list(name: &str) -> Result<i32, String> {
     let current = super::local_pack(name)?;
     println!("{name} {} (installed, {})", version_of(&current), &identity(&current)[..12]);
     for entry in entries(name).iter().rev() {
-        println!("  {}  {} ({})  {}", entry.at, entry.version, &entry.sha256[..12.min(entry.sha256.len())], entry.event);
+        let state = if entry.event == "restored" || kept(name, &entry.version, &entry.sha256).is_ok() { "" } else { "  (kept copy damaged)" };
+        println!("  {}  {} ({})  {}{state}", entry.at, entry.version, &entry.sha256[..12.min(entry.sha256.len())], entry.event);
     }
     Ok(exit::PASS)
 }
 
 /// Brings back a version kept before: the newest other than the installed one, or `to`.
 pub fn rollback(name: &str, to: Option<&str>) -> Result<i32, String> {
+    let _turn = super::turn()?;
     let current = super::local_pack(name)?;
     let installed = identity(&current);
     let target = entries(name)
@@ -106,14 +140,7 @@ pub fn rollback(name: &str, to: Option<&str>) -> Result<i32, String> {
         .rev()
         .find(|e| e.sha256 != installed && to.is_none_or(|v| v == e.version))
         .ok_or_else(|| format!("no other version of {name} was kept on this machine{}", to.map(|v| format!(" as {v}")).unwrap_or_default()))?;
-    let place = stored(name, &target.version, &target.sha256);
-    let files: BTreeMap<String, String> = safe::walk(&place, &|_| false)
-        .into_iter()
-        .filter_map(|path| safe::read_text(&place, &path, safe::MAX_FILE_BYTES).map(|text| (path, text)))
-        .collect();
-    if identity(&files) != target.sha256 {
-        return Err(format!("the kept copy of {name} {} is not what was kept: refused", target.version));
-    }
+    let files = kept(name, &target.version, &target.sha256).map_err(|why| format!("{why}: refused"))?;
     super::validate_pack(&files)?;
     keep(name, &current, "rolled back from")?;
     super::replace(name, &files)?;

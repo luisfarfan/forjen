@@ -139,6 +139,12 @@ fn entry_holds(group: &str, name: &str, entry: &Distribution) -> Result<(), Stri
     if entry.consumers.is_empty() {
         return Err(format!("pack.toml: [{group}.{name}] has no consumers (`_all` for every repository)"));
     }
+    if group != "skills" && !entry.agents.is_empty() && !entry.agents.iter().any(|a| a == "claude") {
+        return Err(format!(
+            "pack.toml: [{group}.{name}] is only for {}, which reads no {group} of its own: no repository would receive it",
+            entry.agents.join(", ")
+        ));
+    }
     if entry.critical && entry.status == Status::Retired {
         return Err(format!("pack.toml: [{group}.{name}] is critical and retired: a person decides one or the other"));
     }
@@ -212,5 +218,8 @@ mod tests {
         let both = "[skills.a]\nstatus = \"retired\"\nused_by = [\"b\"]\n[skills.b]\nstatus = \"retired\"\n";
         assert!(validate(&manifest(both), &files).is_ok(), "retired together");
         assert!(validate(&manifest("[skills.a]\nstatus = \"retired\"\ncritical = true\n"), &files).unwrap_err().contains("critical"));
+        let rule = BTreeMap::from([("rules/style.md".to_string(), String::new())]);
+        let codex_only = validate(&manifest("[rules.style]\nagents = [\"codex\"]\n"), &rule).unwrap_err();
+        assert!(codex_only.contains("no repository would receive it"), "a rule nobody can read is said, not dropped: {codex_only}");
     }
 }

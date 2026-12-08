@@ -24,22 +24,54 @@ pub(crate) fn packs_dir() -> PathBuf {
     context::home().join("packs")
 }
 
+/// A pack installed on this machine, read whole: a file in it that cannot be read is an error, never a
+/// file left out.
 pub(crate) fn local_pack(name: &str) -> Result<BTreeMap<String, String>, String> {
     let name = safe::relative(name).map_err(|_| format!("{name:?} is not a pack name"))?;
+    if name.starts_with('.') {
+        return Err(format!("{name:?} is not a pack name"));
+    }
     let dir = packs_dir().join(name);
-    let files = safe::walk(&dir, &|_| false);
-    if files.is_empty() {
+    if !dir.is_dir() {
+        recover(name)?;
+    }
+    if !dir.is_dir() {
         return Err(format!("no pack named {name:?} on this machine"));
     }
-    Ok(files.into_iter().filter_map(|path| safe::read_text(&dir, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))).collect())
+    source::read(&dir)
 }
 
 /// The names of the local packs of this machine.
 pub fn list_names() -> Vec<String> {
-    let mut names: Vec<String> =
-        std::fs::read_dir(packs_dir()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut names: Vec<String> = std::fs::read_dir(packs_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
     names.sort();
     names
+}
+
+/// One change at a time to the packs of this machine, across processes: two `pack add`, a `pack save`
+/// and a rollback started together would each replace what the other is writing.
+pub(crate) fn turn() -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(packs_dir()).map_err(|e| format!("{}: {e}", packs_dir().display()))?;
+    crate::harness::exclusive(&packs_dir().join(".lock"), "changing the packs of this machine")
+}
+
+fn aside(name: &str, what: &str) -> PathBuf {
+    packs_dir().join(format!(".{name}.{what}"))
+}
+
+/// A replacement that stopped between its two renames left the previous pack aside: it is put back.
+fn recover(name: &str) -> Result<(), String> {
+    let (dir, old) = (packs_dir().join(name), aside(name, "old"));
+    if !dir.exists() && old.is_dir() {
+        std::fs::rename(&old, &dir).map_err(|e| format!("{}: {e}", old.display()))?;
+    }
+    Ok(())
 }
 
 pub fn list() -> Result<i32, String> {
@@ -137,21 +169,37 @@ pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_c
 
 fn install_pack(files: &BTreeMap<String, String>) -> Result<String, String> {
     let manifest = validate_pack(files)?;
-    let current = local_pack(&manifest.name).unwrap_or_default();
+    let _turn = turn()?;
+    let current = if packs_dir().join(&manifest.name).exists() || aside(&manifest.name, "old").exists() {
+        local_pack(&manifest.name)?
+    } else {
+        BTreeMap::new()
+    };
     if history::before_replacing(&manifest.name, &current, files)? {
         replace(&manifest.name, files)?;
     }
     Ok(manifest.name)
 }
 
-/// Puts these files where the pack of that name lives, in place of what was there.
+/// Puts these files where the pack of that name lives, in place of what was there, whole or not at all:
+/// they are written apart, then take its place by renames. Called with the packs' turn held.
 pub(crate) fn replace(name: &str, files: &BTreeMap<String, String>) -> Result<(), String> {
-    let dir = packs_dir().join(name);
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (dir, staging, old) = (packs_dir().join(name), aside(name, "new"), aside(name, "old"));
+    recover(name)?;
+    for leftover in [&staging, &old] {
+        if leftover.exists() {
+            std::fs::remove_dir_all(leftover).map_err(|e| format!("{}: {e}", leftover.display()))?;
+        }
     }
     for (path, text) in files {
-        crate::materialize::write_atomic(&dir.join(path), text.as_bytes())?;
+        crate::materialize::write_atomic(&staging.join(path), text.as_bytes())?;
+    }
+    if dir.exists() {
+        std::fs::rename(&dir, &old).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::rename(&staging, &dir).map_err(|e| format!("{}: {e}", staging.display()))?;
+    if old.exists() {
+        std::fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
     }
     Ok(())
 }

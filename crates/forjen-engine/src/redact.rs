@@ -87,6 +87,45 @@ impl Redactor {
     }
 }
 
+/// What a line that would be masked holds, for text people wrote (a pack, a guide) rather than output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// A value in the shape of a credential: a known token format, a key block, a password in a URL, a
+    /// value the environment holds as a secret, or a long random value beside a secret's name.
+    Credential,
+    /// A secret's name beside a value that does not look like one (a path, a placeholder, a word).
+    Named,
+}
+
+impl Redactor {
+    /// What the line holds that `line` would mask, if anything. Prose names secrets often; only a value
+    /// that looks like one is a credential.
+    pub fn shape(&mut self, stream: usize, line: &str) -> Option<Shape> {
+        if self.line(stream, line) == line {
+            return None;
+        }
+        let named = &self.keep_name[..KEEP_NAME.len() - 1];
+        let credential = line.contains(KEY_OPENS.0)
+            || self.literals.iter().any(|literal| line.contains(literal.as_str()))
+            || self.whole.iter().any(|pattern| pattern.is_match(line))
+            || self.keep_name[KEEP_NAME.len() - 1].is_match(line)
+            || named.iter().any(|pattern| pattern.captures_iter(line).any(|found| random(found.get(0).map_or("", |m| m.as_str()), &found[1])));
+        Some(if credential { Shape::Credential } else { Shape::Named })
+    }
+}
+
+/// A value that reads like a generated secret: long, letters and digits mixed, nothing of a path, a
+/// placeholder or a sentence.
+fn random(matched: &str, name: &str) -> bool {
+    let value = matched.strip_prefix(name).unwrap_or(matched).trim().trim_matches(|c| c == '"' || c == '\'');
+    let value = value.rsplit(char::is_whitespace).next().unwrap_or(value);
+    value.len() >= 16
+        && value.chars().any(|c| c.is_ascii_digit())
+        && value.chars().any(|c| c.is_ascii_alphabetic())
+        && !value.contains(['/', '.', '$', '<', '{', '`'])
+        && value.chars().all(|c| c.is_ascii_graphic())
+}
+
 /// Keeps the first group (what names the secret) and a closing `@` when the pattern captured one.
 fn mask_after_name(found: &regex::Captures<'_>) -> String {
     let closing = found.get(2).map(|m| m.as_str()).filter(|text| *text == "@").unwrap_or("");
@@ -96,6 +135,21 @@ fn mask_after_name(found: &regex::Captures<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prose_that_names_a_secret_is_told_from_a_credential() {
+        let mut r = Redactor::new(&[], std::iter::empty());
+        // Values are built here so that no line of this file is itself in the shape of a credential.
+        let random = "9f8e7d6c".repeat(3);
+        assert_eq!(r.shape(0, "plain text"), None);
+        assert_eq!(r.shape(0, "the tokens live in token: `lib/tokens.css`"), Some(Shape::Named));
+        assert_eq!(r.shape(0, "send Authorization: Bearer $TOKEN"), Some(Shape::Named));
+        assert_eq!(r.shape(0, &format!("{}: {}", "password", "correct-horse")), Some(Shape::Named), "words are not a generated secret");
+        assert_eq!(r.shape(0, &format!("{} = {random}", "api_key")), Some(Shape::Credential));
+        assert_eq!(r.shape(0, &format!("Authorization: Bearer {random}")), Some(Shape::Credential));
+        assert_eq!(r.shape(0, &format!("postgres://app:{}@db:5432/app", "pw")), Some(Shape::Credential));
+        assert_eq!(r.shape(0, &format!("key {}{}", "gh", "p_".to_string() + &"a".repeat(24))), Some(Shape::Credential));
+    }
 
     fn redactor() -> Redactor {
         let env = vec![

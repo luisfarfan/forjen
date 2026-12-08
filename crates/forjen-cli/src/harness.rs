@@ -303,8 +303,8 @@ impl Apply<'_> {
     }
 }
 
-/// How long a command waits for another that is changing the same repository's files.
-const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a command waits for another that is changing the same files.
+pub const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// One change at a time to what FORJEN manages in a repository: two installs or updates started
 /// together (two agents opening sessions, a hook and a person) would each plan against files the other
@@ -313,18 +313,19 @@ const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 pub fn turn(ctx: &Ctx) -> Result<std::fs::File, String> {
     let dir = ctx.repo_state();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join("harness.lock");
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    exclusive(&dir.join("harness.lock"), "changing this repository's files")
+}
+
+/// Holds the lock file at `path` alone, waiting for another forjen at most `TURN_WAIT`.
+pub fn exclusive(path: &std::path::Path, doing: &str) -> Result<std::fs::File, String> {
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let started = std::time::Instant::now();
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
             Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < TURN_WAIT => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(format!(
-                    "another forjen has been changing this repository's files for {}s: nothing was changed here",
-                    TURN_WAIT.as_secs()
-                ));
+                return Err(format!("another forjen has been {doing} for {}s: nothing was changed", TURN_WAIT.as_secs()));
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(format!("{}: {e}", path.display())),
         }
