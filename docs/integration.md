@@ -211,9 +211,9 @@ those runs have not seen instead of on everything since the last release.
 ```yaml
 - uses: actions/checkout@<sha>
   with: { fetch-depth: 0 }
-- uses: luisfarfan/forjen@v0.2.1          # pin a tag or a commit
+- uses: luisfarfan/forjen@v0.3.0          # pin a tag or a commit
   with:
-    version: v0.2.1
+    version: v0.3.0
     sha256: 6f1c…                             # optional: the archive must be exactly this one
     fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
     coverage: coverage.json                   # optional: the report the suite already wrote
@@ -240,8 +240,8 @@ and its inputs, not each command.
 **Installing a pinned release** (the repository is public, so nothing needs a token or the GitHub CLI):
 
 ```sh
-scripts/install.sh v0.2.1
-FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.2.1
+scripts/install.sh v0.3.0
+FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.3.0
 ```
 
 The script downloads the archive and the checksum its release publishes with `curl`, checks the archive
