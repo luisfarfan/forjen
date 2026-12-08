@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use forjen_contract::profile::Profile;
+use forjen_contract::report::ProfileUsed;
 use forjen_static::policy_delta::PROFILE_FILE;
 use forjen_static::vcs::Repo;
 
@@ -14,6 +15,39 @@ pub struct Ctx {
     pub repo: Option<Repo>,
     /// The repository root, or the directory the command was started in when there is no repository.
     pub root: PathBuf,
+}
+
+/// A profile named on the command line, and the bytes it must have when whoever names it knows them.
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    pub path: Option<PathBuf>,
+    pub sha256: Option<String>,
+}
+
+/// The profile a command judges with, and which one it was: read once, so what is reported is what
+/// was used.
+pub struct Chosen {
+    pub profile: Profile,
+    pub used: ProfileUsed,
+}
+
+fn sha256_of(text: &str) -> String {
+    forjen_static::packs::sha256_hex(text.as_bytes())
+}
+
+/// Reads the profile a caller named. With `sha256`, the file must be exactly those bytes: one that was
+/// rewritten after its caller wrote it is refused, not obeyed.
+pub fn read_given(path: &Path, sha256: Option<&str>) -> Result<Chosen, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let found = sha256_of(&text);
+    if let Some(wanted) = sha256.filter(|wanted| !wanted.eq_ignore_ascii_case(&found)) {
+        return Err(format!(
+            "{} is not the profile that was asked for: its SHA-256 is {found}, not {wanted}. Nothing was judged with it",
+            path.display()
+        ));
+    }
+    let profile = Profile::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Chosen { profile, used: ProfileUsed { source: "given".into(), sha256: found } })
 }
 
 impl Ctx {
@@ -33,6 +67,38 @@ impl Ctx {
         match forjen_static::safe::read_text(&self.root, PROFILE_FILE, forjen_static::safe::MAX_FILE_BYTES) {
             Some(text) => Profile::from_toml(&text).map(Some).map_err(|e| format!("{PROFILE_FILE}: {e}")),
             None => self.local_profile(),
+        }
+    }
+
+    /// The profile a command that runs the project's commands judges with. One named on the command
+    /// line is the only one read: the repository must keep none of its own, since that one would be
+    /// the profile of any other command here, and a local profile is not looked at. Without a name:
+    /// the repository's own, else the local one.
+    pub fn chosen(&self, given: &Given) -> Result<Option<Chosen>, String> {
+        let Some(path) = &given.path else {
+            return self.own_or_local();
+        };
+        if self.root.join(PROFILE_FILE).symlink_metadata().is_ok() {
+            return Err(format!(
+                "this repository has its own {PROFILE_FILE}, which is the profile of every command here: --profile is for a repository that keeps none. Nothing was read from {}",
+                path.display()
+            ));
+        }
+        read_given(path, given.sha256.as_deref()).map(Some)
+    }
+
+    fn own_or_local(&self) -> Result<Option<Chosen>, String> {
+        let chosen = |text: &str, source: &str, name: &str| {
+            let profile = Profile::from_toml(text).map_err(|e| format!("{name}: {e}"))?;
+            Ok(Some(Chosen { profile, used: ProfileUsed { source: source.into(), sha256: sha256_of(text) } }))
+        };
+        if let Some(text) = forjen_static::safe::read_text(&self.root, PROFILE_FILE, forjen_static::safe::MAX_FILE_BYTES) {
+            return chosen(&text, "repository", PROFILE_FILE);
+        }
+        let path = self.local_profile_path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => chosen(&text, "local", &path.display().to_string()),
+            Err(_) => Ok(None),
         }
     }
 

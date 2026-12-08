@@ -23,6 +23,23 @@
       ],
       "type": "object"
     },
+    "ProfileUsed": {
+      "description": "Which profile a command judged with: where it came from and the SHA-256 of the bytes it read, so\nthat whoever asked can check it is the one it meant.",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`repository`: the repository's own `forjen.toml`. `local`: the one local mode keeps beside the\ngit data. `given`: the file named with `--profile`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "Survivor": {
       "description": "A mutant the tests did not notice.",
       "properties": {
@@ -178,6 +195,17 @@
         "$ref": "#/$defs/MissingFunction"
       },
       "type": "array"
+    },
+    "profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileUsed"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The profile that declared the functions, the scores and the tests. Absent when none was read."
     },
     "schema": {
       "format": "uint32",

@@ -40,14 +40,18 @@ const NOT_APPROVED: &str = "the commands this repository declares are not approv
 
 pub struct Args {
     pub base: Option<String>,
+    /// The profile named on the command line, when one was.
+    pub given: context::Given,
     pub json: bool,
 }
 
 pub fn run(ctx: &Ctx, args: Args) -> Result<i32, String> {
     let started = Instant::now();
-    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
+    // Read once: what is approved, planned, judged and reported is this one profile.
+    let context::Chosen { profile, used } = ctx.chosen(&args.given)?.ok_or("no profile here: forjen init")?;
     let mut mutation = profile.mutation.clone().unwrap_or_default();
     let mut report = skeleton(ctx, args.base.as_deref())?;
+    report.profile = Some(used);
     let dropped = govern(ctx, &report.base, &mut mutation)?;
     if let Err(why) = execute(ctx, &profile, &mutation, &mut report) {
         report.error = Some(why);
@@ -118,6 +122,7 @@ fn skeleton(ctx: &Ctx, base: Option<&str>) -> Result<MutationReport, String> {
         tool: Tool { name: "forjen".into(), version: VERSION.into() },
         head,
         base,
+        profile: None,
         targets: Vec::new(),
         missing: Vec::new(),
         score: None,

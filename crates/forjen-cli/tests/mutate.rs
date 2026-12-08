@@ -385,3 +385,90 @@ fn a_change_is_not_judged_by_a_score_it_lowered_nor_spared_a_function_it_stopped
     // Without a base there is nothing to compare with: the profile at hand is the whole story.
     assert_eq!(lab.mutate(&[]).code, 0);
 }
+
+/// A repository that keeps no profile of its own, a strict profile outside it and a lenient one, with the
+/// same commands, where local mode keeps its profile. Returns the lab and the path of the strict one.
+fn lab_judged_from_outside() -> (Lab, String) {
+    let lab = Lab::new(STOCK, WEAK, &["take"]);
+    lab.git(&["rm", "-q", "forjen.toml"]);
+    lab.commit("chore: keep no profile here");
+    let strict = profile("stock.py", &["take"]);
+    let given = lab.dir.path().join("given.toml");
+    fs::write(&given, &strict).unwrap();
+    lab.write(".git/forjen/forjen.toml", &strict.replace("min_score = 0.8", "min_score = 0.0"));
+    (lab, given.to_string_lossy().into_owned())
+}
+
+/// Approves the commands of the profile at `given` by their fingerprint, and returns its SHA-256.
+fn approve_given(lab: &Lab, given: &str) -> String {
+    let shown = lab.forjen(&["trust", "--profile", given, "--json"]).json();
+    let approved = lab.forjen(&["trust", "--profile", given, "--fingerprint", shown["fingerprint"].as_str().unwrap()]);
+    assert_eq!(approved.code, 0, "{}{}", approved.out, approved.err);
+    assert_eq!(shown["profile"]["source"], "given");
+    shown["profile"]["sha256"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_profile_named_on_the_command_line_judges_alone_and_the_report_says_which() {
+    if !python3() {
+        return;
+    }
+    let (lab, given) = lab_judged_from_outside();
+    let sha = approve_given(&lab, &given);
+    assert_eq!(sha.len(), 64);
+    let ran = lab.forjen(&["mutate", "--json", "--profile", &given, "--profile-sha256", &sha]);
+    assert_eq!(ran.code, 1, "the strict profile judged: {}{}", ran.out, ran.err);
+    let report = ran.json();
+    assert_eq!(report["profile"], serde_json::json!({"source": "given", "sha256": sha}));
+    assert_eq!(row(&report, "take")["score"].as_f64(), Some(0.444));
+    // Without the name, the profile local mode keeps is the one read: same commands, same approval,
+    // and a score that asks for nothing.
+    let lenient = lab.forjen(&["mutate", "--json"]);
+    assert_eq!(lenient.code, 0, "{}{}", lenient.out, lenient.err);
+    assert_eq!(lenient.json()["profile"]["source"], "local");
+}
+
+#[test]
+fn a_given_profile_that_is_not_the_bytes_asked_for_is_refused_before_anything_runs() {
+    if !python3() {
+        return;
+    }
+    let (lab, given) = lab_judged_from_outside();
+    let sha = approve_given(&lab, &given);
+    // Somebody rewrites the file after its SHA-256 was taken: same commands, no score asked.
+    let lenient = fs::read_to_string(&given).unwrap().replace("min_score = 0.8", "min_score = 0.0");
+    fs::write(&given, lenient).unwrap();
+    for command in [vec!["mutate", "--json"], vec!["trust", "--json"], vec!["verify", "--static", "--json"]] {
+        let mut args = command.clone();
+        args.extend(["--profile", &given, "--profile-sha256", &sha]);
+        let ran = lab.forjen(&args);
+        assert_eq!(ran.code, 126, "{command:?}: {}{}", ran.out, ran.err);
+        assert!(format!("{}{}", ran.out, ran.err).contains("is not the profile that was asked for"), "{command:?}: {}{}", ran.out, ran.err);
+    }
+    assert_eq!(lab.runs(), 0, "nothing of the project ran");
+    let unchecked = lab.forjen(&["mutate", "--json", "--profile", &given]);
+    assert_eq!(unchecked.code, 0, "without a SHA-256 the file is taken as it is: {}{}", unchecked.out, unchecked.err);
+}
+
+#[test]
+fn a_repository_with_its_own_profile_is_not_judged_by_one_given_from_outside() {
+    if !python3() {
+        return;
+    }
+    let lab = Lab::new(STOCK, STRONG, &["take"]);
+    let given = lab.dir.path().join("given.toml");
+    fs::write(&given, profile("stock.py", &["take"])).unwrap();
+    let given = given.to_string_lossy().into_owned();
+    for command in ["mutate", "trust"] {
+        let ran = lab.forjen(&[command, "--json", "--profile", &given]);
+        assert_eq!(ran.code, 126, "{command}: {}{}", ran.out, ran.err);
+        assert!(ran.err.contains("has its own forjen.toml"), "{command}: {}", ran.err);
+    }
+    // One that appears in the working tree without being committed is the same case.
+    let (lab, given) = lab_judged_from_outside();
+    let sha = approve_given(&lab, &given);
+    lab.write("forjen.toml", &profile("stock.py", &["take"]).replace("min_score = 0.8", "min_score = 0.0"));
+    let ran = lab.forjen(&["mutate", "--json", "--profile", &given, "--profile-sha256", &sha]);
+    assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
+    assert_eq!(lab.runs(), 0);
+}

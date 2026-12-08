@@ -19,6 +19,7 @@ pub struct Args {
 }
 
 fn judge(ctx: &Ctx, commit: &str, parent: &str, subject: &str, profile: Option<PathBuf>) -> BacktestCommit {
+    let profile = context::Given { path: profile, sha256: None };
     let opts = Options { static_only: true, head: Some(commit.to_string()), base: Some(parent.to_string()), profile, ..Options::default() };
     let report = Verifier { ctx, exec: &Never, home: context::home(), opts, record: &Alone }.verify();
     let mut by_rule: BTreeMap<String, u32> = BTreeMap::new();

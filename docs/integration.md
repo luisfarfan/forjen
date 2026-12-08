@@ -220,6 +220,23 @@ those runs have not seen instead of on everything since the last release.
     args: --fresh                             # optional: anything else `forjen verify` takes
 ```
 
+**A pipeline that keeps the policy outside the repository.** When the repository commits no `forjen.toml`
+and the pipeline generates the profile, name the file and its SHA-256 on every command, so that the
+profile judged is provably the one the pipeline wrote, whatever else is on the runner:
+
+```sh
+sha="$(sha256sum "$profile" | cut -d' ' -f1)"       # or have the generator print it
+forjen verify --static --profile "$profile" --profile-sha256 "$sha" --base "$base" --json
+fingerprint="$(forjen trust --profile "$profile" --profile-sha256 "$sha" --json | jq -r .fingerprint)"
+forjen trust --profile "$profile" --profile-sha256 "$sha" --fingerprint "$fingerprint"
+forjen mutate --profile "$profile" --profile-sha256 "$sha" --base "$base" --json   # .profile.sha256 == $sha
+```
+
+`mutate` and `trust` read nothing else: not the profile local mode keeps, and a `forjen.toml` that appears
+in the working tree stops them (exit `126`) instead of being obeyed. Approving a fingerprint the pipeline
+computed itself is a decision of whoever owns the pipeline: what a person reviewed is then the generator
+and its inputs, not each command.
+
 **Installing a pinned release** (the repository is public, so nothing needs a token or the GitHub CLI):
 
 ```sh

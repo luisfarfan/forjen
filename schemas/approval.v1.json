@@ -1,4 +1,23 @@
 {
+  "$defs": {
+    "ProfileUsed": {
+      "description": "Which profile a command judged with: where it came from and the SHA-256 of the bytes it read, so\nthat whoever asked can check it is the one it meant.",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`repository`: the repository's own `forjen.toml`. `local`: the one local mode keeps beside the\ngit data. `given`: the file named with `--profile`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "sha256"
+      ],
+      "type": "object"
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Whether the commands a profile declares are approved on this machine: `forjen trust --json`.",
   "properties": {
@@ -21,6 +40,17 @@
     "how": {
       "description": "How the approval in force was given: `terminal`, `yes` or `pinned`. Empty when there is none or\nwhen it predates this record.",
       "type": "string"
+    },
+    "profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileUsed"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The profile whose commands these are."
     },
     "schema": {
       "format": "uint32",

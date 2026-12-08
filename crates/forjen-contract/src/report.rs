@@ -8,6 +8,16 @@ use crate::evidence::{Certification, CheckResult, Scope};
 use crate::finding::Finding;
 use crate::profile::CheckDecl;
 
+/// Which profile a command judged with: where it came from and the SHA-256 of the bytes it read, so
+/// that whoever asked can check it is the one it meant.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct ProfileUsed {
+    /// `repository`: the repository's own `forjen.toml`. `local`: the one local mode keeps beside the
+    /// git data. `given`: the file named with `--profile`.
+    pub source: String,
+    pub sha256: String,
+}
+
 /// The static gate replayed over a stretch of history (`forjen backtest`).
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct BacktestReport {
