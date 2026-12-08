@@ -3,8 +3,9 @@
 
 use std::io::IsTerminal;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use forjen_contract::evidence::CheckResult;
 use forjen_contract::exec::{ExecOutcome, ExecSpec, ExecStatus, Executor};
@@ -24,14 +25,30 @@ const TAIL_BYTES: usize = 64 * 1024;
 
 /// Set when FORJEN is asked to end: the runs it waits for are cancelled and it starts no other.
 pub static STOP: AtomicBool = AtomicBool::new(false);
+/// When it was first asked.
+static ASKED_AT: OnceLock<Instant> = OnceLock::new();
 /// Runs this process is waiting for.
 static WAITING_FOR: AtomicUsize = AtomicUsize::new(0);
+/// One request to end can arrive more than once: a signal sent to the whole process group reaches
+/// FORJEN directly and again through a parent that hands on what it receives. Within this long of the
+/// first it is the same request, not somebody insisting.
+const SAME_REQUEST: Duration = Duration::from_secs(1);
 
-/// Notes an interrupt. True when nothing is running and the process may end at once; otherwise the
-/// runs in flight are being cancelled and the command ends when they have cleaned up.
+/// Notes an interrupt. True when the process may end at once: the first request with nothing running,
+/// or one that insists, later than an echo of the first would come. Otherwise the runs in flight are
+/// being cancelled and the command ends when they have cleaned up and it has reported; an echo of the
+/// first request changes nothing, also when it arrives after the last run ended and before the report.
 pub fn interrupted() -> bool {
+    let mut first = false;
+    let asked = *ASKED_AT.get_or_init(|| {
+        first = true;
+        Instant::now()
+    });
     STOP.store(true, Ordering::Relaxed);
-    WAITING_FOR.load(Ordering::Relaxed) == 0
+    if first {
+        return WAITING_FOR.load(Ordering::Relaxed) == 0;
+    }
+    asked.elapsed() >= SAME_REQUEST
 }
 
 pub fn stopping() -> bool {

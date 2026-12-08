@@ -38,7 +38,7 @@ Writes a profile (if there is none) and the files each agent reads. Shows the pl
 terminal it needs `--yes`. Existing files are extended (a marked block, a hook entry), never replaced;
 a file FORJEN does not own is kept and reported. See [harness.md](harness.md).
 
-## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE] [--coverage FILE [--base-coverage FILE] [--only-coverage]] [--json]`
+## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE [--profile-sha256 HEX]] [--coverage FILE [--base-coverage FILE] [--only-coverage]] [--json]`
 
 The verdict on the current change: uncommitted work if there is any, else `HEAD`, against the
 merge-base with the integration branch.
@@ -52,6 +52,10 @@ merge-base with the integration branch.
   FORJEN with another gate before adopting it.
 - `--profile FILE`: the profile to use where the repository has none of its own, instead of the one
   local mode keeps. A repository's own `forjen.toml` always wins.
+- `--profile-sha256 HEX` (with `--profile`): the SHA-256 the file must have. A file with other bytes is
+  not read as a profile: the verdict is *unable to judge* (exit `126`). For a pipeline that generates the
+  profile and must be sure the one judged is the one it wrote. The file is checked whenever it is named,
+  also where the repository's own profile is the one that judges.
 - `--base REV`: compare with this commit.
 - `--coverage FILE`: also judge `crap` and `diff-coverage` with this coverage report (coverage.py JSON,
   or LCOV; the format is told from the first character). Without a report coverage is not judged.
@@ -72,7 +76,7 @@ line (an error when it blocks, a warning when it is noted), and the verdict, the
 checks are appended to the summary of the job. With `--json` only the summary is written: the output
 stays one document.
 
-## `forjen mutate [--base REV] [--json]`
+## `forjen mutate [--base REV] [--profile FILE [--profile-sha256 HEX]] [--json]`
 
 Selective mutation testing of the critical functions the profile declares under `[mutation]` (see
 [profile.md](profile.md#mutation-testing)). For each function FORJEN breaks the code one small way at a
@@ -96,6 +100,16 @@ passes, the tests did not notice the break (the mutant *survived*).
 - The commands are the repository's own, so `forjen mutate` refuses (exit `126`, nothing runs) until
   they are approved, like `verify`. The `test` of each target is part of what `forjen trust` shows and
   fingerprints.
+- Which profile judges: the repository's own `forjen.toml`, else the one local mode keeps beside the git
+  data. `--profile FILE` names it instead, for a repository that keeps none of its own: the file is read
+  once and it alone declares the functions, the scores and the tests; the local profile is not looked at,
+  and neither is a `forjen.toml` the base commit had (what a base declared governs a repository's own
+  profile, which a change can lower; a profile named from outside is not the change's to lower).
+  A repository that has a `forjen.toml` in its working tree, committed or not, is not judged by another:
+  with `--profile` the command refuses (exit `126`, nothing runs) instead of choosing between the two.
+  `--profile-sha256 HEX` also requires the file to have exactly those bytes, so a file rewritten after
+  its author wrote it is refused, not obeyed. The report says which profile judged (`profile.source`:
+  `repository`, `local` or `given`, and `profile.sha256`), so whoever asked can check it.
 - Every distinct `test` runs once without a mutant first (the baseline). If it fails, nothing can be
   judged: exit `126`. A mutant gets `10 × baseline + 5 s`; one that hangs or times out counts as killed.
   A mutant that makes the file stop parsing is skipped and not counted (`skipped` in the report).
@@ -123,7 +137,7 @@ document order, and on each node the operators in the order the definition lists
 Exit `0` if the tree of `REV` (default `HEAD`) has a certification on record, `1` if not. The same tree
 reached through a rebase or a merge is the same certification.
 
-## `forjen trust [--yes] [--fingerprint ID] [--revoke] [--json]`
+## `forjen trust [--yes] [--fingerprint ID] [--profile FILE [--profile-sha256 HEX]] [--revoke] [--json]`
 
 Lists the commands the profile would run, with the fingerprint that identifies exactly those commands,
 and records your approval for this repository on this machine. The approval ends when any command,
@@ -143,7 +157,11 @@ The approval is a person's, and who may give it depends on who asks:
 - An agent is recognised by the marker it sets in its environment. A person who works through an agent
   approves in a terminal of their own.
 - `--json` alone approves nothing: it prints the state (`approval` schema: fingerprint, whether it is
-  approved, how and when, the commands) and exits 0 when approved, 1 when not.
+  approved, how and when, the commands, and which profile they are of) and exits 0 when approved, 1 when
+  not.
+- `--profile FILE [--profile-sha256 HEX]` shows and approves the commands of that file, under the same
+  rules as `forjen mutate --profile`: for a repository that keeps no profile of its own, and refused
+  (exit `126`) where it has one or where the file is not the bytes asked for.
 - Every approval, withdrawal and refused attempt is appended to `approvals.jsonl` in FORJEN's home, with
   who asked and how. See the [threat model](threat-model.md) for what this does and does not prevent.
 
@@ -204,7 +222,10 @@ as they are.
 Exit code: the command's own when it ran; `75` no room within the wait (also: stopped to give way to
 memory pressure, when the machine's `under_pressure` is `"shed"`), `124` time limit, `125` rejected or
 lost, `126` could not start, `143` cancelled, `130` interrupted. While it waits, the reason
-is printed once each time it changes. Ctrl-C cancels the run and stops everything it started.
+is printed once each time it changes. Ctrl-C, `SIGTERM` or `SIGHUP` cancels the run and stops everything
+it started; `forjen run` still waits for that and writes its report (exit `130`). Asked again, it leaves at
+once without the report, and the run is cancelled all the same. The same request heard twice within a
+second (a signal sent to the whole process group and handed on by a parent) counts once.
 
 ## `forjen runs list|show|explain|logs|export|import|observe|cancel|prune|sync|current`
 

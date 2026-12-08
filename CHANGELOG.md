@@ -6,6 +6,38 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
+A pipeline can now name the profile that judges and prove it is the one it wrote, and a request to stop
+that arrives twice still ends with the run's report. The ledger and every document keep their `schema`:
+a queue is shared by 0.2.1 and 0.3.0 without migration, and the two documents that changed only gained an
+optional field.
+
+### Added
+
+- **`forjen mutate --profile FILE [--profile-sha256 HEX]`** and the same two options on **`forjen trust`**,
+  for a repository that keeps no profile of its own. The file is read once and it alone declares the
+  functions, the scores and the tests: the profile local mode keeps beside the git data is not looked at,
+  nor one the base commit had, and a `forjen.toml` in the working tree, committed or not, stops the command (exit `126`, nothing runs)
+  instead of being obeyed or silently ignored. With `--profile-sha256` a file that does not hash to the
+  value is refused. This closes the window a pipeline had between writing a profile where `mutate` would
+  find it and running `mutate`: whatever rewrites a file on the runner meanwhile, with the same commands
+  and so the same fingerprint, and a lower score or fewer functions, no longer decides the judgement.
+- `forjen verify --profile FILE` takes `--profile-sha256 HEX` too. The file is still used only where the
+  repository has no profile of its own.
+- The `mutation-report` and the `approval` documents say which profile they are about: `profile.source`
+  (`repository`, `local` or `given`) and `profile.sha256`, the digest of the bytes that were read. The
+  field is optional: documents of 0.2 still parse.
+
+### Changed
+
+- **A request to stop that reaches `forjen` twice within a second counts once.** A signal sent to a whole
+  process group reaches `forjen run` directly and again through a parent that hands on what it receives;
+  the second used to end the client at once, with the run cancelled and no report written. Now the run is
+  cancelled, cleaned up and reported as with one signal (exit `130`, `state: cancelled` in the report),
+  also when the echo arrives after the run ended and before the report is written. A second request more
+  than a second after the first still ends at once.
+
 ## [0.2.1] - 2026-12-08
 
 0.2.0 was tagged but its release was never completed: the tests of one platform failed on the defect

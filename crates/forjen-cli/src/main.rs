@@ -101,6 +101,9 @@ enum Command {
         /// Use this profile where the repository has none.
         #[arg(long, value_name = "FILE")]
         profile: Option<PathBuf>,
+        /// The SHA-256 the file given with --profile must have: anything else is refused.
+        #[arg(long = "profile-sha256", value_name = "HEX", requires = "profile")]
+        profile_sha256: Option<String>,
         /// Judge CRAP and the coverage of the changed lines with this report (coverage.py JSON or LCOV).
         #[arg(long, value_name = "FILE")]
         coverage: Option<PathBuf>,
@@ -119,6 +122,12 @@ enum Command {
         /// Mutate only the declared functions this change edits, compared with this commit.
         #[arg(long)]
         base: Option<String>,
+        /// Judge with this profile and no other: for a repository that keeps none of its own.
+        #[arg(long, value_name = "FILE")]
+        profile: Option<PathBuf>,
+        /// The SHA-256 the file given with --profile must have: anything else is refused.
+        #[arg(long = "profile-sha256", value_name = "HEX", requires = "profile")]
+        profile_sha256: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -182,6 +191,13 @@ enum Command {
         /// pipeline, where a person wrote it after reading them.
         #[arg(long, value_name = "ID", conflicts_with = "revoke")]
         fingerprint: Option<String>,
+        /// Show and approve the commands of this profile and no other: for a repository that keeps none
+        /// of its own.
+        #[arg(long, value_name = "FILE", conflicts_with = "revoke")]
+        profile: Option<PathBuf>,
+        /// The SHA-256 the file given with --profile must have: anything else is refused.
+        #[arg(long = "profile-sha256", value_name = "HEX", requires = "profile")]
+        profile_sha256: Option<String>,
         /// The state of the approval as JSON. Alone, it approves nothing: exit 0 when approved, 1 when not.
         #[arg(long)]
         json: bool,
@@ -548,10 +564,10 @@ fn main() {
         Command::Hook { agent, event } => std::process::exit(commands::hook(agent, event)),
         _ => {}
     }
-    // With a run in flight an interrupt cancels it and lets the command finish its report; a second
-    // one, or one with nothing running, ends at once.
+    // With a run in flight an interrupt cancels it and lets the command finish its report; one with
+    // nothing running ends at once, and so does a second one, unless it is the first heard twice.
     let _ = ctrlc::set_handler(|| {
-        if engine::stopping() || engine::interrupted() {
+        if engine::interrupted() {
             std::process::exit(130);
         }
     });
@@ -603,15 +619,21 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
             commands::check(&ctx, json, fresh, &commands::Reading { head: head.as_deref(), coverage: coverage.as_deref() })
         }
         command @ (Command::Init { .. } | Command::Update { .. } | Command::Rollback | Command::Uninstall { .. }) => harness_command(&ctx, command),
-        Command::Verify { base, only, static_only, fresh, head, profile, coverage, base_coverage, only_coverage, json } => {
+        Command::Verify { base, only, static_only, fresh, head, profile, profile_sha256, coverage, base_coverage, only_coverage, json } => {
             let coverage = reports::Flags { head: coverage, base: base_coverage, only: only_coverage };
+            let profile = context::Given { path: profile, sha256: profile_sha256 };
             commands::verify(&ctx, commands::VerifyArgs { base, only, static_only, fresh, head, profile, coverage, json })
         }
-        Command::Mutate { base, json } => mutate::run(&ctx, mutate::Args { base, json }),
+        Command::Mutate { base, profile, profile_sha256, json } => {
+            mutate::run(&ctx, mutate::Args { base, given: context::Given { path: profile, sha256: profile_sha256 }, json })
+        }
         command @ (Command::Measure { .. } | Command::Explain { .. } | Command::Guide { .. } | Command::Schema { .. } | Command::Backtest { .. }) => {
             reading_command(&ctx, command)
         }
-        Command::Trust { yes, revoke, fingerprint, json } => commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, json }),
+        Command::Trust { yes, revoke, fingerprint, profile, profile_sha256, json } => {
+            let given = context::Given { path: profile, sha256: profile_sha256 };
+            commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, given, json })
+        }
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor => commands::doctor(&ctx),
         Command::Pack { command } => pack_command(&ctx, command),

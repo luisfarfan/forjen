@@ -41,7 +41,7 @@ pub struct Options {
     /// Judge this commit instead of what is checked out. Only what can be read from history is judged.
     pub head: Option<String>,
     /// Use this profile where the repository has none, instead of the one local mode keeps.
-    pub profile: Option<std::path::PathBuf>,
+    pub profile: crate::context::Given,
     /// The coverage reports, when the command line names them.
     pub coverage: crate::reports::Flags,
 }
@@ -690,12 +690,9 @@ impl Verifier<'_> {
         };
         let profile_path = [PROFILE_FILE.to_string()];
         // A profile kept outside the repository is the same on both sides of any change.
-        let outside = match &self.opts.profile {
+        let outside = match &self.opts.profile.path {
             None => self.ctx.local_profile()?,
-            Some(path) => {
-                let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                Some(Profile::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?)
-            }
+            Some(path) => Some(crate::context::read_given(path, self.opts.profile.sha256.as_deref())?.profile),
         };
         let head_profile = parse_profile(repo.read(&head, &profile_path)?.get(PROFILE_FILE), "this change")?.or_else(|| outside.clone());
         let declared = head_profile.as_ref().map_or("", |p| p.project.integration_branch.as_str());

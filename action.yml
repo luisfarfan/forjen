@@ -4,7 +4,7 @@
 #       with: { fetch-depth: 0 }            # the gate compares against the base of the change
 #     - uses: luisfarfan/forjen@<tag or sha>
 #       with:
-#         version: v0.2.1
+#         version: v0.3.0
 #         sha256: <the SHA-256 of that release's archive for the runner, to pin what is installed>
 #         fingerprint: <what `forjen trust` shows, pinned here by a person who read the commands>
 #
@@ -32,7 +32,7 @@ inputs:
     description: Path of a forjen binary already on the runner. Empty to download `version`.
     default: ""
   version:
-    description: The release to install, as its tag (v0.2.1). Needed without `binary`.
+    description: The release to install, as its tag (v0.3.0). Needed without `binary`.
     default: ""
   repository:
     description: The repository that publishes the releases.
@@ -91,7 +91,7 @@ runs:
         fi
         case "$FORJEN_VERSION" in
           v[0-9]*) ;;
-          *) echo "::error::forjen: give the release to install as its tag (version: v0.2.1), or a binary"; exit 126 ;;
+          *) echo "::error::forjen: give the release to install as its tag (version: v0.3.0), or a binary"; exit 126 ;;
         esac
         case "$(uname -s)-$(uname -m)" in
           Linux-x86_64) target=x86_64-unknown-linux-gnu ;;

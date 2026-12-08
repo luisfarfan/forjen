@@ -29,7 +29,7 @@ How to fix:
     Fix: return early for the cases that end the function (guard clauses); replace a chain of …
 ```
 
-Status: **0.2.1, before 1.0.** The engine and the CLI are implemented and tested (see
+Status: **0.3.0, before 1.0.** The engine and the CLI are implemented and tested (see
 [What is proven](#what-is-proven)). Use in real projects is just starting; nothing here claims field
 maturity it does not have.
 
@@ -81,10 +81,10 @@ FORJEN is one binary with no runtime to install beside it (no Python, no Node). 
 cargo install --locked --path crates/forjen-cli
 
 # or a pinned release asset, verified against its checksum (the repository is public: no token needed)
-scripts/install.sh v0.2.1
+scripts/install.sh v0.3.0
 
 # the same, and the archive must also be exactly the one whose SHA-256 you pinned
-FORJEN_SHA256=<sha256 of the archive for your platform> scripts/install.sh v0.2.1
+FORJEN_SHA256=<sha256 of the archive for your platform> scripts/install.sh v0.3.0
 ```
 
 The installer needs `curl` and `sha256sum` or `shasum`. In GitHub Actions the same pin is the `sha256` input

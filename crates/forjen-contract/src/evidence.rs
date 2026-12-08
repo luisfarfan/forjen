@@ -100,6 +100,9 @@ pub struct Approval {
     pub how: String,
     pub approved_at: String,
     pub commands: Vec<String>,
+    /// The profile whose commands these are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::report::ProfileUsed>,
 }
 
 /// A record that a full verification passed for an exact tree.

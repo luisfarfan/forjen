@@ -189,7 +189,7 @@ pub struct VerifyArgs {
     pub static_only: bool,
     pub fresh: bool,
     pub head: Option<String>,
-    pub profile: Option<std::path::PathBuf>,
+    pub profile: context::Given,
     pub coverage: crate::reports::Flags,
     pub json: bool,
 }
@@ -258,6 +258,8 @@ pub struct TrustArgs {
     pub yes: bool,
     pub revoke: bool,
     pub fingerprint: Option<String>,
+    /// The profile named on the command line, when one was.
+    pub given: context::Given,
     pub json: bool,
 }
 
@@ -270,7 +272,8 @@ fn asked_and_agreed() -> Result<bool, String> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-fn approval_status(home: &Path, repo: &str, profile: &Profile) -> forjen_contract::evidence::Approval {
+fn approval_status(home: &Path, repo: &str, chosen: &context::Chosen) -> forjen_contract::evidence::Approval {
+    let profile = &chosen.profile;
     let given = trust::given(home, repo, profile);
     forjen_contract::evidence::Approval {
         schema: forjen_contract::SCHEMA,
@@ -279,6 +282,7 @@ fn approval_status(home: &Path, repo: &str, profile: &Profile) -> forjen_contrac
         how: given.as_ref().map(|g| g.how.clone()).unwrap_or_default(),
         approved_at: given.map(|g| g.at).unwrap_or_default(),
         commands: trust::describe(profile),
+        profile: Some(chosen.used.clone()),
     }
 }
 
@@ -334,8 +338,8 @@ pub fn trust_cmd(ctx: &Ctx, args: TrustArgs) -> Result<i32, String> {
     if args.revoke {
         return withdraw_approval(&home, &repo, &asker);
     }
-    let profile = ctx.profile()?.ok_or("no profile here: forjen init")?;
-    let status = approval_status(&home, &repo, &profile);
+    let chosen = ctx.chosen(&args.given)?.ok_or("no profile here: forjen init")?;
+    let status = approval_status(&home, &repo, &chosen);
     let settled = status.approved || status.commands.is_empty();
     let only_asks = args.json && !args.yes && args.fingerprint.is_none();
     if settled || only_asks {
@@ -350,10 +354,10 @@ pub fn trust_cmd(ctx: &Ctx, args: TrustArgs) -> Result<i32, String> {
         println!("Not approved.");
         return Ok(exit::FAIL);
     }
-    trust::grant(&home, &repo, &profile, way.name())?;
+    trust::grant(&home, &repo, &chosen.profile, way.name())?;
     trust::journal(&home, &repo, "approved", way.name(), &asker, &status.fingerprint);
     if args.json {
-        print_state(ctx, &approval_status(&home, &repo, &profile), true)?;
+        print_state(ctx, &approval_status(&home, &repo, &chosen), true)?;
     } else {
         println!("Approved.");
     }

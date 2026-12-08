@@ -211,20 +211,40 @@ those runs have not seen instead of on everything since the last release.
 ```yaml
 - uses: actions/checkout@<sha>
   with: { fetch-depth: 0 }
-- uses: luisfarfan/forjen@v0.2.1          # pin a tag or a commit
+- uses: luisfarfan/forjen@v0.3.0          # pin a tag or a commit
   with:
-    version: v0.2.1
+    version: v0.3.0
     sha256: 6f1c…                             # optional: the archive must be exactly this one
     fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
     coverage: coverage.json                   # optional: the report the suite already wrote
     args: --fresh                             # optional: anything else `forjen verify` takes
 ```
 
+**A pipeline that keeps the policy outside the repository.** When the repository commits no `forjen.toml`
+and the pipeline generates the profile, name the file and its SHA-256 on every command, so that the
+profile judged is provably the one the pipeline wrote, whatever else is on the runner:
+
+```sh
+sha="$(sha256sum "$profile" | cut -d' ' -f1)"       # or have the generator print it
+forjen verify --static --profile "$profile" --profile-sha256 "$sha" --base "$base" --json
+fingerprint="$(forjen trust --profile "$profile" --profile-sha256 "$sha" --json | jq -r .fingerprint)"
+forjen trust --profile "$profile" --profile-sha256 "$sha" --fingerprint "$fingerprint"
+forjen mutate --profile "$profile" --profile-sha256 "$sha" --base "$base" --json   # .profile.sha256 == $sha
+```
+
+`mutate` and `trust` read nothing else: not the profile local mode keeps, and a `forjen.toml` that appears
+in the working tree stops them (exit `126`) instead of being obeyed. `verify` is different: there a
+repository's own `forjen.toml` wins over the file given, in the commits and in a working tree that differs
+from them. A pipeline that owns the policy refuses a repository that has one before it judges
+(`git cat-file -e "$rev:forjen.toml"` for the base and the head, and the file in the working tree). Approving a fingerprint the pipeline
+computed itself is a decision of whoever owns the pipeline: what a person reviewed is then the generator
+and its inputs, not each command.
+
 **Installing a pinned release** (the repository is public, so nothing needs a token or the GitHub CLI):
 
 ```sh
-scripts/install.sh v0.2.1
-FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.2.1
+scripts/install.sh v0.3.0
+FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.3.0
 ```
 
 The script downloads the archive and the checksum its release publishes with `curl`, checks the archive

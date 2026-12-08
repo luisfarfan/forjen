@@ -214,6 +214,12 @@ the base has none. If both exist and differ, each difference is classified:
 
 Deleting the profile is a loosening.
 
+`forjen mutate` and `forjen trust` read one profile. Without `--profile` it is the repository's own
+`forjen.toml` as it is in the working tree, else the one local mode keeps beside the git data. With
+`--profile FILE` it is that file and no other: the option is for a repository that keeps no profile of its
+own, and it is refused where the working tree has one
+([commands.md](commands.md#forjen-mutate---base-rev---profile-file---profile-sha256-hex---json)).
+
 The three that protect evidence and critical code, in detail:
 
 - **A critical function** stops being one only by a decision. Removing a function from

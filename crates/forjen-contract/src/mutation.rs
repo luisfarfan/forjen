@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::report::{Tool, Verdict};
+use crate::report::{ProfileUsed, Tool, Verdict};
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct MutationReport {
@@ -13,6 +13,9 @@ pub struct MutationReport {
     pub head: String,
     /// The commit changed functions are found against. Empty without `--base`: every declared function runs.
     pub base: String,
+    /// The profile that declared the functions, the scores and the tests. Absent when none was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileUsed>,
     pub targets: Vec<TargetReport>,
     /// Declared functions the base had and the head no longer has at their path.
     pub missing: Vec<MissingFunction>,
