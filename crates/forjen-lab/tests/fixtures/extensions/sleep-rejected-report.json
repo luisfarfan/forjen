@@ -1,0 +1,49 @@
+{
+  "night": 1,
+  "accepted": false,
+  "gate_action": "reject",
+  "no_edits_reason": "",
+  "baseline": 0.0,
+  "candidate": 0.0,
+  "n_tasks": 6,
+  "n_sessions": 0,
+  "n_accepted_edits": 0,
+  "n_rejected_edits": 0,
+  "edits": [],
+  "rejected_edits": [],
+  "gate_no_regression": true,
+  "gate_trials": [
+    {
+      "target": "final",
+      "baseline_score": 0.0,
+      "candidate_score": 0.0,
+      "accepted": false,
+      "blocked_by_regression": false,
+      "task_deltas": [
+        {
+          "task_id": "c3",
+          "tags": [],
+          "baseline_score": 0.0,
+          "candidate_score": 0.0,
+          "status": "unchanged",
+          "scores_are_finite": true
+        },
+        {
+          "task_id": "c6",
+          "tags": [],
+          "baseline_score": 0.0,
+          "candidate_score": 0.0,
+          "status": "unchanged",
+          "scores_are_finite": true
+        }
+      ]
+    }
+  ],
+  "skill_groups": [],
+  "notes": [],
+  "staging_dir": "/work/project/.skillopt-sleep/staging/20261208-183002",
+  "staged_skills": [],
+  "adopted": false,
+  "tasks_file": "/work/tasks.json",
+  "tasks_reviewed": true
+}

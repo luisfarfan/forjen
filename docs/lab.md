@@ -165,25 +165,47 @@ One per kind of change: two for the same stage are refused.
 name = "sleep"
 stage = "modify"                  # modify | create | consolidate
 format = "skillopt-sleep"         # skillopt-sleep | skilllens
-command = ["skillopt-sleep", "run", "--project", "{project}", "--tasks", "{tasks}", "--backend", "handoff", "--json"]
+command = ["skillopt-sleep", "run", "--project", "{project}", "--tasks-file", "{tasks}", "--backend", "handoff", "--json"]
 timeout = 3600
-max_tokens = 0                    # passed on as its budget; 0: it may not call a model
+max_tokens = 0                    # 0: it may not call a model (see below)
 env = []                          # variables handed on by name (credentials); nothing else is
 ```
 
 `forjen lab extend NAME --pack P --skill S` (or `--input DIR` for `create`) runs it as a job of the engine
-(`forjen run`, in the queue, with its timeout) with an empty environment but `PATH`, `HOME`, `TMPDIR`,
-the locale, FORJEN's own variables and those it names. It works on copies in
-`$FORJEN_HOME/lab/extend/<time>-<name>/`.
+(`forjen run`, in the queue, with its timeout) with an empty environment but `PATH`, `TMPDIR`, the
+locale, `USER`, FORJEN's own variables and those it names, and with `HOME` set to a directory of the run:
+what it reads and keeps under `~` is the run's, never the person's. Each run works on copies in a
+directory of its own, `$FORJEN_HOME/lab/extend/<time>-<name>/`.
+
+**Budget.** `max_tokens = 0` means the program may not call a model. FORJEN holds it to that before it
+starts, because the programs do not read 0 that way: SkillOpt-Sleep takes a budget of 0 as *no cap*, so
+with `max_tokens = 0` only its backends that call no model are accepted (`handoff`, `mock`); any other is
+refused. SkillLens always calls a model and keeps no budget for a whole run: it is refused with
+`max_tokens = 0`, and with a budget it is bounded only by its timeout (FORJEN says so when it runs).
 
 - **SkillOpt-Sleep** (`skillopt_sleep` in microsoft/SkillOpt) receives the pack's skill copied into a
   project of its own and a tasks file made from the **replay** cases of a suite someone reviewed
-  (`skillopt_sleep.tasks.v1`, `reviewed: true`, FORJEN's splits), with a configuration that changes the
-  skill only (`evolve_memory: false`), gates on held-out cases with no regression, never mines with a
-  model (`llm_mine: false`) and never adopts (`auto_adopt: false`). A change its own gate rejected is no
-  candidate. A staged file must match the digest its manifest pins.
-- **SkillLens** (microsoft/SkillLens) reads what it was given (`--input`) and writes `skill_set.json`;
-  each new skill becomes a `create` proposal.
+  (`skillopt_sleep.tasks.v1`, `reviewed: true`, FORJEN's splits), with a configuration (written where it
+  reads it, `~/.skillopt-sleep/config.json` of the run's home) that changes the skill only
+  (`evolve_memory: false`), gates on held-out cases with no regression, never mines with a model
+  (`llm_mine: false`) and never adopts (`auto_adopt: false`). A change its own gate rejected is no
+  candidate. A staged file must match the digest its manifest pins, and a staging that changes a memory
+  file is refused. With `--backend handoff` it calls no model: it writes its prompts and stops; FORJEN
+  says where the answers go (it does not write them), and `--resume DIR` runs it again in the same
+  directory once they are there. Its gate may move a case FORJEN held out into its training set (it says
+  so); FORJEN's own evaluation judges the candidate again on FORJEN's split.
+- **SkillLens** (microsoft/SkillLens) reads what it was given (`--input`, trajectories in its own format)
+  and writes `skill_set.json` under `<out>/<benchmark>/<run>/`; FORJEN takes the one it wrote and makes each
+  new skill a `create` proposal. It reads credentials from a `.env` beside its own code as well as from
+  the environment: FORJEN cannot keep those from it.
+
+**Versions checked.** The contract above was checked by running the programs, offline, at SkillOpt 0.2.0
+(`1729976294d0`) and SkillLens 0.1.0 (`471e833f4d50`): SkillOpt-Sleep through `forjen lab extend` with its
+`mock` and `handoff` backends (a rejected change, a wait for answers and its resumption, and, run directly
+with tagged tasks, an accepted and staged one, its manifest and digest); SkillLens's `skill_set.json` as
+its own models write it (its extraction needs a model and was not run). What they wrote is kept in
+`crates/forjen-lab/tests/fixtures/extensions/` and read by the tests. Another version may work; it was not
+checked.
 
 What an extension proposes is a proposal like any other: judged again by FORJEN's suites, reviewed by a
 person. Its own score is recorded in the summary and decides nothing. SkillOpt's trainer is not used:

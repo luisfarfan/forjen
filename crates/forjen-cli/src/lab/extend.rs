@@ -12,6 +12,7 @@ use std::process::Command;
 use forjen_contract::exit;
 use forjen_contract::lab::{Author, ProposalKind};
 use forjen_lab::extension::{self, Extension, Extensions};
+use forjen_static::safe;
 
 use super::proposals::{self, New};
 
@@ -35,6 +36,9 @@ fn launch(ext: &Extension, work: &Path, argv: &[String]) -> Result<(i32, String)
         .env_clear()
         .envs(std::env::vars().filter(|(k, _)| keep(k)))
         .env("FORJEN_HOME", crate::context::home())
+        // A home of its own: what it reads and keeps under `~` (SkillOpt-Sleep's configuration and state,
+        // an agent's transcripts) is the work's, never the person's.
+        .env("HOME", work.join("home"))
         .env("FORJEN_LAB_MAX_TOKENS", ext.max_tokens.to_string())
         .args(["run", "--label", &format!("lab-extend-{}", ext.name), "--timeout", &ext.timeout.to_string(), "--"])
         .args(argv)
@@ -86,10 +90,13 @@ fn sleep(ext: &Extension, pack: &str, skill: &str, work: &Path) -> Result<i32, S
         .ok_or_else(|| format!("no suite of cases for {pack}/{skill}: forjen lab suite FILE --pack {pack}"))?;
     let project = work.join("project");
     let skill_path = project.join(".claude/skills").join(skill).join("SKILL.md");
-    crate::materialize::write_atomic(&skill_path, text.as_bytes())?;
     let tasks = extension::sleep_tasks(suite, &project.to_string_lossy(), &skill_path.to_string_lossy())?;
-    super::write_json(&work.join("tasks.json"), &tasks)?;
-    super::write_json(&work.join("home/config.json"), &extension::sleep_config(ext))?;
+    // Resumed, the work is left as its first run wrote it: the answers it waits for are about that.
+    if !work.join("tasks.json").exists() {
+        crate::materialize::write_atomic(&skill_path, text.as_bytes())?;
+        super::write_json(&work.join("tasks.json"), &tasks)?;
+        super::write_json(&work.join("home/.skillopt-sleep/config.json"), &extension::sleep_config(ext))?;
+    }
     let places = BTreeMap::from([
         ("project", project.to_string_lossy().to_string()),
         ("tasks", work.join("tasks.json").to_string_lossy().to_string()),
@@ -104,6 +111,16 @@ fn sleep(ext: &Extension, pack: &str, skill: &str, work: &Path) -> Result<i32, S
         return Ok(exit::UNABLE);
     };
     let outcome = extension::sleep_outcome(&report)?;
+    if let Some((count, answers)) = &outcome.pending {
+        println!(
+            "{} waits for {count} answer(s), one file each in {answers} (its prompts are beside them). FORJEN does not answer them. \
+             Once they are there: forjen lab extend {} --pack {pack} --skill {skill} --resume {}",
+            ext.name,
+            ext.name,
+            work.display()
+        );
+        return Ok(exit::UNABLE);
+    }
     if !outcome.accepted {
         // What an extension printed is shown through the lab's one redaction, like everything it keeps.
         let notes = crate::lab::redactor().line(0, &outcome.notes.join("; "));
@@ -144,8 +161,13 @@ fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path, given: Option<Di
     ]);
     std::fs::create_dir_all(work.join("out")).map_err(|e| e.to_string())?;
     let (code, _) = launch(ext, work, &extension::command(ext, &places))?;
-    let set = std::fs::read_to_string(work.join("out/skill_set.json"))
-        .map_err(|_| format!("{} ended with {code} and wrote no skill_set.json", ext.name))?;
+    // SkillLens writes it under `<out>/<benchmark>/<run>/`: the one it wrote, wherever below.
+    let written: Vec<String> =
+        safe::walk(&work.join("out"), &|_| false).into_iter().filter(|p| p == "skill_set.json" || p.ends_with("/skill_set.json")).collect();
+    let [found] = written.as_slice() else {
+        return Err(format!("{} ended with {code} and wrote {} skill_set.json file(s) where one was expected", ext.name, written.len()));
+    };
+    let set = safe::read_text(&work.join("out"), found, safe::MAX_FILE_BYTES).ok_or_else(|| format!("{found}: not readable"))?;
     let mut made = 0;
     for (name, files) in extension::skilllens_skills(&set)? {
         if existing.contains_key(&format!("skills/{name}/SKILL.md")) {
@@ -173,10 +195,51 @@ fn lens(ext: &Extension, pack: &str, input: &Path, work: &Path, given: Option<Di
     Ok(exit::PASS)
 }
 
-pub fn run(name: &str, pack: &str, skill: Option<&str>, input: Option<&Path>, given: Option<Distribution>) -> Result<i32, String> {
+/// The directory of a run to resume: one of the lab's own, of this extension.
+fn resumed(name: &str, dir: &Path) -> Result<PathBuf, String> {
+    let all = super::dir().join("extend").canonicalize().map_err(|e| e.to_string())?;
+    let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    let named = dir.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&format!("-{name}")));
+    if dir.parent() != Some(all.as_path()) || !named {
+        return Err(format!("{} is not a run of {name} in {}", dir.display(), all.display()));
+    }
+    Ok(dir)
+}
+
+/// A directory no other run has: two runs in one second each get their own.
+fn fresh(name: &str) -> Result<PathBuf, String> {
+    let all = super::dir().join("extend");
+    std::fs::create_dir_all(&all).map_err(|e| format!("{}: {e}", all.display()))?;
+    let stamp = crate::context::now().replace([':', '-'], "");
+    for n in 0..100 {
+        let suffix = if n == 0 { String::new() } else { format!(".{n}") };
+        let dir = all.join(format!("{stamp}{suffix}-{name}"));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    Err(format!("{}: no free directory for a run", all.display()))
+}
+
+pub fn run(
+    name: &str,
+    pack: &str,
+    skill: Option<&str>,
+    input: Option<&Path>,
+    given: Option<Distribution>,
+    resume: Option<&Path>,
+) -> Result<i32, String> {
     let ext = declared(name)?;
-    let work = super::dir().join("extend").join(format!("{}-{name}", crate::context::now().replace([':', '-'], "")));
-    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let note = extension::budget(&ext)?;
+    if !note.is_empty() {
+        println!("{note}");
+    }
+    let work = match resume {
+        Some(dir) => resumed(name, dir)?,
+        None => fresh(name)?,
+    };
     match ext.format.as_str() {
         "skillopt-sleep" => sleep(&ext, pack, skill.ok_or("which skill? --skill NAME")?, &work),
         _ => lens(&ext, pack, input.ok_or("what does it read? --input DIR")?, &work, given),

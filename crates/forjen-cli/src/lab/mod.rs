@@ -196,6 +196,9 @@ pub enum LabCommand {
         /// Who receives the skills it proposes to create.
         #[command(flatten)]
         give: Give,
+        /// Go on with a run that waits for answers (SkillOpt-Sleep's `handoff`): the directory it named.
+        #[arg(long)]
+        resume: Option<PathBuf>,
     },
 }
 
@@ -226,7 +229,9 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Review { id, approve, reject: _, reason, fingerprint } => proposals::review(&id, approve, &reason, fingerprint.as_deref()),
         LabCommand::Publish { id, to } => proposals::publish(&id, to.as_deref()),
         LabCommand::Suite { file, pack, source, new } => add_suite(&file, &pack, source.as_deref(), new),
-        LabCommand::Extend { name, pack, skill, input, give } => extend::run(&name, &pack, skill.as_deref(), input.as_deref(), give.distribution()),
+        LabCommand::Extend { name, pack, skill, input, give, resume } => {
+            extend::run(&name, &pack, skill.as_deref(), input.as_deref(), give.distribution(), resume.as_deref())
+        }
     }
 }
 

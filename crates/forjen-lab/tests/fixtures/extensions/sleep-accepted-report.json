@@ -1,0 +1,119 @@
+{
+  "night": 1,
+  "accepted": true,
+  "gate_action": "accept_new_best",
+  "no_edits_reason": "",
+  "baseline": 0.0,
+  "candidate": 1.0,
+  "n_tasks": 9,
+  "n_sessions": 0,
+  "n_accepted_edits": 1,
+  "n_rejected_edits": 0,
+  "edits": [
+    {
+      "target": "skill",
+      "op": "add",
+      "content": "Always wrap the final answer in <answer>...</answer> tags.",
+      "anchor": "",
+      "rationale": "failed task c1 requires rule 'wrap-answer'",
+      "source_task_ids": [
+        "c1",
+        "c2",
+        "c4",
+        "c5",
+        "c7",
+        "c8"
+      ],
+      "source_session_ids": []
+    }
+  ],
+  "rejected_edits": [],
+  "gate_no_regression": true,
+  "gate_trials": [
+    {
+      "target": "skill",
+      "baseline_score": 0.0,
+      "candidate_score": 1.0,
+      "accepted": true,
+      "blocked_by_regression": false,
+      "task_deltas": [
+        {
+          "task_id": "c3",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        },
+        {
+          "task_id": "c6",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        },
+        {
+          "task_id": "c9",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        }
+      ]
+    },
+    {
+      "target": "final",
+      "baseline_score": 0.0,
+      "candidate_score": 1.0,
+      "accepted": true,
+      "blocked_by_regression": false,
+      "task_deltas": [
+        {
+          "task_id": "c3",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        },
+        {
+          "task_id": "c6",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        },
+        {
+          "task_id": "c9",
+          "tags": [
+            "rule:wrap-answer"
+          ],
+          "baseline_score": 0.0,
+          "candidate_score": 1.0,
+          "status": "improved",
+          "scores_are_finite": true
+        }
+      ]
+    }
+  ],
+  "skill_groups": [],
+  "notes": [],
+  "staging_dir": "/work/project/.skillopt-sleep/staging/20261208-183029",
+  "staged_skills": [],
+  "adopted": false,
+  "tasks_file": "/work/tasks.json",
+  "tasks_reviewed": true
+}

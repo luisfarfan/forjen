@@ -279,6 +279,52 @@ printf '{"accepted": true, "gate_action": "accept", "baseline": 0.5, "candidate"
     assert!(Path::new(&lab.path("home/lab/proposals").join(&id)).is_dir());
 }
 
+#[test]
+fn an_extension_that_waits_for_answers_is_resumed_in_its_own_home_and_held_to_its_budget() {
+    let lab = Lab::new();
+    lab.pack();
+    lab.put("suite.toml", SUITE);
+    lab.ok(&["lab", "suite", lab.path("suite.toml").to_str().unwrap(), "--pack", "house"], &[]);
+    // A stand-in for SkillOpt-Sleep's handoff backend: it reads its configuration where the real one does
+    // (~/.skillopt-sleep), asks for an answer, and stages a change once the answer is there.
+    lab.put(
+        "sleep.sh",
+        r#"grep -q '"evolve_memory": false' "$HOME/.skillopt-sleep/config.json" || exit 7
+out="$1"; skill="$2"; answers="$out/answers"
+if [ ! -f "$answers/a.md" ]; then printf '{"handoff_pending": 1, "answers_dir": "%s"}\n' "$answers"; exit 3; fi
+mkdir -p "$out/staging"; sed 's/Work on the api\./Work on the api and its error codes./' "$skill" > "$out/staging/SKILL.md"
+sum=$( (sha256sum "$out/staging/SKILL.md" 2>/dev/null || shasum -a 256 "$out/staging/SKILL.md") | cut -d' ' -f1)
+printf '{"skills":[{"proposed_file":"staging/SKILL.md","sha256":"%s"}]}' "$sum" > "$out/staging/manifest.json"
+printf '{"accepted": true, "gate_action": "accept", "baseline": 0.5, "candidate": 0.75, "staging_dir": "%s"}\n' "$out/staging"
+"#,
+    );
+    let script = lab.path("sleep.sh").to_string_lossy().into_owned();
+    let declare = |backend: &str| {
+        let command = format!("[\"sh\", {script:?}, \"{{out}}\", \"{{skill}}\", \"--backend\", \"{backend}\"]");
+        lab.put(
+            "home/lab/extensions.toml",
+            &format!("[[extension]]\nname = \"sleep\"\nstage = \"modify\"\nformat = \"skillopt-sleep\"\ncommand = {command}\n"),
+        );
+    };
+    declare("claude");
+    let refused = lab.forjen(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &[]);
+    assert!(refused.code != 0 && refused.err.contains("no cap"), "a budget of 0 is no model, whatever the program reads: {}", refused.err);
+
+    declare("handoff");
+    let waits = lab.forjen(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &[]);
+    assert_eq!(waits.code, 126, "{}{}", waits.out, waits.err);
+    let work = waits.out.split("--resume ").nth(1).unwrap().trim().to_string();
+    assert!(Path::new(&work).join("home/.skillopt-sleep/config.json").is_file(), "its configuration is in the run's own home");
+    assert!(
+        lab.forjen(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api", "--resume", &lab.path("source").to_string_lossy()], &[]).code
+            != 0
+    );
+    fs::create_dir_all(Path::new(&work).join("out/answers")).unwrap();
+    fs::write(Path::new(&work).join("out/answers/a.md"), "an answer").unwrap();
+    let id = proposal_id(&lab.ok(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api", "--resume", &work], &[]));
+    assert!(lab.read(&format!("home/lab/proposals/{id}/files/skills/api/SKILL.md")).contains("its error codes"));
+}
+
 /// A skill created for the repositories a person named, folded with another, and retired, in a pack that
 /// is not installed on this machine: each publication writes the entries of `pack.toml` reviewed with it.
 #[test]

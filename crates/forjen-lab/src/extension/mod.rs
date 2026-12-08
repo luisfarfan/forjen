@@ -75,6 +75,53 @@ impl Extensions {
     }
 }
 
+/// The versions of each program the contract here was checked against, by running them (see
+/// docs/lab.md). Another version may work; it was not checked.
+pub const CHECKED: &[(&str, &str)] = &[
+    ("skillopt-sleep", "SkillOpt 0.2.0 at 1729976294d07511131d391063da5fce22353d60"),
+    ("skilllens", "SkillLens 0.1.0 at 471e833f4d507caf62f3ae00ac88ce335057bd49"),
+];
+
+/// SkillOpt-Sleep's backends that call no model themselves: `mock` answers by rule, `handoff` writes the
+/// prompts for someone else to answer.
+pub const NO_MODEL_BACKENDS: &[&str] = &["mock", "handoff", "session", "file", ""];
+
+/// The value of an option in a command line (`--name value` or `--name=value`).
+fn option<'a>(command: &'a [String], name: &str) -> Option<&'a str> {
+    let flag = format!("--{name}");
+    command.iter().enumerate().find_map(
+        |(i, arg)| {
+            if *arg == flag { command.get(i + 1).map(String::as_str) } else { arg.strip_prefix(&format!("{flag}=")) }
+        },
+    )
+}
+
+/// Whether the declared budget can hold the program to it. `max_tokens = 0` means it may not call a
+/// model: SkillOpt-Sleep reads a budget of 0 as no cap, so a backend that calls one is refused; SkillLens
+/// always calls one and keeps no budget for a whole run, so it needs a budget declared, and is held to
+/// it only by its timeout. Returns what the person should know when it runs.
+pub fn budget(ext: &Extension) -> Result<String, String> {
+    match ext.format.as_str() {
+        "skillopt-sleep" => {
+            let backend = option(&ext.command, "backend").unwrap_or("mock");
+            if ext.max_tokens == 0 && !NO_MODEL_BACKENDS.contains(&backend) {
+                return Err(format!(
+                    "extension {:?} may not call a model (max_tokens = 0), and its backend {backend:?} calls one: SkillOpt-Sleep reads a \
+                     budget of 0 as no cap. Declare max_tokens, or use --backend handoff",
+                    ext.name
+                ));
+            }
+            Ok(String::new())
+        }
+        _ if ext.max_tokens == 0 => Err(format!(
+            "extension {:?} is SkillLens, which always calls a model: declare max_tokens to say that it may (FORJEN cannot meter it; its \
+             timeout bounds it)",
+            ext.name
+        )),
+        _ => Ok(format!("{} keeps no budget for a whole run: only its timeout ({}s) bounds what it spends.", ext.name, ext.timeout)),
+    }
+}
+
 /// The command with its placeholders filled in.
 pub fn command(ext: &Extension, places: &BTreeMap<&str, String>) -> Vec<String> {
     ext.command.iter().map(|arg| places.iter().fold(arg.clone(), |acc, (key, value)| acc.replace(&format!("{{{key}}}"), value))).collect()
@@ -133,6 +180,9 @@ pub fn sleep_tasks(suite: &Suite, project: &str, skill_path: &str) -> Result<Val
 /// What SkillOpt-Sleep reported, as far as FORJEN relies on it.
 #[derive(Debug, PartialEq)]
 pub struct SleepOutcome {
+    /// With the `handoff` backend: the answers it waits for, and where they go. It runs again, in the
+    /// same directory, once they are there.
+    pub pending: Option<(u64, String)>,
     /// Its own gate accepted a change.
     pub accepted: bool,
     pub gate: String,
@@ -149,7 +199,12 @@ pub fn sleep_outcome(report: &str) -> Result<SleepOutcome, String> {
     let gate = value.get("gate_action").and_then(Value::as_str).unwrap_or("").to_string();
     let accepted = value.get("accepted").and_then(Value::as_bool).unwrap_or(false)
         && !matches!(gate.as_str(), "reject" | "reject_unverified" | "budget_exhausted");
+    let pending = value.get("handoff_pending").and_then(Value::as_u64).filter(|n| *n > 0).map(|n| {
+        let dir = value.get("answers_dir").and_then(Value::as_str).unwrap_or("").to_string();
+        (n, dir)
+    });
     Ok(SleepOutcome {
+        pending,
         accepted,
         gate,
         baseline: number("baseline"),
@@ -163,6 +218,10 @@ pub fn sleep_outcome(report: &str) -> Result<SleepOutcome, String> {
 /// would review must be the file its gate judged.
 pub fn sleep_staged(manifest: &str, read: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
     let manifest: Value = serde_json::from_str(manifest).map_err(|e| format!("manifest.json: {e}"))?;
+    let memory = manifest.get("legacy").and_then(|l| l.get("memory")).is_some() || manifest.get("has_managed_memory") == Some(&Value::Bool(true));
+    if memory {
+        return Err("it staged a change to a memory file (CLAUDE.md), which it was configured not to make: refused".into());
+    }
     let entry = manifest
         .get("legacy")
         .and_then(|l| l.get("skill"))
