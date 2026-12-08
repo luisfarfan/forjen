@@ -523,6 +523,47 @@ pub fn reconcile(as_json: bool, adopt: bool) -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
+pub fn maintain(as_json: bool, quiet: bool, every: Option<u64>) -> Result<i32, String> {
+    let home = context::queue()?.dir;
+    let (store, config) = (Store::open(&home)?, Config::load(&home)?);
+    if every.is_some() {
+        forjen_engine::maintain::expect_every(store.conn(), every)?;
+    }
+    let report = forjen_engine::maintain::run(&store, &config, &home)?;
+    if as_json {
+        print_json(&report)?;
+        return Ok(exit::PASS);
+    }
+    let done = &report.reconciled;
+    let nothing = done.abandoned.is_empty() && done.resources_released == 0 && report.pruned.runs_removed + report.pruned.logs_removed == 0;
+    if !(quiet && nothing) {
+        println!(
+            "{} run(s) closed as abandoned, {} resource(s) released, {} pending; {} run(s) and {} log(s) past their retention removed",
+            done.abandoned.len(),
+            done.resources_released,
+            done.resources_pending,
+            report.pruned.runs_removed,
+            report.pruned.logs_removed
+        );
+    }
+    Ok(exit::PASS)
+}
+
+/// Prints the run this process belongs to. Quiet and exit 1 when it belongs to none.
+pub fn current() -> Result<i32, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else {
+        return Ok(exit::FAIL);
+    };
+    let table = forjen_engine::procs::table().ok_or("the processes of this machine cannot be listed here")?;
+    match ledger::run_of_process(store.conn(), &table, std::process::id() as i32)? {
+        Some(id) => {
+            println!("{id}");
+            Ok(exit::PASS)
+        }
+        None => Ok(exit::FAIL),
+    }
+}
+
 pub fn profiles() -> Result<i32, String> {
     let config = Config::load(&context::queue()?.dir)?;
     for name in config.profile_names() {

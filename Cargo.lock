@@ -310,6 +310,7 @@ dependencies = [
  "forjen-static",
  "globset",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

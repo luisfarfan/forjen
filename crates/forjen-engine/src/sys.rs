@@ -71,6 +71,11 @@ pub fn append_to(path: &Path, mode: u32) -> std::io::Result<File> {
     Ok(file)
 }
 
+/// The user this process acts as.
+pub fn effective_uid() -> u32 {
+    nix::unistd::Uid::effective().as_raw()
+}
+
 pub fn is_id(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

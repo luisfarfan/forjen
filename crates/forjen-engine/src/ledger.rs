@@ -487,6 +487,23 @@ pub fn record_reused(conn: &Connection, origin: &str, template: &RunRow, from: O
     Ok(row.view.id)
 }
 
+/// The open run a process is part of: the nearest of the process and its ancestors that is the
+/// command of a run, or one of the processes its supervisor recorded. Proven by process identity
+/// (number and start moment), never by what the environment says.
+pub fn run_of_process(conn: &Connection, table: &[crate::procs::Proc], pid: i32) -> Result<Option<String>, String> {
+    let rows: Vec<RunRow> = store::open_runs(conn)?.into_iter().filter(|row| row.view.kind == RunKind::Supervised && row.group > 0).collect();
+    let own = table.iter().find(|p| p.pid == pid);
+    for process in own.into_iter().chain(crate::procs::ancestors(table, pid)) {
+        let is_of = |row: &&RunRow| {
+            (row.group == process.pid && row.leader_identity == process.start) || row.members.get(&process.pid) == Some(&process.start)
+        };
+        if let Some(row) = rows.iter().find(is_of) {
+            return Ok(Some(row.view.id.clone()));
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pruned {
     pub runs_removed: u32,
@@ -515,6 +532,9 @@ pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, Stri
             conn.execute("DELETE FROM runs WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
             done.runs_removed += 1;
         }
+        // What is on the machine's own record, not on a run's, follows the same history.
+        conn.execute("DELETE FROM incidents WHERE run IS NULL AND at < ?1", [before]).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM operations WHERE requested < ?1", [before]).map_err(|e| e.to_string())?;
     }
     let kept = "ended IS NOT NULL AND log IN ('kept', 'truncated', 'lost')";
     let before = now() - f64::from(config.logs.keep_days) * DAY;

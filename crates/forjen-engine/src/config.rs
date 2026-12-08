@@ -162,6 +162,12 @@ pub struct Config {
     pub pressure_limit: f64,
     /// Nothing starts for this long after the kernel was seen to kill a process for memory.
     pub oom_cooldown_secs: u64,
+    /// What happens when memory pressure turns critical while runs are going. `report`: it is written
+    /// on their record and nothing is stopped. `shed`: when it has lasted `pressure_grace_secs` and
+    /// several background runs are going, the one that started last is stopped (exit 75, a failure of
+    /// the machine): the least work is lost, and what the kernel would kill instead is anyone's guess.
+    pub under_pressure: String,
+    pub pressure_grace_secs: u64,
     /// With more than this share of memory in tmpfs and shared segments, runs go one at a time: that
     /// memory cannot be reclaimed, and whatever fills it may not be this engine's to remove.
     pub shared_memory_limit: f64,
@@ -192,6 +198,8 @@ impl Default for Config {
             swap_limit: 0.5,
             pressure_limit: 1.0,
             oom_cooldown_secs: 120,
+            under_pressure: "report".into(),
+            pressure_grace_secs: 20,
             shared_memory_limit: 0.35,
             min_disk_free_mb: 2048,
             queue_timeout_secs: 1800,
@@ -251,6 +259,9 @@ impl Config {
         }
         if !matches!(self.role.as_str(), "workstation" | "ci") {
             return Err(format!("engine.role is `{}`: it is `workstation` or `ci`", self.role));
+        }
+        if !matches!(self.under_pressure.as_str(), "report" | "shed") {
+            return Err(format!("engine.under_pressure is `{}`: it is `report` or `shed`", self.under_pressure));
         }
         if !matches!(self.orphans.as_str(), "terminate" | "report") {
             return Err(format!("engine.orphans is `{}`: it is `terminate` or `report`", self.orphans));

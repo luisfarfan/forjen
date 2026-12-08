@@ -495,6 +495,8 @@ impl Doctor<'_> {
             Err(why) => return self.say(false, format!("engine state: {why}")),
             Ok(picture) => picture,
         };
+        let (fine, maintenance) = crate::schedule::standing(&queue.dir);
+        self.say(fine, maintenance);
         for other in &picture.queue.foreign {
             // Two queues on one machine admit without counting each other. Runs wait for one another, and
             // the cure is one queue for the machine.

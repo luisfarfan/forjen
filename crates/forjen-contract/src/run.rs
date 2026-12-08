@@ -210,6 +210,9 @@ pub struct Usage {
     pub min_host_available_mb: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_host_swap_mb: Option<u64>,
+    /// How long the machine was under critical memory pressure while it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressure_seconds: Option<f64>,
     /// What could not be measured on this platform, said once.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmeasured: Vec<String>,

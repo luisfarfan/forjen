@@ -25,6 +25,8 @@ pub enum Stop {
     Cancel(String),
     Timeout(f64),
     Stalled(f64),
+    /// Stopped to relieve critical memory pressure that had lasted this long.
+    Pressure(f64),
 }
 
 /// What the kernel knows about kills for memory, read around one run.
@@ -169,6 +171,13 @@ fn stopped(stop: &Stop) -> Verdict {
         Stop::Stalled(limit) => {
             (RunState::Interrupted, FailureClass::Stalled, exit::TIMEOUT, format!("stopped after {limit:.0}s without using the CPU"))
         }
+        // The machine could not hold it, as when it finds no room: the same code, and the same retry.
+        Stop::Pressure(lasted) => (
+            RunState::Interrupted,
+            FailureClass::Infrastructure,
+            exit::EXPIRED,
+            format!("stopped after {lasted:.0}s of critical memory pressure: it was the last run to start, and the machine could not hold them all"),
+        ),
     };
     Verdict { state, class: Some(class), exit_code: Some(code), signal: None, reason }
 }
@@ -244,6 +253,7 @@ mod tests {
         assert_eq!(stop(Stop::Cancel("x".into())), (RunState::Cancelled, Some(FailureClass::Cancellation), Some(143)));
         assert_eq!(stop(Stop::Timeout(5.0)), (RunState::Interrupted, Some(FailureClass::Timeout), Some(124)));
         assert_eq!(stop(Stop::Stalled(60.0)), (RunState::Interrupted, Some(FailureClass::Stalled), Some(124)));
+        assert_eq!(stop(Stop::Pressure(25.0)), (RunState::Interrupted, Some(FailureClass::Infrastructure), Some(75)));
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod control;
 pub mod host;
 pub mod ledger;
 pub mod logs;
+pub mod maintain;
 pub mod payload;
 pub mod procs;
 pub mod queue;

@@ -464,3 +464,36 @@ fn a_supervisor_serves_the_queue_of_its_machine_and_no_other() {
     assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0, "no ledger appeared where the request pointed");
     assert!(home.runs().is_empty());
 }
+
+#[test]
+fn a_process_learns_which_run_it_is_part_of_from_its_ancestry() {
+    let home = Home::new();
+    let forjen = env!("CARGO_BIN_EXE_forjen");
+    // Asked from a grandchild of the command, with the environment emptied of what names the run.
+    let script = format!("env -u FORJEN_RUN_ID sh -c '{forjen} runs current' > {}", home.file("inside").display());
+    let ran = home.forjen(&["run", "--label", "outer", "--", &script]);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    let run = &home.runs()[0];
+    assert_eq!(fs::read_to_string(home.file("inside")).unwrap().trim(), run["id"].as_str().unwrap());
+    // From outside every run, and with a name in the environment that proves nothing: none.
+    let outside = home.command(&["runs", "current"]).env("FORJEN_RUN_ID", run["id"].as_str().unwrap()).output().map(finish).unwrap();
+    assert_eq!((outside.code, outside.out.as_str()), (1, ""), "{}", outside.err);
+}
+
+#[test]
+fn maintenance_runs_on_its_own_and_doctor_says_when_a_schedule_stops_arriving() {
+    let home = Home::new();
+    assert!(home.forjen(&["doctor"]).out.contains("no periodic maintenance is scheduled"));
+    let done = home.forjen(&["engine", "maintain", "--every", "300"]);
+    assert_eq!(done.code, 0, "{}", done.err);
+    assert!(done.out.contains("0 run(s) closed as abandoned"), "{}", done.out);
+    assert_eq!(home.forjen(&["engine", "maintain", "--quiet"]).out, "", "nothing to do, nothing said");
+    assert_eq!(home.json(&["engine", "maintain", "--json"])["compacted"], true);
+    assert!(home.forjen(&["doctor"]).out.contains("queue maintenance ran"));
+    // The same schedule, an hour without a pass.
+    let ledger = rusqlite::Connection::open(home.file("ledger-v1.sqlite3")).unwrap();
+    assert_eq!(ledger.execute("UPDATE meta SET value = '1000' WHERE key = 'maintained_at'", []).unwrap(), 1);
+    drop(ledger);
+    let doctor = home.forjen(&["doctor"]);
+    assert!(doctor.out.contains("is scheduled every 300s and last ran") && doctor.code != 0, "{}", doctor.out);
+}

@@ -666,6 +666,14 @@
             "null"
           ]
         },
+        "pressure_seconds": {
+          "description": "How long the machine was under critical memory pressure while it ran.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "unmeasured": {
           "description": "What could not be measured on this platform, said once.",
           "items": {

@@ -18,6 +18,7 @@ mod mutate;
 mod render;
 mod reports;
 mod runs;
+mod schedule;
 mod trust;
 mod verify;
 
@@ -364,6 +365,28 @@ enum RunsCommand {
     Cancel { run: String },
     /// Apply the retention of this machine now.
     Prune,
+    /// The run this process is part of: its identifier, and exit 0. Exit 1 when it is part of none.
+    /// Proven by the process's ancestry, not by the environment.
+    Current,
+}
+
+#[derive(Subcommand)]
+enum ScheduleCommand {
+    /// Write the unit and start it. As root on Linux it is a unit of the system, and needs --user.
+    Install {
+        /// Seconds between two passes.
+        #[arg(long, default_value_t = 300)]
+        every: u64,
+        /// The binary to call, when it should not be the one running now (a path that outlives upgrades).
+        #[arg(long)]
+        binary: Option<PathBuf>,
+        /// As root: the user maintenance runs as, one that may write this machine's queue.
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// Whether the unit is there and when maintenance last ran.
+    Status,
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -396,6 +419,23 @@ enum EngineCommand {
     },
     /// End a pause.
     Resume,
+    /// Everything that keeps the queue true while nothing runs: close what died, release what it
+    /// provably left, apply retention, compact the ledger. For the machine's scheduler to call.
+    Maintain {
+        #[arg(long)]
+        json: bool,
+        /// Print nothing when there was nothing to do.
+        #[arg(long)]
+        quiet: bool,
+        /// Record that this is called every so many seconds: `doctor` then says when it stops arriving.
+        #[arg(long)]
+        every: Option<u64>,
+    },
+    /// Have the machine's scheduler (launchd, a systemd timer) call `engine maintain`.
+    Schedule {
+        #[command(subcommand)]
+        command: ScheduleCommand,
+    },
     /// Ask for one operation with an identifier of the caller: asking twice does it once.
     Operate {
         /// cancel, withdraw, suspend, continue, priority, pause or resume.
@@ -587,6 +627,7 @@ fn runs_command(ctx: &context::Ctx, command: RunsCommand) -> Result<i32, String>
         RunsCommand::Export { since, out } => runs::export(since, out.as_deref()),
         RunsCommand::Import { file } => runs::import(&file),
         RunsCommand::Observe { file } => runs::observe(&file),
+        RunsCommand::Current => runs::current(),
         RunsCommand::Cancel { run } => runs::operate(ctx, None, "cancel", &run, serde_json::Value::Null, false),
         RunsCommand::Prune => runs::prune(),
     }
@@ -601,6 +642,12 @@ fn engine_command(ctx: &context::Ctx, command: EngineCommand) -> Result<i32, Str
         EngineCommand::Reconcile { json, adopt } => runs::reconcile(json, adopt),
         EngineCommand::Pause { minutes } => runs::operate(ctx, None, "pause", "", serde_json::json!({ "minutes": minutes }), false),
         EngineCommand::Resume => runs::operate(ctx, None, "resume", "", serde_json::Value::Null, false),
+        EngineCommand::Maintain { json, quiet, every } => runs::maintain(json, quiet, every),
+        EngineCommand::Schedule { command } => match command {
+            ScheduleCommand::Install { every, binary, user } => schedule::install(&schedule::Install { every, binary, user }),
+            ScheduleCommand::Status => schedule::status(),
+            ScheduleCommand::Remove => schedule::remove(),
+        },
         EngineCommand::Operate { action, run, id, params, json } => {
             let params = serde_json::from_str(&params).map_err(|e| format!("--params is not JSON: {e}"))?;
             runs::operate(ctx, id, &action, &run, params, json)
