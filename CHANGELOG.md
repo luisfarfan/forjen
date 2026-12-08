@@ -31,6 +31,11 @@ and adds a durable history of everything that ran. What is proven, and where, is
 
 ### Added
 
+- **The gate as a GitHub Action** (`action.yml`): installs a release checked against its published
+  SHA-256, compares with the newest ancestor whose run of the same workflow passed (a push over a red
+  run does not become the baseline), presents the pinned fingerprint and runs `verify`. With a coverage
+  report it keeps it as an artifact and compares with the one the base's own run kept.
+- A verification judged as of a given day (`FORJEN_TODAY`) says so and certifies nothing.
 - **`session-load`**: what an agent carries into every session of a repository (the instruction files
   of the root and what they import, the rules not tied to paths, the name and description of each
   skill) is measured by `forjen check`, and with `[rules.session-load] max = BYTES` in the profile a
@@ -69,8 +74,7 @@ and adds a durable history of everything that ran. What is proven, and where, is
 - `forjen check`: how each measure is spread over the code, the longest groups of repeated logic, the
   files that import each other in a circle, the files agent instructions point to that do not exist,
   and `--head REV` to read any commit of the history.
-- In GitHub Actions, findings are annotations of the change and the verdict is the summary of the job;
-  `action.yml` is the gate as one step of another repository's workflow.
+- In GitHub Actions, findings are annotations of the change and the verdict is the summary of the job.
 - Astro components: the frontmatter and the scripts are analyzed at their own lines; markup counts for
   the size of the file. A language definition can declare embedded code (`[[embedded]]`).
 - Guides by topic an agent reads on demand (`forjen guide architecture|design|testing|security|

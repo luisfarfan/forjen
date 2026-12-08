@@ -138,9 +138,16 @@ forjen verify --base origin/main
 ```
 
 In GitHub Actions the same three steps are one: `action.yml` at the root of this repository installs
-the release it is told (checked against the SHA-256 published with it), works out the base (the target
-of a pull request, or what the branch was before the push), presents the pinned fingerprint and runs
-`forjen verify`. Findings become annotations of the change and the verdict the summary of the job.
+the release it is told (checked against the SHA-256 published with it), works out the base, presents
+the pinned fingerprint and runs `forjen verify`. Findings become annotations of the change and the
+verdict the summary of the job.
+
+The base is the newest commit already judged: the newest ancestor of the change whose push run of the
+same workflow passed, on the branch that was pushed (for a pull request, on its head branch and then
+on its target). A push over a red run is therefore judged together with what that run let in, instead
+of taking it as the new baseline. Without a passing run yet it is what the branch was before the push,
+or where the change left its target. The job needs `permissions: actions: read`; without it the step
+stops with 126 rather than guess.
 
 ```yaml
 - uses: actions/checkout@<sha>
@@ -150,13 +157,15 @@ of a pull request, or what the branch was before the push), presents the pinned 
     version: v0.2.0
     token: ${{ secrets.FORJEN_READ_TOKEN }}   # may read the releases of the private repository
     fingerprint: 4d86470a…                   # as `forjen trust` shows it, pinned by a person
-    args: --coverage coverage.json            # optional: anything `forjen verify` takes
+    coverage: coverage.json                   # optional: the report the suite already wrote
+    args: --fresh                             # optional: anything else `forjen verify` takes
 ```
 
-The coverage of the base, for the rules that compare it, is the consumer's to keep: upload the report
-of each green run of the target branch as an artifact named after its commit, download the one of the
-base in the job of the change, and pass both (`--coverage`, `--base-coverage`). A report that is not
-of that base and that head is refused by the profile's own keys, not by the action.
+With `coverage`, the report is judged (`crap`, `diff-coverage`), kept as the artifact `forjen-coverage`
+of the run, and compared with the one the base's own passing run kept: tests taken away from code the
+change did not touch show. When the base kept none, only the changed lines are judged and the step
+says so. The step clears what an earlier step of the job could have exported to bend the judgement
+(`FORJEN_TODAY`, the cache, `BASH_ENV`).
 
 **A pre-push or agent Stop hook** (fast feedback, not enforcement):
 

@@ -41,6 +41,8 @@ root. They need no help.
 | T14 | Secrets leak into reports, logs or evidence | Environment values enter keys only as hashes; output tails are bounded and stay local; nothing is sent anywhere | A project command that prints a secret: its tail is stored locally |
 | T15 | FORJEN harms other work on a shared machine | It signals only process groups it created; admission never stops a foreign process; waiting times out into "not run" | A heavy command starved by processes outside FORJEN |
 | T16 | History from another machine, or a report from another system, makes this machine delete, signal or wait | An export names runs by identifier only, and nothing else becomes a path; a line carries only its own run's records; imported and observed runs are never signalled, never hold room and never wait in the queue; a resource of another machine claims nothing here | None known. An export is trusted for what it *says* happened elsewhere: FORJEN cannot check another machine's history |
+| T17 | The baseline moves to a commit that failed: a push over a red run is compared with it, and what it let in becomes existing debt | The action compares with the newest ancestor whose run of the same workflow passed, never with a red tip; without permission to list the runs it stops (126) instead of falling back | A branch that never had a passing run is compared with its previous tip, and says so in a warning |
+| T18 | The date is moved back so that an exception that ended applies again | A run with a given date (`FORJEN_TODAY`) says so in its verdict and certifies nothing; the action unsets it | Locally the pass is still printed: the control is the pipeline |
 
 ## Explicit non-goals
 

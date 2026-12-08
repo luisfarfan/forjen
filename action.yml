@@ -12,6 +12,15 @@
 # change, presents the pinned fingerprint and runs `forjen verify`. The findings become annotations of
 # the change and the verdict the summary of the job; the exit code of the step is FORJEN's.
 #
+# The base is the newest commit already judged: the newest ancestor of the change whose push run of
+# this same workflow passed, on the branch that was pushed (for a pull request: on its head branch,
+# then on its target). A push over a red run is so judged together with what that run let in, not
+# against it. The job needs `permissions: actions: read`. Without a passing run: what the branch was
+# before the push, or where the change left its target branch.
+#
+# With `coverage`, the report the suite already wrote is judged (`crap`, `diff-coverage`), kept as the
+# artifact `forjen-coverage` of the run, and compared with the one the base's own passing run kept.
+#
 # A change to the commands of the profile changes their fingerprint: this step then stops (exit 126)
 # until a person reads them and updates the pinned value. Keep the workflow file where the author of a
 # change cannot edit it without review.
@@ -33,6 +42,15 @@ inputs:
   fingerprint:
     description: The fingerprint of the commands of the profile, as `forjen trust` shows it.
     required: true
+  base:
+    description: The commit to compare with. Empty for the newest commit already judged (see above).
+    default: ""
+  coverage:
+    description: A coverage report the suite already wrote (coverage.py JSON or LCOV), relative to the workspace.
+    default: ""
+  github-token:
+    description: Reads the runs and artifacts of the repository being judged.
+    default: ${{ github.token }}
   args:
     description: Extra arguments for `forjen verify` (for example `--static`, or coverage reports).
     default: ""
@@ -84,26 +102,116 @@ runs:
         FORJEN: ${{ steps.install.outputs.path }}
         FORJEN_FINGERPRINT: ${{ inputs.fingerprint }}
         FORJEN_ARGS: ${{ inputs.args }}
+        GIVEN_BASE: ${{ inputs.base }}
+        COVERAGE: ${{ inputs.coverage }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        HEAD_REF: ${{ github.head_ref }}
         BASE_REF: ${{ github.base_ref }}
         BEFORE: ${{ github.event.before }}
+        # A script an earlier step points these at would run before this one, in the same shell.
+        BASH_ENV: ""
+        ENV: ""
       run: |
         set -euo pipefail
-        # The base of the change: the target branch of a pull request, or what the branch was before
-        # the push. Without either (a first push, a manual run) the whole tree is judged.
-        base=""
-        if [ -n "$BASE_REF" ]; then
-          base="origin/$BASE_REF"
-        elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-          base="$BEFORE"
+        # Nothing an earlier step exported decides the judgement: not another date, cache or task.
+        unset FORJEN_TODAY FORJEN_CACHE FORJEN_CACHE_DIR FORJEN_RUN_ID FORJEN_TASK FORJEN_WORKERS
+        workflow="${GITHUB_WORKFLOW_REF%@*}"
+        workflow="${workflow##*/}"
+        runs() { gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" -f event=push -f status=success -f per_page=20 "$@"; }
+
+        # The newest ancestor of the change whose push run of this workflow passed on branch $1.
+        last_green() {
+          local shas sha
+          shas="$(runs -f branch="$1" --jq '.workflow_runs[].head_sha')" || return 2
+          for sha in $shas; do
+            git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$sha" >/dev/null 2>&1 || continue
+            if git merge-base --is-ancestor "$sha" HEAD; then
+              green="$sha"
+              return 0
+            fi
+          done
+          return 1
+        }
+
+        # The report the base's own passing run of this workflow kept, as $RUNNER_TEMP/forjen-base-coverage.
+        base_coverage() {
+          local sha ids id url archive="$RUNNER_TEMP/forjen-base-coverage.zip"
+          sha="$(git rev-parse "$base^{commit}")"
+          ids="$(runs -f head_sha="$sha" --jq '.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY) | .id')" || return 1
+          for id in $ids; do
+            url="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" -f name=forjen-coverage \
+              --jq '[.artifacts[] | select(.expired | not)][0].archive_download_url // empty')" || continue
+            [ -n "$url" ] || continue
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -o "$archive" "$url" || continue
+            # One file of a bounded size, and nothing else of the archive.
+            [ "$(unzip -Z1 "$archive" | wc -l)" -eq 1 ] || continue
+            unzip -p "$archive" | head -c 268435456 > "$RUNNER_TEMP/forjen-base-coverage" || continue
+            return 0
+          done
+          return 1
+        }
+
+        base="$GIVEN_BASE"
+        if [ -z "$base" ]; then
+          branches=() previous=""
+          case "$GITHUB_EVENT_NAME" in
+            push) branches=("$GITHUB_REF_NAME") previous="$BEFORE" ;;
+            pull_request | pull_request_target)
+              branches=("$HEAD_REF")
+              if [ "$BASE_REF" != "$HEAD_REF" ]; then branches+=("$BASE_REF"); fi ;;
+          esac
+          green="" found=1 on="${branches[*]-}"
+          for branch in ${branches[@]+"${branches[@]}"}; do
+            found=0
+            last_green "$branch" || found=$?
+            if [ "$found" -ne 1 ]; then break; fi
+          done
+          if [ "$found" -eq 0 ]; then
+            base="$green"
+            echo "::notice::forjen: judged against ${base:0:10}, the newest commit whose run passed ($on)"
+          elif [ "$found" -ne 1 ]; then
+            echo "::error::forjen: cannot list the runs of this workflow: give the job \`permissions: actions: read\`"
+            exit 126
+          elif [ -n "$previous" ] && git cat-file -e "$previous^{commit}" 2>/dev/null && git merge-base --is-ancestor "$previous" HEAD; then
+            base="$previous"
+            echo "::warning::forjen: no passing run of this workflow on $on yet: judged against ${base:0:10}"
+          elif [ -n "$BASE_REF" ] && base="$(git merge-base "origin/$BASE_REF" HEAD)"; then
+            echo "::warning::forjen: no passing run of this workflow yet: judged against ${base:0:10}, where the change left $BASE_REF"
+          else
+            base=""
+            echo "::warning::forjen: no base for this run: the whole tree is judged"
+          fi
         fi
         echo "base=$base" >> "$GITHUB_OUTPUT"
+
+        args=()
+        if [ -n "$base" ]; then args+=(--base "$base"); fi
+        if [ -n "$COVERAGE" ]; then
+          test -f "$COVERAGE" || { echo "::error::forjen: no coverage report at $COVERAGE"; exit 126; }
+          args+=(--coverage "$COVERAGE")
+          # Kept for the runs that will be judged against this commit (the step after this one).
+          mkdir -p "$RUNNER_TEMP/forjen-coverage"
+          cp "$COVERAGE" "$RUNNER_TEMP/forjen-coverage/coverage.report"
+          if [ -n "$base" ] && base_coverage; then
+            args+=(--base-coverage "$RUNNER_TEMP/forjen-base-coverage")
+            echo "::notice::forjen: coverage compared with what the run of ${base:0:10} measured"
+          else
+            echo "::warning::forjen: no coverage kept by a passing run of the base: only the changed lines are judged"
+          fi
+        fi
+
         "$FORJEN" --version
         "$FORJEN" doctor || true
         "$FORJEN" trust --fingerprint "$FORJEN_FINGERPRINT"
         # Word splitting is intended: `args` is a list of arguments written by the workflow's author.
         # shellcheck disable=SC2086
-        if [ -n "$base" ]; then
-          "$FORJEN" verify --base "$base" $FORJEN_ARGS
-        else
-          "$FORJEN" verify $FORJEN_ARGS
-        fi
+        "$FORJEN" verify ${args[@]+"${args[@]}"} $FORJEN_ARGS
+    - name: keep the measured coverage
+      if: ${{ always() && inputs.coverage != '' }}
+      uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+      with:
+        name: forjen-coverage
+        path: ${{ runner.temp }}/forjen-coverage/coverage.report
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 30

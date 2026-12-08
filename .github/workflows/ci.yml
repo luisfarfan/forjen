@@ -11,6 +11,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read # the gate looks for the newest commit whose run passed
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
