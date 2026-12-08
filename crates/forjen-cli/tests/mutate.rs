@@ -48,6 +48,9 @@ impl Lab {
     fn new(source: &str, check: &str, functions: &[&str]) -> Lab {
         let lab = Lab { dir: tempfile::tempdir().unwrap() };
         fs::create_dir_all(lab.repo()).unwrap();
+        // The load of the machine the tests run on must not decide whether they wait.
+        fs::create_dir_all(lab.dir.path().join("home")).unwrap();
+        fs::write(lab.dir.path().join("home/config.toml"), "[engine]\nenabled = false\n").unwrap();
         lab.git(&["init", "-q"]);
         lab.write("forjen.toml", &profile("stock.py", functions));
         lab.write("stock.py", source);

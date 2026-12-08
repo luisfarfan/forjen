@@ -87,6 +87,10 @@
           "description": "A required check blocks; it must be `effective` to do so.",
           "type": "boolean"
         },
+        "resources": {
+          "description": "The resource profile of the machine's engine this command runs under (`test-suite`, `build`,\n`compile`, `container`, or one the machine defines). Empty: `heavy` or `light`, by `class`.",
+          "type": "string"
+        },
         "run": {
           "description": "The command line, run through `sh -c` in `cwd`.",
           "type": "string"

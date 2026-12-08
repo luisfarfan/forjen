@@ -73,6 +73,9 @@ pub struct CheckResult {
     pub reason: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub output_tail: String,
+    /// The run of the machine's ledger that produced this result (`forjen runs show`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
 }
 
 /// How much of the project a verification covered.

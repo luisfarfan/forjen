@@ -3,15 +3,14 @@
 //! way the function can go wrong without anyone being told.
 //!
 //! The commands that run are the repository's own, so they need the same approval as `forjen verify`.
-//! They run through the executor with the heavy class, so admission, process groups and time limits
-//! apply. The user's tree is never written: every mutant lives in the copy.
+//! They run through the machine's engine with the heavy class: they wait for room, are recorded and are
+//! stopped with everything they start. The user's tree is never written: every mutant lives in the copy.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use forjen_admission::Admitted;
 use forjen_contract::SCHEMA;
 use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
 use forjen_contract::mutation::{MissingFunction, MutationReport, Survivor, TargetReport};
@@ -24,7 +23,7 @@ use forjen_static::safe;
 use forjen_static::vcs::Rev;
 
 use crate::context::{self, Ctx, VERSION};
-use crate::exec::Local;
+use crate::engine::{Origin, Supervised};
 use crate::trust;
 use crate::verify::disposable_copy;
 
@@ -119,10 +118,7 @@ fn execute(ctx: &Ctx, profile: &Profile, mutation: &Mutation, report: &mut Mutat
     }
     let copy = disposable_copy(&ctx.root, &home)?;
     let session = Session { copy: copy.0.clone(), repo: ctx.repo_id() };
-    match crate::commands::gate(&home)? {
-        Some(gate) => session.run(&Admitted { inner: Local, gate: &gate }, &plan.run, &mut report.targets),
-        None => session.run(&Local, &plan.run, &mut report.targets),
-    }
+    session.run(&Supervised(Origin::locate(ctx)?), &plan.run, &mut report.targets)
 }
 
 fn plan_for(ctx: &Ctx, declared: &[Declared], base: &str) -> Result<mutate::Plan, String> {
@@ -145,17 +141,9 @@ struct Session {
 
 impl Session {
     fn spec(&self, label: String, test: &str, timeout: Duration) -> ExecSpec {
-        ExecSpec {
-            label,
-            run: test.to_string(),
-            cwd: self.copy.clone(),
-            timeout,
-            class: ExecClass::Heavy,
-            env: Vec::new(),
-            repo: self.repo.clone(),
-            key: String::new(),
-            passthrough: false,
-        }
+        let mut spec = ExecSpec::new(label, test, self.copy.clone(), timeout);
+        (spec.class, spec.repo, spec.test) = (ExecClass::Heavy, self.repo.clone(), true);
+        spec
     }
 
     fn run(&self, exec: &dyn Executor, planned: &[Planned], rows: &mut Vec<TargetReport>) -> Result<(), String> {

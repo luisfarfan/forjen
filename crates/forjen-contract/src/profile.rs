@@ -215,6 +215,10 @@ pub struct CheckDecl {
     pub required: bool,
     #[serde(default)]
     pub class: ExecClass,
+    /// The resource profile of the machine's engine this command runs under (`test-suite`, `build`,
+    /// `compile`, `container`, or one the machine defines). Empty: `heavy` or `light`, by `class`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub resources: String,
     /// Globs whose changes make this check relevant and whose contents key its evidence. Empty: whole repo.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,

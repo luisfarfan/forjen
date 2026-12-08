@@ -13,6 +13,9 @@ impl Sandbox {
     fn new() -> Sandbox {
         let s = Sandbox { dir: tempfile::tempdir().unwrap() };
         fs::create_dir_all(s.repo()).unwrap();
+        // The load of the machine the tests run on must not decide whether they wait.
+        fs::create_dir_all(s.outside("home")).unwrap();
+        fs::write(s.outside("home").join("config.toml"), "[engine]\nenabled = false\n").unwrap();
         s.git(&["init", "-q"]);
         s
     }

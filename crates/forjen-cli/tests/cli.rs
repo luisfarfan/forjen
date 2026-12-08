@@ -53,6 +53,9 @@ impl Sandbox {
         let sandbox = Sandbox { dir: tempfile::tempdir().unwrap() };
         fs::create_dir_all(sandbox.repo()).unwrap();
         fs::create_dir_all(sandbox.home()).unwrap();
+        // These tests are about what FORJEN judges, not about taking turns: the load of the machine
+        // they run on must not decide whether they wait.
+        fs::write(sandbox.home().join("config.toml"), "[engine]\nenabled = false\n").unwrap();
         sandbox
     }
 

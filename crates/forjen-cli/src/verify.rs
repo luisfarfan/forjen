@@ -50,17 +50,23 @@ struct Sides {
     base_profile: Option<Profile>,
 }
 
-/// Waits until nobody else is running the same thing: `(repository, key)`.
-pub type Settle<'a> = dyn Fn(&str, &str) + 'a;
+/// What the verifier tells whoever keeps the machine's record of runs.
+pub trait Coordinator {
+    /// A check was not run because an earlier pass already proves the same thing.
+    fn reused(&self, _check: &CheckDecl, _earlier: &CheckResult) {}
+}
+
+/// Nobody to tell: a verification that runs no command.
+pub struct Alone;
+
+impl Coordinator for Alone {}
 
 pub struct Verifier<'a> {
     pub ctx: &'a Ctx,
     pub exec: &'a dyn Executor,
     pub home: PathBuf,
     pub opts: Options,
-    /// Called before a heavy command with `(repository, key)`: returns once nobody else is running the
-    /// same thing, so that its result can be reused instead of repeated.
-    pub settle: Option<&'a Settle<'a>>,
+    pub record: &'a dyn Coordinator,
 }
 
 fn empty_report() -> VerifyReport {
@@ -155,6 +161,9 @@ impl Run<'_> {
             repo: self.v.ctx.repo_id(),
             key: key.to_string(),
             passthrough: false,
+            resources: check.resources.clone(),
+            check: check.id.clone(),
+            test: check.kind == CheckKind::Test,
         })
     }
 
@@ -177,17 +186,7 @@ impl Run<'_> {
         let Ok(cwd) = self.cwd(&self.v.ctx.root, &check.cwd) else {
             return String::new();
         };
-        let spec = ExecSpec {
-            label: format!("{} version", tool.name),
-            run: command,
-            cwd,
-            timeout: Duration::from_secs(30),
-            class: ExecClass::Light,
-            env: Vec::new(),
-            repo: String::new(),
-            key: String::new(),
-            passthrough: false,
-        };
+        let spec = ExecSpec::new(format!("{} version", tool.name), command, cwd, Duration::from_secs(30));
         let outcome = self.v.exec.run(&spec);
         let version = match outcome.status {
             ExecStatus::Exited(0) => outcome.output.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string(),
@@ -248,6 +247,7 @@ impl Run<'_> {
             key: String::new(),
             reason: reason.into(),
             output_tail: String::new(),
+            run: String::new(),
         }
     }
 
@@ -266,13 +266,8 @@ impl Run<'_> {
             })
         };
         if let Some(found) = reuse(&self.store) {
+            self.v.record.reused(check, &found);
             return found;
-        }
-        if let (Some(settle), true) = (self.v.settle, check.class == ExecClass::Heavy) {
-            settle(&self.v.ctx.repo_id(), &key);
-            if let Some(found) = reuse(&self.store) {
-                return found;
-            }
         }
         let spec = match self.spec(check, &self.v.ctx.root, &key) {
             Ok(spec) => spec,
@@ -282,13 +277,15 @@ impl Run<'_> {
         let mut result = self.result(check, CheckStatus::Failed, "");
         result.key = key;
         result.duration_ms = outcome.duration.as_millis() as u64;
+        result.run = outcome.run.clone();
         match outcome.status {
             ExecStatus::NotRun(why) => {
                 result.status = CheckStatus::Unable;
                 result.reason = why;
             }
             ExecStatus::TimedOut => {
-                result.reason = format!("did not finish in {}s", spec.timeout.as_secs());
+                result.reason =
+                    if outcome.reason.is_empty() { format!("did not finish in {}s", spec.timeout.as_secs()) } else { outcome.reason.clone() };
                 result.output_tail = tail(&outcome.output);
             }
             ExecStatus::Exited(code) if code != 0 => {
@@ -367,7 +364,9 @@ impl Run<'_> {
             return Err(format!("the canary path {} already exists", canary.path));
         }
         crate::materialize::write_atomic(&file, canary.content.as_bytes())?;
-        let spec = self.spec(check, &copy.0, key)?;
+        let mut spec = self.spec(check, &copy.0, key)?;
+        // What this run proves is not what a run on the real tree proves: it must never stand in for one.
+        spec.key.clear();
         let outcome = self.v.exec.run(&spec);
         match outcome.status {
             ExecStatus::Exited(0) => Err(format!("a failure planted at {} went unnoticed: the command passes whatever the code does", canary.path)),
@@ -388,17 +387,8 @@ impl Run<'_> {
         let _ = std::fs::create_dir_all(self.v.home.join("tmp"));
         let _ = std::fs::remove_file(&report);
         let to_file = source.run.contains(REPORT_PLACEHOLDER);
-        let spec = ExecSpec {
-            label: format!("{} findings", source.tool),
-            run: source.run.replace(REPORT_PLACEHOLDER, &report.to_string_lossy()),
-            cwd: self.cwd(root, &source.cwd)?,
-            timeout: Duration::from_secs(900),
-            class: ExecClass::Light,
-            env: Vec::new(),
-            repo: String::new(),
-            key: String::new(),
-            passthrough: false,
-        };
+        let run = source.run.replace(REPORT_PLACEHOLDER, &report.to_string_lossy());
+        let spec = ExecSpec::new(format!("{} findings", source.tool), run, self.cwd(root, &source.cwd)?, Duration::from_secs(900));
         let outcome = self.v.exec.run(&spec);
         let text = match (&outcome.status, to_file) {
             (ExecStatus::NotRun(why), _) => return Err(why.clone()),
@@ -436,6 +426,7 @@ impl Run<'_> {
             key: String::new(),
             reason: String::new(),
             output_tail: String::new(),
+            run: String::new(),
         };
         let head_found = match self.tool_report(source, &self.v.ctx.root) {
             Ok(found) => found,

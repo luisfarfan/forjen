@@ -3,10 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use forjen_admission::{Admitted, Config, Gate, probe};
-use forjen_contract::exec::{ExecSpec, ExecStatus, Executor};
 use forjen_contract::exit;
 use forjen_contract::pack::Remediation;
 use forjen_contract::profile::{ExecClass, Profile};
@@ -15,63 +12,11 @@ use forjen_static::diagnose;
 use forjen_static::policy::Policy;
 use forjen_static::vcs::Rev;
 use forjen_static::{packs, safe};
-use serde::Deserialize;
 
 use crate::context::{self, Ctx, VERSION};
-use crate::exec::Local;
-use crate::verify::{Options, Verifier};
+use crate::engine::{Never, Origin, Supervised};
+use crate::verify::{Alone, Options, Verifier};
 use crate::{evidence, harness, render, trust};
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct MachineConfig {
-    admission: AdmissionConfig,
-}
-
-#[derive(Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct AdmissionConfig {
-    enabled: bool,
-    heavy_slots: Option<u32>,
-    min_free_mb: Option<u64>,
-    max_wait_secs: Option<u64>,
-}
-
-impl Default for AdmissionConfig {
-    fn default() -> Self {
-        AdmissionConfig { enabled: true, heavy_slots: None, min_free_mb: None, max_wait_secs: None }
-    }
-}
-
-/// The admission settings of this machine: sized from its hardware unless `config.toml` says otherwise.
-fn admission(home: &Path) -> Result<Option<Config>, String> {
-    let file = home.join("config.toml");
-    let machine: MachineConfig = match std::fs::read_to_string(&file) {
-        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?,
-        Err(_) => MachineConfig::default(),
-    };
-    if !machine.admission.enabled {
-        return Ok(None);
-    }
-    let mut config = Config::auto();
-    if let Some(slots) = machine.admission.heavy_slots {
-        config.heavy_slots = slots.max(1);
-    }
-    if let Some(mb) = machine.admission.min_free_mb {
-        config.min_free_mb = mb;
-    }
-    if let Some(secs) = machine.admission.max_wait_secs {
-        config.max_wait = Duration::from_secs(secs);
-    }
-    Ok(Some(config))
-}
-
-pub(crate) fn gate(home: &Path) -> Result<Option<Gate>, String> {
-    match admission(home)? {
-        Some(config) => Gate::open(home, config).map(Some),
-        None => Ok(None),
-    }
-}
 
 /// The names of the packs a repository uses: its profile's, plus any asked for on the command line.
 pub fn packs_in_use(ctx: &Ctx, extra: &[String]) -> Vec<String> {
@@ -211,18 +156,12 @@ pub struct VerifyArgs {
 
 pub fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<i32, String> {
     let home = context::home();
-    let gate = gate(&home)?;
     let opts = Options { base: args.base, only: args.only, static_only: args.static_only, fresh: args.fresh, head: args.head, profile: args.profile };
-    let settle = |repo: &str, key: &str| {
-        if let Some(gate) = &gate
-            && gate.wait_for_duplicate(repo, key)
-        {
-            eprintln!("forjen: the same check was already running for this content; reusing its result if it passed");
-        }
-    };
-    let report = match &gate {
-        Some(gate) => Verifier { ctx, exec: &Admitted { inner: Local, gate }, home: home.clone(), opts, settle: Some(&settle) }.verify(),
-        None => Verifier { ctx, exec: &Local, home: home.clone(), opts, settle: None }.verify(),
+    let report = if opts.static_only {
+        Verifier { ctx, exec: &Never, home, opts, record: &Alone }.verify()
+    } else {
+        let engine = Supervised(Origin::locate(ctx)?);
+        Verifier { ctx, exec: &engine, home, opts, record: &engine }.verify()
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
@@ -337,45 +276,6 @@ pub fn certified(ctx: &Ctx, rev: Option<&str>, json: bool) -> Result<i32, String
     }
 }
 
-pub fn run(ctx: &Ctx, command: &[String], light: bool, label: Option<String>) -> Result<i32, String> {
-    if command.is_empty() {
-        return Err("nothing to run: forjen run -- <command>".into());
-    }
-    let line = if command.len() == 1 { command[0].clone() } else { command.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ") };
-    let spec = ExecSpec {
-        label: label.unwrap_or_else(|| command[0].clone()),
-        run: line,
-        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
-        timeout: Duration::from_secs(24 * 3600),
-        class: if light { ExecClass::Light } else { ExecClass::Heavy },
-        env: Vec::new(),
-        repo: ctx.repo_id(),
-        key: String::new(),
-        passthrough: true,
-    };
-    let home = context::home();
-    let outcome = match gate(&home)? {
-        Some(gate) => Admitted { inner: Local, gate: &gate }.run(&spec),
-        None => Local.run(&spec),
-    };
-    if outcome.waited > Duration::from_secs(2) {
-        eprintln!("forjen: waited {}s for room on this machine", outcome.waited.as_secs());
-    }
-    match outcome.status {
-        ExecStatus::Exited(code) => Ok(code),
-        ExecStatus::TimedOut => Err("the command did not finish in 24 hours".into()),
-        ExecStatus::NotRun(why) => Err(format!("not run: {why}")),
-    }
-}
-
-fn quote(arg: &str) -> String {
-    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@%+".contains(&b)) {
-        arg.to_string()
-    } else {
-        format!("'{}'", arg.replace('\'', "'\\''"))
-    }
-}
-
 fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
@@ -447,25 +347,36 @@ impl Doctor<'_> {
     fn machine(&mut self) {
         let home = context::home();
         self.say(std::fs::create_dir_all(&home).is_ok(), format!("state directory {}", home.display()));
-        let config = match admission(&home) {
+        let config = match forjen_engine::config::Config::load(&home) {
             Err(why) => return self.say(false, why),
-            Ok(None) => return self.say(true, "resource admission is off (config.toml)"),
-            Ok(Some(config)) => config,
+            Ok(config) => config,
         };
-        let memory = probe::total_memory_mb().map_or("unknown memory".to_string(), |mb| format!("{:.0} GiB", mb as f64 / 1024.0));
-        let free = probe::free_memory_mb().map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
-        let load = probe::load().map_or("unknown".to_string(), |l| format!("{l:.1}"));
-        self.say(true, format!("machine: {} cores, {memory}; available now {free}, load {load}", probe::cores()));
-        self.say(true, format!("admission: {} heavy command(s) at a time, each needs {} MiB available", config.heavy_slots, config.min_free_mb));
-        match Gate::open(&home, config).and_then(|gate| gate.active()) {
-            Err(why) => self.say(false, format!("admission state: {why}")),
-            Ok(active) => {
-                self.say(true, format!("{} heavy command(s) running or waiting now", active.len()));
-                for lease in active {
-                    println!("       {} {} for {}s (pid {}, {})", lease.state, lease.label, lease.age_secs, lease.pid, lease.repo);
-                }
-            }
+        let picture = match forjen_engine::control::snapshot(&home, &config, 0) {
+            Err(why) => return self.say(false, format!("engine state: {why}")),
+            Ok(picture) => picture,
+        };
+        let host = &picture.host;
+        let known = |value: Option<u64>| value.map_or("unknown".to_string(), |mb| format!("{mb} MiB"));
+        let limits = if host.limited_by.is_empty() { String::new() } else { format!(" (limited by {})", host.limited_by) };
+        self.say(true, format!("machine: {} cores, memory {} of {} available{limits}", host.cores, known(host.available_mb), known(host.total_mb)));
+        // Without these two the engine cannot decide and refuses heavy work instead of guessing.
+        self.say(host.total_mb.is_some() && host.available_mb.is_some(), "memory can be measured here: heavy work can be admitted");
+        if !host.unknown.is_empty() {
+            self.say(true, format!("not measurable on this platform: {}", host.unknown.join(", ")));
         }
+        let capacity = &picture.capacity;
+        let admission = if config.enabled {
+            format!("{} background slot(s), role {}", capacity.slots_total, picture.role)
+        } else {
+            "off (config.toml): runs are recorded and never wait".to_string()
+        };
+        self.say(true, format!("engine: {admission}"));
+        if config.peer_slots.is_some() || !config.peers.is_empty() {
+            self.say(true, "another engine shares this machine: its locks and reservations are honoured before admitting");
+        }
+        self.say(true, format!("{} run(s) open now (`forjen engine status`)", picture.active.len()));
+        let unsupervised = picture.active.iter().filter(|run| run.supervised == Some(false)).count();
+        self.say(unsupervised == 0, format!("{unsupervised} open run(s) without a live supervisor (`forjen engine reconcile`)"));
     }
 }
 
@@ -507,7 +418,7 @@ pub fn hook(agent: &str, event: &str) -> i32 {
                 return exit::PASS;
             }
             let opts = Options { static_only: true, ..Options::default() };
-            let report = Verifier { ctx: &ctx, exec: &Local, home: context::home(), opts, settle: None }.verify();
+            let report = Verifier { ctx: &ctx, exec: &Never, home: context::home(), opts, record: &Alone }.verify();
             let blocking: Vec<_> = report.quality.findings.iter().filter(|f| f.blocks()).collect();
             if report.verdict == Verdict::Fail && !blocking.is_empty() {
                 let mut reason = format!(

@@ -142,6 +142,10 @@
           "description": "The passing evidence came from the cache (same content, command, tools and environment).",
           "type": "boolean"
         },
+        "run": {
+          "description": "The run of the machine's ledger that produced this result (`forjen runs show`).",
+          "type": "string"
+        },
         "status": {
           "$ref": "#/$defs/CheckStatus"
         }
