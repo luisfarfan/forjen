@@ -385,9 +385,7 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
 /// ledger has none.
 pub fn since(at: f64) -> Result<Vec<RunView>, String> {
     let Some(store) = Store::read_only(&context::queue()?.dir)? else { return Ok(Vec::new()) };
-    let mut out = Vec::new();
-    ledger::export(store.conn(), Some(at), &mut out)?;
-    Ok(String::from_utf8_lossy(&out).lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+    ledger::finished_since(store.conn(), at)
 }
 
 pub fn import(path: &str) -> Result<i32, String> {

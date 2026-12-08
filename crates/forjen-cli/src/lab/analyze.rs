@@ -66,7 +66,7 @@ fn print(report: &LabReport) {
         }
     }
     if !report.not_seen.is_empty() {
-        println!("\nNot seen, so not judged: {}", report.not_seen.join("; "));
+        println!("\nNot in this report: {}", report.not_seen.join("; "));
     }
 }
 

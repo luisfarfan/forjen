@@ -143,8 +143,10 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
     assert_eq!(kept.lines().count(), 7);
     assert!(!kept.contains("hunter2") && !kept.contains("retry_backoff") && !kept.contains("/work/"), "{kept}");
 
+    lab.ok(&["run", "--label", "check", "--", "true"], &[]);
     let report: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "analyze", "--since-days", "100000", "--json"], &[])).unwrap();
     assert_eq!(report["totals"]["sessions"], 7);
+    assert_eq!(report["totals"]["runs"], 1, "the runs of the machine's ledger are read with the sessions");
     let redundant = report["insights"].as_array().unwrap().iter().find(|i| i["kind"] == "redundant-verification").expect("a repeated verification");
     assert_eq!(redundant["basis"], "measured");
     assert!(redundant["next"].as_str().unwrap().contains("forjen verify"), "{redundant}");

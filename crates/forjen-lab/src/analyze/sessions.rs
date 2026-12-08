@@ -16,14 +16,28 @@ struct Tally {
     count: u32,
     seconds: f64,
     sessions: Vec<String>,
+    /// Each duration, for the measures a few extreme values must not decide.
+    durations: Vec<f64>,
 }
 
 impl Tally {
     fn add(&mut self, seconds: f64, session: &str) {
         self.count += 1;
         self.seconds += seconds;
+        self.durations.push(seconds);
         self.sessions.push(session.to_string());
     }
+}
+
+/// Programs that only read the tree: a verification that passed still holds after them.
+const READS: &[&str] = &["ls", "find", "rg", "grep", "cat", "head", "tail", "wc", "jq", "tree", "stat", "diff", "pwd", "which", "date", "du", "df"];
+
+/// The value below which a share of the values lies (`0.5`: the median).
+fn quantile(sorted: &[f64], share: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() - 1) as f64 * share).round() as usize]
 }
 
 /// A verification that passed and ran again, the same, with no change to a file in between.
@@ -40,8 +54,11 @@ fn redundant(sessions: &[Session]) -> Vec<Insight> {
                     }
                     passed.insert(shape, *failed == Some(false));
                 }
-                // A command that may change the tree (a rebase, an install, a script) ends the streak too.
-                Step::Command { kind, .. } if !matches!(kind, CommandKind::Wait | CommandKind::Vcs) => passed.clear(),
+                // A command that may change the tree (a rebase, an install, a script) ends the streak too;
+                // one that only reads does not.
+                Step::Command { kind, shape, .. } if !matches!(kind, CommandKind::Wait | CommandKind::Vcs) && !READS.contains(&shape.as_str()) => {
+                    passed.clear()
+                }
                 _ => {}
             }
         }
@@ -71,7 +88,9 @@ fn commands(sessions: &[Session]) -> Vec<Insight> {
         for step in &session.steps {
             let Step::Command { shape, kind, seconds, signals, .. } = step else { continue };
             let secs = seconds.unwrap_or(0.0);
-            all.entry(shape.clone()).or_default().add(secs, &session.id);
+            if let Some(measured) = seconds {
+                all.entry(shape.clone()).or_default().add(*measured, &session.id);
+            }
             match kind {
                 CommandKind::Wait => waits.add(secs, &session.id),
                 CommandKind::Rebase => *rebases.entry(session.id.clone()).or_default() += 1,
@@ -83,28 +102,14 @@ fn commands(sessions: &[Session]) -> Vec<Insight> {
         }
     }
     let mut out = Vec::new();
-    let mut slow: Vec<(String, Tally)> = all.into_iter().filter(|(_, t)| t.seconds >= 300.0).collect();
-    slow.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds).then_with(|| a.0.cmp(&b.0)));
-    for (shape, t) in slow.into_iter().take(5) {
-        let summary =
-            format!("`{shape}` ran {} time(s) for {:.0} s in all ({:.0} s each on average)", t.count, t.seconds, t.seconds / f64::from(t.count));
-        out.push(insight("long-command", Basis::Measured, &shape, summary, t.seconds, "seconds", evidence(t.sessions.iter().map(String::as_str))));
-    }
+    out.extend(slow(all));
     if waits.seconds >= 60.0 {
         let summary = format!("{} fixed wait(s) took {:.0} s", waits.count, waits.seconds);
         out.push(insight("wait", Basis::Measured, "sleep", summary, waits.seconds, "seconds", evidence(waits.sessions.iter().map(String::as_str))));
     }
     for (shape, t) in oom {
-        let summary = format!("`{shape}` was killed for memory {} time(s), as its output said", t.count);
-        out.push(insight(
-            "oom",
-            Basis::Measured,
-            &shape,
-            summary,
-            f64::from(t.count) * 60.0,
-            "occurrences×60s",
-            evidence(t.sessions.iter().map(String::as_str)),
-        ));
+        let summary = format!("`{shape}` failed for lack of memory {} time(s), as the output of the failed command said", t.count);
+        out.push(insight("oom", Basis::Measured, &shape, summary, f64::from(t.count), "times", evidence(t.sessions.iter().map(String::as_str))));
     }
     let repeated: Vec<(&String, &u32)> = rebases.iter().filter(|(_, n)| **n >= 2).collect();
     if !repeated.is_empty() {
@@ -121,6 +126,33 @@ fn commands(sessions: &[Session]) -> Vec<Insight> {
         ));
     }
     out
+}
+
+/// The commands that take the most time when they run as they usually do. A call is timed from the call
+/// to its result, which can include a person's approval or a session left open: a few such calls would
+/// decide a sum, so the measure is the typical time (the median) times the number of runs.
+fn slow(all: BTreeMap<String, Tally>) -> Vec<Insight> {
+    let mut found: Vec<(String, f64, f64, f64, Tally)> = all
+        .into_iter()
+        .map(|(shape, mut tally)| {
+            tally.durations.sort_by(f64::total_cmp);
+            let (median, p95) = (quantile(&tally.durations, 0.5), quantile(&tally.durations, 0.95));
+            (shape, median * f64::from(tally.count), median, p95, tally)
+        })
+        .filter(|(_, typical, median, ..)| *median >= 5.0 && *typical >= 300.0)
+        .collect();
+    found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    found
+        .into_iter()
+        .take(5)
+        .map(|(shape, typical, median, p95, t)| {
+            let summary = format!(
+                "`{shape}` ran {} time(s), {median:.0} s typically and {p95:.0} s at the 95th percentile: about {typical:.0} s in all",
+                t.count
+            );
+            insight("long-command", Basis::Measured, &shape, summary, typical, "seconds", evidence(t.sessions.iter().map(String::as_str)))
+        })
+        .collect()
 }
 
 /// A tool whose calls keep failing across sessions.
@@ -231,6 +263,25 @@ pub(crate) mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].subject.as_str(), found[0].measure, found[0].basis), ("cargo test", 120.0, Basis::Measured));
         assert_eq!(found[0].evidence, ["t:a"]);
+    }
+
+    #[test]
+    fn a_read_between_two_passes_changes_nothing_and_a_script_may() {
+        let pass = |at| command(at, "cargo test", CommandKind::Verify, 30.0, false);
+        let read = vec![pass(1.0), command(2.0, "grep", CommandKind::Other, 0.1, false), pass(3.0)];
+        let script = vec![pass(1.0), command(2.0, "python3", CommandKind::Other, 0.1, false), pass(3.0)];
+        assert_eq!(redundant(&[session("t:r", read)]).len(), 1);
+        assert!(redundant(&[session("t:s", script)]).is_empty());
+    }
+
+    #[test]
+    fn a_few_calls_left_waiting_do_not_make_a_fast_command_slow() {
+        let mut steps: Vec<Step> = (0..40).map(|i| command(f64::from(i), "tail", CommandKind::Other, 0.1, false)).collect();
+        steps.extend((0..3).map(|i| command(50.0 + f64::from(i), "tail", CommandKind::Other, 20_000.0, false)));
+        steps.extend((0..30).map(|i| command(60.0 + f64::from(i), "cargo build", CommandKind::Build, 40.0, false)));
+        let found = commands(&[session("t:w", steps)]);
+        let slow: Vec<(&str, f64)> = found.iter().filter(|i| i.kind == "long-command").map(|i| (i.subject.as_str(), i.measure)).collect();
+        assert_eq!(slow, [("cargo build", 1200.0)]);
     }
 
     #[test]

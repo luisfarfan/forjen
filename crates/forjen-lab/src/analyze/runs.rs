@@ -59,7 +59,7 @@ fn waits_and_kills(runs: &[RunView]) -> Vec<Insight> {
         .collect();
     out.extend(kills.into_iter().map(|(key, (count, ids))| {
         let summary = format!("the kernel killed {count} run(s) of `{key}` for memory");
-        insight("oom", &key, summary, f64::from(count) * 60.0, "occurrences×60s", evidence(ids.into_iter()))
+        insight("oom", &key, summary, f64::from(count), "times", evidence(ids.into_iter()))
     }));
     out
 }
@@ -113,7 +113,7 @@ fn not_the_code(runs: &[RunView]) -> Vec<Insight> {
         .filter(|(_, (count, _))| *count >= 2)
         .map(|(class, (count, ids))| {
             let summary = format!("{count} run(s) ended as `{class}`");
-            insight("failure-class", class, summary, f64::from(count) * 30.0, "occurrences×30s", evidence(ids.into_iter()))
+            insight("failure-class", class, summary, f64::from(count), "times", evidence(ids.into_iter()))
         })
         .collect()
 }
@@ -153,7 +153,7 @@ pub(crate) mod tests {
     fn reads_waits_kills_and_passes_that_ran_again() {
         let found = insights(&sample());
         let kinds: Vec<(&str, f64)> = found.iter().map(|i| (i.kind.as_str(), i.measure)).collect();
-        assert_eq!(kinds, [("queue-wait", 300.0), ("oom", 60.0), ("evidence-reuse", 10.0)]);
+        assert_eq!(kinds, [("queue-wait", 300.0), ("oom", 1.0), ("evidence-reuse", 10.0)]);
         assert_eq!(found[2].evidence, ["r2"], "the second pass is the one that could have been reused");
     }
 

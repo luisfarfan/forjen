@@ -110,12 +110,24 @@ fn usage(sessions: &[Session]) -> (Vec<Usage>, Vec<Usage>) {
 }
 
 /// The report over the sessions and runs given. `forjen` is the version that made it.
+/// Findings of one kind a report lists, the largest first: past these, a list is no longer read.
+const PER_KIND: u32 = 10;
+
 pub fn report(sessions: &[Session], runs: &[RunView], forjen: &str) -> LabReport {
     let (models, skills) = usage(sessions);
     let mut insights: Vec<Insight> = Vec::new();
     insights.extend(sessions::insights(sessions));
     insights.extend(runs::insights(runs));
-    insights.sort_by(|a, b| b.measure.total_cmp(&a.measure).then_with(|| a.kind.cmp(&b.kind)).then_with(|| a.subject.cmp(&b.subject)));
+    // Measures of different kinds are in different units: kinds keep the order of `NEXT` (what weighs on
+    // the controls and the machine first), and within a kind the largest measure leads.
+    let rank = |kind: &str| NEXT.iter().position(|(k, _)| *k == kind).unwrap_or(NEXT.len());
+    insights.sort_by(|a, b| rank(&a.kind).cmp(&rank(&b.kind)).then_with(|| b.measure.total_cmp(&a.measure)).then_with(|| a.subject.cmp(&b.subject)));
+    let mut listed: BTreeMap<String, u32> = BTreeMap::new();
+    insights.retain(|i| {
+        let n = listed.entry(i.kind.clone()).or_default();
+        *n += 1;
+        *n <= PER_KIND
+    });
     let mut sources: BTreeMap<String, u32> = BTreeMap::new();
     for session in sessions {
         *sources.entry(session.source.clone()).or_default() += 1;
@@ -130,6 +142,9 @@ pub fn report(sessions: &[Session], runs: &[RunView], forjen: &str) -> LabReport
     }
     if sessions.is_empty() {
         not_seen.push("no agent sessions: models, skills, tokens and the steps of the work are not measured".into());
+    }
+    for (kind, n) in listed.iter().filter(|(_, n)| **n > PER_KIND) {
+        not_seen.push(format!("{} smaller finding(s) of {kind} are not listed: the {PER_KIND} largest are", n - PER_KIND));
     }
     if sessions.iter().any(|s| s.truncated) {
         not_seen.push("some sessions were longer than the steps kept per session: their sequences are cut, their counts are whole".into());
@@ -151,6 +166,23 @@ pub fn report(sessions: &[Session], runs: &[RunView], forjen: &str) -> LabReport
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_lists_the_largest_findings_of_a_kind_and_counts_the_rest() {
+        use forjen_contract::lab::ToolStat;
+        let session = |id: &str| {
+            let mut s = Session { id: id.into(), source: "t".into(), started: 0.0, ended: 1.0, ..Session::default() };
+            for n in 0..12 {
+                s.tools.insert(format!("tool{n:02}"), ToolStat { calls: 10, errors: 3 + n, seconds: 0.0 });
+            }
+            s
+        };
+        let found = report(&[session("t:a"), session("t:b")], &[], "test");
+        let errors: Vec<&str> = found.insights.iter().filter(|i| i.kind == "tool-errors").map(|i| i.subject.as_str()).collect();
+        assert_eq!(errors.len(), 10);
+        assert_eq!(errors[0], "tool11", "the largest first");
+        assert!(found.not_seen.iter().any(|n| n.starts_with("2 smaller finding(s) of tool-errors")), "{:?}", found.not_seen);
+    }
 
     /// The lab looks for time to save, and it must never find it in the controls themselves.
     #[test]

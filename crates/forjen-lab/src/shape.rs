@@ -39,8 +39,17 @@ const SUBCOMMANDS: &[(&str, usize)] = &[
 const WRAPPERS: &[&str] = &["env", "time", "nice", "timeout", "nohup", "sudo", "npx", "bunx", "xargs", "exec", "command"];
 
 /// Two-word wrappers: `uv run x`, `forjen run -- x`, `poetry run x`, `bundle exec x`, `python -m x`.
-const RUNNERS: &[(&str, &str)] =
-    &[("uv", "run"), ("poetry", "run"), ("forjen", "run"), ("bundle", "exec"), ("pnpm", "exec"), ("python", "-m"), ("python3", "-m")];
+const RUNNERS: &[(&str, &str)] = &[
+    ("uv", "run"),
+    ("poetry", "run"),
+    ("forjen", "run"),
+    ("bundle", "exec"),
+    ("pnpm", "exec"),
+    ("python", "-m"),
+    ("python3", "-m"),
+    ("mise", "exec"),
+    ("mise", "x"),
+];
 
 fn plain(word: &str) -> bool {
     let first = word.chars().next().is_some_and(|c| c.is_ascii_lowercase());
@@ -57,20 +66,95 @@ fn program(word: &str) -> String {
 
 /// Splits a command line into the simple commands it chains (`&&`, `||`, `;`, `|`, new lines). Quotes are
 /// respected so that a separator inside a string does not split.
+/// The terminator of a here-document a line opens (`<<EOF`, `<<-'EOF'`, `<< "END"`), if it opens one.
+fn heredoc(line: &str) -> Option<String> {
+    let (_, after) = line.split_once("<<")?;
+    if after.starts_with('<') {
+        return None; // `<<<`: a here-string, on its own line.
+    }
+    let word: String = after
+        .trim_start_matches('-')
+        .trim_start()
+        .trim_start_matches(['\'', '"'])
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!word.is_empty()).then_some(word)
+}
+
+/// The lines that are commands: the body of a here-document is text handed to a program, never a
+/// command of its own (and may hold anything).
+fn without_heredocs(line: &str) -> String {
+    let mut out = String::new();
+    let mut until: Option<String> = None;
+    for text in line.lines() {
+        match &until {
+            Some(end) if text.trim() == end => until = None,
+            Some(_) => {}
+            None => {
+                until = heredoc(text);
+                out.push_str(text.split("<<").next().unwrap_or(text));
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// A command line with each `$(…)` replaced by a placeholder, and the commands those held. What a
+/// substitution produces is an argument of the command around it, never the start of another.
+fn substitutions(line: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = line.chars().collect();
+    let (mut outer, mut inner, mut i) = (String::new(), Vec::new(), 0);
+    while i < chars.len() {
+        if chars[i] == '$' && chars.get(i + 1) == Some(&'(') {
+            let mut depth = 0;
+            let close = (i + 1..chars.len()).find(|&j| {
+                depth += match chars[j] {
+                    '(' => 1,
+                    ')' => -1,
+                    _ => 0,
+                };
+                depth == 0
+            });
+            if let Some(close) = close {
+                let body: String = chars[i + 2..close].iter().collect();
+                // `$((1 + 2))` is arithmetic, not a command.
+                if !body.starts_with('(') {
+                    inner.push(body);
+                }
+                outer.push('_');
+                i = close + 1;
+                continue;
+            }
+        }
+        outer.push(chars[i]);
+        i += 1;
+    }
+    (outer, inner)
+}
+
 fn simple_commands(line: &str) -> Vec<Vec<String>> {
+    let (line, inner) = substitutions(&without_heredocs(line));
+    let mut nested: Vec<Vec<String>> = inner.iter().flat_map(|body| simple_commands(body)).collect();
     let mut out = vec![Vec::new()];
     let (mut word, mut quote) = (String::new(), None::<char>);
+    let line = line.as_str();
     let flush = |word: &mut String, out: &mut Vec<Vec<String>>| {
         if !word.is_empty() {
             out.last_mut().expect("there is always a current command").push(std::mem::take(word));
         }
     };
-    for c in line.chars() {
+    let chars: Vec<char> = line.chars().collect();
+    // `2>&1`, `&>file`: an ampersand of a redirection joins nothing.
+    let redirection = |i: usize| (i > 0 && chars[i - 1] == '>') || chars.get(i + 1) == Some(&'>');
+    for (i, &c) in chars.iter().enumerate() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
             (Some(_), c) => word.push(c),
             (None, '\'' | '"') => quote = Some(c),
             (None, ' ' | '\t') => flush(&mut word, &mut out),
+            (None, '&') if redirection(i) => word.push(c),
             (None, ';' | '&' | '|' | '\n' | '(' | ')') => {
                 flush(&mut word, &mut out);
                 if !out.last().is_some_and(Vec::is_empty) {
@@ -81,7 +165,8 @@ fn simple_commands(line: &str) -> Vec<Vec<String>> {
         }
     }
     flush(&mut word, &mut out);
-    out.into_iter().filter(|c| !c.is_empty()).collect()
+    nested.extend(out.into_iter().filter(|c| !c.is_empty()));
+    nested
 }
 
 /// Drops what comes before the program: variable assignments and wrappers with their options.
@@ -91,7 +176,8 @@ fn unwrap(words: &[String]) -> &[String] {
         let Some(first) = rest.first() else { return rest };
         let name = program(first);
         let assignment = first.contains('=') && !first.starts_with('-');
-        if assignment || WRAPPERS.contains(&name.as_str()) || first.starts_with('-') && rest.len() < words.len() {
+        if assignment || WRAPPERS.contains(&name.as_str()) || KEYWORDS.contains(&name.as_str()) || first.starts_with('-') && rest.len() < words.len()
+        {
             rest = &rest[1..];
             // `timeout 30 x`: a wrapper's number is its argument.
             while rest.first().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm')) && name == "timeout" {
@@ -103,8 +189,9 @@ fn unwrap(words: &[String]) -> &[String] {
             && RUNNERS.contains(&(name.as_str(), second.as_str()))
         {
             rest = &rest[2..];
-            if rest.first().is_some_and(|w| w == "--") {
-                rest = &rest[1..];
+            // Its own options come first; with `--`, the command is what follows it.
+            if let Some(dash) = rest.iter().position(|w| w == "--") {
+                rest = &rest[dash + 1..];
             }
             continue;
         }
@@ -112,14 +199,27 @@ fn unwrap(words: &[String]) -> &[String] {
     }
 }
 
+/// Programs whose scripts are named with colons (`pnpm run test:unit`). Anywhere else a word with a colon
+/// is a value (`image:tag`, `host:port`).
+const SCRIPT_RUNNERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
+
+/// Words of the shell that come before a command (`if cargo test; then`): the command is what follows.
+const KEYWORDS: &[&str] = &["if", "then", "else", "elif", "do", "while", "until", "!", "time", "{"];
+/// Words that end a construct, navigate or print: no command of their own.
+const NOT_COMMANDS: &[&str] = &[
+    "cd", "pushd", "popd", "echo", "printf", "true", "false", "export", "set", ":", "source", ".", "fi", "done", "esac", "for", "case", "in", "}",
+    "[", "[[", "test", "read", "local", "return", "exit", "break", "continue", "shift", "unset",
+];
+
 /// The shape of one simple command, or `None` when it is only navigation (`cd`, `echo`, `true`).
 fn shape_of(words: &[String]) -> Option<(String, Vec<String>)> {
     let words = unwrap(words);
     let first = program(words.first()?);
-    if matches!(first.as_str(), "cd" | "pushd" | "popd" | "echo" | "printf" | "true" | "false" | "export" | "set" | ":" | "source" | ".") {
+    if NOT_COMMANDS.contains(&first.as_str()) {
         return None;
     }
-    if !plain(&first) && !first.starts_with("./") {
+    // A name with a colon or several dots (`com.example.agent`) is an argument cut loose, not a program.
+    if !plain(&first) && !first.starts_with("./") || first.contains(':') || first.matches('.').count() > 1 {
         return Some(("(script)".into(), Vec::new()));
     }
     let keep = SUBCOMMANDS.iter().find(|(name, _)| *name == first).map_or(0, |(_, n)| *n);
@@ -128,7 +228,7 @@ fn shape_of(words: &[String]) -> Option<(String, Vec<String>)> {
     for word in &words[1..] {
         if let Some(flag) = word.strip_prefix("--").or_else(|| word.strip_prefix('-')) {
             flags.push(flag.split('=').next().unwrap_or(flag).to_string());
-        } else if shape.len() <= keep && plain(word) {
+        } else if shape.len() <= keep && plain(word) && (!word.contains(':') || SCRIPT_RUNNERS.contains(&shape[0].as_str())) {
             shape.push(word.clone());
         } else if shape.len() <= keep {
             break;
@@ -237,6 +337,8 @@ mod tests {
         assert_eq!(only("git rebase -i origin/main"), ["git rebase"]);
         assert_eq!(only("cd crates/x && FOO=bar npm run lint -- --fix"), ["npm run lint"]);
         assert_eq!(only("forjen run -- cargo clippy --workspace"), ["cargo clippy"]);
+        assert_eq!(only("forjen run --label build --timeout 60 -- cargo build -p x"), ["cargo build"]);
+        assert_eq!(only("mise exec node@20 -- npm test"), ["npm test"]);
         assert_eq!(only("uv run pytest tests/test_a.py -k 'x and y'"), ["pytest"]);
         assert_eq!(only("timeout 30 sleep 5; echo done"), ["sleep"]);
         assert_eq!(only("/usr/bin/git status | head -5"), ["git status", "head"]);
@@ -249,6 +351,29 @@ mod tests {
         assert_eq!(only("export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz && gh pr create --body 'x'"), ["gh pr create"]);
         assert_eq!(only("psql postgres://user:pass@host/db"), ["psql"]);
         assert_eq!(only("git commit -m 'Secret: Hunter2'"), ["git commit"]);
+    }
+
+    #[test]
+    fn the_body_of_a_here_document_is_not_a_command() {
+        let line = "cat > page.css <<'EOF'\ndisplay: flex;\npassword: hunter2\nrm -rf /\nEOF\ncargo test";
+        assert_eq!(only(line), ["cat", "cargo test"]);
+        assert_eq!(only("python3 - <<EOF\nimport http.client\nhttp.get(url)\nEOF"), ["python3"]);
+        assert_eq!(only("git commit -F - <<-END\n\tfix: x\n\tEND\ngit push"), ["git commit", "git push"]);
+        assert_eq!(only("grep -c x <<< \"$text\""), ["grep"], "a here-string opens nothing");
+    }
+
+    #[test]
+    fn the_shell_around_a_command_is_not_one() {
+        assert_eq!(only("if cargo test; then echo ok; fi"), ["cargo test"]);
+        assert_eq!(only("for f in a b; do cargo check -p $f; done"), ["cargo check"]);
+        assert_eq!(only("while ! curl -s x; do sleep 1; done"), ["curl", "sleep"]);
+        assert_eq!(only("display: flex;"), ["(script)"]);
+        assert_eq!(only("cargo build 2>&1 &> log | tail -3 & wait"), ["cargo build", "tail", "wait"]);
+        assert_eq!(only("image_ref::text"), ["(script)"]);
+        assert_eq!(only("launchctl print gui/$(id -u)/com.example.watch"), ["id", "launchctl"]);
+        assert_eq!(only("echo $((1 + 2)) && kill $(cat pid)"), ["cat", "kill"]);
+        assert_eq!(only("docker tag registry/app:latest x"), ["docker tag"]);
+        assert_eq!(only("pnpm run test:unit -- --ci"), ["pnpm run test:unit"]);
     }
 
     #[test]

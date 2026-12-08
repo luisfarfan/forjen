@@ -22,7 +22,7 @@ fn commands(session: &forjen_contract::lab::Session) -> Vec<(String, CommandKind
 fn a_claude_code_session_keeps_numbers_and_shapes() {
     let session = claude::read(CLAUDE, &Context::plain()).expect("a session");
     assert_eq!(session.id, "claude-code:S1");
-    assert_eq!((session.branch.as_str(), session.task.as_str()), ("feat/ABC-12-retry", "ABC-12"));
+    assert_eq!((session.branch.as_str(), session.task.as_str()), (forjen_lab::collect::digest("feat/ABC-12-retry").as_str(), "ABC-12"));
     assert_eq!(session.outcome, Outcome::Completed);
     let opus = session.models.iter().find(|m| m.model == "claude-opus-5-5").expect("opus");
     assert_eq!(opus.turns, 5, "one reply written as two records counts once");
@@ -52,9 +52,19 @@ fn a_codex_session_keeps_numbers_and_shapes() {
 fn nothing_a_person_or_a_command_said_is_kept() {
     for session in [claude::read(CLAUDE, &Context::plain()).unwrap(), codex::read(CODEX, &Context::plain()).unwrap()] {
         let kept = serde_json::to_string(&session).unwrap();
-        for said in
-            ["hunter2", "postgres://", "retry_backoff", "DB_PASSWORD", "Fix the retry", "backs off", "retry.rs", "/work/", "CONFLICT", "origin/main"]
-        {
+        for said in [
+            "hunter2",
+            "postgres://",
+            "retry_backoff",
+            "DB_PASSWORD",
+            "Fix the retry",
+            "backs off",
+            "retry.rs",
+            "/work/",
+            "CONFLICT",
+            "origin/main",
+            "feat/ABC-12-retry",
+        ] {
             assert!(!kept.contains(said), "{said:?} was kept: {kept}");
         }
     }

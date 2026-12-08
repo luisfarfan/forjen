@@ -70,7 +70,8 @@ fn transcripts(args: &Args) -> Vec<Found> {
 }
 
 /// The repository a working directory belongs to: the name of the directory that holds its git data,
-/// the same from each worktree. A directory that is gone is named by its last part.
+/// the same from each worktree. Outside every repository (a home directory, a directory that is gone
+/// with no repository above it): none, rather than a name that may be a person's.
 fn repository(cwd: &str) -> String {
     let start = Path::new(cwd);
     for dir in start.ancestors() {
@@ -85,7 +86,7 @@ fn repository(cwd: &str) -> String {
             return main.unwrap_or_else(|| name(dir));
         }
     }
-    name(start)
+    String::new()
 }
 
 fn name(dir: &Path) -> String {

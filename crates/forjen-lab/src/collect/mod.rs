@@ -48,16 +48,17 @@ pub fn task_of(branch: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What the text a command printed shows about how it ended. The text itself is never kept.
+/// What the text a failed command printed shows about how it ended. The text itself is never kept. A
+/// kill (SIGKILL, 137) is not taken for a lack of memory: only words about memory say that.
 pub fn signals(output: &str) -> Vec<String> {
     static OOM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)out of memory|oomkilled|oom-kill|memory allocation of \d+ bytes failed|killed: 9|exit (?:code|status):? 137\b|signal: 9")
-            .expect("fixed pattern")
+        Regex::new(r"(?i)out of memory|oomkilled|oom-kill|memory allocation of \d+ bytes failed|cannot allocate memory").expect("fixed pattern")
     });
     static TIMEOUT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)timed out|timeout after|deadline exceeded|exit (?:code|status):? 124\b").expect("fixed pattern"));
-    static KILLED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\bkilled\b|terminated by signal|exit (?:code|status):? 143\b").expect("fixed pattern"));
+    static KILLED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bkilled\b|terminated by signal|signal: 9|sigkill|exit (?:code|status):? (?:137|143)\b").expect("fixed pattern")
+    });
     let mut out = Vec::new();
     let head: String = output.chars().take(64 * 1024).collect();
     if OOM.is_match(&head) {
@@ -70,6 +71,10 @@ pub fn signals(output: &str) -> Vec<String> {
     }
     out
 }
+
+/// Programs that only filter the text another prints: a chain's time and outcome are never theirs.
+const FILTERS: &[&str] =
+    &["head", "tail", "grep", "rg", "cut", "sed", "awk", "wc", "sort", "uniq", "tr", "jq", "tee", "column", "less", "xargs", "cat", "nl", "fold"];
 
 /// A session being read: what every collector keeps track of the same way.
 #[derive(Default)]
@@ -103,7 +108,9 @@ impl Builder {
 
     pub fn branch(&mut self, branch: &str) {
         if !branch.is_empty() && branch != "HEAD" {
-            self.session.branch = branch.to_string();
+            // Branch names carry people's names and what they work on: kept as a digest, which still
+            // tells sessions on one branch apart from the rest.
+            self.session.branch = digest(branch);
             self.session.task = task_of(branch);
         }
     }
@@ -130,16 +137,21 @@ impl Builder {
     pub fn call(&mut self, id: &str, tool: &str, at: f64, steps: Vec<Step>) {
         self.session.tools.entry(tool.to_string()).or_default().calls += 1;
         // The result of a chain answers for its verification when it has one: that is what usually fails.
-        let (mut last, mut verify) = (None, None);
+        // Else for its last command that is not a filter of text: in `x | tail`, the time is x's.
+        let (mut last, mut verify, mut work) = (None, None, None);
         for step in steps {
             let verifying = matches!(&step, Step::Command { kind, .. } if verifies(*kind));
+            let filter = matches!(&step, Step::Command { shape, .. } if FILTERS.contains(&shape.as_str()));
             let index = self.push(step);
             last = index.or(last);
             if verifying {
                 verify = index.or(verify);
             }
+            if !filter {
+                work = index.or(work);
+            }
         }
-        let last = verify.or(last);
+        let last = verify.or(work).or(last);
         if !id.is_empty() {
             self.calls.insert(id.to_string(), (at, tool.to_string(), last));
         }
@@ -158,7 +170,8 @@ impl Builder {
             Some(Step::Command { seconds: s, failed, signals: found, .. }) => {
                 *s = seconds;
                 *failed = Some(error);
-                *found = signals(output);
+                // What a command that succeeded printed is what it read, not how it ended.
+                *found = if error { signals(output) } else { Vec::new() };
             }
             _ if error => {
                 self.push(Step::ToolError { at: at.unwrap_or(started), tool });
@@ -209,7 +222,8 @@ mod tests {
 
     #[test]
     fn reads_how_a_command_ended_without_keeping_its_output() {
-        assert_eq!(signals("error: process didn't exit successfully (signal: 9, SIGKILL)"), ["oom"]);
+        assert_eq!(signals("error: process didn't exit successfully (signal: 9, SIGKILL)"), ["killed"]);
+        assert_eq!(signals("fatal: Out of memory, malloc failed"), ["oom"]);
         assert_eq!(signals("Command timed out after 2m"), ["timeout"]);
         assert_eq!(signals("Killed"), ["killed"]);
         assert!(signals("test result: ok. 12 passed").is_empty());
@@ -226,9 +240,26 @@ mod tests {
         let session = builder.finish("x").unwrap();
         assert_eq!(session.id, "t:x");
         let Step::Command { shape, failed, seconds, signals, .. } = &session.steps[0] else { panic!() };
-        assert_eq!((shape.as_str(), *failed, *seconds, signals.as_slice()), ("cargo test", Some(true), Some(15.0), &["oom".to_string()][..]));
+        assert_eq!((shape.as_str(), *failed, *seconds, signals.as_slice()), ("cargo test", Some(true), Some(15.0), &["killed".to_string()][..]));
         assert!(matches!(&session.steps[2], Step::ToolError { tool, .. } if tool == "Read"));
         assert_eq!(session.tools["Read"].errors, 1);
+    }
+
+    #[test]
+    fn a_chain_answers_for_its_work_and_a_success_for_nothing_it_printed() {
+        let mut builder = Builder::new("t", 10);
+        builder.seen(Some(0.0));
+        builder.call("c1", "Bash", 0.0, command_steps("docker build . 2>&1 | grep -v Step | tail -5", 0.0));
+        builder.result("c1", Some(600.0), false, "the last build was OOMKilled: out of memory");
+        let session = builder.finish("x").unwrap();
+        let timed: Vec<(&str, Option<f64>, usize)> = session
+            .steps
+            .iter()
+            .filter_map(
+                |s| if let Step::Command { shape, seconds, signals, .. } = s { Some((shape.as_str(), *seconds, signals.len())) } else { None },
+            )
+            .collect();
+        assert_eq!(timed, [("docker build", Some(600.0), 0), ("grep", None, 0), ("tail", None, 0)]);
     }
 
     #[test]

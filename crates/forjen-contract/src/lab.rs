@@ -149,6 +149,7 @@ pub struct Session {
     /// A digest of the working directory: worktrees of one repository are told apart without naming them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub worktree: String,
+    /// A digest of the branch: sessions on one branch are told apart without its name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub branch: String,
     /// A task the session names in a form the adapter knows (a ticket id from the branch), else empty.

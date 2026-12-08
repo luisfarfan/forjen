@@ -276,6 +276,7 @@
       "type": "string"
     },
     "branch": {
+      "description": "A digest of the branch: sessions on one branch are told apart without its name.",
       "type": "string"
     },
     "ended": {
