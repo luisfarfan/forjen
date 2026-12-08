@@ -1,0 +1,84 @@
+description = "A TypeScript function of complexity 10 that no test runs scores 110, over the default limit of 30."
+coverage = '''
+SF:src/triage.ts
+DA:2,0
+DA:3,0
+DA:4,0
+DA:5,0
+DA:6,0
+DA:7,0
+DA:8,0
+DA:9,0
+DA:10,0
+DA:11,0
+DA:12,0
+DA:13,0
+DA:14,0
+DA:15,0
+DA:16,0
+DA:17,0
+DA:18,0
+DA:19,0
+DA:20,0
+DA:21,0
+DA:22,0
+DA:23,0
+DA:24,0
+DA:25,0
+DA:26,0
+DA:27,0
+DA:28,0
+DA:29,0
+end_of_record
+'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+enabled = false
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"src/triage.ts" = '''
+export function triage(x: number): string {
+  if (x === 1) {
+    return "v1";
+  }
+  if (x === 2) {
+    return "v2";
+  }
+  if (x === 3) {
+    return "v3";
+  }
+  if (x === 4) {
+    return "v4";
+  }
+  if (x === 5) {
+    return "v5";
+  }
+  if (x === 6) {
+    return "v6";
+  }
+  if (x === 7) {
+    return "v7";
+  }
+  if (x === 8) {
+    return "v8";
+  }
+  if (x === 9) {
+    return "v9";
+  }
+  return "other";
+}
+'''
+
+[[expect]]
+rule = "crap"
+path = "src/triage.ts"
+entity = "triage"
+state = "new"
+value = 110.0

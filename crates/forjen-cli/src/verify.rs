@@ -41,6 +41,8 @@ pub struct Options {
     pub head: Option<String>,
     /// Use this profile where the repository has none, instead of the one local mode keeps.
     pub profile: Option<std::path::PathBuf>,
+    /// The coverage reports, when the command line names them.
+    pub coverage: crate::reports::Flags,
 }
 
 struct Sides {
@@ -126,6 +128,46 @@ pub fn disposable_copy(root: &Path, home: &Path) -> Result<Scratch, String> {
         }
     }
     Ok(scratch)
+}
+
+/// Both sides of a change, as text.
+struct Trees {
+    head_paths: Vec<String>,
+    head_ids: BTreeMap<String, String>,
+    head_tree: Tree,
+    base_tree: Tree,
+}
+
+/// Both sides of the change, as text. Unchanged files are read once.
+fn read_trees(repo: &Repo, policy: &Policy, head: &Rev, base_rev: Option<&Rev>) -> Result<Trees, String> {
+    let head_paths = repo.paths(head)?;
+    let base_paths = match base_rev {
+        Some(rev) => repo.paths(rev)?,
+        None => Vec::new(),
+    };
+    let in_base: BTreeSet<&str> = base_paths.iter().map(String::as_str).collect();
+    let head_ids = repo.content_ids(head)?;
+    let base_ids = match base_rev {
+        Some(rev) => repo.content_ids(rev)?,
+        None => BTreeMap::new(),
+    };
+    let head_wanted: Vec<String> = head_paths
+        .iter()
+        .filter(|p| policy.language(p).is_some() && (policy.outside_dependencies(p) || !in_base.contains(p.as_str())))
+        .cloned()
+        .collect();
+    let head_tree = repo.read(head, &head_wanted)?;
+    let base_wanted: Vec<&String> = base_paths.iter().filter(|p| policy.language(p).is_some() && policy.outside_dependencies(p)).collect();
+    let same = |p: &String| head_tree.contains_key(p) && head_ids.get(p) == base_ids.get(p);
+    let differing: Vec<String> = base_wanted.iter().filter(|p| !same(p)).map(|p| (*p).clone()).collect();
+    let mut base_tree = match base_rev {
+        Some(rev) => repo.read(rev, &differing)?,
+        None => Tree::new(),
+    };
+    for path in base_wanted.into_iter().filter(|p| same(p)) {
+        base_tree.insert(path.clone(), head_tree[path].clone());
+    }
+    Ok(Trees { head_paths, head_ids, head_tree, base_tree })
 }
 
 struct Run<'a> {
@@ -505,11 +547,16 @@ impl Verifier<'_> {
         report
     }
 
+    /// Nothing of the project runs: only the static judgement, or only its coverage part.
+    fn statically(&self) -> bool {
+        self.opts.static_only || self.opts.coverage.only
+    }
+
     /// The two ends of the change and the profile each one carries.
     fn sides(&self, repo: &Repo) -> Result<Sides, String> {
         let head_commit = match &self.opts.head {
             None => repo.head(),
-            Some(_) if !self.opts.static_only => {
+            Some(_) if !self.statically() => {
                 return Err("--head judges a commit from history; the project's commands run on what is checked out. Add --static".into());
             }
             Some(rev) => Some(repo.resolve(rev).ok_or_else(|| format!("{rev:?} is not a commit in this repository"))?),
@@ -566,9 +613,10 @@ impl Verifier<'_> {
         Ok(found.into_iter().map(|finding| ratchet::allow(policy, finding)).collect())
     }
 
-    fn certified_already(&self, repo: &Repo, store: &Store, head: &Rev, base: &str) -> Option<Certification> {
+    fn certified_already(&self, repo: &Repo, store: &Store, head: &Rev, base: &str, covered: bool) -> Option<Certification> {
         let Rev::Commit(commit) = head else { return None };
-        if self.opts.fresh || self.opts.static_only || !self.opts.only.is_empty() {
+        // A certification knows nothing of a coverage report: one that is asked for is judged again.
+        if covered || self.opts.fresh || self.statically() || !self.opts.only.is_empty() {
             return None;
         }
         repo.tree_of(commit).and_then(|tree| store.certification(&tree)).filter(|c| c.base == base)
@@ -584,8 +632,9 @@ impl Verifier<'_> {
         let governing = base_profile.clone().or_else(|| head_profile.clone()).map_or_else(|| Profile::from_toml("schema = 1"), Ok)?;
         let policy = Policy::new(governing, &today)?;
 
+        let coverage = crate::reports::load(&self.ctx.root, &self.opts.coverage, &policy.profile.coverage)?;
         let store = Store::new(&self.ctx.repo_state());
-        if let Some(certification) = self.certified_already(repo, &store, &head, &report.base) {
+        if let Some(certification) = self.certified_already(repo, &store, &head, &report.base, coverage.is_some()) {
             report.verdict = Verdict::Pass;
             report.scope = Scope::Full;
             report.checks = certification.checks.iter().cloned().map(|c| CheckResult { reused: true, ..c }).collect();
@@ -594,36 +643,8 @@ impl Verifier<'_> {
             return Ok(());
         }
 
-        // Both sides of the change, as text. Unchanged files are read once.
-        let head_paths = repo.paths(&head)?;
-        let base_paths = match &base_rev {
-            Some(rev) => repo.paths(rev)?,
-            None => Vec::new(),
-        };
-        let in_base: BTreeSet<&str> = base_paths.iter().map(String::as_str).collect();
-        let head_ids = repo.content_ids(&head)?;
-        let base_ids = match &base_rev {
-            Some(rev) => repo.content_ids(rev)?,
-            None => BTreeMap::new(),
-        };
-        let head_wanted: Vec<String> = head_paths
-            .iter()
-            .filter(|p| policy.language(p).is_some() && (policy.outside_dependencies(p) || !in_base.contains(p.as_str())))
-            .cloned()
-            .collect();
-        let head_tree = repo.read(&head, &head_wanted)?;
-        let base_wanted: Vec<&String> = base_paths.iter().filter(|p| policy.language(p).is_some() && policy.outside_dependencies(p)).collect();
-        let same = |p: &String| head_tree.contains_key(p) && head_ids.get(p) == base_ids.get(p);
-        let differing: Vec<String> = base_wanted.iter().filter(|p| !same(p)).map(|p| (*p).clone()).collect();
-        let mut base_tree = match &base_rev {
-            Some(rev) => repo.read(rev, &differing)?,
-            None => Tree::new(),
-        };
-        for path in base_wanted.into_iter().filter(|p| same(p)) {
-            base_tree.insert(path.clone(), head_tree[path].clone());
-        }
-
-        let judged = quality::judge(&policy, &base_tree, &head_tree)?;
+        let Trees { head_paths, head_ids, head_tree, base_tree } = read_trees(repo, &policy, &head, base_rev.as_ref())?;
+        let judged = quality::judge_covered(&policy, &base_tree, &head_tree, coverage.as_ref())?;
         let mut findings = judged.findings.clone();
         let touches_code = judged.change.differing().iter().chain(judged.change.deleted.iter()).any(|p| policy.measured(p));
         match (&base_profile, &head_profile) {
@@ -674,10 +695,10 @@ impl Verifier<'_> {
         let _ = run.repo;
         let nothing_to_run = checks.is_empty() && sources.is_empty();
         let trusted = nothing_to_run || head_profile.as_ref().is_some_and(|p| trust::is_trusted(&self.home, &self.ctx.repo_id(), p));
-        let partial = self.opts.static_only || !self.opts.only.is_empty();
+        let partial = self.statically() || !self.opts.only.is_empty();
         for check in &checks {
             let selected = self.opts.only.is_empty() || self.opts.only.contains(&check.id);
-            let result = if self.opts.static_only || !selected {
+            let result = if self.statically() || !selected {
                 run.result(check, CheckStatus::Skipped, "not part of this run")
             } else if !trusted {
                 run.result(check, CheckStatus::Unable, "its command has not been approved on this machine")
@@ -693,6 +714,9 @@ impl Verifier<'_> {
                 report.checks.push(result);
             }
         }
+        if self.opts.coverage.only {
+            findings.retain(|f| forjen_static::coverage::RULES.contains(&f.rule.as_str()));
+        }
         findings.sort_by(|a, b| (a.allowed.is_some(), &a.path, a.line, &a.rule).cmp(&(b.allowed.is_some(), &b.path, b.line, &b.rule)));
         report.quality.findings = findings;
         report.scope = if partial { Scope::Selected } else { Scope::Full };
@@ -703,7 +727,7 @@ impl Verifier<'_> {
         if blocking > 0 {
             failed.push(format!("{blocking} finding(s) the change introduced"));
         }
-        if !trusted && !self.opts.static_only {
+        if !trusted && !self.statically() {
             unable.push(
                 "the commands this repository declares are not approved on this machine: read them with `forjen trust` and approve them".to_string(),
             );

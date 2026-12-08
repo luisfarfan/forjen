@@ -1,0 +1,64 @@
+description = "In an edited file only the changed executable lines are judged: three new lines at zero coverage fail even though the file as a whole is 85% covered."
+coverage = '''
+{"files": {"app/m.py": {"executed_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21], "missing_lines": [18, 19, 20]}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    x = x + 8
+    x = x + 9
+    x = x + 10
+    x = x + 11
+    x = x + 12
+    x = x + 13
+    x = x + 14
+    x = x + 15
+    return x
+'''
+
+[head]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    x = x + 3
+    x = x + 4
+    x = x + 5
+    x = x + 6
+    x = x + 7
+    x = x + 8
+    x = x + 9
+    x = x + 10
+    x = x + 11
+    x = x + 12
+    x = x + 13
+    x = x + 14
+    x = x + 15
+    x = x + 101
+    x = x + 102
+    x = x + 103
+    return x
+'''
+
+[[expect]]
+rule = "diff-coverage"
+path = ""
+value = 0.0

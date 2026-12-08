@@ -206,13 +206,22 @@ pub struct VerifyArgs {
     pub fresh: bool,
     pub head: Option<String>,
     pub profile: Option<std::path::PathBuf>,
+    pub coverage: crate::reports::Flags,
     pub json: bool,
 }
 
 pub fn verify(ctx: &Ctx, args: VerifyArgs) -> Result<i32, String> {
     let home = context::home();
     let gate = gate(&home)?;
-    let opts = Options { base: args.base, only: args.only, static_only: args.static_only, fresh: args.fresh, head: args.head, profile: args.profile };
+    let opts = Options {
+        base: args.base,
+        only: args.only,
+        static_only: args.static_only,
+        fresh: args.fresh,
+        head: args.head,
+        profile: args.profile,
+        coverage: args.coverage,
+    };
     let settle = |repo: &str, key: &str| {
         if let Some(gate) = &gate
             && gate.wait_for_duplicate(repo, key)

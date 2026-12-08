@@ -53,6 +53,9 @@ pub struct LanguageDef {
     pub names: Names,
     #[serde(default)]
     pub params: Params,
+    /// Field of a function node that holds its body: where its executable lines begin.
+    #[serde(default = "body")]
+    pub body_field: String,
     #[serde(default)]
     pub shape: Shape,
     #[serde(default)]
@@ -83,6 +86,10 @@ pub struct LanguageDef {
     /// one level deeper, besides being measured on its own.
     #[serde(default)]
     pub nested_cognitive_counts_in_parent: bool,
+}
+
+fn body() -> String {
+    "body".into()
 }
 
 /// Which syntax nodes play each role. Kinds are the grammar's node kinds.

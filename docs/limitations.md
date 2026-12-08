@@ -30,8 +30,12 @@ Stated plainly, so that nobody has to discover them.
 - Duplication compares normalized statement windows. It finds copied logic, not similar ideas.
 - Files over 2 MiB, generated files and files that fail to parse within the limits are left out and
   listed under "Not seen".
-- **Coverage is not ingested.** Change coverage is deliberately absent until it can be made reliable
-  across tools; use a `[[protected]]` entry on the coverage floor the project already enforces.
+- Coverage is read from a report you pass in (coverage.py JSON or LCOV); FORJEN never runs a test suite
+  to get one. It judges only the lines a report lists: a file the report omits is not scored, and the
+  base's report must come from the base's own run (FORJEN does not fetch it). A Python function whose
+  first body statement is a decorated nested definition has its body start at the decorator. Branch
+  coverage is not read. Change-risk scoring needs a report of the head at least; without one `crap` and
+  `diff-coverage` are silent.
 - No secret scanning of its own. Ratchet the findings of a scanner through `[[findings]]`.
 - Unused names are read by text, not by scope (see [the counted rules](profile.md#counted-rules)): a
   Python import mentioned in any string counts as used, and a TypeScript name counts as used if any

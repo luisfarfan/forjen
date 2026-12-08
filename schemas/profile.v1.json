@@ -187,6 +187,21 @@
       ],
       "type": "object"
     },
+    "CoverageFiles": {
+      "additionalProperties": false,
+      "description": "The coverage reports of a project, relative to the repository root. The flags of `forjen verify`\ntake precedence.",
+      "properties": {
+        "base_report": {
+          "description": "The report the base's own run produced, to ratchet coverage that fell.",
+          "type": "string"
+        },
+        "report": {
+          "description": "The report of the head: coverage.py JSON or LCOV.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "Direction": {
       "oneOf": [
         {
@@ -503,6 +518,14 @@
           "default": true,
           "type": "boolean"
         },
+        "min": {
+          "description": "The lowest share a rule about shares accepts (`diff-coverage`), from 0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "min_lines": {
           "format": "uint32",
           "minimum": 0,
@@ -595,6 +618,10 @@
         "$ref": "#/$defs/CheckDecl"
       },
       "type": "array"
+    },
+    "coverage": {
+      "$ref": "#/$defs/CoverageFiles",
+      "description": "Where the coverage reports are, when `--coverage` is not given."
     },
     "exception": {
       "items": {

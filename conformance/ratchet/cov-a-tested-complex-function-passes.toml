@@ -1,0 +1,36 @@
+description = "The same function fully executed scores its own complexity (5), under the limit, and every changed line is covered."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_coverage (2)"
+coverage = '''
+{"files": {"app/rules.py": {"executed_lines": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "missing_lines": []}}}'''
+profile = '''
+schema = 1
+
+[limits.python.source]
+cyclomatic = 10
+cognitive = 10
+function_code_lines = 20
+crap = 8
+
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/rules.py" = '''
+def classify(amount: int) -> str:
+    if amount < 0:
+        return "refund"
+    if amount == 0:
+        return "free"
+    if amount < 100:
+        return "small"
+    if amount < 1000:
+        return "medium"
+    return "large"
+'''

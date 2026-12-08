@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use forjen_contract::pack::{LanguageDef, PackManifest, Remediation, StackDef};
+use forjen_contract::profile::Rule;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -25,6 +26,9 @@ pub struct PolicyDefaults {
     pub exclude: Vec<String>,
     pub window_min_lines: u32,
     pub window_min_nodes: u32,
+    /// What a rule is before a profile says anything about it.
+    #[serde(default)]
+    pub rules: BTreeMap<String, Rule>,
     #[serde(default)]
     pub loosening: Loosening,
 }

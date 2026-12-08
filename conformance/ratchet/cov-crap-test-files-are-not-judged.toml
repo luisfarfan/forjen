@@ -1,0 +1,30 @@
+description = "A complex untested function in a test file is not scored: tests are never judged for CRAP."
+coverage = '''
+{"files": {"tests/test_rules.py": {"executed_lines": [1], "missing_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10]}}}'''
+profile = '''
+schema = 1
+[limits.python.source]
+crap = 8
+
+[rules.diff-coverage]
+enabled = false
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"tests/test_rules.py" = '''
+def test_classify(amount: int) -> str:
+    if amount < 0:
+        return "refund"
+    if amount == 0:
+        return "free"
+    if amount < 100:
+        return "small"
+    if amount < 1000:
+        return "medium"
+    return "large"
+'''

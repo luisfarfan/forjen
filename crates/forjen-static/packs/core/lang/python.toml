@@ -166,6 +166,8 @@ cyclomatic = 15
 cognitive = 20
 nesting = 4
 params = 7
+# Risk of a function: complexity against the share of its lines the tests run (needs a coverage report).
+crap = 30
 
 [limits.test]
 file_code_lines = 1500

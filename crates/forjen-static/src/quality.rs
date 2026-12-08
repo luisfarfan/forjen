@@ -6,7 +6,9 @@ use forjen_contract::finding::Finding;
 
 use crate::analyze::analyze_many;
 use crate::change::Change;
+use crate::change_coverage::{self, Input};
 use crate::clones::Snapshot;
+use crate::coverage::Coverage;
 use crate::diff::{self, Tree};
 use crate::policy::Policy;
 use crate::ratchet;
@@ -25,6 +27,12 @@ pub struct Judged {
 /// Judges `head` against `base`. Both trees hold the files of known languages; the policy decides which
 /// of them the limits apply to.
 pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String> {
+    judge_covered(policy, base, head, None)
+}
+
+/// The same, and with coverage reports: `crap` and `diff-coverage` are judged too, or alone when the
+/// reports say so.
+pub fn judge_covered(policy: &Policy, base: &Tree, head: &Tree, coverage: Option<&Coverage>) -> Result<Judged, String> {
     let change = diff::compare(base, head);
     let limits = policy.analysis_limits();
     let touched = change.touched();
@@ -64,10 +72,41 @@ pub fn judge(policy: &Policy, base: &Tree, head: &Tree) -> Result<Judged, String
         head_all.iter().filter(|(p, _)| touched.contains(*p) && !head_measured.contains_key(*p)).map(|(p, a)| (p.clone(), a.clone())).collect();
     let mut findings = ratchet::evaluate(policy, &base_measured, &head_measured, &change)?;
     findings.extend(ratchet::scope_escapes(policy, &change, &base_measured, &head_measured, &outside));
+    if let Some(coverage) = coverage {
+        let input = Input { policy, base: &base_measured, head: &head_measured, change: &change, coverage };
+        limitations.extend(unmatched(coverage, &base_measured, &head_measured));
+        findings = with_coverage(findings, &input);
+    }
     findings.sort_by(|a, b| (&a.path, a.line, &a.rule, &a.entity).cmp(&(&b.path, b.line, &b.rule, &b.entity)));
     let mut analyzed = BTreeMap::new();
     for analysis in head_measured.values() {
         *analyzed.entry(analysis.lang.clone()).or_default() += 1;
     }
     Ok(Judged { findings, change, analyzed, limitations, base: base_measured, head: head_measured })
+}
+
+/// What the coverage reports add to the findings, or all there is when only coverage is judged.
+fn with_coverage(mut findings: Vec<Finding>, input: &Input<'_>) -> Vec<Finding> {
+    if input.coverage.only {
+        findings.clear();
+    }
+    findings.extend(change_coverage::findings(input));
+    findings
+}
+
+/// A report that names no file FORJEN measured judged nothing: say so instead of passing quietly.
+fn unmatched(coverage: &Coverage, base: &Snapshot, head: &Snapshot) -> Vec<String> {
+    const WHAT: &str =
+        "names no file of this repository that FORJEN measures (paths are read relative to the repository root): nothing was judged by it";
+    let mut out = Vec::new();
+    if change_coverage::names_no_file(&coverage.head, head) {
+        out.push(format!("the coverage report {WHAT}"));
+    }
+    if let Some(report) = &coverage.base
+        && change_coverage::names_no_file(report, base)
+        && change_coverage::names_no_file(report, head)
+    {
+        out.push(format!("the base coverage report {WHAT}"));
+    }
+    out
 }

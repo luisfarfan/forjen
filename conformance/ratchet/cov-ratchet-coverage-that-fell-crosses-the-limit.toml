@@ -1,0 +1,74 @@
+description = "A change touching no function still answers for a function whose coverage fell from full to none in the base's report: CRAP went from 3 to 12."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_coverage_ratchet (6)"
+coverage = '''
+{"files": {"app/grade.py": {"executed_lines": [], "missing_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]}}}'''
+base_coverage = '''
+{"files": {"app/grade.py": {"executed_lines": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "missing_lines": []}}}'''
+profile = '''
+schema = 1
+
+[limits.python.source]
+function_code_lines = 40
+file_code_lines = 80
+crap = 8
+
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+"app/__init__.py" = '''
+'''
+"app/grade.py" = '''
+def grade(x: int) -> str:
+    a = x + 1
+    b = a * 2
+    c = b - 3
+    d = c + 4
+    e = d * 5
+    f = e - 6
+    g = f + 7
+    h = g * 8
+    if h < 0:
+        return "low"
+    if h > 100:
+        return "high"
+    return "mid"
+'''
+
+[head]
+"app/__init__.py" = '''
+'''
+"app/grade.py" = '''
+def grade(x: int) -> str:
+    a = x + 1
+    b = a * 2
+    c = b - 3
+    d = c + 4
+    e = d * 5
+    f = e - 6
+    g = f + 7
+    h = g * 8
+    if h < 0:
+        return "low"
+    if h > 100:
+        return "high"
+    return "mid"
+'''
+"README.md" = '''
+A change that touches no function.
+'''
+
+[[expect]]
+rule = "crap"
+path = "app/grade.py"
+entity = "grade"
+state = "now-exceeds"
+value = 12.0
+coverage = 0.0
+coverage_before = 1.0
+before = 3.0

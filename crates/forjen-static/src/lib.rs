@@ -3,8 +3,10 @@
 
 pub mod analyze;
 pub mod change;
+mod change_coverage;
 pub mod clones;
 mod counts;
+pub mod coverage;
 pub mod diagnose;
 pub mod diff;
 pub mod discover;

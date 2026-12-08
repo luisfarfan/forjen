@@ -23,7 +23,7 @@ Writes a profile (if there is none) and the files each agent reads. Shows the pl
 terminal it needs `--yes`. Existing files are extended (a marked block, a hook entry), never replaced;
 a file FORJEN does not own is kept and reported. See [harness.md](harness.md).
 
-## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE] [--json]`
+## `forjen verify [--base REV] [--head REV] [--only CHECK]… [--static] [--fresh] [--profile FILE] [--coverage FILE [--base-coverage FILE] [--only-coverage]] [--json]`
 
 The verdict on the current change: uncommitted work if there is any, else `HEAD`, against the
 merge-base with the integration branch.
@@ -37,6 +37,17 @@ merge-base with the integration branch.
 - `--profile FILE`: the profile to use where the repository has none of its own, instead of the one
   local mode keeps. A repository's own `forjen.toml` always wins.
 - `--base REV`: compare with this commit.
+- `--coverage FILE`: also judge `crap` and `diff-coverage` with this coverage report (coverage.py JSON,
+  or LCOV; the format is told from the first character). Without a report coverage is not judged.
+  Paths in the report are read relative to the repository root. A report that cannot be read or is not
+  coverage data makes the verdict *unable to judge* (exit `126`), never a pass. A report that names no
+  file FORJEN measures is reported under "Not seen". A run that was given a report is never answered from
+  an earlier certification.
+- `--base-coverage FILE`: the report the base's own run produced. With it, a function whose coverage fell
+  from what the base measured is judged too, even if the change did not touch it.
+- `--only-coverage`: judge only `crap` and `diff-coverage`, and run nothing of the project.
+- The profile can name the reports once, under `[coverage]`; the flags take precedence
+  ([profile.md](profile.md#coverage)).
 
 A full pass on a clean commit is recorded as a certification of that commit's tree.
 

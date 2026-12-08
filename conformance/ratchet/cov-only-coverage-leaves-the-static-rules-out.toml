@@ -1,0 +1,64 @@
+description = "With only coverage asked for, a file that would break a size limit is not reported: just CRAP and diff-coverage."
+origin = "proxima-engineering@d0200583 scripts/test-quality.py::case_coverage (4)"
+only_coverage = true
+coverage = '''
+SF:app/rules.py
+DA:2,0
+DA:3,0
+DA:4,0
+DA:5,0
+DA:6,0
+DA:7,0
+DA:8,0
+DA:9,0
+DA:10,0
+DA:1,1
+end_of_record
+'''
+profile = '''
+schema = 1
+
+[limits.python.source]
+cyclomatic = 10
+cognitive = 10
+function_code_lines = 20
+crap = 8
+file_code_lines = 3
+
+[rules.diff-coverage]
+min = 0.8
+min_lines = 3
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/rules.py" = '''
+def classify(amount: int) -> str:
+    if amount < 0:
+        return "refund"
+    if amount == 0:
+        return "free"
+    if amount < 100:
+        return "small"
+    if amount < 1000:
+        return "medium"
+    return "large"
+'''
+
+[[expect]]
+rule = "crap"
+path = "app/rules.py"
+entity = "classify"
+state = "new"
+value = 30.0
+coverage = 0.0
+
+[[expect]]
+rule = "diff-coverage"
+path = ""
+state = "new"
+value = 0.1

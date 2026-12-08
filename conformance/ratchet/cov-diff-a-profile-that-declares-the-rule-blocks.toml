@@ -1,0 +1,28 @@
+description = "Declaring the rule in the profile makes it block unless it says otherwise, and its thresholds are the declared ones."
+coverage = '''
+{"files": {"app/m.py": {"executed_lines": [2], "missing_lines": [3, 4, 5]}}}'''
+profile = '''
+schema = 1
+[rules.diff-coverage]
+min = 0.5
+min_lines = 2
+
+[rules.duplication]
+enabled = false
+'''
+
+[base]
+
+[head]
+"app/m.py" = '''
+def f() -> int:
+    x = 0
+    x = x + 1
+    x = x + 2
+    return x
+'''
+
+[[expect]]
+rule = "diff-coverage"
+path = ""
+value = 0.25

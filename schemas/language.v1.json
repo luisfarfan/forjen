@@ -907,6 +907,11 @@
       "description": "The blank lines inside a string that spans several lines are code, as the rest of the string is.",
       "type": "boolean"
     },
+    "body_field": {
+      "default": "body",
+      "description": "Field of a function node that holds its body: where its executable lines begin.",
+      "type": "string"
+    },
     "built": {
       "anyOf": [
         {
