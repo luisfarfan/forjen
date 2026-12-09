@@ -1,7 +1,8 @@
 //! Whether a contract stayed additive: a document a released version wrote still reads as the same thing
 //! now, and one written now still reads where that version reads it. Within a `schema`, a field is never
 //! removed, never retyped and never newly required; a value of a closed set (a state, a class) is never
-//! taken away. New fields and new values may appear: readers ignore what they do not know.
+//! taken away. New fields and new values may appear where readers ignore what they do not know; never in
+//! an object that version reads closed.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +13,9 @@ struct Pair<'a> {
     new_root: &'a Value,
     seen: BTreeSet<(String, String)>,
     broken: Vec<String>,
+    /// The document is printed for other programs: an object they read closed takes no new field. A
+    /// file FORJEN reads (a pack, a profile) may take new fields; the older FORJEN refusing them is said.
+    printed: bool,
 }
 
 /// Follows a `$ref` into the document's `$defs` (or `definitions`); anything else is itself.
@@ -99,6 +103,7 @@ impl Pair<'_> {
         for newly in names(new, "required").difference(&old_required) {
             self.broken.push(format!("{at}.{newly}: required now, and documents written before may lack it"));
         }
+        self.closed(old, new, at);
         let new_properties = new.get("properties");
         for (field, old_field) in old.get("properties").and_then(Value::as_object).into_iter().flatten() {
             match new_properties.and_then(|p| p.get(field)) {
@@ -109,6 +114,16 @@ impl Pair<'_> {
         for key in ["items", "additionalProperties"] {
             if let (Some(o), Some(n)) = (old.get(key).filter(|v| v.is_object()), new.get(key).filter(|v| v.is_object())) {
                 self.check(o, n, &format!("{at}[]"));
+            }
+        }
+    }
+
+    /// A closed object (`deny_unknown_fields`) of a released version refuses any field it did not have: a
+    /// document printed now must not carry one.
+    fn closed(&mut self, old: &Value, new: &Value, at: &str) {
+        if self.printed && old.get("additionalProperties") == Some(&Value::Bool(false)) {
+            for added in names(new, "properties").difference(&names(old, "properties")) {
+                self.broken.push(format!("{at}.{added}: added to an object that version reads closed"));
             }
         }
     }
@@ -139,7 +154,15 @@ impl Pair<'_> {
 
 /// What a schema broke against the one a released version published; empty when it stayed additive.
 pub fn breaks(old: &Value, new: &Value) -> Vec<String> {
-    let mut pair = Pair { old_root: old, new_root: new, seen: BTreeSet::new(), broken: Vec::new() };
+    let mut pair = Pair { old_root: old, new_root: new, seen: BTreeSet::new(), broken: Vec::new(), printed: false };
+    pair.check(old, new, "$");
+    pair.broken
+}
+
+/// As [`breaks`], for a document FORJEN prints for other programs: a field added to an object a released
+/// reader reads closed breaks that reader too.
+pub fn breaks_printed(old: &Value, new: &Value) -> Vec<String> {
+    let mut pair = Pair { old_root: old, new_root: new, seen: BTreeSet::new(), broken: Vec::new(), printed: true };
     pair.check(old, new, "$");
     pair.broken
 }
@@ -165,6 +188,16 @@ mod tests {
         for expected in ["$.a: was", "$.b: removed", "$.c: required now", "$.s: the value \"failed\" is gone"] {
             assert!(said.contains(expected), "{expected} in {said}");
         }
+    }
+
+    #[test]
+    fn a_field_added_to_an_object_read_closed_breaks_its_readers() {
+        let closed = json!({"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}});
+        let added = json!({"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}, "b": {"type": "string"}}});
+        assert_eq!(breaks_printed(&closed, &added), ["$.b: added to an object that version reads closed"]);
+        assert!(breaks(&closed, &added).is_empty(), "a file FORJEN reads may take new fields");
+        let open = json!({"type": "object", "properties": {"a": {"type": "string"}}});
+        assert!(breaks_printed(&open, &added).is_empty(), "an open object takes new fields");
     }
 
     #[test]

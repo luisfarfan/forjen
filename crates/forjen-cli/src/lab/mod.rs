@@ -168,6 +168,10 @@ pub enum LabCommand {
         /// Draft it against the pack's source directory instead of the pack installed here.
         #[arg(long)]
         source: Option<PathBuf>,
+        /// The opportunity as `lab opportunities --json` printed it: drafted only if entry NUMBER of the
+        /// last list is still that one (a later list may have renumbered them).
+        #[arg(long, requires = "number", conflicts_with = "from")]
+        expect: Option<String>,
         #[command(flatten)]
         give: Give,
     },
@@ -273,10 +277,10 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
 /// The commands of a proposal's life: proposed, judged, reviewed, published; and what feeds them.
 fn life(asked: LabCommand) -> Result<i32, String> {
     match asked {
-        LabCommand::Propose { number, from, pack, kind, skill, summary, source, give } => {
+        LabCommand::Propose { number, from, pack, kind, skill, summary, source, expect, give } => {
             let origin = proposals::Origin { pack: pack.unwrap_or_default(), source, given: give.distribution() };
             match (number, from) {
-                (Some(number), None) => proposals::from_opportunity(number, origin),
+                (Some(number), None) => proposals::from_opportunity(number, origin, expect.as_deref()),
                 (None, Some(dir)) => proposals::from_dir(&dir, &kind.unwrap_or_default(), skill.unwrap_or_default(), summary, origin),
                 _ => Err("give the number of an opportunity, or --from DIR with --pack, --kind and --skill".into()),
             }

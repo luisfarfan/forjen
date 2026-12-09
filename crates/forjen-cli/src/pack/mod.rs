@@ -91,18 +91,56 @@ pub(crate) fn recover(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn list() -> Result<i32, String> {
+/// One entry of the catalogue, from a pack's files.
+fn catalog_entry(name: &str, origin: &str, files: &BTreeMap<String, String>) -> forjen_contract::pack::PackEntry {
+    let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
+    let keys = |map: &BTreeMap<String, forjen_contract::pack::Distribution>| map.keys().cloned().collect::<Vec<_>>();
+    let sha256 = history::identity(files);
+    // A skill is a `skills/<name>/SKILL.md` in the pack, whether or not `pack.toml` gives it a
+    // distribution entry; the entries name skills too.
+    let skills = |m: &forjen_contract::pack::PackManifest| {
+        let mut names: std::collections::BTreeSet<String> = m.skills.keys().cloned().collect();
+        names.extend(
+            files.keys().filter_map(|path| path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")).filter(|n| !n.contains('/')).map(str::to_owned),
+        );
+        names.into_iter().collect::<Vec<_>>()
+    };
+    match manifest {
+        Some(m) => forjen_contract::pack::PackEntry {
+            name: name.into(),
+            version: m.version.clone(),
+            origin: origin.into(),
+            description: m.description.clone(),
+            owner: m.owner.clone(),
+            sha256,
+            valid: true,
+            skills: skills(&m),
+            rules: keys(&m.rules),
+            commands: keys(&m.commands),
+        },
+        None => forjen_contract::pack::PackEntry { name: name.into(), origin: origin.into(), sha256, ..Default::default() },
+    }
+}
+
+pub fn list(json: bool) -> Result<i32, String> {
     let core = packs::core();
-    let manifest = core.manifest()?;
-    println!("{:<16}{:<10}{:<10}{}", manifest.name, manifest.version, "embedded", manifest.description);
+    let mut packs = vec![catalog_entry(&core.manifest()?.name, "embedded", &core.files)];
     for name in list_names() {
         let Ok(files) = local_pack(&name) else {
             continue;
         };
-        let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
-        match manifest {
-            Some(m) => println!("{:<16}{:<10}{:<10}{}", m.name, m.version, "local", m.description),
-            None => println!("{name:<16}{:<10}{:<10}invalid: no readable pack.toml", "?", "local"),
+        packs.push(catalog_entry(&name, "local", &files));
+    }
+    if json {
+        let catalog = forjen_contract::pack::PackCatalog { schema: forjen_contract::SCHEMA, packs };
+        println!("{}", serde_json::to_string_pretty(&catalog).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
+    for pack in &packs {
+        if pack.valid {
+            println!("{:<16}{:<10}{:<10}{}", pack.name, pack.version, pack.origin, pack.description);
+        } else {
+            println!("{:<16}{:<10}{:<10}invalid: no readable pack.toml", pack.name, "?", pack.origin);
         }
     }
     Ok(exit::PASS)
@@ -356,4 +394,25 @@ pub fn save(ctx: &Ctx, name: &str) -> Result<i32, String> {
     let name = install_pack(&files)?;
     println!("Saved pack {name} in {}. It stays on this machine.", packs_dir().join(&name).display());
     Ok(exit::PASS)
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_is_listed_by_its_file_or_its_entry_once() {
+        let files: BTreeMap<String, String> = [
+            ("pack.toml", "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\n\n[skills.db]\nstatus = \"active\"\n"),
+            ("skills/api/SKILL.md", "---\nname: api\n---\n"),
+            ("skills/db/SKILL.md", "---\nname: db\n---\n"),
+            ("skills/api/refs/SKILL.md", "not a skill of its own"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let entry = catalog_entry("house", "local", &files);
+        assert!(entry.valid, "{entry:?}");
+        assert_eq!(entry.skills, ["api", "db"]);
+    }
 }

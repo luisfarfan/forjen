@@ -232,13 +232,16 @@ second (a signal sent to the whole process group and handed on by a parent) coun
 The history of runs on this machine, or, with `--remote MACHINE`, on another one.
 
 - `runs list [--repo R] [--state S] [--class C] [--since HOURS] [--session ID] [--check ID] [--parent RUN]
-  [--open] [--limit N] [--json]`: the runs that match, newest first. A repository is named by its path
-  or the end of it.
+  [--open] [--limit N] [--cursor NEXT] [--json]`: the runs that match, newest first. A repository is named
+  by its path or the end of it. A full page of `--json` carries `next`; `--cursor NEXT` gives the page
+  after it, older runs, without one lost or repeated.
 - `runs show RUN [--json]`: everything about one run: who asked, on what code, its events,
   measurements, resources, incidents and the runs it started. A run is named by its identifier or the
   beginning of it.
 - `runs explain RUN [--json]`: why it ended as it did, with the evidence, and what is not known.
-- `runs logs RUN [--follow] [--tail BYTES] [--json]`: what it printed, also while it is running. A run
+- `runs logs RUN [--follow] [--tail BYTES] [--json] [--after SEQ]`: what it printed, also while it is
+  running. Each JSON record carries `seq`; `--after SEQ` starts after that record, so a reader that lost
+  its connection resumes without a line lost or repeated. A run
   that `runs sync` brought from another machine has its log there: it is read from that machine when this
   queue declares exactly one machine with that run's `origin`; otherwise the command says where the log
   is and exits `1`.
@@ -329,11 +332,13 @@ problems a `config.toml` left inside the machine's shared queue (it is not read)
 queue, a `/proc` mounted with `hidepid`, where another user's queue cannot be seen. It names every
 exception and quarantine that has expired (a problem: it allows nothing and is to be removed or decided
 again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
+`--json` prints the `doctor-report` document: each check with `ok` and its text.
 
 ## `forjen pack list|show NAME|save NAME|add DIR|lint DIR or NAME|history NAME|rollback NAME`
 
 See [harness.md](harness.md#packs). `lint` exits `1` on an error (with `--strict`, on a warning too);
-`--json` prints the `pack-lint` document.
+`--json` prints the `pack-lint` document. `list --json` prints `pack-catalog`, `history NAME --json`
+prints `pack-history`.
 
 ## `forjen fleet status|apply [--manifest FILE]`
 

@@ -36,6 +36,10 @@ pub struct Summary {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Record {
+    /// Where the record is in the run's log, stable for as long as the log is kept: the segment in the
+    /// high 32 bits, the line within it in the low ones. Increasing; a reader resumes after the last it
+    /// saw (`runs logs --after`), and a segment dropped later does not move the others.
+    pub seq: u64,
     pub ms: u64,
     /// `out`, `err`, or `gap` for the place where the middle of a long log was dropped.
     pub stream: String,
@@ -235,6 +239,9 @@ fn segments(dir: &Dir) -> Vec<(u32, String)> {
         })
         .collect();
     found.sort();
+    // While a segment is being compressed both of its forms are there: the plain one is whole, read it
+    // once (it sorts first).
+    found.dedup_by_key(|(number, _)| *number);
     found
 }
 
@@ -255,28 +262,74 @@ fn parse(line: &str) -> Option<Record> {
         "e" => "err",
         _ => return None,
     };
-    Some(Record { ms: ms.parse().ok()?, stream: stream.into(), text: text.into() })
+    Some(Record { seq: 0, ms: ms.parse().ok()?, stream: stream.into(), text: text.into() })
+}
+
+/// The position of line `line` of segment `segment`.
+fn position(segment: u32, line: u64) -> u64 {
+    (u64::from(segment) << 32) | line.min(u64::from(u32::MAX))
 }
 
 /// Every record of a run from `skip` on. A run that is still going yields what it has written so far.
 pub fn read(root: &Path, run: &str, skip: usize) -> Vec<Record> {
+    records(root, run, None).into_iter().skip(skip).collect()
+}
+
+/// Every record of a run after position `after` (all of them without one), each with its position.
+pub fn read_after(root: &Path, run: &str, after: Option<u64>) -> Vec<Record> {
+    records(root, run, after)
+}
+
+fn records(root: &Path, run: &str, after: Option<u64>) -> Vec<Record> {
     let mut records = Vec::new();
     let mut expected = 1;
     let dir = place(root, run);
+    let wanted = |seq: u64| after.is_none_or(|after| seq > after);
     for (number, name) in dir.as_ref().map(segments).unwrap_or_default() {
-        if number != expected {
-            records.push(Record {
-                ms: 0,
-                stream: "gap".into(),
-                text: format!("{} segment(s) dropped: the run outgrew its log cap", number - expected),
-            });
+        if number > expected {
+            // Placed just before the first line of the segment that follows what was dropped.
+            let seq = position(number, 0).saturating_sub(1);
+            if wanted(seq) {
+                records.push(Record {
+                    seq,
+                    ms: 0,
+                    stream: "gap".into(),
+                    text: format!("{} segment(s) dropped: the run outgrew its log cap", number - expected),
+                });
+            }
         }
         expected = number + 1;
-        if let Some(Ok(reader)) = dir.as_ref().map(|dir| open(dir, &name)) {
-            records.extend(BufReader::new(reader).lines().map_while(Result::ok).filter_map(|line| parse(&line)));
+        if after.is_some_and(|after| position(number + 1, 0) <= after) {
+            continue; // everything in it was read already
+        }
+        let Some(dir) = dir.as_ref() else { continue };
+        // A plain segment compressed between the listing and now is read in its compressed form.
+        let reader = open(dir, &name).or_else(|_| open(dir, &format!("{name}.gz")));
+        let Ok(reader) = reader else { continue };
+        for (line, mut record) in finished_lines(reader).filter_map(|line| parse(&line)).enumerate() {
+            record.seq = position(number, line as u64);
+            if wanted(record.seq) {
+                records.push(record);
+            }
         }
     }
-    records.into_iter().skip(skip).collect()
+    records
+}
+
+/// The lines of a segment the writer finished. Each entry is written with its `\n`: a last line without
+/// one is still being written, and is read whole (at the same position) once it is.
+fn finished_lines(reader: impl Read) -> impl Iterator<Item = String> {
+    let mut reader = BufReader::new(reader);
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(_) if line.last() == Some(&b'\n') => {
+                line.pop();
+                Some(String::from_utf8_lossy(&line).into_owned())
+            }
+            _ => None,
+        }
+    })
 }
 
 /// The end of a run's output as the command printed it, at most `limit` bytes.
@@ -331,6 +384,64 @@ mod tests {
 
     fn writer(root: &Path, run: &str, cap_mb: u64) -> Writer {
         Writer::create(root, run, cap_mb, Redactor::new(&[], std::iter::empty()))
+    }
+
+    #[test]
+    fn a_reader_resumes_after_its_last_record_without_losing_or_repeating_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut w = writer(root.path(), "ab06", 4);
+        for n in 0..5 {
+            w.write(0, format!("line {n}\n").as_bytes());
+        }
+        let first = read_after(root.path(), "ab06", None);
+        assert_eq!(first.len(), 5);
+        assert!(first.windows(2).all(|p| p[0].seq < p[1].seq), "positions increase");
+        for n in 5..8 {
+            w.write(1, format!("line {n}\n").as_bytes());
+        }
+        // Compressing at the end changes no position.
+        w.close();
+        let rest = read_after(root.path(), "ab06", first.last().map(|r| r.seq));
+        let texts: Vec<&str> = rest.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["line 5", "line 6", "line 7"]);
+        let all = read_after(root.path(), "ab06", None);
+        assert_eq!(all.iter().map(|r| r.seq).collect::<Vec<_>>()[..5], first.iter().map(|r| r.seq).collect::<Vec<_>>()[..]);
+    }
+
+    #[test]
+    fn a_line_still_being_written_is_read_once_it_is_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let mut w = writer(root.path(), "ab08", 4);
+        w.write(0, b"first\n");
+        let run = run_dir(root.path(), "ab08").unwrap();
+        let segment = run.join("000001.log");
+        let whole = std::fs::read_to_string(&segment).unwrap();
+        // The writer stopped halfway through its next entry, as a reader may find it.
+        let mut file = std::fs::OpenOptions::new().append(true).open(&segment).unwrap();
+        let next = whole.replace("first", "second");
+        let (head, end) = next.as_bytes().split_at(whole.len() - 4);
+        file.write_all(head).unwrap();
+        let seen = read_after(root.path(), "ab08", None);
+        assert_eq!(seen.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["first"], "the half line is not delivered");
+        file.write_all(end).unwrap();
+        let rest = read_after(root.path(), "ab08", seen.last().map(|r| r.seq));
+        assert_eq!(rest.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["second"], "and arrives whole");
+    }
+
+    #[test]
+    fn a_segment_being_compressed_is_read_once() {
+        let root = tempfile::tempdir().unwrap();
+        let mut w = writer(root.path(), "ab07", 4);
+        w.write(0, b"only\n");
+        w.close();
+        // Both forms present, as while `compress` runs.
+        let run = run_dir(root.path(), "ab07").unwrap();
+        let gz = run.join("000001.log.gz");
+        let mut plain = String::new();
+        std::io::Read::read_to_string(&mut GzDecoder::new(std::fs::File::open(&gz).unwrap()), &mut plain).unwrap();
+        std::fs::write(run.join("000001.log"), plain).unwrap();
+        let texts: Vec<String> = read(root.path(), "ab07", 0).into_iter().map(|r| r.text).collect();
+        assert_eq!(texts, ["only"]);
     }
 
     #[test]

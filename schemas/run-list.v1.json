@@ -517,6 +517,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "`forjen runs list`.",
   "properties": {
+    "next": {
+      "description": "When the list stopped at its limit: the cursor of the next, older page (`runs list --cursor`).\nAbsent on the last page, and from FORJEN before 0.4.1. Opaque: it is only given back.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "runs": {
       "items": {
         "$ref": "#/$defs/RunView"

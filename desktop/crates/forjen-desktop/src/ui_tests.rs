@@ -1,0 +1,426 @@
+//! The whole window, driven like a person would, against answers recorded from a real `forjen` (in a
+//! queue of its own, host and paths anonymised): no binary, no network, the same result every time.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use forjen_desktop_core::gateway::{Gateway, Recording};
+use forjen_desktop_core::request::{Machine, Request, RunFilter};
+use forjen_desktop_core::source::Source;
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext, Context, Entity, TestAppContext, Window, WindowHandle};
+
+use crate::actions::{Module, Navigate};
+use crate::hub::Hub;
+use crate::shell::Shell;
+
+const RUN: &str = "f6bc4f9b97951993d03ba48a6b90886e";
+
+fn args(request: &Request) -> String {
+    request.argv().unwrap().join(" ")
+}
+
+/// What a FORJEN 0.3.0 answered, for the requests the first screens make.
+fn recorded() -> Recording {
+    let history = Request::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
+    Recording::default()
+        .answer("--version", 0, "forjen 0.3.0\n")
+        .answer("schema", 0, include_str!("../tests/fixtures/schema.txt"))
+        .answer(&args(&Request::Snapshot(Machine::Local)), 0, include_str!("../tests/fixtures/snapshot.json"))
+        .answer(&args(&history), 0, include_str!("../tests/fixtures/runs.json"))
+        .answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/show.json"))
+        .answer(&args(&Request::RunExplain(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/explain.json"))
+        .answer(
+            &args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 256 * 1024, follow: false, after: None }),
+            0,
+            include_str!("../tests/fixtures/logs.json"),
+        )
+}
+
+struct Opened {
+    window: WindowHandle<Root>,
+    hub: Entity<Hub>,
+    _dir: tempfile::TempDir,
+}
+
+fn open(cx: &mut TestAppContext, gateway: Recording) -> Opened {
+    open_with(cx, gateway, |_| {})
+}
+
+/// Opens the window over a data folder that `seed` prepared first.
+fn open_with(cx: &mut TestAppContext, gateway: Recording, seed: impl FnOnce(&std::path::Path)) -> Opened {
+    open_shared(cx, Arc::new(gateway), seed)
+}
+
+/// Opens the window; the test keeps `gateway` to count what was asked of it.
+fn open_shared(cx: &mut TestAppContext, gateway: Arc<Recording>, seed: impl FnOnce(&std::path::Path)) -> Opened {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::actions::bind_keys(cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path());
+    let path = dir.path().to_path_buf();
+    let gateway: Arc<dyn Gateway> = gateway;
+    let mut hub = None;
+    // Tall enough that every card of a screen is on it: what a person reaches by scrolling.
+    let window = cx.open_window(gpui_kit::size(gpui_kit::px(1320.), gpui_kit::px(2600.)), |window: &mut Window, cx: &mut Context<Root>| {
+        let h = cx.new(|cx| Hub::open(path, Some(gateway), cx));
+        hub = Some(h.clone());
+        let shell = cx.new(|cx| Shell::with_hub(h, Instant::now(), window, cx));
+        Root::new(shell, window, cx)
+    });
+    cx.run_until_parked();
+    Opened { window, hub: hub.expect("built"), _dir: dir }
+}
+
+fn navigate(cx: &mut TestAppContext, o: &Opened, module: Module) {
+    cx.update_window(o.window.into(), |_, window, cx| window.dispatch_action(Box::new(Navigate(module)), cx)).unwrap();
+    cx.run_until_parked();
+    cx.update_window(o.window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+#[gpui_kit::test]
+fn the_keys_bind(cx: &mut TestAppContext) {
+    // A keystroke GPUI cannot parse panics when bound: this is where it would.
+    cx.update(crate::actions::bind_keys);
+}
+
+#[gpui_kit::test]
+fn every_screen_draws_from_what_forjen_answered(cx: &mut TestAppContext) {
+    let o = open(cx, recorded());
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.caps.value().map(|c| c.version.as_str()), Some("0.3.0"));
+        assert!(matches!(hub.snapshots.get(&Machine::Local), Some(Source::Ready(_))), "the snapshot was read");
+    });
+    for module in Module::ALL {
+        navigate(cx, &o, module);
+        o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, module));
+    }
+    o.hub.read_with(cx, |hub, _| {
+        let history = &hub.histories[&Machine::Local];
+        assert_eq!(history.history.len(), 2, "both recorded runs were read");
+    });
+}
+
+#[gpui_kit::test]
+fn a_run_opens_with_its_detail_and_explanation(cx: &mut TestAppContext) {
+    let o = open(cx, recorded());
+    navigate(cx, &o, Module::Executions);
+    o.hub.update(cx, |hub, cx| hub.select_run(Machine::Local, RUN.into(), cx));
+    cx.run_until_parked();
+    cx.update_window(o.window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    o.hub.read_with(cx, |hub, _| {
+        let focus = hub.focus.as_ref().expect("a run is open");
+        let detail = focus.detail.value().expect("its detail was read");
+        assert_eq!(detail.run.label, "lint");
+        assert!(focus.explanation.value().is_some(), "and why it ended so");
+    });
+}
+
+#[gpui_kit::test]
+fn a_forjen_that_does_not_answer_is_said_not_hidden(cx: &mut TestAppContext) {
+    let o = open(cx, Recording::default());
+    for module in Module::ALL {
+        navigate(cx, &o, module);
+    }
+    o.hub.read_with(cx, |hub, _| {
+        assert!(hub.caps.value().is_none());
+        assert!(hub.caps.problem().is_some(), "the refusal is kept to be shown");
+        assert!(!matches!(hub.snapshots.get(&Machine::Local), Some(Source::Ready(_))), "nothing is made up");
+    });
+}
+
+fn click(cx: &mut TestAppContext, o: &Opened, id: &'static str) {
+    cx.update_window(o.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn dialog_open(cx: &mut TestAppContext, o: &Opened) -> bool {
+    use gpui_kit::component::WindowExt as _;
+    cx.update_window(o.window.into(), |_, window, cx| window.has_active_dialog(cx)).unwrap()
+}
+
+#[gpui_kit::test]
+fn nothing_is_sent_until_the_person_confirms(cx: &mut TestAppContext) {
+    let o = open(cx, recorded());
+    navigate(cx, &o, Module::Machines);
+    let records = |cx: &mut TestAppContext| o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().len());
+
+    click(cx, &o, "pause-local");
+    assert!(dialog_open(cx, &o), "the pause is shown before anything is sent");
+    assert_eq!(records(cx), 0);
+    click(cx, &o, "cancel");
+    assert!(!dialog_open(cx, &o));
+    assert_eq!(records(cx), 0, "cancelling leaves no trace and sends nothing");
+
+    click(cx, &o, "pause-local");
+    click(cx, &o, "confirm");
+    let phases: Vec<String> = o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().into_iter().map(|e| e.phase).collect());
+    // The recording does not know this operation id, so FORJEN's refusal comes back: recorded too.
+    assert_eq!(phases.first().map(String::as_str), Some("confirmed"), "the record is written before the request is sent");
+    assert_eq!(phases.len(), 2, "and what FORJEN answered after it: {phases:?}");
+}
+
+#[gpui_kit::test]
+fn an_operation_left_without_an_answer_is_sent_again_only_once_confirmed(cx: &mut TestAppContext) {
+    use forjen_desktop_core::audit::Audit;
+    use forjen_desktop_core::ops::plan_for_queue;
+    use forjen_desktop_core::request::Action;
+
+    let plan = plan_for_queue(&Machine::Local, Action::Pause, Some(30)).unwrap();
+    let id = plan.id.as_str().to_owned();
+    let o = open_with(cx, recorded(), |dir| Audit::new(dir).confirmed(&plan, false).unwrap());
+    navigate(cx, &o, Module::Settings);
+    let phases =
+        |cx: &mut TestAppContext| -> Vec<String> { o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().into_iter().map(|e| e.phase).collect()) };
+    assert_eq!(o.hub.read_with(cx, |hub, _| hub.ops.unanswered().len()), 1);
+
+    let button: &'static str = Box::leak(format!("resend-{id}").into_boxed_str());
+    click(cx, &o, button);
+    assert!(dialog_open(cx, &o), "sending again is confirmed like any operation");
+    assert_eq!(phases(cx), ["confirmed"], "nothing is sent or recorded before the confirmation");
+
+    click(cx, &o, "confirm");
+    let after = phases(cx);
+    assert_eq!(after[..2], ["confirmed", "confirmed"], "recorded again before it is sent: {after:?}");
+    assert_eq!(after.len(), 3, "and FORJEN's answer after it: {after:?}");
+    o.hub.read_with(cx, |hub, _| {
+        let entries = hub.ops.audit.entries();
+        assert!(entries.iter().all(|e| e.id == id), "under the same id, so the queue applies it at most once");
+        assert!(hub.ops.unanswered().is_empty(), "a refusal is an answer: not offered again");
+    });
+}
+
+/// Lets the timers of the window run (a reconnection waits before it starts again).
+fn wait(cx: &mut TestAppContext, o: &Opened, seconds: u64) {
+    for _ in 0..seconds * 2 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        cx.update_window(o.window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn a_live_log_that_drops_is_resumed_without_a_line_repeated_and_stops_when_the_run_ends(cx: &mut TestAppContext) {
+    // FORJEN 0.3.0 gives no positions: the follow reads from the beginning, and a reconnection skips what
+    // was already received.
+    let follow = args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 0, follow: true, after: None });
+    let running = include_str!("../tests/fixtures/show.json").replacen("\"state\": \"failed\"", "\"state\": \"running\"", 1);
+    let gateway = Arc::new(recorded().answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, &running).answer(
+        &follow,
+        0,
+        "{\"ms\":1,\"stream\":\"stdout\",\"text\":\"line 1\"}\nnot json\n",
+    ));
+    let o = open_shared(cx, gateway.clone(), |_| {});
+    navigate(cx, &o, Module::Executions);
+    o.hub.update(cx, |hub, cx| hub.select_run(Machine::Local, RUN.into(), cx));
+    cx.run_until_parked();
+    assert_eq!(gateway.asked(&follow), 1, "followed once the tail was in");
+    // The recording ends the follow while the run is still open: it is a dropped connection.
+    wait(cx, &o, 4);
+    assert!(gateway.asked(&follow) >= 2, "a follow that drops while the run is open is started again");
+    o.hub.read_with(cx, |hub, _| {
+        let focus = hub.focus.as_ref().expect("open");
+        let texts: Vec<&str> = focus.log.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["line 1", "not json"], "read from the beginning, each line once, a line that is not a record kept");
+    });
+}
+
+#[gpui_kit::test]
+fn a_followed_log_resumes_after_its_last_position(cx: &mut TestAppContext) {
+    let tail = args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 256 * 1024, follow: false, after: None });
+    let follow = args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 0, follow: true, after: Some(2) });
+    let running = include_str!("../tests/fixtures/show.json").replacen("\"state\": \"failed\"", "\"state\": \"running\"", 1);
+    let gateway = Arc::new(
+        recorded_041()
+            .answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, &running)
+            .answer(&tail, 0, "{\"seq\":1,\"ms\":1,\"stream\":\"out\",\"text\":\"a\"}\n{\"seq\":2,\"ms\":2,\"stream\":\"out\",\"text\":\"b\"}\n")
+            // The follow repeats the last record it was asked to start after, then goes on.
+            .answer(&follow, 0, "{\"seq\":2,\"ms\":2,\"stream\":\"out\",\"text\":\"b\"}\n{\"seq\":3,\"ms\":3,\"stream\":\"err\",\"text\":\"c\"}\n"),
+    );
+    let o = open_shared(cx, gateway.clone(), |_| {});
+    navigate(cx, &o, Module::Executions);
+    o.hub.update(cx, |hub, cx| hub.select_run(Machine::Local, RUN.into(), cx));
+    wait(cx, &o, 1);
+    assert_eq!(gateway.asked(&follow), 1, "the follow starts after the tail's last position");
+    o.hub.read_with(cx, |hub, _| {
+        let focus = hub.focus.as_ref().expect("open");
+        assert!(focus.offsets);
+        let texts: Vec<&str> = focus.log.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["a", "b", "c"]);
+        assert_eq!((focus.last_seq, focus.duplicates_dropped), (Some(3), 1));
+    });
+}
+
+/// What a FORJEN 0.4.1 answers: its index names the features, and its list gives a cursor.
+fn recorded_041() -> Recording {
+    let features = r#"{"schema":1,"forjen":"0.4.1","features":["runs-list-cursor","runs-logs-after","snapshot-remotes"]}"#;
+    let mut runs: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/runs.json")).unwrap();
+    runs["next"] = serde_json::json!("41dac6319cd46e54.b9500013");
+    let first = Request::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
+    let older = Request::Runs(Machine::Local, RunFilter { limit: 2000, cursor: Some("41dac6319cd46e54.b9500013".into()), ..Default::default() });
+    let page = r#"{"schema":1,"runs":[{"id":"00aa00aa00aa00aa00aa00aa00aa00aa","kind":"supervised","origin":"demo-host","state":"passed","label":"old","requested":1.0}]}"#;
+    let schemas = format!("{}pack-catalog\npack-history\ndoctor-report\nfeature-list\n", include_str!("../tests/fixtures/schema.txt"));
+    Recording::default()
+        .answer("--version", 0, "forjen 0.4.1\n")
+        .answer("schema", 0, &schemas)
+        .answer("schema --features", 0, features)
+        .answer(&args(&Request::Snapshot(Machine::Local)), 0, include_str!("../tests/fixtures/snapshot.json"))
+        .answer(&args(&first), 0, &runs.to_string())
+        .answer(&args(&older), 0, page)
+        .answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/show.json"))
+        .answer(&args(&Request::RunExplain(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/explain.json"))
+}
+
+#[gpui_kit::test]
+fn older_runs_are_read_by_cursor_and_appended_once(cx: &mut TestAppContext) {
+    let o = open(cx, recorded_041());
+    navigate(cx, &o, Module::Executions);
+    o.hub.read_with(cx, |hub, _| {
+        let h = &hub.histories[&Machine::Local];
+        assert!(h.cursors && h.next.is_some(), "the first page names the next one");
+        assert_eq!(h.history.len(), 2);
+    });
+    o.hub.update(cx, |hub, cx| hub.histories.load_more(&Machine::Local, &mut hub.reader, cx));
+    cx.run_until_parked();
+    o.hub.read_with(cx, |hub, _| {
+        let h = &hub.histories[&Machine::Local];
+        assert_eq!(h.history.len(), 3, "the older page follows the first");
+        assert!(h.complete && h.next.is_none(), "a page without a next is the last");
+        assert_eq!(h.history.runs().last().map(|r| r.label.as_str()), Some("old"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_cancel_needs_its_acknowledgement_before_anything_is_recorded_or_sent(cx: &mut TestAppContext) {
+    use forjen_desktop_core::model::run::Run;
+    let o = open(cx, recorded());
+    let run: Run =
+        serde_json::from_str(r#"{"id":"0123456789abcdef0123456789abcdef","kind":"supervised","origin":"demo-host","state":"running","label":"t"}"#)
+            .unwrap();
+    let plan =
+        forjen_desktop_core::ops::plan_for_run(&Machine::Local, &run, Some("demo-host"), forjen_desktop_core::request::Action::Cancel, None).unwrap();
+    let hub = o.hub.clone();
+    cx.update_window(o.window.into(), |_, window, cx| crate::confirm::ask(&hub, plan, window, cx)).unwrap();
+    cx.run_until_parked();
+    click(cx, &o, "confirm");
+    assert!(dialog_open(cx, &o), "the button does nothing until the person ticks that it cannot be undone");
+    assert!(o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().is_empty()), "nothing recorded, nothing sent");
+    click(cx, &o, "acknowledge");
+    click(cx, &o, "confirm");
+    assert!(!dialog_open(cx, &o));
+    let first = o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().into_iter().next()).expect("recorded");
+    assert_eq!((first.phase.as_str(), first.risk.as_str(), first.acknowledged), ("confirmed", "high", true));
+}
+
+#[gpui_kit::test]
+fn an_unanswered_operation_found_in_the_queue_s_record_is_answered_from_it(cx: &mut TestAppContext) {
+    use forjen_desktop_core::audit::Audit;
+    use forjen_desktop_core::ops::{plan_for_queue, plan_gate};
+    use forjen_desktop_core::request::Action;
+    let pause = plan_for_queue(&Machine::Local, Action::Pause, Some(30)).unwrap();
+    let gate = plan_gate(std::path::Path::new("/w/app"));
+    let mut snapshot: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/snapshot.json")).unwrap();
+    snapshot["operations"] = serde_json::json!([{"id": pause.id.as_str(), "action": "pause", "state": "applied", "requested": 1.0}]);
+    let gateway = recorded().answer(&args(&Request::Snapshot(Machine::Local)), 0, &snapshot.to_string());
+    let (p, g) = (pause.clone(), gate.clone());
+    let o = open_with(cx, gateway, move |dir| {
+        let audit = Audit::new(dir);
+        audit.confirmed(&p, false).unwrap();
+        audit.confirmed(&g, false).unwrap();
+    });
+    o.hub.read_with(cx, |hub, _| {
+        assert!(hub.ops.unanswered().is_empty(), "nothing is left for the person to resend");
+        assert_eq!(hub.ops.recovered.reconciled.len(), 1, "the pause was found in the queue's record");
+        assert_eq!(hub.ops.recovered.interrupted.len(), 1, "the gate was interrupted: said, never sent again by itself");
+        let entries = hub.ops.audit.entries();
+        assert!(entries.iter().any(|e| e.id == pause.id.as_str() && e.phase == "answered" && e.state == "applied"));
+    });
+}
+
+#[gpui_kit::test]
+fn an_older_snapshot_arriving_late_never_replaces_a_newer_one(cx: &mut TestAppContext) {
+    use forjen_desktop_core::model::snapshot::Snapshot;
+    let o = open(cx, recorded());
+    let shown = o.hub.read_with(cx, |hub, _| hub.snapshots[&Machine::Local].value().cloned()).expect("read");
+    let mut older: Snapshot = shown.clone();
+    older.captured -= 60.0;
+    older.role = "stale".into();
+    o.hub.update(cx, |hub, _| hub.snapshot_arrived(&Machine::Local, Ok(older)));
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.snapshots[&Machine::Local].value().map(|s| s.role.clone()), Some(shown.role.clone())));
+    let mut newer = shown;
+    newer.captured += 60.0;
+    newer.role = "fresh".into();
+    o.hub.update(cx, |hub, _| hub.snapshot_arrived(&Machine::Local, Ok(newer)));
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.snapshots[&Machine::Local].value().map(|s| s.role.as_str()), Some("fresh")));
+}
+
+/// What a FORJEN 0.4.1 with the lab answers: a pack with one skill, two proposals (one to evaluate, one
+/// waiting for its review), and empty reports.
+fn recorded_lab() -> Recording {
+    use forjen_desktop_core::request::Request as R;
+    let schemas = format!(
+        "{}pack-catalog\npack-history\ndoctor-report\nfeature-list\nlab-report\nperf-report\nlab-proposal-list\nlab-opportunities\nlab-proposal\n",
+        include_str!("../tests/fixtures/schema.txt")
+    );
+    let catalog = r#"{"schema":1,"packs":[{"name":"core","version":"0.1.0","origin":"embedded","valid":true},{"name":"house","version":"1.1.0","origin":"local","owner":"platform","valid":true,"skills":["api"]}]}"#;
+    let proposals = r#"{"schema":1,"proposals":[
+        {"id":"p-draft","pack":"house","kind":"modify","state":"draft","summary":"Say what each error means","skills":["api"],"author":{"kind":"agent","name":"claude"},"files":[{"path":"skills/api/SKILL.md"}]},
+        {"id":"p-eval","pack":"house","kind":"create","state":"evaluated","summary":"A skill for the db","skills":["db"],"author":{"kind":"agent","name":"codex"},"files":[{"path":"skills/db/SKILL.md"}]}]}"#;
+    let opportunities = r#"{"schema":1,"pack":"house","opportunities":[{"kind":"modify","summary":"api errors keep being asked","skills":["api"],"support":4,"basis":"association"}]}"#;
+    let history = r#"{"schema":1,"name":"house","installed":{"version":"1.1.0","sha256":"bb"},"entries":[{"at":"2026-12-01","version":"1.0.0","sha256":"aa","event":"added","restorable":true},{"at":"2026-12-02","version":"1.1.0","sha256":"bb","event":"added","restorable":true}]}"#;
+    let empty_report = r#"{"schema":1,"forjen":"0.4.1","from":0,"to":1}"#;
+    recorded_041()
+        .answer("schema", 0, &schemas)
+        .answer(&args(&R::PackCatalog), 0, catalog)
+        .answer(&args(&R::LabProposals), 0, proposals)
+        .answer(&args(&R::LabOpportunities { since_days: 30, pack: "house".into() }), 0, opportunities)
+        .answer(&args(&R::PackHistory("house".into())), 0, history)
+        .answer(&args(&R::LabAnalyze { since_days: 30 }), 0, empty_report)
+        .answer(&args(&R::LabPerf { since_days: 30 }), 0, empty_report)
+}
+
+#[gpui_kit::test]
+fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) {
+    let gateway = Arc::new(recorded_lab());
+    let o = open_shared(cx, gateway.clone(), |_| {});
+    for module in [Module::Skills, Module::Governance, Module::Evolution, Module::Performance] {
+        navigate(cx, &o, module);
+    }
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.lab.packs.value().map(|c| c.packs.len()), Some(2));
+        assert_eq!(hub.lab.opportunity_pack().as_deref(), Some("house"), "the first pack with skills");
+        assert_eq!(hub.lab.opportunities.value().map(|o| o.opportunities.len()), Some(1), "looked for once the catalogue was known");
+        assert_eq!(hub.lab.proposals.value().map(Vec::len), Some(2));
+    });
+    // The evaluated proposal waits for a person: there is no button that reviews or approves it.
+    navigate(cx, &o, Module::Evolution);
+    let has = |cx: &mut TestAppContext, id: &str| {
+        let id = gpui_kit::SharedString::from(id.to_owned());
+        cx.update_window(o.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id.clone()).is_some()
+        })
+        .unwrap()
+    };
+    assert!(has(cx, "evaluate-p-draft"), "a draft is evaluated from here, after confirmation");
+    assert!(!has(cx, "publish-p-eval") && !has(cx, "review-p-eval") && !has(cx, "approve-p-eval"), "nothing here reviews or publishes it");
+    assert!(has(cx, "terminal-p-eval"), "the review is handed to a terminal");
+
+    click(cx, &o, "evaluate-p-draft");
+    assert!(dialog_open(cx, &o), "evaluating starts work: it is confirmed first");
+    click(cx, &o, "cancel");
+    assert!(o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().is_empty()));
+
+    // A rollback is offered only to a version kept whole and not installed.
+    o.hub.update(cx, |hub, cx| hub.select_pack("house".into(), cx));
+    navigate(cx, &o, Module::Governance);
+    assert!(has(cx, "rollback-house-1.0.0"));
+    assert!(!has(cx, "rollback-house-1.1.0"), "the installed version is not offered");
+}

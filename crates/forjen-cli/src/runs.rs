@@ -151,6 +151,7 @@ pub struct ListArgs {
     pub parent: Option<String>,
     pub open: bool,
     pub limit: u32,
+    pub cursor: Option<String>,
     pub json: bool,
 }
 
@@ -178,6 +179,7 @@ pub fn list(args: ListArgs) -> Result<i32, String> {
         check: args.check,
         open: args.open,
         limit: args.limit,
+        after: args.cursor.as_deref().map(ledger::parse_cursor).transpose()?,
     };
     let home = context::queue()?.dir;
     let runs = match Store::read_only(&home)? {
@@ -185,7 +187,10 @@ pub fn list(args: ListArgs) -> Result<i32, String> {
         None => Vec::new(),
     };
     if args.json {
-        print_json(&RunList { schema: 1, runs })?;
+        // A full page may have more after it; a shorter one is the last.
+        let full = args.limit > 0 && runs.len() >= args.limit as usize;
+        let next = if full { runs.last().map(ledger::cursor_of) } else { None };
+        print_json(&RunList { schema: 1, runs, next })?;
     } else if runs.is_empty() {
         println!("no runs match");
     } else {
@@ -294,14 +299,20 @@ pub fn explain(id: &str, as_json: bool) -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
-/// Prints the records of a run from `skip` on and returns how many there are now.
-fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<usize, String> {
-    let records = logs::read(home, id, skip);
+/// One record as a line of `runs logs --json` (`run-log-record`).
+fn json_record(record: &logs::Record) -> String {
+    let line = forjen_contract::run::LogRecord { seq: Some(record.seq), ms: record.ms, stream: record.stream.clone(), text: record.text.clone() };
+    serde_json::to_string(&line).unwrap_or_default()
+}
+
+/// Prints the records of a run after position `after` and returns the position of the last one printed.
+fn print_records(home: &Path, id: &str, after: Option<u64>, as_json: bool) -> Result<Option<u64>, String> {
+    let records = logs::read_after(home, id, after);
     let mut out = std::io::stdout().lock();
+    let mut last = after;
     for record in &records {
         let written = if as_json {
-            let line = forjen_contract::run::LogRecord { ms: record.ms, stream: record.stream.clone(), text: record.text.clone() };
-            writeln!(out, "{}", serde_json::to_string(&line).unwrap_or_default())
+            writeln!(out, "{}", json_record(record))
         } else if record.stream == "gap" {
             writeln!(out, "[forjen: {}]", record.text)
         } else {
@@ -311,20 +322,46 @@ fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<us
         if written.is_err() {
             return Err(String::new());
         }
+        last = Some(record.seq);
     }
-    Ok(skip + records.len())
+    Ok(last)
 }
 
-pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Result<i32, String> {
+/// The records of the last `bytes` of a run's log, as JSON lines with their positions.
+fn print_tail_records(home: &Path, id: &str, bytes: usize) -> Option<u64> {
+    let records = logs::read_after(home, id, None);
+    let mut size = 0;
+    let mut start = records.len();
+    for record in records.iter().rev() {
+        size += record.text.len() + 1;
+        if size > bytes && start < records.len() {
+            break;
+        }
+        start -= 1;
+    }
+    let mut out = std::io::stdout().lock();
+    for record in &records[start..] {
+        if writeln!(out, "{}", json_record(record)).is_err() {
+            break;
+        }
+    }
+    records.last().map(|r| r.seq)
+}
+
+pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool, after: Option<u64>) -> Result<i32, String> {
     let home = context::queue()?.dir;
     let store = reading(&home)?;
     let id = store::resolve(store.conn(), id)?;
     let ended = |store: &Store| store::get(store.conn(), &id).ok().flatten().is_none_or(|row| row.view.state.is_final());
     if let Some(bytes) = tail {
-        print!("{}", logs::tail(&home, &id, bytes));
+        if as_json {
+            print_tail_records(&home, &id, bytes);
+        } else {
+            print!("{}", logs::tail(&home, &id, bytes));
+        }
         return Ok(exit::PASS);
     }
-    let mut seen = 0;
+    let mut seen = after;
     loop {
         // Read the state first: what a run wrote before it ended is then never missed.
         let done = !follow || ended(&store) || engine::stopping();
@@ -337,7 +374,8 @@ pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool) -> Resul
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    if seen == 0
+    if seen.is_none()
+        && after.is_none()
         && let Some(row) = store::get(store.conn(), &id)?
     {
         if row.view.log == "remote" {

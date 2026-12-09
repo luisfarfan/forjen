@@ -171,10 +171,11 @@ fn source_text(source: Option<&Path>) -> Result<String, String> {
         .map_or(Ok(String::new()), |dir| dir.canonicalize().map(|d| d.to_string_lossy().into_owned()).map_err(|e| format!("{}: {e}", dir.display())))
 }
 
-pub fn from_opportunity(number: usize, origin: Origin) -> Result<i32, String> {
+pub fn from_opportunity(number: usize, origin: Origin, expect: Option<&str>) -> Result<i32, String> {
     let found: forjen_contract::lab::OpportunityList = super::read_json(&super::dir().join("opportunities.json"))
         .map_err(|_| "no list of opportunities yet: forjen lab opportunities --pack NAME")?;
     let opportunity = found.opportunities.get(number.wrapping_sub(1)).cloned().ok_or_else(|| format!("the last list has no opportunity {number}"))?;
+    still_the_one(&found.pack, &opportunity, &origin.pack, expect)?;
     let source = source_text(origin.source.as_deref())?;
     let pack = pack_files(&found.pack, &source)?;
     let draft = proposal::draft(&opportunity, &super::skills_of(&found.pack, &pack), &files_of(&pack))?;
@@ -193,6 +194,20 @@ pub fn from_opportunity(number: usize, origin: Origin) -> Result<i32, String> {
     println!("Drafted proposal {id} in {}.", place(&id).join("files").display());
     println!("Complete what it marks {}, then: forjen lab evaluate {id}", evaluate::DRAFT_MARK);
     Ok(exit::PASS)
+}
+
+/// The opportunity a person chose is the one drafted: the last list may have been written again since
+/// (another pack, more sessions), renumbering it. `--pack` and `--expect` say which one was meant.
+fn still_the_one(listed_pack: &str, opportunity: &Opportunity, pack: &str, expect: Option<&str>) -> Result<(), String> {
+    if !pack.is_empty() && pack != listed_pack {
+        return Err(format!("the last list is of pack {listed_pack}, not {pack}: forjen lab opportunities --pack {pack}"));
+    }
+    let Some(expect) = expect else { return Ok(()) };
+    let expected: Opportunity = serde_json::from_str(expect).map_err(|e| format!("--expect is not an opportunity: {e}"))?;
+    if expected != *opportunity {
+        return Err("the opportunity at that number changed since it was shown: list them again".into());
+    }
+    Ok(())
 }
 
 pub fn from_dir(dir: &Path, kind: &str, skills: Vec<String>, summary: Option<String>, origin: Origin) -> Result<i32, String> {
@@ -245,4 +260,25 @@ pub fn list(id: Option<&str>, json: bool) -> Result<i32, String> {
         }
     }
     Ok(exit::PASS)
+}
+
+#[cfg(test)]
+mod chosen_tests {
+    use super::*;
+
+    fn opportunity(summary: &str) -> Opportunity {
+        serde_json::from_value(serde_json::json!({"kind": "modify", "skills": ["api"], "basis": "association", "summary": summary, "support": 3}))
+            .unwrap()
+    }
+
+    #[test]
+    fn only_the_opportunity_shown_is_drafted() {
+        let listed = opportunity("api errors keep being asked");
+        let shown = serde_json::to_string(&listed).unwrap();
+        assert!(still_the_one("house", &listed, "house", Some(&shown)).is_ok());
+        assert!(still_the_one("house", &listed, "", None).is_ok(), "without --expect the number is taken as it is");
+        let renumbered = opportunity("another one");
+        assert!(still_the_one("house", &renumbered, "house", Some(&shown)).unwrap_err().contains("changed since it was shown"));
+        assert!(still_the_one("other", &listed, "house", None).unwrap_err().contains("not house"));
+    }
 }

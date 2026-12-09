@@ -4,6 +4,40 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [0.4.1] - Unreleased
+
+Additive over 0.4.0: what a panel needs to read a large history page by page and to follow a log without
+losing or repeating a line. Every document keeps `schema = 1`; every new field is optional, and a reader
+built for 0.4.0 reads 0.4.1's documents unchanged. The ledger is not touched.
+
+### Added
+
+- **`runs list --cursor NEXT`**, and `next` in `run-list` when a page stopped at its limit: pages follow
+  each other without a run lost or repeated, also among runs asked for at the same instant. The cursor is
+  a range on the request time, so a deep page costs what the first one does.
+- **`seq` in each record of `runs logs --json`**, increasing and stable while the log is kept (a segment
+  dropped by the cap moves no other), and **`runs logs --json --after SEQ`** (with or without `--follow`)
+  to resume after the last record read. `--tail BYTES` with `--json` now prints records, as `--json` says.
+- **`pack list --json`** (`pack-catalog`: each pack's version, origin, owner, identity, skills, rules and
+  commands) and **`pack history NAME --json`** (`pack-history`: the installed version and each version
+  kept, with whether it can be brought back).
+- **`doctor --json`** (`doctor-report`): each check with its state; the exit code is unchanged.
+- A log line still being written is no longer read half: `runs logs --follow` and `--after` deliver it
+  whole once the writer finishes it (before, its end was lost to a reader that resumed after it).
+- **`lab propose NUMBER --expect OPPORTUNITY`**: drafts only if entry NUMBER of the last list is still the
+  opportunity shown (another `lab opportunities` renumbers them); `--pack` with a number must name the
+  list's pack.
+- `remotes` in `engine-snapshot`: the names of the machines the queue reaches, never how.
+- **`schema --features`** (`feature-list`): the options above, by name, for a program to use only where
+  offered. A document of its own: `schema-index` keeps its closed 0.4.0 shape.
+
+### Fixed
+
+- A log segment read while it was being compressed was read twice, and the count of dropped segments could
+  overflow; a segment compressed between the listing and the read was skipped.
+- `pack list --json` listed only the skills named in `pack.toml`; it lists every `skills/<name>/SKILL.md`
+  of the pack too.
+
 ## [0.4.0] - 2026-12-09
 
 The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say

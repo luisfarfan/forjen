@@ -36,6 +36,33 @@ pub struct Filter {
     /// Only runs that are not final.
     pub open: bool,
     pub limit: u32,
+    /// Only the runs after this place in the order of the list (older ones): see [`cursor_of`].
+    pub after: Option<Cursor>,
+}
+
+/// A place in the list of runs, newest first: the run's request time and identifier.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cursor {
+    pub requested: f64,
+    pub id: String,
+}
+
+/// The cursor after `run`, as `runs list` gives it: opaque to whoever reads it, exact for the ledger.
+pub fn cursor_of(run: &RunView) -> String {
+    format!("{:016x}.{}", run.requested.to_bits(), run.id)
+}
+
+/// Reads a cursor `cursor_of` wrote.
+pub fn parse_cursor(text: &str) -> Result<Cursor, String> {
+    let bad = || format!("`{text}` is not a cursor of `runs list`: give back the `next` of a list as it was printed");
+    let (bits, id) = text.split_once('.').ok_or_else(bad)?;
+    let bits = u64::from_str_radix(bits, 16).map_err(|_| bad())?;
+    let requested = f64::from_bits(bits);
+    let id_ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit());
+    if !requested.is_finite() || !id_ok {
+        return Err(bad());
+    }
+    Ok(Cursor { requested, id: id.to_owned() })
 }
 
 /// The runs that match, newest first.
@@ -63,6 +90,12 @@ pub fn list(conn: &Connection, filter: &Filter) -> Result<Vec<RunView>, String> 
     }
     if filter.open {
         conditions.push("ended IS NULL");
+    }
+    // After the cursor in the order below (requested newest first, then id): a range on `requested`, so
+    // the index on it is used however deep the page.
+    if let Some(after) = &filter.after {
+        conditions.push("requested <= ? AND NOT (requested = ? AND id <= ?)");
+        values.extend([&after.requested as &dyn ToSql, &after.requested, &after.id]);
     }
     values.push(&limit);
     let condition = format!("{} ORDER BY requested DESC, id LIMIT ?", conditions.join(" AND "));
@@ -638,6 +671,33 @@ mod tests {
         assert_eq!(ids(Filter { class: Some(FailureClass::KilledUnknown), since: Some(t + 50.0), ..Filter::default() }), ["aaaa3", "aaaa2"]);
         assert_eq!(ids(Filter { session: Some("sess0001".into()), ..Filter::default() }).len(), 3);
         assert!(ids(Filter { open: true, ..Filter::default() }).is_empty());
+    }
+
+    #[test]
+    fn pages_follow_each_other_without_a_run_lost_or_repeated() {
+        let (_home, store) = setup();
+        let t = now() - 1000.0;
+        // Runs asked for at the same instant are where a page boundary loses or repeats one.
+        for (n, started) in [t, t, t, t + 10.0, t + 10.0, t + 20.0, t, t + 30.0].into_iter().enumerate() {
+            let id = format!("bbb{n}");
+            ran(&store, &Past { id: &id, repo: "api", started, ended: started + 1.0, state: RunState::Passed });
+        }
+        let whole: Vec<String> = list(store.conn(), &Filter { limit: 100, ..Filter::default() }).unwrap().into_iter().map(|r| r.id).collect();
+        let mut paged = Vec::new();
+        let mut after = None;
+        loop {
+            let page = list(store.conn(), &Filter { limit: 3, after: after.clone(), ..Filter::default() }).unwrap();
+            paged.extend(page.iter().map(|r| r.id.clone()));
+            match page.last() {
+                Some(last) if page.len() == 3 => after = Some(parse_cursor(&cursor_of(last)).unwrap()),
+                _ => break,
+            }
+        }
+        assert_eq!(paged, whole);
+        assert_eq!(whole.len(), 8);
+        for bad in ["", "abc", "zz.aaaa", "7ff8000000000000.aaaa", "3ff0000000000000.a;b"] {
+            assert!(parse_cursor(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -976,3 +976,60 @@ mod tests {
         assert_eq!(manifest.budgets.rules_bytes, Some(20000));
     }
 }
+
+/// `forjen pack list --json`: the packs this machine holds.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct PackCatalog {
+    pub schema: u32,
+    pub packs: Vec<PackEntry>,
+}
+
+/// One pack of the catalogue.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PackEntry {
+    pub name: String,
+    /// Empty when its `pack.toml` cannot be read (`valid` is false then).
+    pub version: String,
+    /// `embedded` (in this binary) or `local` (added or saved on this machine).
+    pub origin: String,
+    pub description: String,
+    pub owner: String,
+    /// The identity of its files, as a lock records it.
+    pub sha256: String,
+    pub valid: bool,
+    /// Its skills, rules and commands, by name.
+    pub skills: Vec<String>,
+    pub rules: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+/// `forjen pack history NAME --json`: the versions of a pack this machine has held.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct PackHistory {
+    pub schema: u32,
+    pub name: String,
+    pub installed: PackVersion,
+    /// Newest first.
+    pub entries: Vec<PackHistoryEntry>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PackVersion {
+    pub version: String,
+    pub sha256: String,
+}
+
+/// A version put aside or brought back.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PackHistoryEntry {
+    pub at: String,
+    pub version: String,
+    pub sha256: String,
+    /// `replaced`, `rolled back from` or `restored`.
+    pub event: String,
+    /// Whether its kept copy is whole: only then can `pack rollback --to` bring it back.
+    pub restorable: bool,
+}

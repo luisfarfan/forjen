@@ -15,6 +15,28 @@ pub struct SchemaIndex {
     pub commands: Vec<CommandOutput>,
 }
 
+/// What a program can ask of this FORJEN beyond reading its documents (`forjen schema --features`, from
+/// 0.4.1). A FORJEN without the command offers none of them. Kept apart from `schema-index`, whose 0.4.0
+/// shape is closed.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureList {
+    pub schema: u32,
+    /// The version of FORJEN that printed it.
+    pub forjen: String,
+    /// Names from `FEATURES`.
+    pub features: Vec<String>,
+}
+
+/// What a program can ask of this version beyond reading its documents:
+/// - `runs-list-cursor`: `runs list --cursor NEXT`, and `next` in `run-list`;
+/// - `runs-logs-after`: `runs logs --json --after SEQ`, and `seq` in each `run-log-record`
+///   (`--tail` with `--json` prints records too);
+/// - `snapshot-remotes`: `remotes` in `engine-snapshot`;
+/// - `lab-propose-expect`: `lab propose NUMBER --expect OPPORTUNITY` drafts only the opportunity shown,
+///   and `--pack` must name the pack of the last list.
+pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect"];
+
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Document {
@@ -54,12 +76,16 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("engine reservations", "engine-reservations"),
     ("pack lint --json", "pack-lint"),
     ("fleet status --json", "fleet-report"),
+    ("pack list --json", "pack-catalog"),
+    ("pack history --json", "pack-history"),
+    ("doctor --json", "doctor-report"),
     ("lab analyze --json", "lab-report"),
     ("lab opportunities --json", "lab-opportunities"),
     ("lab proposals --json", "lab-proposal-list"),
     ("lab perf --json", "perf-report"),
     ("lab experiment --json", "perf-experiment-result"),
     ("schema --json", "schema-index"),
+    ("schema --features", "feature-list"),
 ];
 
 /// Outputs for inspection and operation by a person, not for programs: their shape may change in any

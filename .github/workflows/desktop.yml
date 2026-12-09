@@ -1,0 +1,99 @@
+# CI for FORJEN Desktop, apart from the CLI's: it runs only when the desktop (or a contract it reads)
+# changes, and the CLI's workflow never builds a graphical dependency. Publishes nothing.
+#
+# Third-party actions are pinned to full commit SHAs, as in ci.yml.
+name: desktop
+on:
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "crates/**"
+      - ".github/workflows/desktop.yml"
+  push:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "crates/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  desktop:
+    name: desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: system libraries (Linux, as GPUI Kit documents for Ubuntu 24.04)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ clang libfontconfig-dev libwayland-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
+      - name: toolchains (rust-toolchain.toml of each workspace)
+        run: |
+          for i in 1 2 3 4 5; do rustup toolchain install && (cd desktop && rustup toolchain install) && break; echo "retry $i"; sleep $((i * 10)); done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            desktop -> target
+      # The contract tests read what a real `forjen` writes: the one in this commit, built first.
+      - name: forjen (the CLI this desktop reads)
+        run: cargo build --locked -p forjen-cli
+      - name: format
+        working-directory: desktop
+        run: cargo fmt --all --check
+      - name: lint
+        working-directory: desktop
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: tests (core, contract against the built forjen, headless UI)
+        working-directory: desktop
+        env:
+          FORJEN_DESKTOP_BIN: ${{ github.workspace }}/target/debug/forjen
+          FORJEN_DESKTOP_CONTRACT: "1"
+        run: cargo test --locked --workspace
+      # The stable release the desktop must keep reading: 0.4.0, built from its tag. What 0.4.1 added is
+      # used only where offered, so every contract test must pass against both.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v0.4.0
+          path: stable
+          persist-credentials: false
+      - name: forjen 0.4.0 (stable)
+        working-directory: stable
+        run: cargo build --locked -p forjen-cli
+      - name: contract against forjen 0.4.0
+        working-directory: desktop
+        env:
+          FORJEN_DESKTOP_BIN: ${{ github.workspace }}/stable/target/debug/forjen
+          FORJEN_DESKTOP_CONTRACT: "1"
+        run: cargo test --locked -p forjen-desktop-core --test contract
+      - name: the CLI builds without any graphical dependency
+        run: |
+          if cargo tree --locked -p forjen-cli -e normal | grep -Ei 'gpui|wayland|x11|metal|vulkan'; then
+            echo "the CLI depends on a graphical crate"; exit 1
+          fi
+      - name: package
+        working-directory: desktop
+        run: scripts/package.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forjen-desktop-${{ runner.os }}
+          path: desktop/dist/*
+          if-no-files-found: error
+          retention-days: 7

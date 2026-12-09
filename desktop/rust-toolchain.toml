@@ -1,0 +1,6 @@
+# The desktop's own toolchain: GPUI Kit 0.13 (gpui-pre 0.3.16) needs Rust 1.100. The CLI keeps its own
+# pin in the repository root and never builds this workspace.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
