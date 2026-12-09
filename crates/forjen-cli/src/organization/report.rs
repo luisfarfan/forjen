@@ -349,6 +349,30 @@ fn selections(
     }
 }
 
+/// What a repository's profile says against the organization: no organization named, or a policy it contradicts.
+fn profile_findings(
+    loaded: &Loaded,
+    entry: &FleetRepo,
+    profile: &forjen_contract::profile::Profile,
+    checked: &mut Checked,
+    problems: &mut Vec<String>,
+) {
+    if profile.harness.org.is_none() {
+        // Never settled by a decision: the repository would keep reading the wrong namespace.
+        let id = format!("policy:{}:org", entry.path);
+        checked.conflicts.push(Conflict { resolved: false, id, between: vec![entry.path.clone()] });
+        problems.push(missing_org(&loaded.manifest.org));
+    }
+    for (what, why) in policy::contradictions(&loaded.manifest.policy, profile) {
+        let found = conflict(&loaded.manifest, format!("policy:{}:{what}", entry.path), vec![entry.path.clone()]);
+        // A person's decision settles it: it is no longer a problem of the repository.
+        if !found.resolved {
+            problems.push(why);
+        }
+        checked.conflicts.push(found);
+    }
+}
+
 fn check(loaded: &Loaded, located: &[Located]) -> Checked {
     let mut checked = Checked { conflicts: identities(loaded), ..Checked::default() };
     let sources = sources(loaded, &mut checked);
@@ -373,20 +397,7 @@ fn check(loaded: &Loaded, located: &[Located]) -> Checked {
             }
         };
         if let Some(profile) = &profile {
-            if profile.harness.org.is_none() {
-                // Never settled by a decision: the repository would keep reading the wrong namespace.
-                let id = format!("policy:{}:org", entry.path);
-                checked.conflicts.push(Conflict { resolved: false, id, between: vec![entry.path.clone()] });
-                problems.push(missing_org(org));
-            }
-            for (what, why) in policy::contradictions(&loaded.manifest.policy, profile) {
-                let found = conflict(&loaded.manifest, format!("policy:{}:{what}", entry.path), vec![entry.path.clone()]);
-                // A person's decision settles it: it is no longer a problem of the repository.
-                if !found.resolved {
-                    problems.push(why);
-                }
-                checked.conflicts.push(found);
-            }
+            profile_findings(loaded, at.entry, profile, &mut checked, &mut problems);
         }
         selections(loaded, at, profile.as_ref(), &ctx, &sources, &mut problems);
         if !problems.is_empty() {
