@@ -301,6 +301,24 @@ fn metric(name: &str, run: &RunView) -> Option<f64> {
 
 pub const METRICS: &[&str] = &["run_seconds", "queue_seconds", "cpu_seconds", "peak_rss_mb"];
 
+/// How each side's failures compare: the failed runs of each side, the p of Fisher's exact test (absent
+/// when a side has fewer runs than the experiment asks for), and which way the candidate went.
+fn failures(e: &Experiment, baseline: &[&RunView], candidate: &[&RunView]) -> (u32, u32, Option<f64>, ExperimentVerdict) {
+    let count = |list: &[&RunView]| list.iter().filter(|r| failed(r)).count() as u64;
+    let (fb, fc) = (count(baseline), count(candidate));
+    let (nb, nc) = (baseline.len() as u64, candidate.len() as u64);
+    let least = u64::from(e.min_runs.max(1));
+    let p = (nb >= least && nc >= least).then(|| fisher(nb - fb, fb, nc - fc, fc));
+    // Rates compared without dividing: fb / nb against fc / nc.
+    let verdict = match p {
+        None => ExperimentVerdict::InsufficientEvidence,
+        Some(p) if p >= EXPERIMENT_P || fb * nc == fc * nb => ExperimentVerdict::NoDifference,
+        Some(_) if fc * nb < fb * nc => ExperimentVerdict::Lower,
+        Some(_) => ExperimentVerdict::Higher,
+    };
+    (fb as u32, fc as u32, p, verdict)
+}
+
 /// Reads an experiment from its runs: those that passed, of each side, with the measure. A run both
 /// sides select is refused: the sides must not overlap.
 pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) -> Result<ExperimentResult, String> {
@@ -333,16 +351,7 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         Some(_) => ExperimentVerdict::Higher,
     };
     let evidence = base.iter().take(10).chain(cand.iter().take(10)).map(|(r, _)| r.id.clone()).collect();
-    let failures = |list: &[&RunView]| list.iter().filter(|r| failed(r)).count() as u64;
-    let (fb, fc) = (failures(&all_base), failures(&all_cand));
-    let (nb, nc) = (all_base.len() as u64, all_cand.len() as u64);
-    let failure_p = (nb >= u64::from(e.min_runs.max(1)) && nc >= u64::from(e.min_runs.max(1))).then(|| fisher(nb - fb, fb, nc - fc, fc));
-    let failure_verdict = match failure_p {
-        None => ExperimentVerdict::InsufficientEvidence,
-        Some(p) if p >= EXPERIMENT_P || fb * nc == fc * nb => ExperimentVerdict::NoDifference,
-        Some(_) if fc * nb < fb * nc => ExperimentVerdict::Lower,
-        Some(_) => ExperimentVerdict::Higher,
-    };
+    let (baseline_failed, candidate_failed, failure_p, failure_verdict) = failures(e, &all_base, &all_cand);
     Ok(ExperimentResult {
         schema: forjen_contract::SCHEMA,
         forjen: forjen.into(),
@@ -354,8 +363,8 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         candidate_median: (!cv.is_empty()).then_some(median_c),
         p,
         verdict,
-        baseline_failed: fb as u32,
-        candidate_failed: fc as u32,
+        baseline_failed,
+        candidate_failed,
         failure_p,
         failure_verdict,
         confounders: confounders(&all_base, &all_cand),
