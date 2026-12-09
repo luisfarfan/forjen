@@ -15,7 +15,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::actions::{CloseDetail, Module, Navigate, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme};
+use crate::actions::{
+    CloseDetail, Module, Navigate, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
+};
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
 use crate::views;
@@ -83,8 +85,8 @@ impl Shell {
         }
         if wants_follow {
             hub.update(cx, |hub, cx| {
-                if let Some(focus) = &hub.focus {
-                    focus.follow(&mut hub.reader, cx);
+                if let Some(focus) = hub.focus.as_mut() {
+                    focus.start_follow(&mut hub.reader, cx);
                 }
             });
         }
@@ -112,6 +114,13 @@ impl Shell {
             hub.selected_project = Some(path.clone());
             hub.set_module(Module::Projects, cx);
             hub.repos.refresh(&path, &mut hub.reader, cx);
+        });
+    }
+
+    fn open_pack(&mut self, action: &OpenPack, _: &mut Window, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            hub.set_module(Module::Governance, cx);
+            hub.select_pack(action.0.clone(), cx);
         });
     }
 
@@ -232,6 +241,7 @@ impl Shell {
                     .small()
                     .icon(IconName::RefreshCw)
                     .tooltip("Read again (⌘R)")
+                    .accessibility_label("Read again")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
             )
             .child(
@@ -240,6 +250,7 @@ impl Shell {
                     .small()
                     .icon(if cx.theme().mode.is_dark() { IconName::Sun } else { IconName::Moon })
                     .tooltip("Light or dark (⌘⇧L)")
+                    .accessibility_label("Switch between light and dark")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
             )
     }
@@ -289,7 +300,7 @@ impl Shell {
             Module::Projects => self.projects.clone().into_any_element(),
             Module::Quality => views::quality::render(&self.hub, hub, cx).into_any_element(),
             Module::Agents => views::agents::render(hub, cx).into_any_element(),
-            Module::Skills => views::lab::skills(&self.hub, hub, cx).into_any_element(),
+            Module::Skills => views::skills::render(&self.hub, hub, cx).into_any_element(),
             Module::Governance => views::lab::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
@@ -328,6 +339,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::navigate))
             .on_action(cx.listener(Self::open_run))
             .on_action(cx.listener(Self::open_project))
+            .on_action(cx.listener(Self::open_pack))
             .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_theme))

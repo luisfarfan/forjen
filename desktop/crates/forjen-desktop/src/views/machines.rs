@@ -26,7 +26,8 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .p_6()
         .child(ui::header("Machines", "Capacity, memory, disk and work of each host, read from its own FORJEN. Add hosts in Settings.", cx))
         .children(hub.machines().into_iter().map(|m| machine(entity, hub, &m, cx)))
-        .when(hub.settings.remotes.is_empty(), |this| {
+        .child(reservations(hub, cx))
+        .when(hub.machines().len() == 1, |this| {
             this.child(ui::pending(
                 "Only this machine",
                 "Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here.",
@@ -149,13 +150,47 @@ fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> 
         .child(button)
 }
 
+/// Temporary resources (services, databases, scratch disks) registered under the engine, with what each
+/// holds; the engine cleans them up when their run ends or their lease lapses.
 fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
     (!s.resources.is_empty()).then(|| {
-        v_flex().gap_1().child(ui::section("Resources held", cx)).children(s.resources.iter().map(|r| {
-            let used = r.used.memory_mb.map(|u| format!(" · using {}", fmt::megabytes(u))).unwrap_or_default();
-            ui::kv(format!("{} {}", r.kind, r.name), format!("{} mem · {} disk{used}", fmt::megabytes(r.memory_mb), fmt::megabytes(r.disk_mb)), cx)
-        }))
+        let disk: u64 = s.resources.iter().map(|r| r.disk_mb).sum();
+        let memory: u64 = s.resources.iter().map(|r| r.memory_mb).sum();
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(ui::section("Temporary resources", cx))
+                    .child(ui::muted(format!("{} held · {} memory · {} disk", s.resources.len(), fmt::megabytes(memory), fmt::megabytes(disk)), cx)),
+            )
+            .children(s.resources.iter().map(|r| {
+                let used = r.used.memory_mb.map(|u| format!(" · using {}", fmt::megabytes(u))).unwrap_or_default();
+                ui::kv(
+                    format!("{} {}", r.kind, r.name),
+                    format!("{} mem · {} disk{used}", fmt::megabytes(r.memory_mb), fmt::megabytes(r.disk_mb)),
+                    cx,
+                )
+            }))
+            .child(ui::muted("Released and cleaned by the engine when their run ends; nothing to do here.", cx))
     })
+}
+
+/// What this machine's engine holds for another engine sharing the host (`engine reservations`).
+fn reservations(hub: &Hub, cx: &App) -> AnyElement {
+    match &hub.reservations {
+        forjen_desktop_core::source::Source::Idle => div().into_any_element(),
+        source => ui::card(cx)
+            .child(ui::card_title("Held for other engines on this host", cx))
+            .child(ui::source(source, cx, |r| {
+                if r.workers == 0 && r.reserved_mb == 0 {
+                    ui::muted("Nothing: no other engine shares this host's memory now.", cx).into_any_element()
+                } else {
+                    ui::kv("Reserved", format!("{} for {} worker(s)", fmt::megabytes(r.reserved_mb), r.workers), cx).into_any_element()
+                }
+            }))
+            .into_any_element(),
+    }
 }
 
 fn last_operations(s: &Snapshot, cx: &App) -> Option<Div> {

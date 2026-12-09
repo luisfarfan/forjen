@@ -1,6 +1,6 @@
 //! How the hub reaches FORJEN: the client, the reads in flight, and the token that stops them all.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,6 +18,9 @@ pub struct Reader {
     /// A gateway given at construction (tests, demonstrations): used instead of finding the binary.
     given: Option<Arc<dyn Gateway>>,
     in_flight: HashSet<String>,
+    /// The newest request of each slot (a screen's document, a machine's snapshot): an answer to an
+    /// older one is dropped when it arrives, so a slow old answer never replaces a newer state.
+    latest: HashMap<String, u64>,
     shutdown: CancelToken,
 }
 
@@ -32,7 +35,7 @@ fn isolated_env() -> Vec<(String, String)> {
 
 impl Reader {
     pub fn new(given: Option<Arc<dyn Gateway>>) -> Self {
-        Reader { binary: None, client: None, given, in_flight: HashSet::new(), shutdown: CancelToken::new() }
+        Reader { binary: None, client: None, given, in_flight: HashSet::new(), latest: HashMap::new(), shutdown: CancelToken::new() }
     }
 
     /// Uses the given gateway, else finds the binary (`configured` first).
@@ -64,6 +67,39 @@ impl Reader {
 
     pub fn busy(&self, key: &str) -> bool {
         self.in_flight.contains(key)
+    }
+
+    /// Starts a new request in `slot`; earlier ones in it become stale.
+    pub fn next_in(&mut self, slot: &str) -> u64 {
+        let n = self.latest.entry(slot.to_owned()).or_default();
+        *n += 1;
+        *n
+    }
+
+    /// Whether `n` is still the newest request of `slot`.
+    pub fn is_latest(&self, slot: &str, n: u64) -> bool {
+        self.latest.get(slot).is_some_and(|latest| *latest == n)
+    }
+
+    /// Like `fetch`, for a slot whose newest request is the only one that counts: `key` names the exact
+    /// question (the same question already in flight is not asked twice), `slot` what it fills. An answer
+    /// that arrives after a newer request of the same slot was made is dropped.
+    pub fn fetch_latest<T, J, A>(&mut self, slot: &str, key: String, cx: &mut Context<Hub>, job: J, apply: A)
+    where
+        T: Send + 'static,
+        J: FnOnce(&Shared, &CancelToken) -> Result<T, Problem> + Send + 'static,
+        A: FnOnce(&mut Hub, Result<T, Problem>) + 'static,
+    {
+        if self.busy(&key) {
+            return; // the same question is on its way; its answer is the newest one
+        }
+        let n = self.next_in(slot);
+        let slot = slot.to_owned();
+        self.fetch(key, cx, job, move |hub, result| {
+            if hub.reader.is_latest(&slot, n) {
+                apply(hub, result);
+            }
+        });
     }
 
     /// A token for work that must stop when the app does.

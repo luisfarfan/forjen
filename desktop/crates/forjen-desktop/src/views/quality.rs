@@ -10,6 +10,7 @@ use forjen_contract::report::Verdict;
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::run::Outcome;
 use forjen_desktop_core::model::{CheckReport, VerifyReport};
+use forjen_desktop_core::ops;
 use forjen_desktop_core::request::Machine;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
@@ -87,13 +88,13 @@ fn choose_project(hub: &Hub, header: impl IntoElement, cx: &App) -> Div {
         .child(h_flex().gap_2().flex_wrap().children(choices))
 }
 
-/// The project's name and path, and what can be run on it.
+/// The project's name and path, and what can be run on it. The gate and mutation testing start work on
+/// the machine: they are planned and confirmed like every other change, and recorded.
 fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &Repo, cx: &App) -> Div {
-    let run = |id: &'static str,
-               label: &'static str,
-               job: fn(&mut crate::hub::Repos, &std::path::Path, &mut crate::state::reader::Reader, &mut Context<Hub>)| {
-        let (hub, path) = (entity.clone(), path.to_path_buf());
-        Button::new(id).small().label(label).on_click(move |_, _, cx| hub.update(cx, |hub, cx| job(&mut hub.repos, &path, &mut hub.reader, cx)))
+    let (h_read, p_read) = (entity.clone(), path.to_path_buf());
+    let confirm = |id: &'static str, label: &'static str, plan: forjen_desktop_core::ops::Plan| {
+        let hub = entity.clone();
+        Button::new(id).small().label(label).on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx))
     };
     h_flex()
         .gap_2()
@@ -104,9 +105,16 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
                 .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
         )
         .child(div().flex_1())
-        .child(run("q-read", "Read again", crate::hub::Repos::refresh).ghost().icon(IconName::RefreshCw))
-        .child(run("q-gate", "Run the quality gate", crate::hub::Repos::run_gate).primary().loading(repo.verdict.is_loading()))
-        .child(run("q-mutate", "Mutation testing", crate::hub::Repos::run_mutation).outline().loading(repo.mutation.is_loading()))
+        .child(
+            Button::new("q-read")
+                .small()
+                .label("Read again")
+                .ghost()
+                .icon(IconName::RefreshCw)
+                .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| hub.repos.refresh(&p_read, &mut hub.reader, cx))),
+        )
+        .child(confirm("q-gate", "Run the quality gate…", ops::plan_gate(path)).primary().loading(repo.verdict.is_loading()))
+        .child(confirm("q-mutate", "Mutation testing…", ops::plan_mutation(path)).outline().loading(repo.mutation.is_loading()))
 }
 
 fn verdict_tone(v: Verdict) -> (Tone, &'static str) {

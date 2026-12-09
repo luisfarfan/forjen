@@ -7,6 +7,7 @@ mod hub;
 mod palette;
 mod shell;
 mod state;
+mod system;
 mod ui;
 #[cfg(test)]
 mod ui_tests;

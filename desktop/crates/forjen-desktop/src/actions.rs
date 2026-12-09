@@ -100,6 +100,11 @@ pub struct OpenRun {
 #[action(namespace = forjen, no_json)]
 pub struct OpenProject(pub String);
 
+/// Opens a pack in Governance: its versions, consumers and rollback.
+#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
+#[action(namespace = forjen, no_json)]
+pub struct OpenPack(pub String);
+
 actions!(forjen, [Refresh, TogglePalette, ToggleSidebar, ToggleTheme, Quit, CloseDetail]);
 
 pub const SHELL_CONTEXT: &str = "ForjenShell";

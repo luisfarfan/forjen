@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::CheckReport;
+use forjen_desktop_core::onboarding::{self, Stage};
 use forjen_desktop_core::ops::{plan_adoption, plan_rollback};
 use forjen_desktop_core::projects::Project;
 use forjen_desktop_core::request::AdoptionMode;
@@ -54,6 +55,18 @@ impl ProjectsView {
         });
     }
 
+    /// Asks for a folder: an existing repository to read, or an empty one to start a project in.
+    fn pick(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add project".into()) });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            if let Some(dir) = paths.into_iter().next() {
+                let _ = this.update(cx, |this, cx| this.add_project(&dir.display().to_string(), cx));
+            }
+        })
+        .detach();
+    }
+
     fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
             hub.selected_project = Some(path.clone());
@@ -72,7 +85,17 @@ impl ProjectsView {
             .h_full()
             .overflow_y_scroll()
             .gap_1()
-            .child(div().pb_2().child(Input::new(&self.add).small()))
+            .child(
+                h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(
+                    Button::new("project-pick")
+                        .small()
+                        .ghost()
+                        .icon(IconName::FolderOpen)
+                        .tooltip("Choose a folder")
+                        .accessibility_label("Choose a folder to add as a project")
+                        .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
+                ),
+            )
             .when(projects.is_empty(), |this| this.child(ui::muted("No project yet: none in the history read, none added.", cx)))
             .children(projects.iter().map(|p| {
                 let root = p.root().cloned();
@@ -169,6 +192,7 @@ fn project(entity: &Entity<Hub>, hub: &Hub, path: &Path, cx: &App) -> impl IntoE
         )
         .child(ui::source(&repo.check, cx, |c| overview(c, cx).into_any_element()))
         .child(adoption(entity, repo, path, cx))
+        .when_some(repo.check.value(), |this, c| this.child(improvement(c, path, cx)))
 }
 
 fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
@@ -176,6 +200,13 @@ fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
     let debt: u32 = c.debt.iter().map(|d| d.count).sum();
     v_flex()
         .gap_3()
+        .when(lines == 0, |this| {
+            this.child(ui::pending(
+                "An empty project",
+                "No code yet. Start it so that mistakes are caught by commands from the first change: formatter, linter, types, a first test (`forjen guide start`), then adopt FORJEN below.",
+                cx,
+            ))
+        })
         .child(
             h_flex()
                 .gap_3()
@@ -214,13 +245,7 @@ fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
 
 fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl IntoElement {
     let installed = repo.check.value().map(|c| c.harness.installed);
-    let stage = match (installed, repo.approval.value()) {
-        (None, _) => "Unknown until the project is read",
-        (Some(false), _) => "Not adopted: FORJEN has written nothing here",
-        (Some(true), Some(a)) if a.approved => "Adopted: profile and agents' files installed, commands approved",
-        (Some(true), Some(_)) => "Adopted: commands not approved yet (a person runs forjen trust)",
-        (Some(true), None) => "Adopted: whether its commands are approved is not known yet",
-    };
+    let stage = Stage::of(repo.check.value(), repo.approval.value().map(|a| a.approved));
     let show = |id: &'static str, label: &'static str, mode: AdoptionMode| {
         let (hub, path) = (entity.clone(), path.to_path_buf());
         Button::new(id)
@@ -233,7 +258,7 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
     let plan_text = repo.plan.value().cloned();
     ui::card(cx)
         .child(ui::card_title("Adoption", cx))
-        .child(ui::kv("Stage", stage, cx))
+        .child(stepper(stage, cx))
         .when_some(repo.check.value().map(|c| c.harness.clone()), |this, h| {
             this.child(ui::kv("Agents", if h.agents.is_empty() { fmt::UNKNOWN.to_owned() } else { h.agents.join(", ") }, cx))
                 .children(h.warnings.iter().map(|w| ui::pill(w.clone(), Tone::Warn, cx)))
@@ -276,4 +301,51 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         })
         .child(ui::muted("Approving the repository's commands is a person's decision, at a terminal of their own:", cx))
         .child(ui::terminal_command(format!("cd {} && forjen trust", fmt::shell_word(&path.display().to_string())), cx))
+}
+
+/// The adoption's steps, the ones done ticked and the next one marked.
+fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
+    h_flex().gap_3().items_start().children(Stage::STEPS.into_iter().enumerate().map(|(i, (after, title, what))| {
+        // A step is done once the project is past the stage it starts from.
+        let done = stage > after;
+        let next = stage == after;
+        let tone = if done {
+            Tone::Good
+        } else if next {
+            Tone::Info
+        } else {
+            Tone::Muted
+        };
+        v_flex()
+            .flex_1()
+            .gap_0p5()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(ui::pill(if done { "done".to_owned() } else { (i + 1).to_string() }, tone, cx))
+                    .child(div().text_sm().font_semibold().child(title))
+                    .when(next, |this| this.child(ui::pill("next", Tone::Info, cx))),
+            )
+            .child(ui::muted(what, cx).text_xs())
+    }))
+}
+
+/// What to improve first, from what FORJEN read; each with the guide or rule that explains it.
+fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
+    let steps = onboarding::plan(c);
+    let dir = fmt::shell_word(&path.display().to_string());
+    ui::card(cx)
+        .gap_2()
+        .child(ui::card_title("Improvement plan", cx))
+        .when(steps.is_empty(), |this| {
+            this.child(ui::muted("Nothing stands out: every kind of verification exists, nothing is over its limits.", cx))
+        })
+        .children(steps.into_iter().take(8).enumerate().map(|(i, s)| {
+            v_flex()
+                .gap_0p5()
+                .child(h_flex().gap_2().child(ui::pill((i + 1).to_string(), Tone::Muted, cx)).child(div().text_sm().font_semibold().child(s.title)))
+                .when(!s.why.is_empty(), |this| this.child(ui::muted(s.why, cx)))
+                .when_some(s.command, |this, c| this.child(ui::mono(format!("cd {dir} && {c}"), cx).text_color(cx.theme().muted_foreground)))
+        }))
+        .child(ui::muted("Each step is a change of its own, judged by `forjen verify` like any other; no limit is raised to get there.", cx))
 }

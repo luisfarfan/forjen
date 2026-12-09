@@ -9,3 +9,4 @@ pub mod overview;
 pub mod projects;
 pub mod quality;
 pub mod settings;
+pub mod skills;

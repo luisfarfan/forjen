@@ -35,12 +35,13 @@ pub struct Totals {
 }
 
 /// How the lab knows an insight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Basis {
     /// Counted from the records: a fact about what happened.
     Measured,
     /// Two things seen together: where to look, never what caused what.
     Association,
+    #[default]
     Other,
 }
 
@@ -126,6 +127,36 @@ pub struct Group {
     pub peak_rss_mb: Option<u64>,
     pub min_host_available_mb: Option<u64>,
     pub pressure_seconds: Option<f64>,
+    // 0.4.0: disk, temporary resources, clean-up and evidence reused.
+    pub min_host_disk_free_mb: Option<u64>,
+    pub resource_disk_mb: Option<u64>,
+    pub resource_tmpfs_mb: Option<u64>,
+    pub temp_dirs: Option<u32>,
+    pub resources_pending: Option<u32>,
+    pub cleaned: Option<u32>,
+    pub cleanup_pending: Option<u32>,
+    pub reused_seconds_saved: Option<f64>,
+}
+
+/// One repository and branch, with what machines, agents, REIN and CI did on it (`perf-report.correlated`).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Correlation {
+    pub repo: String,
+    pub branch: String,
+    pub worktrees: u32,
+    pub runs: u32,
+    pub failed: u32,
+    pub reused: u32,
+    pub reused_seconds_saved: Option<f64>,
+    pub sessions: u32,
+    pub session_seconds: Option<f64>,
+    pub rebases: u32,
+    pub rebase_seconds: Option<f64>,
+    pub rein_runs: u32,
+    pub rein_sessions: u32,
+    pub ci_runs: u32,
+    pub ci_failed: u32,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -181,6 +212,8 @@ pub struct PerfReport {
     pub sessions: BTreeMap<String, Vec<SessionGroup>>,
     #[serde(default)]
     pub critical: Vec<CriticalPath>,
+    #[serde(default)]
+    pub correlated: Vec<Correlation>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -265,6 +298,147 @@ pub struct Proposal {
     pub files: Vec<serde_json::Value>,
     #[serde(default)]
     pub removes: Vec<String>,
+    /// The digest of the review, once a person reviewed it (empty before).
+    #[serde(default)]
+    pub review: String,
+    #[serde(default)]
+    pub publication: serde_json::Value,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    pub opportunity: Option<Opportunity>,
+}
+
+impl Proposal {
+    /// What a person does next with it, in FORJEN's own order: evaluate, review (a person, at a terminal),
+    /// publish. `None` once it is published or rejected.
+    pub fn next_step(&self) -> Option<NextStep> {
+        match self.state.as_str() {
+            "draft" => Some(NextStep::Evaluate),
+            "evaluated" => Some(NextStep::Review),
+            "approved" => Some(NextStep::Publish),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextStep {
+    Evaluate,
+    Review,
+    Publish,
+}
+
+/// A skill worth creating, changing, merging or retiring, by what the sessions show (`lab-opportunities`).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Opportunity {
+    pub kind: String,
+    pub skills: Vec<String>,
+    pub summary: String,
+    pub basis: Basis,
+    pub support: u32,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Opportunities {
+    pub pack: String,
+    pub opportunities: Vec<Opportunity>,
+}
+
+/// `forjen lab experiment FILE --json` (`perf-experiment-result`). Too few runs is a verdict of its own.
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct ExperimentResult {
+    pub experiment: serde_json::Value,
+    pub digest: String,
+    pub verdict: String,
+    pub evidence: String,
+    pub p: Option<f64>,
+    pub baseline_runs: u32,
+    pub candidate_runs: u32,
+    pub baseline_median: Option<f64>,
+    pub candidate_median: Option<f64>,
+    pub baseline_failed: u32,
+    pub candidate_failed: u32,
+    pub failure_p: Option<f64>,
+    pub failure_verdict: String,
+    pub confounders: Vec<String>,
+}
+
+impl ExperimentResult {
+    pub fn name(&self) -> String {
+        self.experiment.get("name").and_then(|v| v.as_str()).unwrap_or("experiment").to_owned()
+    }
+
+    pub fn metric(&self) -> String {
+        self.experiment.get("metric").and_then(|v| v.as_str()).unwrap_or("").to_owned()
+    }
+
+    /// FORJEN said the runs were too few to say anything: never shown as "no difference".
+    pub fn insufficient(&self) -> bool {
+        self.verdict == "insufficient-evidence"
+    }
+}
+
+/// One pack of the machine (`pack-catalog`, FORJEN 0.4.1).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PackEntry {
+    pub name: String,
+    pub version: String,
+    pub origin: String,
+    pub description: String,
+    pub owner: String,
+    pub sha256: String,
+    pub valid: bool,
+    pub skills: Vec<String>,
+    pub rules: Vec<String>,
+    pub commands: Vec<String>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PackCatalog {
+    pub packs: Vec<PackEntry>,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PackVersion {
+    pub version: String,
+    pub sha256: String,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PackHistoryEntry {
+    pub at: String,
+    pub version: String,
+    pub sha256: String,
+    pub event: String,
+    pub restorable: bool,
+}
+
+/// The versions of a pack kept here (`pack-history`, FORJEN 0.4.1).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PackHistory {
+    pub name: String,
+    pub installed: PackVersion,
+    pub entries: Vec<PackHistoryEntry>,
+}
+
+impl PackHistory {
+    /// The versions a rollback could bring back: kept whole, and not the one installed.
+    pub fn restorable(&self) -> Vec<&PackHistoryEntry> {
+        let mut seen = std::collections::HashSet::new();
+        self.entries.iter().filter(|e| e.restorable && e.sha256 != self.installed.sha256 && seen.insert(e.version.as_str())).collect()
+    }
 }
 
 /// `forjen lab proposals --json`: a bare array in early 0.4.0 builds, `{"schema":1,"proposals":[…]}`

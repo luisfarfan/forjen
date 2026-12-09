@@ -82,12 +82,39 @@ impl Repos {
         self.read(path, "plan", reader, cx, |r| &mut r.plan, move |c, p, k| c.init_plan(p, mode, k).map(|text| (mode, text)));
     }
 
-    /// The full quality gate: the repository's approved commands, through the engine. Long.
-    pub fn run_gate(&mut self, path: &Path, reader: &mut Reader, cx: &mut Context<Hub>) {
-        self.read(path, "verify", reader, cx, |r| &mut r.verdict, |c, p, k| c.verify(p, k));
+    /// A gate or a mutation run was confirmed and sent: its slot shows it as running.
+    pub fn started(&mut self, path: &Path, mutation: bool) {
+        let repo = self.entry(path.to_path_buf());
+        if mutation { repo.mutation.begin() } else { repo.verdict.begin() }
     }
 
-    pub fn run_mutation(&mut self, path: &Path, reader: &mut Reader, cx: &mut Context<Hub>) {
-        self.read(path, "mutate", reader, cx, |r| &mut r.mutation, |c, p, k| c.mutate(p, k));
+    /// What a confirmed gate or mutation run reported (it went through the operations and their record).
+    pub fn reported(&mut self, path: &Path, verdict: Option<VerifyReport>, mutation: Option<MutationReport>) {
+        let at = SystemTime::now();
+        let repo = self.entry(path.to_path_buf());
+        if let Some(report) = verdict {
+            repo.verdict.settle(Ok(report), at);
+        }
+        if let Some(report) = mutation {
+            repo.mutation.settle(Ok(report), at);
+        }
+    }
+
+    /// A gate or mutation run that came back without a report.
+    pub fn failed(&mut self, path: &Path, mutation: bool, problem: Problem) {
+        let repo = self.entry(path.to_path_buf());
+        let slot = if mutation { &mut repo.mutation as &mut dyn Settle } else { &mut repo.verdict };
+        slot.fail(problem);
+    }
+}
+
+/// Settles a slot with a problem, whatever its document.
+trait Settle {
+    fn fail(&mut self, problem: Problem);
+}
+
+impl<T> Settle for Source<T> {
+    fn fail(&mut self, problem: Problem) {
+        self.settle(Err(problem), SystemTime::now());
     }
 }

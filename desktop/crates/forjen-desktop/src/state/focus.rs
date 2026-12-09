@@ -1,6 +1,13 @@
 //! The run open in the detail panel: its detail, why it ended so, and its log, followed while it runs.
+//!
+//! The log is followed without a line lost or repeated. With FORJEN 0.4.1 each record has a position
+//! (`seq`): the follow starts after the last record of the tail, a record at or before the last one held
+//! is dropped, and a follow that ends while the run is still open (a remote connection that dropped) is
+//! started again after the last position, with a growing pause. With an older FORJEN there are no
+//! positions: the follow reads the log from its beginning instead of after a tail, and a reconnection skips
+//! as many records as were already received.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use forjen_desktop_core::exec::{CancelToken, Flow};
 use forjen_desktop_core::model::run::{Explanation, LogRecord, RunDetail};
@@ -12,7 +19,26 @@ use super::reader::Reader;
 use crate::hub::Hub;
 
 /// The most log lines kept for one run; older ones are dropped as new ones arrive.
-const LOG_KEPT: usize = 50_000;
+pub const LOG_KEPT: usize = 50_000;
+/// How many times a dropped follow is started again before the panel says it stopped.
+pub const RECONNECTS: u32 = 6;
+
+/// Where the follow of an open run's log stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Follow {
+    /// Not needed (the run is closed), or not known yet.
+    Idle,
+    /// The run is open: a follow should start (once the tail is in).
+    Wanted,
+    Running,
+    /// Ended while the run was open: started again after a pause.
+    Waiting {
+        attempt: u32,
+    },
+    /// Ended for good: the run closed, or it could not be followed after every attempt.
+    Ended,
+    GaveUp,
+}
 
 pub struct Focus {
     pub machine: Machine,
@@ -21,7 +47,16 @@ pub struct Focus {
     pub explanation: Source<Explanation>,
     pub log: Vec<LogRecord>,
     pub log_state: Source<usize>,
-    pub following: Option<CancelToken>,
+    pub follow: Follow,
+    /// Whether this FORJEN gives positions (`runs-logs-after`).
+    pub offsets: bool,
+    /// The position of the last record held, when positions are given.
+    pub last_seq: Option<u64>,
+    /// Records received from the follow since the beginning of the log (without positions).
+    received: usize,
+    /// Records dropped because they were already held (a resend after a reconnection).
+    pub duplicates_dropped: usize,
+    following: Option<CancelToken>,
 }
 
 /// The hub's focus, if it is still the run `machine`/`id`: answers for a run no longer open are dropped.
@@ -30,8 +65,21 @@ fn focused<'a>(hub: &'a mut Hub, machine: &Machine, id: &str) -> Option<&'a mut 
 }
 
 impl Focus {
-    pub fn new(machine: Machine, id: String) -> Self {
-        Focus { machine, id, detail: Source::Loading, explanation: Source::Loading, log: Vec::new(), log_state: Source::Loading, following: None }
+    pub fn new(machine: Machine, id: String, offsets: bool) -> Self {
+        Focus {
+            machine,
+            id,
+            detail: Source::Loading,
+            explanation: Source::Loading,
+            log: Vec::new(),
+            log_state: Source::Loading,
+            follow: Follow::Idle,
+            offsets,
+            last_seq: None,
+            received: 0,
+            duplicates_dropped: 0,
+            following: None,
+        }
     }
 
     pub fn is(&self, machine: &Machine, id: &str) -> bool {
@@ -51,23 +99,22 @@ impl Focus {
     /// The detail and the explanation.
     pub fn load_meta(&self, reader: &mut Reader, cx: &mut Context<Hub>) {
         let (m, i, m2, i2) = (self.machine.clone(), self.id.clone(), self.machine.clone(), self.id.clone());
-        reader.fetch(
+        reader.fetch_latest(
+            &format!("show:{}", self.id),
             format!("show:{}", self.id),
             cx,
             move |c, k| c.run_detail(&m, &i, k),
             move |hub, r| {
-                let token = hub.reader.token();
                 if let Some(f) = focused(hub, &m2, &i2) {
                     let open = r.as_ref().is_ok_and(|d| d.run.is_open());
                     f.detail.settle(r, SystemTime::now());
-                    if open {
-                        f.mark_live(token);
-                    }
+                    f.on_state(open);
                 }
             },
         );
         let (m, i, m2, i2) = (self.machine.clone(), self.id.clone(), self.machine.clone(), self.id.clone());
-        reader.fetch(
+        reader.fetch_latest(
+            &format!("explain:{}", self.id),
             format!("explain:{}", self.id),
             cx,
             move |c, k| c.explain(&m, &i, k),
@@ -79,7 +126,16 @@ impl Focus {
         );
     }
 
-    /// The end of the log. While the run is open, `follow` appends what comes next.
+    /// What the run's state means for its follow.
+    fn on_state(&mut self, open: bool) {
+        self.follow = match (self.follow, open) {
+            (Follow::Idle | Follow::Waiting { .. }, true) => Follow::Wanted,
+            (Follow::Waiting { .. } | Follow::Wanted, false) => Follow::Ended,
+            (state, _) => state,
+        };
+    }
+
+    /// The end of the log, as records with their positions when FORJEN gives them.
     fn load_log(&self, reader: &mut Reader, cx: &mut Context<Hub>) {
         let (m, i, m2, i2) = (self.machine.clone(), self.id.clone(), self.machine.clone(), self.id.clone());
         reader.fetch(
@@ -92,6 +148,7 @@ impl Focus {
                 match r {
                     Ok(records) => {
                         f.log_state.settle(Ok(records.len()), at);
+                        f.last_seq = records.iter().filter_map(|r| r.seq).max();
                         f.log = records;
                     }
                     Err(p) => f.log_state.settle(Err(p), at),
@@ -100,16 +157,8 @@ impl Focus {
         );
     }
 
-    /// An open run's log should be followed; the shell starts it (it needs the entity handle).
-    /// Once a follow ended (the run closed, FORJEN refused it), it is not started again for this focus.
-    fn mark_live(&mut self, token: CancelToken) {
-        if self.following.is_none() {
-            self.following = Some(token);
-        }
-    }
-
-    pub fn stop(&self) {
-        if let Some(cancel) = &self.following {
+    pub fn stop(&mut self) {
+        if let Some(cancel) = self.following.take() {
             cancel.cancel();
         }
     }
@@ -118,52 +167,179 @@ impl Focus {
         format!("follow:{}", self.id)
     }
 
-    /// It starts once the tail was read (or could not be), so that what it appends comes after the tail.
+    /// A follow starts once the tail was read (or could not be), so that it continues after the tail.
     pub fn wants_follow(&self, reader: &Reader) -> bool {
-        self.following.as_ref().is_some_and(|c| !c.is_cancelled())
-            && !matches!(self.log_state, Source::Idle | Source::Loading)
-            && !reader.busy(&self.follow_key())
+        self.follow == Follow::Wanted && !matches!(self.log_state, Source::Idle | Source::Loading) && !reader.busy(&self.follow_key())
     }
 
-    fn append(&mut self, batch: Vec<LogRecord>) {
-        self.log.extend(batch);
+    /// Keeps the records not already held, in order. Returns how many were kept.
+    pub fn append(&mut self, batch: Vec<LogRecord>) -> usize {
+        let before = self.log.len();
+        for record in batch {
+            match (self.offsets, record.seq) {
+                (true, Some(seq)) if self.last_seq.is_some_and(|last| seq <= last) => self.duplicates_dropped += 1,
+                (true, Some(seq)) => {
+                    self.last_seq = Some(seq);
+                    self.log.push(record);
+                }
+                _ => {
+                    self.received += 1;
+                    self.log.push(record);
+                }
+            }
+        }
+        let kept = self.log.len() - before;
         let excess = self.log.len().saturating_sub(LOG_KEPT);
         self.log.drain(..excess);
+        kept
     }
 
     /// Follows the log while the run is open: a thread reads `runs logs --follow`, the main thread
     /// appends what arrives, in batches. Nothing polls.
-    pub fn follow(&self, reader: &mut Reader, cx: &mut Context<Hub>) {
-        let (Some(client), Some(cancel)) = (reader.client(), self.following.clone()) else { return };
+    pub fn start_follow(&mut self, reader: &mut Reader, cx: &mut Context<Hub>) {
+        let Some(client) = reader.client() else { return };
         let key = self.follow_key();
         if !reader.claim(&key) {
             return;
         }
+        let cancel = reader.token();
+        self.following = Some(cancel.clone());
+        // Without positions, the first follow reads from the beginning: what the tail showed is read
+        // again in order, so it is replaced; a reconnection skips what was received.
+        let (after, mut skip) = if self.offsets {
+            (self.last_seq, 0)
+        } else {
+            if self.received == 0 {
+                self.log.clear();
+            }
+            (None, self.received)
+        };
+        self.follow = Follow::Running;
         let (sender, receiver) = async_channel::bounded::<LogRecord>(4096);
         let (m, i, stop) = (self.machine.clone(), self.id.clone(), cancel.clone());
         std::thread::spawn(move || {
-            let _ = client.follow_log(&m, &i, &stop, &mut |record| if sender.send_blocking(record).is_ok() { Flow::Continue } else { Flow::Stop });
+            let _ = client.follow_log(&m, &i, after, &stop, &mut |record| {
+                if skip > 0 {
+                    skip -= 1;
+                    return Flow::Continue;
+                }
+                if sender.send_blocking(record).is_ok() { Flow::Continue } else { Flow::Stop }
+            });
         });
         let (machine, id) = (self.machine.clone(), self.id.clone());
         cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
+            let mut got = 0usize;
             while let Ok(first) = receiver.recv().await {
                 let batch: Vec<LogRecord> = std::iter::once(first).chain(std::iter::from_fn(|| receiver.try_recv().ok())).collect();
                 let kept = this.update(cx, |hub, cx| {
                     cx.notify();
-                    focused(hub, &machine, &id).map(|f| f.append(batch)).is_some()
+                    focused(hub, &machine, &id).map(|f| f.append(batch))
                 });
-                if !matches!(kept, Ok(true)) {
-                    break;
+                match kept {
+                    Ok(Some(n)) => got += n,
+                    _ => break,
                 }
             }
-            // However it ended, it is not restarted: the token says so.
-            cancel.cancel();
-            this.update(cx, |hub, cx| {
-                hub.reader.release(&key);
-                cx.notify();
-            })
-            .ok();
+            let cancelled = cancel.is_cancelled();
+            let pause = this
+                .update(cx, |hub, cx| {
+                    hub.reader.release(&key);
+                    cx.notify();
+                    let f = focused(hub, &machine, &id)?;
+                    f.following = None;
+                    f.ended(cancelled, got)
+                })
+                .ok()
+                .flatten();
+            // Dropped while the run may still be open: read its state, then start again if it still is.
+            if let Some(pause) = pause {
+                cx.background_executor().timer(pause).await;
+                this.update(cx, |hub, cx| {
+                    if let Some(f) = hub.focus.as_ref().filter(|f| f.is(&machine, &id)) {
+                        f.load_meta(&mut hub.reader, cx);
+                    }
+                })
+                .ok();
+            }
         })
         .detach();
+    }
+
+    /// A follow ended. Returns the pause before reading the run's state again, when it should be followed
+    /// again; `None` when it ended for good.
+    fn ended(&mut self, cancelled: bool, got: usize) -> Option<Duration> {
+        if cancelled {
+            self.follow = Follow::Ended;
+            return None;
+        }
+        let attempt = match self.follow {
+            Follow::Waiting { attempt } => attempt,
+            _ => 0,
+        };
+        // Records arrived: the connection worked, the count starts again.
+        let attempt = if got > 0 { 1 } else { attempt + 1 };
+        if attempt > RECONNECTS {
+            self.follow = Follow::GaveUp;
+            return None;
+        }
+        // Wanted again only if the next reading of its state says it is still open (`on_state`).
+        self.follow = Follow::Waiting { attempt };
+        Some(Duration::from_millis(500 * (1u64 << attempt.min(5))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(seq: Option<u64>, text: &str) -> LogRecord {
+        LogRecord { seq, ms: 0, stream: "out".into(), text: text.into() }
+    }
+
+    #[test]
+    fn with_positions_a_record_already_held_is_dropped() {
+        let mut f = Focus::new(Machine::Local, "abcd".into(), true);
+        f.last_seq = Some(4);
+        f.log = vec![record(Some(4), "four")];
+        let kept = f.append(vec![record(Some(3), "three"), record(Some(4), "four"), record(Some(5), "five"), record(Some(6), "six")]);
+        assert_eq!(kept, 2);
+        assert_eq!(f.log.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["four", "five", "six"]);
+        assert_eq!((f.last_seq, f.duplicates_dropped), (Some(6), 2));
+    }
+
+    #[test]
+    fn a_follow_that_drops_is_retried_with_a_growing_pause_then_given_up() {
+        let mut f = Focus::new(Machine::Local, "abcd".into(), true);
+        f.follow = Follow::Running;
+        let first = f.ended(false, 0).unwrap();
+        let second = f.ended(false, 0).unwrap();
+        assert!(second > first);
+        for _ in 2..RECONNECTS {
+            assert!(f.ended(false, 0).is_some());
+        }
+        assert_eq!(f.ended(false, 0), None);
+        assert_eq!(f.follow, Follow::GaveUp);
+    }
+
+    #[test]
+    fn records_arriving_reset_the_attempts_and_a_cancel_ends_it() {
+        let mut f = Focus::new(Machine::Local, "abcd".into(), true);
+        f.follow = Follow::Waiting { attempt: 5 };
+        assert!(f.ended(false, 10).is_some());
+        assert_eq!(f.follow, Follow::Waiting { attempt: 1 });
+        assert_eq!(f.ended(true, 0), None);
+        assert_eq!(f.follow, Follow::Ended);
+    }
+
+    #[test]
+    fn a_closed_run_is_not_followed_and_an_open_one_is_wanted_once() {
+        let mut f = Focus::new(Machine::Local, "abcd".into(), false);
+        f.on_state(false);
+        assert_eq!(f.follow, Follow::Idle);
+        f.on_state(true);
+        assert_eq!(f.follow, Follow::Wanted);
+        f.follow = Follow::Ended;
+        f.on_state(true);
+        assert_eq!(f.follow, Follow::Ended, "a follow that ended for good is not started again");
     }
 }

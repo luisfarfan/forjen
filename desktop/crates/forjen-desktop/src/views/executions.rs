@@ -18,7 +18,9 @@ use gpui_kit::*;
 
 use crate::actions::OpenRun;
 use crate::hub::{Focus, Hub, kind_of};
+use crate::state::focus::{Follow, RECONNECTS};
 use crate::ui::{self, Tone};
+use gpui_kit::component::WindowExt as _;
 
 const COLUMNS: [(&str, &str, f32); 8] = [
     ("state", "State", 170.),
@@ -257,12 +259,30 @@ impl Executions {
             .items_center()
             .child(ui::freshness(&h.load, forjen_desktop_core::cadence::max_age(kind_of(&machine)), cx))
             .child(ui::muted(format!("{} of {} loaded", fmt::count(shown as u64), fmt::count(h.history.len() as u64)), cx))
-            .when(h.history.len() as u32 >= h.limit, |this| {
+            .child(ui::muted(
+                if h.complete {
+                    "whole history".to_owned()
+                } else if h.cursors {
+                    "older pages by cursor".to_owned()
+                } else {
+                    "no cursor on this FORJEN: older runs are read by asking for more".to_owned()
+                },
+                cx,
+            ))
+            .when(h.let_go > 0 || h.history.len() >= crate::state::histories::HELD, |this| {
+                this.child(ui::pill(
+                    format!("holding the newest {}: filter by repository or state to look further", fmt::count(h.history.len() as u64)),
+                    Tone::Warn,
+                    cx,
+                ))
+            })
+            .when(!h.complete && h.history.len() < crate::state::histories::HELD, |this| {
                 this.child(
                     Button::new("more")
                         .xsmall()
                         .outline()
                         .label("Load older")
+                        .loading(h.paging)
                         .on_click(cx.listener(move |this, _, _, cx| this.hub.update(cx, |hub, cx| hub.histories.load_more(&m, &mut hub.reader, cx)))),
                 )
             })
@@ -300,7 +320,7 @@ fn detail(hub: &Entity<Hub>, f: &Focus, cx: &App) -> AnyElement {
         v_flex()
             .gap_3()
             .child(head(run, cx))
-            .child(actions(hub, &f.machine, run, cx))
+            .child(actions(hub, &f.machine, run, hub.read(cx).home_of(&f.machine).as_deref(), cx))
             .child(facts(run, cx))
             .child(ui::source(&f.explanation, cx, |e| explanation(e, cx).into_any_element()))
             .when(!d.children.is_empty(), |this| {
@@ -322,7 +342,7 @@ fn detail(hub: &Entity<Hub>, f: &Focus, cx: &App) -> AnyElement {
         .border_l_1()
         .border_color(cx.theme().border)
         .child(body)
-        .child(log(f, cx))
+        .child(log(hub, f, cx))
         .into_any_element()
 }
 
@@ -344,8 +364,11 @@ fn head(run: &Run, cx: &App) -> impl IntoElement {
         })
 }
 
-fn actions(hub: &Entity<Hub>, machine: &Machine, run: &Run, cx: &App) -> AnyElement {
-    let available = ops::actions_for(run);
+fn actions(hub: &Entity<Hub>, machine: &Machine, run: &Run, home: Option<&str>, cx: &App) -> AnyElement {
+    if let Err(blocked) = ops::guard(run, home) {
+        return ui::pending("Not acted on from here", &blocked.message(), cx).into_any_element();
+    }
+    let available = ops::offered(run, home);
     if available.is_empty() {
         let retry = if run.machine_failure() { "The machine failed, not the change: running it again is right. " } else { "" };
         return ui::pending(
@@ -375,8 +398,10 @@ fn ask(
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
     let (hub, machine, run) = (hub.clone(), machine.clone(), run.clone());
     move |_, window, cx| {
-        if let Ok(plan) = ops::plan_for_run(&machine, &run, action, value) {
-            crate::confirm::ask(&hub, plan, window, cx);
+        let home = hub.read(cx).home_of(&machine);
+        match ops::plan_for_run(&machine, &run, home.as_deref(), action, value) {
+            Ok(plan) => crate::confirm::ask(&hub, plan, window, cx),
+            Err(why) => window.push_notification(gpui_kit::component::notification::Notification::warning(why), cx),
         }
     }
 }
@@ -474,13 +499,28 @@ fn child_row(machine: &Machine, run: &Run, cx: &App) -> impl IntoElement {
         .child(div().text_sm().child(run.label.clone()))
 }
 
-fn log(f: &Focus, cx: &App) -> impl IntoElement {
-    let following = f.following.as_ref().is_some_and(|c| !c.is_cancelled());
-    let records: Arc<Vec<(SharedString, bool)>> =
-        Arc::new(f.log.iter().map(|r| (SharedString::from(r.text.clone()), r.stream == "stderr")).collect());
-    let count = records.len();
+/// What the follow of the log is doing, in words.
+fn follow_status(f: &Focus, cx: &App) -> Option<AnyElement> {
+    let (text, tone) = match f.follow {
+        Follow::Running => ("following live".to_owned(), Tone::Good),
+        Follow::Wanted => ("starting to follow".to_owned(), Tone::Info),
+        Follow::Waiting { attempt } => (format!("connection lost: reconnecting (attempt {attempt} of {RECONNECTS})"), Tone::Warn),
+        Follow::GaveUp => ("could not follow the log: reopen the run to try again".to_owned(), Tone::Bad),
+        Follow::Idle | Follow::Ended => return None,
+    };
+    Some(ui::status(text, tone, cx).into_any_element())
+}
+
+fn log(hub: &Entity<Hub>, f: &Focus, cx: &App) -> impl IntoElement {
+    let count = f.log.len();
     let (red, fg) = (cx.theme().red, cx.theme().foreground);
     let mono = cx.theme().mono_font_family.clone();
+    let hub = hub.clone();
+    let exact = if f.offsets {
+        "positions: no line lost or repeated across reconnections"
+    } else {
+        "this FORJEN gives no positions: the log is followed from its beginning"
+    };
     v_flex()
         .gap_2()
         .child(
@@ -488,34 +528,39 @@ fn log(f: &Focus, cx: &App) -> impl IntoElement {
                 .gap_2()
                 .items_center()
                 .child(ui::section("Log", cx))
-                .when(following, |this| this.child(ui::status("following live", Tone::Good, cx)))
+                .children(follow_status(f, cx))
                 .child(div().flex_1())
+                .when(f.duplicates_dropped > 0, |this| this.child(ui::muted(format!("{} repeated dropped", f.duplicates_dropped), cx)))
                 .child(ui::muted(format!("{count} lines"), cx)),
         )
+        .when(f.follow != Follow::Idle, |this| this.child(ui::muted(exact, cx)))
         .child(match (&f.log_state, count) {
             (s, 0) if s.problem().is_some() => ui::problem(s.problem().expect("checked"), cx).into_any_element(),
             (_, 0) => ui::muted("No log was kept for this run, or it printed nothing.", cx).into_any_element(),
-            _ => div()
-                .h(px(320.))
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().muted)
-                .p_2()
-                .child(
-                    uniform_list("log-lines", count, move |range, _, _| {
-                        range
-                            .map(|i| {
-                                let (text, err) = &records[i];
-                                div()
-                                    .font_family(mono.clone())
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .text_color(if *err { red } else { fg })
-                                    .child(text.clone())
-                            })
-                            .collect()
-                    })
-                    .h_full(),
-                )
-                .into_any_element(),
+            _ => {
+                div()
+                    .h(px(320.))
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().muted)
+                    .p_2()
+                    .child(
+                        // Rows read the hub's log directly: nothing is copied on each frame.
+                        uniform_list("log-lines", count, move |range, _, cx| {
+                            let log = hub.read(cx).focus.as_ref().map(|f| &f.log);
+                            range
+                                .filter_map(|i| log.and_then(|l| l.get(i)))
+                                .map(|r| {
+                                    let err = matches!(r.stream.as_str(), "err" | "stderr");
+                                    let gap = r.stream == "gap";
+                                    div().font_family(mono.clone()).text_xs().whitespace_nowrap().text_color(if err || gap { red } else { fg }).child(
+                                        if gap { SharedString::from(format!("[forjen: {}]", r.text)) } else { SharedString::from(r.text.clone()) },
+                                    )
+                                })
+                                .collect()
+                        })
+                        .h_full(),
+                    )
+                    .into_any_element()
+            }
         })
 }

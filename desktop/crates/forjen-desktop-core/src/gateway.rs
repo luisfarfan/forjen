@@ -9,9 +9,10 @@ use serde::de::DeserializeOwned;
 
 use crate::doc;
 use crate::exec::{self, CancelToken, Flow, Spec};
-use crate::model::lab::{FleetReport, LabReport, PackLint, PerfReport, Proposal};
+use crate::model::lab::{ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal};
 use crate::model::run::{Explanation, LogRecord, RunDetail, RunList};
 use crate::model::snapshot::Snapshot;
+use crate::model::snapshot::{DoctorCheck, DoctorReport, Reservations};
 use crate::model::{ApprovalState, CheckReport, VerifyReport};
 use crate::request::{AdoptionMode, Machine, Request, RunFilter};
 use crate::source::Problem;
@@ -157,11 +158,30 @@ impl Gateway for Cli {
 pub struct Capabilities {
     pub version: String,
     pub schemas: Vec<String>,
+    /// The options beyond the documents (`schema-index.features`, FORJEN 0.4.1): cursors, log offsets.
+    pub features: Vec<String>,
 }
+
+/// The newest FORJEN this desktop was built against, and what it calls it.
+pub const BUILT_FOR: &str = "0.4.1";
 
 impl Capabilities {
     pub fn has(&self, schema: &str) -> bool {
         self.schemas.iter().any(|s| s == schema)
+    }
+
+    pub fn feature(&self, name: &str) -> bool {
+        self.features.iter().any(|f| f == name)
+    }
+
+    /// `runs list --cursor` and `next`.
+    pub fn cursors(&self) -> bool {
+        self.feature("runs-list-cursor")
+    }
+
+    /// `runs logs --after SEQ` and `seq`.
+    pub fn log_offsets(&self) -> bool {
+        self.feature("runs-logs-after")
     }
 
     /// Whether the phase 5 documents (the improvement lab, packs and fleets) are offered.
@@ -173,7 +193,8 @@ impl Capabilities {
         if self.has(schema) {
             Ok(())
         } else {
-            Err(Problem::Unsupported { needs: format!("FORJEN 0.4.0 or later (schema `{schema}`); installed: {}", self.version) })
+            let since = if matches!(schema, "pack-catalog" | "pack-history" | "doctor-report") { "0.4.1" } else { "0.4.0" };
+            Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })
         }
     }
 }
@@ -212,7 +233,16 @@ impl<G: Gateway> Client<G> {
             return Err(Problem::Refused { code: schemas.code, message: schemas.message() });
         }
         let schemas = String::from_utf8_lossy(&schemas.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-        Ok(Capabilities { version, schemas })
+        // The index names the options too; a FORJEN without one (0.3.0) offers none.
+        let features = self
+            .gateway
+            .ask(&Request::SchemaIndex, cancel)
+            .ok()
+            .filter(|a| a.code == Some(0))
+            .and_then(|a| serde_json::from_slice::<serde_json::Value>(&a.stdout).ok())
+            .and_then(|index| index.get("features").and_then(|f| serde_json::from_value::<Vec<String>>(f.clone()).ok()))
+            .unwrap_or_default();
+        Ok(Capabilities { version, schemas, features })
     }
 
     pub fn snapshot(&self, machine: &Machine, cancel: &CancelToken) -> Result<Snapshot, Problem> {
@@ -233,7 +263,7 @@ impl<G: Gateway> Client<G> {
 
     /// The end of a run's log, as records. A run without a kept log is an empty list, not an error.
     pub fn log_tail(&self, machine: &Machine, run: &str, tail: u64, cancel: &CancelToken) -> Result<Vec<LogRecord>, Problem> {
-        let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail, follow: false };
+        let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail, follow: false, after: None };
         let answer = self.gateway.ask(&request, cancel)?;
         if answer.code != Some(0) {
             return Err(Problem::Refused { code: answer.code, message: answer.message() });
@@ -241,15 +271,17 @@ impl<G: Gateway> Client<G> {
         Ok(parse_log_lines(&String::from_utf8_lossy(&answer.stdout)))
     }
 
-    /// Follows a running run's log until it ends or `cancel` is set.
+    /// Follows a running run's log until it ends or `cancel` is set: after record `after` when FORJEN
+    /// offers positions, else from the beginning (nothing written between a tail and a follow is lost).
     pub fn follow_log(
         &self,
         machine: &Machine,
         run: &str,
+        after: Option<u64>,
         cancel: &CancelToken,
         on_record: &mut dyn FnMut(LogRecord) -> Flow,
     ) -> Result<Option<i32>, Problem> {
-        let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail: 0, follow: true };
+        let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail: 0, follow: true, after };
         self.gateway.follow(&request, cancel, &mut |line| if line.trim().is_empty() { Flow::Continue } else { on_record(log_record(line)) })
     }
 
@@ -275,15 +307,71 @@ impl<G: Gateway> Client<G> {
         }
     }
 
-    /// `forjen doctor`: the text for a person and whether something needs attention (exit 1).
-    pub fn doctor(&self, repo: &Path, cancel: &CancelToken) -> Result<(bool, String), Problem> {
+    /// `forjen doctor`: each check with its state (`doctor --json`, FORJEN 0.4.1), else its text read as
+    /// lines `ok …` / `!! …`, the form it prints for a person.
+    pub fn doctor(&self, caps: &Capabilities, repo: &Path, cancel: &CancelToken) -> Result<DoctorReport, Problem> {
+        if caps.has("doctor-report") {
+            return self.get(Request::DoctorReport { repo: repo.into() }, &[0, 1], "doctor-report", cancel);
+        }
         let answer = self.gateway.ask(&Request::Doctor { repo: repo.into() }, cancel)?;
-        let text = format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr));
+        if !matches!(answer.code, Some(0 | 1)) {
+            return Err(Problem::Refused { code: answer.code, message: answer.message() });
+        }
+        Ok(doctor_from_text(&String::from_utf8_lossy(&answer.stdout)))
+    }
+
+    pub fn reservations(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<Reservations, Problem> {
+        caps.require("engine-reservations")?;
+        self.get(Request::Reservations, &[0], "engine-reservations", cancel)
+    }
+
+    /// Resources registered and not released. The document is an array (as in 0.3.0).
+    pub fn resources(&self, cancel: &CancelToken) -> Result<Vec<crate::model::run::Resource>, Problem> {
+        let answer = self.gateway.ask(&Request::Resources, cancel)?;
+        if answer.code != Some(0) {
+            return Err(Problem::Refused { code: answer.code, message: answer.message() });
+        }
+        serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("resource-list: {e}")))
+    }
+
+    pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
+        caps.require("pack-catalog")?;
+        self.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
+    }
+
+    pub fn pack_history(&self, caps: &Capabilities, pack: &str, cancel: &CancelToken) -> Result<PackHistory, Problem> {
+        caps.require("pack-history")?;
+        self.get(Request::PackHistory(pack.into()), &[0], "pack-history", cancel)
+    }
+
+    pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
+        caps.require("lab-opportunities")?;
+        self.get(Request::LabOpportunities { since_days, pack: pack.to_owned() }, &[0], "lab-opportunities", cancel)
+    }
+
+    /// An experiment compared now. Too few runs exits 126 with the result saying so: a verdict, not an error.
+    pub fn experiment(&self, caps: &Capabilities, file: &Path, since_days: u32, cancel: &CancelToken) -> Result<ExperimentResult, Problem> {
+        caps.require("perf-experiment-result")?;
+        self.get(Request::LabExperiment { file: file.into(), since_days }, &[0, 1, 126], "perf-experiment-result", cancel)
+    }
+
+    /// What `fleet apply` would do, without doing it.
+    pub fn fleet_dry_run(&self, manifest: &Path, cancel: &CancelToken) -> Result<String, Problem> {
+        let answer = self.gateway.ask(&Request::FleetApply { manifest: manifest.into(), dry_run: true }, cancel)?;
         match answer.code {
-            Some(0) => Ok((true, text)),
-            Some(1) => Ok((false, text)),
+            Some(0 | 1) => Ok(format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr))),
             code => Err(Problem::Refused { code, message: answer.message() }),
         }
+    }
+
+    /// One proposal, with its evaluation when it has one (the fingerprint a reviewer pins).
+    pub fn proposal(&self, caps: &Capabilities, id: &str, cancel: &CancelToken) -> Result<serde_json::Value, Problem> {
+        caps.require("lab-proposal")?;
+        let answer = self.gateway.ask(&Request::LabProposal(id.into()), cancel)?;
+        if answer.code != Some(0) {
+            return Err(Problem::Refused { code: answer.code, message: answer.message() });
+        }
+        serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("lab-proposal: {e}")))
     }
 
     pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
@@ -320,25 +408,47 @@ impl<G: Gateway> Client<G> {
         self.get(request.clone(), &[0, 1], "engine-operation", cancel)
     }
 
-    /// Carries out a confirmed plan: an operation on a queue, or a change FORJEN makes in a repository.
-    pub fn execute(&self, plan: &crate::ops::Plan, cancel: &CancelToken) -> Result<OperationAnswer, Problem> {
+    /// Carries out a confirmed plan: an operation on a queue, a quality gate, mutation testing, or a
+    /// change FORJEN makes in a repository, a pack or the lab. Reads are never plans.
+    pub fn execute(&self, plan: &crate::ops::Plan, cancel: &CancelToken) -> Result<Executed, Problem> {
         let request = plan.request();
-        if matches!(request, Request::Operate { .. }) {
-            return self.operate(&request, cancel);
-        }
         if !request.writes() {
             return Err(Problem::Unreadable("not a change".into()));
         }
-        let answer = self.gateway.ask(&request, cancel)?;
-        let text = format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr));
-        let state = if answer.code == Some(0) { "applied" } else { "rejected" };
-        Ok(OperationAnswer {
+        let answer_of = |state: &str, code: Option<i32>, message: String| OperationAnswer {
             id: plan.id.as_str().into(),
             action: request.verb().into(),
             state: state.into(),
-            code: answer.code.map(|c| c.to_string()).unwrap_or_default(),
-            message: text.trim().chars().take(4000).collect(),
-        })
+            code: code.map(|c| c.to_string()).unwrap_or_default(),
+            message,
+        };
+        match &request {
+            Request::Operate { .. } => Ok(Executed::plain(self.operate(&request, cancel)?)),
+            Request::Verify { repo } => {
+                let report = self.verify(repo, cancel)?;
+                let state = verdict_state(&format!("{:?}", report.verdict));
+                Ok(Executed {
+                    answer: answer_of(state, None, format!("verdict: {:?}", report.verdict).to_lowercase()),
+                    verdict: Some(report),
+                    mutation: None,
+                })
+            }
+            Request::Mutate { repo } => {
+                let report = self.mutate(repo, cancel)?;
+                let state = verdict_state(&format!("{:?}", report.verdict));
+                Ok(Executed {
+                    answer: answer_of(state, None, format!("verdict: {:?}", report.verdict).to_lowercase()),
+                    verdict: None,
+                    mutation: Some(report),
+                })
+            }
+            _ => {
+                let answer = self.gateway.ask(&request, cancel)?;
+                let text = format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr));
+                let state = if answer.code == Some(0) { "applied" } else { "rejected" };
+                Ok(Executed::plain(answer_of(state, answer.code, text.trim().chars().take(4000).collect())))
+            }
+        }
     }
 
     /// The full verdict of a repository (runs its approved commands). Pass, fail and unable carry it.
@@ -357,12 +467,51 @@ fn parse_log_line(line: &str) -> Option<LogRecord> {
 
 /// One line of a log: the record it holds, or the line itself, shown as it is.
 fn log_record(line: &str) -> LogRecord {
-    parse_log_line(line).unwrap_or_else(|| LogRecord { ms: 0, stream: "raw".into(), text: line.to_owned() })
+    parse_log_line(line).unwrap_or_else(|| LogRecord { seq: None, ms: 0, stream: "raw".into(), text: line.to_owned() })
 }
 
 /// Records, one JSON object per line; a line that is not one is shown as it is, never dropped.
 pub fn parse_log_lines(text: &str) -> Vec<LogRecord> {
     text.lines().filter(|l| !l.trim().is_empty()).map(log_record).collect()
+}
+
+/// What a confirmed plan came to: the answer for the record, and the report a gate or mutation run wrote.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Executed {
+    pub answer: OperationAnswer,
+    pub verdict: Option<crate::model::VerifyReport>,
+    pub mutation: Option<forjen_contract::mutation::MutationReport>,
+}
+
+impl Executed {
+    fn plain(answer: OperationAnswer) -> Executed {
+        Executed { answer, verdict: None, mutation: None }
+    }
+}
+
+/// A verdict as the record's state: a judgement is an answer either way; only "could not judge" is
+/// marked apart.
+fn verdict_state(verdict: &str) -> &'static str {
+    match verdict.to_ascii_lowercase().as_str() {
+        "pass" => "passed",
+        "fail" => "failed",
+        _ => "unable",
+    }
+}
+
+/// `doctor`'s text, read as checks: `ok …` and `!! …` lines (FORJEN before 0.4.1).
+pub fn doctor_from_text(text: &str) -> DoctorReport {
+    let mut lines = text.lines();
+    let header = lines.next().unwrap_or("").trim().trim_start_matches("forjen ").to_owned();
+    let checks: Vec<DoctorCheck> = lines
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("ok ").map(|t| (true, t)).or_else(|| line.strip_prefix("!! ").map(|t| (false, t)))
+        })
+        .map(|(ok, text)| DoctorCheck { ok, text: text.to_owned() })
+        .collect();
+    let problems = checks.iter().filter(|c| !c.ok).count() as u32;
+    DoctorReport { forjen: header, checks, problems, ..Default::default() }
 }
 
 /// `engine-operation`: what the queue did with an operation.

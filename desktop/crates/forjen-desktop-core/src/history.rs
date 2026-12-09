@@ -9,7 +9,9 @@ use crate::model::run::{Outcome, Provenance, Run};
 #[derive(Default, Clone, Debug)]
 pub struct History {
     runs: Vec<Arc<Run>>,
-    index: HashMap<String, usize>,
+    /// Each run by identifier. Positions are found by binary search on the order, so inserting a run
+    /// never renumbers the others.
+    index: HashMap<String, Arc<Run>>,
     /// Bumped on every change, so a screen knows when to rebuild its rows.
     revision: u64,
 }
@@ -32,13 +34,26 @@ impl Filter {
             return false;
         }
         let needle = self.text.trim().to_lowercase();
-        needle.is_empty() || haystack(run).contains(&needle)
+        needle.is_empty() || mentions(run, &needle)
     }
 }
 
-fn haystack(run: &Run) -> String {
-    let labels: Vec<&str> = run.requester.labels.values().map(String::as_str).collect();
-    [
+/// Whether `haystack` contains `needle` (already lowercase), ignoring case, without allocating for the
+/// usual ASCII text.
+fn contains_ci(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+        return h.len() >= n.len() && h.windows(n.len()).any(|w| w.iter().zip(n).all(|(a, b)| a.to_ascii_lowercase() == *b));
+    }
+    haystack.to_lowercase().contains(needle)
+}
+
+/// Whether any of the run's searchable fields mentions `needle` (lowercase).
+fn mentions(run: &Run, needle: &str) -> bool {
+    let fields = [
         run.id.as_str(),
         &run.label,
         &run.check,
@@ -47,10 +62,13 @@ fn haystack(run: &Run) -> String {
         &run.requester.name,
         run.state_text(),
         run.class_text().unwrap_or(""),
-        &labels.join(" "),
-    ]
-    .join(" ")
-    .to_lowercase()
+    ];
+    fields.iter().any(|f| contains_ci(f, needle)) || run.requester.labels.values().any(|v| contains_ci(v, needle))
+}
+
+/// The order of a history: newest asked first, then by identifier (as `runs list` orders them).
+fn before(a: &Run, b: &Run) -> std::cmp::Ordering {
+    b.requested.total_cmp(&a.requested).then_with(|| a.id.cmp(&b.id))
 }
 
 impl History {
@@ -67,7 +85,29 @@ impl History {
     }
 
     pub fn get(&self, id: &str) -> Option<&Run> {
-        self.index.get(id).map(|&i| self.runs[i].as_ref())
+        self.index.get(id).map(Arc::as_ref)
+    }
+
+    /// Where a run held is in the order (by its request time and identifier).
+    fn position(&self, held: &Run) -> Option<usize> {
+        let at = self.runs.partition_point(|r| before(r, held).is_lt());
+        (at < self.runs.len() && self.runs[at].id == held.id).then_some(at)
+    }
+
+    /// Puts `run` where `old` is.
+    fn replace_at(&mut self, old: &Run, run: Run) {
+        let run = Arc::new(run);
+        if let Some(i) = self.position(old) {
+            self.runs[i] = run.clone();
+        }
+        self.index.insert(run.id.clone(), run);
+    }
+
+    fn insert_sorted(&mut self, run: Run) {
+        let at = self.runs.partition_point(|held| before(held, &run).is_lt());
+        let run = Arc::new(run);
+        self.runs.insert(at, run.clone());
+        self.index.insert(run.id.clone(), run);
     }
 
     /// Newest first. Shared, so a screen can hold its rows without copying them.
@@ -81,35 +121,90 @@ impl History {
         self.reorder();
     }
 
-    /// Adds or updates the runs given; returns whether anything changed.
+    /// Adds an older page (`runs list --cursor`): its runs go after the ones held, a run already held is
+    /// updated in place. Returns how many were new.
+    pub fn append_page(&mut self, runs: Vec<Run>) -> usize {
+        let mut fresh = Vec::new();
+        for run in runs {
+            match self.index.get(&run.id).cloned() {
+                Some(old) if old.requested == run.requested => self.replace_at(&old, run),
+                Some(_) => fresh.push(run), // moved: put back in order below
+                None => fresh.push(run),
+            }
+        }
+        let added = fresh.iter().filter(|r| !self.index.contains_key(&r.id)).count();
+        let ordered = self.runs.last().zip(fresh.first()).is_none_or(|(last, first)| before(last, first).is_lt())
+            && fresh.windows(2).all(|w| before(&w[0], &w[1]).is_lt())
+            && fresh.iter().all(|r| !self.index.contains_key(&r.id));
+        if ordered {
+            for run in fresh {
+                let run = Arc::new(run);
+                self.index.insert(run.id.clone(), run.clone());
+                self.runs.push(run);
+            }
+            self.revision += 1;
+        } else {
+            for run in fresh {
+                if let Some(old) = self.index.get(&run.id).cloned()
+                    && let Some(i) = self.position(&old)
+                {
+                    self.runs.remove(i);
+                }
+                self.insert_sorted(run);
+            }
+            self.revision += 1;
+        }
+        added
+    }
+
+    /// Keeps at most `most` runs, the newest. Returns how many were let go.
+    pub fn truncate(&mut self, most: usize) -> usize {
+        if self.runs.len() <= most {
+            return 0;
+        }
+        let gone: Vec<Arc<Run>> = self.runs.split_off(most);
+        for run in &gone {
+            self.index.remove(&run.id);
+        }
+        self.revision += 1;
+        gone.len()
+    }
+
+    /// Adds or updates the runs given; returns whether anything changed. A run new to the history (a
+    /// snapshot's newest) is put in its place by binary search: nothing held is sorted or renumbered.
     pub fn merge(&mut self, runs: &[Run]) -> bool {
         let mut changed = false;
-        let mut added = false;
         for run in runs {
-            match self.index.get(&run.id) {
-                Some(&i) if *self.runs[i] == *run => {}
-                Some(&i) => {
-                    self.runs[i] = Arc::new(run.clone());
+            match self.index.get(&run.id).cloned() {
+                Some(old) if *old == *run => {}
+                Some(old) if old.requested == run.requested => {
+                    self.replace_at(&old, run.clone());
+                    changed = true;
+                }
+                Some(old) => {
+                    if let Some(i) = self.position(&old) {
+                        self.runs.remove(i);
+                    }
+                    self.insert_sorted(run.clone());
                     changed = true;
                 }
                 None => {
-                    self.runs.push(Arc::new(run.clone()));
-                    added = true;
+                    self.insert_sorted(run.clone());
+                    changed = true;
                 }
             }
         }
-        if added {
-            self.reorder();
-        } else if changed {
+        if changed {
             self.revision += 1;
         }
-        changed || added
+        changed
     }
 
     /// Newest first, by when they were asked for.
     fn reorder(&mut self) {
-        self.runs.sort_by(|a, b| b.requested.total_cmp(&a.requested).then_with(|| a.id.cmp(&b.id)));
-        self.index = self.runs.iter().enumerate().map(|(i, r)| (r.id.clone(), i)).collect();
+        self.runs.sort_by(|a, b| before(a, b));
+        self.runs.dedup_by(|a, b| a.id == b.id);
+        self.index = self.runs.iter().map(|r| (r.id.clone(), r.clone())).collect();
         self.revision += 1;
     }
 
@@ -159,6 +254,34 @@ mod tests {
         let text = Filter { text: "CCCC".into(), ..Default::default() };
         assert_eq!(history.select(&text), [0]);
         assert_eq!(history.outcomes_since(2.0).get(&Outcome::Failed), Some(&2));
+    }
+
+    #[test]
+    fn older_pages_follow_and_a_snapshot_s_runs_take_their_place() {
+        let mut history = History::default();
+        history.replace(vec![run("dddd", 4.0, "passed"), run("cccc", 3.0, "passed")]);
+        assert_eq!(history.append_page(vec![run("cccc", 3.0, "failed"), run("bbbb", 2.0, "passed"), run("aaaa", 1.0, "passed")]), 2);
+        assert!(history.merge(&[run("eeee", 5.0, "running"), run("bbbc", 2.5, "queued")]));
+        let ids: Vec<&str> = history.runs().iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["eeee", "dddd", "cccc", "bbbc", "bbbb", "aaaa"]);
+        assert_eq!(history.get("cccc").unwrap().state_text(), "failed");
+        assert_eq!(history.get("aaaa").unwrap().id, "aaaa", "the index follows every insertion");
+        assert_eq!(history.truncate(4), 2);
+        assert!(history.get("aaaa").is_none() && history.get("bbbc").is_some());
+    }
+
+    #[test]
+    fn a_large_history_takes_new_runs_and_pages_quickly() {
+        let mut history = History::default();
+        history.replace((0..200_000).map(|i| run(&format!("{:08x}", 1_000_000 - i), f64::from(1_000_000 - i), "passed")).collect());
+        let started = std::time::Instant::now();
+        for i in 0..50 {
+            history.merge(&[run(&format!("f{i:07x}"), 2_000_000.0 + f64::from(i), "running")]);
+        }
+        let page: Vec<Run> = (0..5_000).map(|i| run(&format!("{i:08x}"), f64::from(500 - i % 500) - 1_000.0 - f64::from(i), "passed")).collect();
+        history.append_page(page);
+        assert!(started.elapsed() < std::time::Duration::from_millis(400), "{:?}", started.elapsed());
+        assert_eq!(history.len(), 205_050);
     }
 
     #[test]

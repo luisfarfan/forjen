@@ -216,15 +216,30 @@ fn diagnostics(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
                 .gap_1()
                 .child(ui::kv("Version", c.version.clone(), cx))
                 .child(ui::kv("Improvement lab (0.4.0)", if c.lab() { "available" } else { "not offered" }, cx))
+                .child(ui::kv(
+                    "Pages by cursor (0.4.1)",
+                    if c.cursors() { "offered" } else { "not offered: older runs are read by asking for more" },
+                    cx,
+                ))
+                .child(ui::kv(
+                    "Log positions (0.4.1)",
+                    if c.log_offsets() { "offered" } else { "not offered: live logs are followed from their beginning" },
+                    cx,
+                ))
                 .child(ui::kv("Schemas", c.schemas.len().to_string(), cx))
                 .into_any_element()
         }))
         .child(ui::kv("Operations log", hub.ops.audit.path().display().to_string(), cx))
-        .child(ui::source(doctor, cx, |(ok, text)| {
+        .child(ui::source(doctor, cx, |d| {
+            let ok = d.problems == 0;
+            let summary = if ok { "doctor: healthy".to_owned() } else { format!("doctor: {} to look at", d.problems) };
+            // What needs attention first, then what is fine.
+            let mut checks: Vec<_> = d.checks.iter().collect();
+            checks.sort_by_key(|c| c.ok);
             v_flex()
                 .gap_1()
-                .child(ui::pill(if *ok { "doctor: healthy" } else { "doctor: problems" }, if *ok { Tone::Good } else { Tone::Bad }, cx))
-                .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx)))
+                .child(ui::pill(summary, if ok { Tone::Good } else { Tone::Bad }, cx))
+                .children(checks.into_iter().map(|c| ui::status(c.text.clone(), if c.ok { Tone::Good } else { Tone::Bad }, cx)))
                 .into_any_element()
         }))
 }
@@ -253,25 +268,49 @@ fn session_operations(hub: &Hub, cx: &App) -> Div {
         }))
 }
 
-/// Operations confirmed and sent that FORJEN never answered: each can be sent again, under the same id, after a new confirmation.
+/// Operations confirmed and sent that FORJEN never answered. A queue operation can be sent again under
+/// the same id, after a new confirmation, while the intent is recent; one found in the queue's own record
+/// was answered from it. A change in a repository or the lab that was interrupted is said, never resent.
 fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let unanswered = hub.ops.unanswered();
+    let recovered = &hub.ops.recovered;
+    let now = now();
     ui::card(cx)
-    .child(ui::card_title("Operations without an answer", cx))
-    .child(ui::muted("Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). Sending again uses the same operation id: FORJEN applies it at most once.", cx))
-    .when(unanswered.is_empty(), |this| this.child(ui::muted("None.", cx)))
-    .children(unanswered.iter().rev().take(20).map(|e| {
-        let plan = forjen_desktop_core::ops::plan_resend(e);
-        let hub = hub_entity.clone();
-        h_flex()
-            .gap_2()
-            .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
-            .child(ui::muted(fmt::ago(e.at, now()), cx))
-            .when_some(plan, |this, plan| {
-                // Shown and confirmed again like any operation; recorded before it is sent.
-                this.child(Button::new(SharedString::from(format!("resend-{}", e.id))).xsmall().outline().label("Send again…").on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)))
-            })
-    }))
+        .child(ui::card_title("Operations without an answer", cx))
+        .child(ui::muted(
+            "Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). The queue's own record is read first; sending again uses the same id, so FORJEN applies it at most once.",
+            cx,
+        ))
+        .when(unanswered.is_empty(), |this| this.child(ui::muted("None.", cx)))
+        .children(unanswered.iter().rev().take(20).map(|e| {
+            let plan = forjen_desktop_core::ops::plan_resend(e, now);
+            let hub = hub_entity.clone();
+            h_flex()
+                .gap_2()
+                .child(ui::pill(e.risk.clone(), if e.risk == "high" { Tone::Bad } else { Tone::Muted }, cx))
+                .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
+                .child(ui::muted(fmt::ago(e.at, now), cx))
+                .map(|this| match plan {
+                    // Shown and confirmed again like any operation; recorded before it is sent.
+                    Some(plan) => this.child(
+                        Button::new(SharedString::from(format!("resend-{}", e.id)))
+                            .xsmall()
+                            .outline()
+                            .label("Send again…")
+                            .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)),
+                    ),
+                    None => this.child(ui::muted("over an hour old: plan it again from what the queue shows now", cx)),
+                })
+        }))
+        .when(!recovered.reconciled.is_empty(), |this| {
+            this.child(ui::section("Answered from the queue's record", cx))
+                .children(recovered.reconciled.iter().rev().take(10).map(|e| ui::muted(format!("{} · {}", e.title, e.machine), cx)))
+        })
+        .when(!recovered.interrupted.is_empty(), |this| {
+            this.child(ui::section("Interrupted when the desktop stopped (not sent again)", cx))
+                .children(recovered.interrupted.iter().rev().take(10).map(|e| ui::muted(format!("{} · {} · {}", e.title, e.machine, fmt::ago(e.at, now)), cx)))
+        })
+        .when(recovered.compacted > 0, |this| this.child(ui::muted(format!("{} old entries compacted from the record at start.", recovered.compacted), cx)))
 }
 
 fn now() -> f64 {

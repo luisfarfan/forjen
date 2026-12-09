@@ -298,6 +298,9 @@ impl Run {
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct RunList {
+    /// The cursor of the next, older page, when this one stopped at its limit (FORJEN 0.4.1).
+    #[serde(default)]
+    pub next: Option<String>,
     pub runs: Vec<Run>,
 }
 
@@ -432,6 +435,9 @@ pub struct Explanation {
 /// One record of `runs logs --json`.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct LogRecord {
+    /// Its place in the run's log (FORJEN 0.4.1): a reader resumes after the last one it holds.
+    #[serde(default)]
+    pub seq: Option<u64>,
     #[serde(default)]
     pub ms: u64,
     #[serde(default)]

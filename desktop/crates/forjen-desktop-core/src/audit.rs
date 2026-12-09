@@ -30,9 +30,21 @@ pub struct Entry {
     pub state: String,
     #[serde(default)]
     pub message: String,
+    /// `low`, `medium` or `high` (ops::Risk), as the person was shown it.
+    #[serde(default)]
+    pub risk: String,
+    /// For a high-risk operation: the person ticked that it cannot be undone.
+    #[serde(default)]
+    pub acknowledged: bool,
 }
 
 impl Entry {
+    /// Whether it was an operation on a queue: those are sent again under their identifier; a change in a
+    /// repository or the lab is planned anew instead.
+    pub fn is_queue_operation(&self) -> bool {
+        self.resend().is_some()
+    }
+
     /// The operation again, under the same identifier, for a queue operation whose answer was lost.
     /// Changes to a repository are not sent again from the record: they are planned anew.
     pub fn resend(&self) -> Option<crate::request::Request> {
@@ -55,6 +67,11 @@ pub fn epoch_now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// Past this many entries the record is compacted: every operation still waiting for an answer is kept,
+/// and the newest of the others.
+pub const COMPACT_AFTER: usize = 20_000;
+const KEEP_AFTER_COMPACTING: usize = 5_000;
+
 impl Audit {
     pub fn new(dir: &Path) -> Audit {
         Audit { path: dir.join("operations.jsonl") }
@@ -64,18 +81,22 @@ impl Audit {
         &self.path
     }
 
-    /// Appends one entry, durably.
+    /// Appends one entry, durably: the line and, the first time, the directory entry of the file.
     pub fn record(&self, entry: &Entry) -> Result<(), String> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
+        let dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let created = !self.path.exists();
         let mut line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
         line.push('\n');
         let mut file = OpenOptions::new().create(true).append(true).open(&self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        file.write_all(line.as_bytes()).and_then(|()| file.sync_data()).map_err(|e| e.to_string())
+        file.write_all(line.as_bytes()).and_then(|()| file.sync_data()).map_err(|e| e.to_string())?;
+        if created {
+            sync_dir(&dir);
+        }
+        Ok(())
     }
 
-    fn entry(plan: &Plan, phase: &str, state: &str, message: &str) -> Entry {
+    fn entry(plan: &Plan, phase: &str, state: &str, message: &str, acknowledged: bool) -> Entry {
         Entry {
             at: epoch_now(),
             id: plan.id.as_str().to_owned(),
@@ -87,20 +108,41 @@ impl Audit {
             title: plan.title.clone(),
             state: state.into(),
             message: message.into(),
+            risk: plan.risk.as_str().into(),
+            acknowledged,
         }
     }
 
-    /// Written before the operation is sent: if this fails, nothing is sent.
-    pub fn confirmed(&self, plan: &Plan) -> Result<(), String> {
-        self.record(&Self::entry(plan, "confirmed", "", ""))
+    /// Written before the operation is sent: if this fails, nothing is sent. A high-risk plan is refused
+    /// here unless the person acknowledged it.
+    pub fn confirmed(&self, plan: &Plan, acknowledged: bool) -> Result<(), String> {
+        if plan.risk.needs_acknowledgement() && !acknowledged {
+            return Err("this operation cannot be undone and was not acknowledged".into());
+        }
+        self.record(&Self::entry(plan, "confirmed", "", "", acknowledged))
     }
 
     pub fn answered(&self, plan: &Plan, state: &str, message: &str) -> Result<(), String> {
-        self.record(&Self::entry(plan, "answered", state, message))
+        self.record(&Self::entry(plan, "answered", state, message, false))
     }
 
     pub fn failed(&self, plan: &Plan, message: &str) -> Result<(), String> {
-        self.record(&Self::entry(plan, "failed", "", message))
+        self.record(&Self::entry(plan, "failed", "", message, false))
+    }
+
+    /// The queue's own record shows what became of an operation whose answer was lost.
+    pub fn reconciled(&self, entry: &Entry, state: &str, message: &str) -> Result<(), String> {
+        let mut answer = entry.clone();
+        (answer.at, answer.phase, answer.state, answer.message) = (epoch_now(), "answered".into(), state.into(), message.into());
+        self.record(&answer)
+    }
+
+    /// A change in a repository or the lab that was interrupted (the app stopped): said once, not sent again.
+    pub fn abandoned(&self, entry: &Entry) -> Result<(), String> {
+        let mut answer = entry.clone();
+        (answer.at, answer.phase, answer.state) = (epoch_now(), "interrupted".into(), String::new());
+        answer.message = "the desktop stopped before FORJEN answered; plan it again to run it".into();
+        self.record(&answer)
     }
 
     /// Every entry, oldest first. A damaged line is skipped, never fatal.
@@ -108,15 +150,49 @@ impl Audit {
         fs::read_to_string(&self.path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
-    /// Operations confirmed whose answer never arrived (an answer that was "no" is an answer): sending them again with the same identifier is safe.
+    /// Operations confirmed whose answer never arrived (an answer that was "no" is an answer; so is an
+    /// interruption already said).
     pub fn unanswered(&self) -> Vec<Entry> {
+        unanswered_of(&self.entries())
+    }
+
+    /// Rewrites the record when it has grown past `COMPACT_AFTER`, atomically (a new file renamed over the
+    /// old): nothing waiting for an answer is dropped. Returns how many entries were dropped.
+    pub fn compact(&self) -> Result<usize, String> {
         let entries = self.entries();
-        entries
-            .iter()
-            .filter(|e| e.phase == "confirmed")
-            .filter(|e| !entries.iter().any(|later| later.id == e.id && later.phase == "answered"))
-            .cloned()
-            .collect()
+        if entries.len() <= COMPACT_AFTER {
+            return Ok(0);
+        }
+        let waiting: std::collections::HashSet<String> = unanswered_of(&entries).into_iter().map(|e| e.id).collect();
+        let cut = entries.len().saturating_sub(KEEP_AFTER_COMPACTING);
+        let kept: Vec<&Entry> = entries.iter().enumerate().filter(|(i, e)| *i >= cut || waiting.contains(&e.id)).map(|(_, e)| e).collect();
+        let mut text = String::new();
+        for entry in &kept {
+            text.push_str(&serde_json::to_string(entry).map_err(|e| e.to_string())?);
+            text.push('\n');
+        }
+        let temporary = self.path.with_extension("jsonl.tmp");
+        let mut file = fs::File::create(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;
+        file.write_all(text.as_bytes()).and_then(|()| file.sync_all()).map_err(|e| e.to_string())?;
+        fs::rename(&temporary, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        if let Some(dir) = self.path.parent() {
+            sync_dir(dir);
+        }
+        Ok(entries.len() - kept.len())
+    }
+}
+
+fn unanswered_of(entries: &[Entry]) -> Vec<Entry> {
+    let closed: std::collections::HashSet<&str> =
+        entries.iter().filter(|e| matches!(e.phase.as_str(), "answered" | "interrupted")).map(|e| e.id.as_str()).collect();
+    let mut seen = std::collections::HashSet::new();
+    entries.iter().filter(|e| e.phase == "confirmed" && !closed.contains(e.id.as_str()) && seen.insert(e.id.as_str())).cloned().collect()
+}
+
+/// Makes a new or renamed file's directory entry durable. Best effort: not every platform allows it.
+fn sync_dir(dir: &Path) {
+    if let Ok(handle) = fs::File::open(dir) {
+        let _ = handle.sync_all();
     }
 }
 
@@ -132,9 +208,9 @@ mod tests {
         let audit = Audit::new(dir.path());
         let first = plan_for_queue(&Machine::Local, Action::Pause, Some(5)).unwrap();
         let second = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
-        audit.confirmed(&first).unwrap();
+        audit.confirmed(&first, false).unwrap();
         audit.answered(&first, "applied", "").unwrap();
-        audit.confirmed(&second).unwrap();
+        audit.confirmed(&second, false).unwrap();
         audit.failed(&second, "no answer within 15 s").unwrap();
         let lost = audit.unanswered();
         assert_eq!(lost.len(), 1);
@@ -148,11 +224,62 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let audit = Audit::new(dir.path());
         let plan = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
-        audit.confirmed(&plan).unwrap();
+        audit.confirmed(&plan, false).unwrap();
         let mut file = OpenOptions::new().append(true).open(audit.path()).unwrap();
         file.write_all(b"{not json\n").unwrap();
         audit.answered(&plan, "applied", "").unwrap();
         assert_eq!(audit.entries().len(), 2);
         assert!(audit.unanswered().is_empty());
+    }
+
+    #[test]
+    fn a_high_risk_operation_is_not_recorded_or_sent_without_its_acknowledgement() {
+        let dir = tempfile::tempdir().unwrap();
+        let audit = Audit::new(dir.path());
+        let run: crate::model::run::Run =
+            serde_json::from_str(r#"{"id":"0123456789abcdef0123456789abcdef","kind":"supervised","state":"running","priority":0}"#).unwrap();
+        let cancel = crate::ops::plan_for_run(&Machine::Local, &run, None, Action::Cancel, None).unwrap();
+        assert!(audit.confirmed(&cancel, false).is_err());
+        assert!(audit.entries().is_empty());
+        audit.confirmed(&cancel, true).unwrap();
+        let entry = &audit.entries()[0];
+        assert_eq!((entry.risk.as_str(), entry.acknowledged), ("high", true));
+    }
+
+    #[test]
+    fn reconciling_and_interrupting_close_an_operation_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let audit = Audit::new(dir.path());
+        let queue = plan_for_queue(&Machine::Local, Action::Pause, Some(5)).unwrap();
+        let gate = crate::ops::plan_gate(std::path::Path::new("/w/app"));
+        audit.confirmed(&queue, false).unwrap();
+        audit.confirmed(&gate, false).unwrap();
+        let lost = audit.unanswered();
+        assert_eq!(lost.len(), 2);
+        assert!(lost[0].is_queue_operation() && !lost[1].is_queue_operation());
+        audit.reconciled(&lost[0], "applied", "found in the queue's record").unwrap();
+        audit.abandoned(&lost[1]).unwrap();
+        assert!(audit.unanswered().is_empty());
+    }
+
+    #[test]
+    fn compacting_keeps_every_operation_still_waiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let audit = Audit::new(dir.path());
+        let waiting = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
+        audit.confirmed(&waiting, false).unwrap();
+        let mut text = std::fs::read_to_string(audit.path()).unwrap();
+        let done = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
+        let line = serde_json::to_string(&Audit::entry(&done, "answered", "applied", "", false)).unwrap();
+        for _ in 0..COMPACT_AFTER {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        std::fs::write(audit.path(), text).unwrap();
+        let dropped = audit.compact().unwrap();
+        assert_eq!(dropped, COMPACT_AFTER + 1 - KEEP_AFTER_COMPACTING - 1);
+        assert_eq!(audit.unanswered().len(), 1);
+        assert_eq!(audit.unanswered()[0].id, waiting.id.as_str());
+        assert_eq!(audit.compact().unwrap(), 0);
     }
 }

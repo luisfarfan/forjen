@@ -125,6 +125,9 @@ pub struct Snapshot {
     pub resources: Vec<Resource>,
     #[serde(default)]
     pub operations: Vec<Operation>,
+    /// The machines this queue reaches by name (FORJEN 0.4.1, `snapshot-remotes`).
+    #[serde(default)]
+    pub remotes: Vec<String>,
 }
 
 impl Snapshot {
@@ -174,4 +177,30 @@ mod tests {
         assert_eq!(s.waiting().count(), 2);
         assert_eq!(s.running().count(), 1);
     }
+}
+
+/// `forjen engine reservations`: what this engine holds, for another engine on the machine to count.
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Reservations {
+    pub reserved_mb: u64,
+    pub workers: u32,
+}
+
+/// `forjen doctor --json` (`doctor-report`, FORJEN 0.4.1).
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct DoctorReport {
+    pub forjen: String,
+    pub os: String,
+    pub arch: String,
+    pub checks: Vec<DoctorCheck>,
+    pub problems: u32,
+}
+
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct DoctorCheck {
+    pub ok: bool,
+    pub text: String,
 }

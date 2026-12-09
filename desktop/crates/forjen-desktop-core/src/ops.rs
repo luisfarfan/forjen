@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use std::path::Path;
 
-use crate::model::run::{Named, Run};
+use crate::model::run::{Named, Provenance, Run};
 use crate::request::{Action, AdoptionMode, Machine, OperationId, Request};
 
 /// How hard an operation is to take back.
@@ -17,6 +17,37 @@ pub enum Reversibility {
     Reversible,
     /// What it stops cannot be resumed: the work has to be asked for again.
     Final,
+}
+
+/// How much a confirmation asks of the person, by what the operation can cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Risk {
+    /// Taken back by another operation (suspend/continue, pause/resume, a priority, a draft).
+    Low,
+    /// Starts work on a machine or writes files, and can be undone or simply run again (a quality gate,
+    /// mutation testing, an adoption, a rollback, a publication into a pack's source).
+    Medium,
+    /// Cannot be undone: what it stops is lost. The person acknowledges that before the button works.
+    High,
+}
+
+impl Risk {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Risk::Low => "low",
+            Risk::Medium => "medium",
+            Risk::High => "high",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Risk> {
+        [Risk::Low, Risk::Medium, Risk::High].into_iter().find(|r| r.as_str() == text)
+    }
+
+    /// Whether the confirmation needs an explicit acknowledgement before it can be pressed.
+    pub fn needs_acknowledgement(self) -> bool {
+        self == Risk::High
+    }
 }
 
 /// An operation ready to be shown for confirmation. Nothing has been sent.
@@ -31,11 +62,27 @@ pub struct Plan {
     /// How to take it back, or why it cannot be.
     pub undo: String,
     pub reversibility: Reversibility,
+    pub risk: Risk,
     /// What FORJEN itself said it would do (a dry run), when it can say it.
     pub preview: Option<String>,
 }
 
 impl Plan {
+    fn new(request: Request, title: String, effect: String, undo: String, risk: Risk) -> Plan {
+        let reversibility = if risk == Risk::High { Reversibility::Final } else { Reversibility::Reversible };
+        Plan { id: OperationId::generate(), request, title, effect, undo, reversibility, risk, preview: None }
+    }
+
+    /// The sentence the person ticks before a high-risk operation can be confirmed.
+    pub fn acknowledgement(&self) -> Option<String> {
+        self.risk.needs_acknowledgement().then(|| format!("I understand that \"{}\" cannot be undone.", self.title))
+    }
+
+    /// Whether it is an operation on a queue (the queue applies an identifier at most once).
+    pub fn is_queue_operation(&self) -> bool {
+        matches!(self.request, Request::Operate { .. })
+    }
+
     pub fn request(&self) -> Request {
         self.request.clone()
     }
@@ -62,6 +109,42 @@ impl Plan {
     }
 }
 
+/// Why a run cannot be acted on from this machine's queue, when it cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// Reported by another system (a CI job, a deploy): FORJEN records it and supervises nothing of it.
+    Observed,
+    /// Where it came from is not known: nothing is sent about it.
+    UnknownProvenance,
+    /// Brought from another machine's history (`runs sync`): its queue is there.
+    Elsewhere(String),
+}
+
+impl Blocked {
+    pub fn message(&self) -> String {
+        match self {
+            Blocked::Observed => "Reported by another system: FORJEN records it but does not supervise it, so it cannot stop or move it.".into(),
+            Blocked::UnknownProvenance => "Where this run came from is not known: no operation is offered on it.".into(),
+            Blocked::Elsewhere(origin) => format!("This run belongs to the queue of {origin}: open it from that machine to act on it."),
+        }
+    }
+}
+
+/// Whether the queue of the machine asked can act on `run`. `home` is the host that machine's snapshot
+/// names, when known: a run whose origin is another host was brought here and is acted on there.
+pub fn guard(run: &Run, home: Option<&str>) -> Result<(), Blocked> {
+    match run.provenance {
+        Provenance::Observed => return Err(Blocked::Observed),
+        Provenance::Unknown => return Err(Blocked::UnknownProvenance),
+        Provenance::Supervised => {}
+    }
+    let elsewhere = run.log == "remote" || home.is_some_and(|home| !home.is_empty() && !run.origin.is_empty() && run.origin != home);
+    if elsewhere {
+        return Err(Blocked::Elsewhere(if run.origin.is_empty() { "another machine".into() } else { run.origin.clone() }));
+    }
+    Ok(())
+}
+
 /// The operations that make sense for a run in its state. The queue is the authority and may still refuse.
 pub fn actions_for(run: &Run) -> Vec<Action> {
     let Named::Known(state) = run.state else { return vec![] };
@@ -72,6 +155,12 @@ pub fn actions_for(run: &Run) -> Vec<Action> {
         RunState::Orphaned => vec![Action::Cancel],
         _ => vec![],
     }
+}
+
+/// The operations offered on a run on the machine whose host is `home`: none when it is not this
+/// queue's to act on.
+pub fn offered(run: &Run, home: Option<&str>) -> Vec<Action> {
+    if guard(run, home).is_err() { vec![] } else { actions_for(run) }
 }
 
 fn run_name(run: &Run) -> String {
@@ -94,7 +183,8 @@ pub fn priority_word(level: i32) -> String {
 pub const PAUSE_MINUTES: std::ops::RangeInclusive<u32> = 1..=120;
 
 /// Plans an operation on one run.
-pub fn plan_for_run(machine: &Machine, run: &Run, action: Action, priority: Option<&str>) -> Result<Plan, String> {
+pub fn plan_for_run(machine: &Machine, run: &Run, home: Option<&str>, action: Action, priority: Option<&str>) -> Result<Plan, String> {
+    guard(run, home).map_err(|b| b.message())?;
     if !actions_for(run).contains(&action) {
         return Err(format!("{} does not apply to a run that is {}", action.as_str(), run.state_text()));
     }
@@ -139,7 +229,8 @@ pub fn plan_for_run(machine: &Machine, run: &Run, action: Action, priority: Opti
     };
     let id = OperationId::generate();
     let request = Request::Operate { machine: machine.clone(), action, run: Some(run.id.clone()), id: id.clone(), params };
-    Ok(Plan { id, request, title, effect, undo, reversibility, preview: None })
+    let risk = if reversibility == Reversibility::Final { Risk::High } else { Risk::Low };
+    Ok(Plan { id, request, title, effect, undo, reversibility, risk, preview: None })
 }
 
 /// Plans holding or releasing new admissions on a machine.
@@ -160,63 +251,163 @@ pub fn plan_for_queue(machine: &Machine, action: Action, minutes: Option<u32>) -
     };
     let id = OperationId::generate();
     let request = Request::Operate { machine: machine.clone(), action, run: None, id: id.clone(), params };
-    Ok(Plan { id, request, title, effect, undo, reversibility: Reversibility::Reversible, preview: None })
+    Ok(Plan { id, request, title, effect, undo, reversibility: Reversibility::Reversible, risk: Risk::Low, preview: None })
 }
 
+/// How long an unanswered queue operation may be sent again as it was. Later, the intent is stale (the
+/// run has moved on): the person plans it anew from what the queue shows now.
+pub const RESEND_WITHIN_SECONDS: f64 = 3600.0;
+
 /// Plans sending again, under its own identifier, an operation whose answer was lost. The queue applies
-/// an identifier at most once, so if the first one arrived this one changes nothing.
-pub fn plan_resend(entry: &crate::audit::Entry) -> Option<Plan> {
+/// an identifier at most once, so if the first one arrived this one changes nothing. Only queue
+/// operations, and only while the intent is recent.
+pub fn plan_resend(entry: &crate::audit::Entry, now: f64) -> Option<Plan> {
+    if now - entry.at > RESEND_WITHIN_SECONDS {
+        return None;
+    }
     let request = entry.resend()?;
     let Request::Operate { action, id, .. } = &request else { return None };
-    let reversibility = if matches!(action, Action::Cancel | Action::Withdraw) { Reversibility::Final } else { Reversibility::Reversible };
+    let final_ = matches!(action, Action::Cancel | Action::Withdraw);
     let title = if entry.title.is_empty() { format!("{} {}", entry.action, entry.machine) } else { entry.title.clone() };
     Some(Plan {
         id: id.clone(),
         effect: format!("Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one."),
-        undo: if reversibility == Reversibility::Final {
-            "Cannot be undone, as the first one.".to_owned()
-        } else {
-            "As for the first one.".to_owned()
-        },
+        undo: if final_ { "Cannot be undone, as the first one.".to_owned() } else { "As for the first one.".to_owned() },
         title: format!("Send again: {title}"),
-        reversibility,
+        reversibility: if final_ { Reversibility::Final } else { Reversibility::Reversible },
+        risk: if final_ { Risk::High } else { Risk::Low },
         preview: None,
         request,
     })
 }
 
+fn folder_name(repo: &Path) -> String {
+    repo.file_name().map_or_else(|| repo.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// Plans the full quality gate: the repository's approved commands, run through this machine's engine.
+pub fn plan_gate(repo: &Path) -> Plan {
+    let name = folder_name(repo);
+    Plan::new(
+        Request::Verify { repo: repo.to_path_buf() },
+        format!("Run the quality gate in {name}"),
+        format!(
+            "Runs the commands {name} approved (tests, lint, format…) through this machine's engine. It can take long and uses the machine; it changes no file."
+        ),
+        "Nothing to undo: it only judges. It can be cancelled from Executions while it runs.".into(),
+        Risk::Medium,
+    )
+}
+
+/// Plans mutation testing of the critical functions the profile declares.
+pub fn plan_mutation(repo: &Path) -> Plan {
+    let name = folder_name(repo);
+    Plan::new(
+        Request::Mutate { repo: repo.to_path_buf() },
+        format!("Mutation testing in {name}"),
+        format!(
+            "Breaks the critical functions {name}'s profile declares, one small way at a time, and runs their tests each time. Long and heavy; every change is made on a copy."
+        ),
+        "Nothing to undo: the working tree is not touched. It can be cancelled from Executions.".into(),
+        Risk::Medium,
+    )
+}
+
+/// Plans bringing back the version of a pack kept before this one, or `to`.
+pub fn plan_pack_rollback(pack: &str, installed: &str, to: Option<&str>) -> Plan {
+    let target = to.map_or_else(|| "the version kept before".to_owned(), |v| format!("version {v}"));
+    Plan::new(
+        Request::PackRollback { pack: pack.into(), to: to.map(str::to_owned) },
+        format!("Roll pack {pack} back to {target}"),
+        format!(
+            "Replaces pack {pack} {installed} on this machine with {target}; {installed} is kept. Repositories follow when they update (forjen update, or apply the fleet)."
+        ),
+        format!("Roll back again to {installed}: it stays in the pack's history."),
+        Risk::Medium,
+    )
+}
+
+/// Plans updating the repositories of a fleet that only lag behind, from FORJEN's own dry run.
+pub fn plan_fleet_apply(manifest: &Path, dry_run: &str) -> Plan {
+    let mut plan = Plan::new(
+        Request::FleetApply { manifest: manifest.to_path_buf(), dry_run: false },
+        "Apply the fleet".into(),
+        "Updates FORJEN's files in each repository of the fleet that only lags behind. A repository whose profile disagrees with the fleet is left to a person.".into(),
+        "In each repository, `forjen rollback` undoes the last change FORJEN made there.".into(),
+        Risk::Medium,
+    );
+    plan.preview = Some(dry_run.trim().to_owned());
+    plan
+}
+
+/// Plans drafting a proposal from an opportunity of the lab's last list.
+pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str) -> Plan {
+    Plan::new(
+        Request::LabPropose { number, pack: pack.map(str::to_owned) },
+        format!("Draft a proposal from opportunity {number}"),
+        format!(
+            "Drafts a proposal for \"{summary}\" in FORJEN's lab. Nothing installed or published changes: it has to be evaluated, reviewed by a person and published."
+        ),
+        "A draft that is not wanted is rejected at review; nothing else to undo.".into(),
+        Risk::Low,
+    )
+}
+
+/// Plans judging a proposal by the suites of its pack.
+pub fn plan_evaluate(id: &str) -> Plan {
+    Plan::new(
+        Request::LabEvaluate(id.into()),
+        format!("Evaluate proposal {id}"),
+        "Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill.".into(),
+        "Nothing to undo: evaluating again replaces the evaluation.".into(),
+        Risk::Medium,
+    )
+}
+
+/// Plans publishing an approved proposal into its pack's source directory.
+pub fn plan_publish(id: &str, to: Option<&Path>) -> Plan {
+    let place = to.map_or_else(|| "the source directory it was drafted against".to_owned(), |p| p.display().to_string());
+    Plan::new(
+        Request::LabPublish { id: id.into(), to: to.map(Path::to_path_buf) },
+        format!("Publish proposal {id}"),
+        format!(
+            "Writes the reviewed skill files into {place}, under a new version of the pack. Nothing installed changes until the pack is added again."
+        ),
+        "The source is under version control: revert the commit, or publish a new proposal.".into(),
+        Risk::Medium,
+    )
+}
+
 /// Plans adopting FORJEN in a repository, from the plan `forjen init --dry-run` printed for it.
 pub fn plan_adoption(repo: &Path, mode: AdoptionMode, dry_run: &str) -> Plan {
-    let name = repo.file_name().map_or_else(|| repo.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let name = folder_name(repo);
     let effect = match mode {
         AdoptionMode::Local => {
             format!("Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).")
         }
         AdoptionMode::Versioned => format!("Writes FORJEN's files into {name}, with forjen.toml in the repository: commit it to share it."),
     };
-    Plan {
-        id: OperationId::generate(),
-        request: Request::Init { repo: repo.to_path_buf(), mode },
-        title: format!("Adopt FORJEN in {name} ({} mode)", mode.as_str()),
+    let mut plan = Plan::new(
+        Request::Init { repo: repo.to_path_buf(), mode },
+        format!("Adopt FORJEN in {name} ({} mode)", mode.as_str()),
         effect,
-        undo: "Rollback undoes the last change FORJEN made here; a file changed since is left alone.".into(),
-        reversibility: Reversibility::Reversible,
-        preview: Some(dry_run.trim().to_owned()),
-    }
+        "Rollback undoes the last change FORJEN made here; a file changed since is left alone.".into(),
+        Risk::Medium,
+    );
+    plan.preview = Some(dry_run.trim().to_owned());
+    plan
 }
 
 /// Plans undoing the last change FORJEN made to a working tree.
 pub fn plan_rollback(repo: &Path) -> Plan {
-    let name = repo.file_name().map_or_else(|| repo.display().to_string(), |n| n.to_string_lossy().into_owned());
-    Plan {
-        id: OperationId::generate(),
-        request: Request::Rollback { repo: repo.to_path_buf() },
-        title: format!("Roll back FORJEN's last change in {name}"),
-        effect: "Restores the files FORJEN last wrote here to what they were; files changed since are left alone.".into(),
-        undo: "Apply the change again (adopt or update).".into(),
-        reversibility: Reversibility::Reversible,
-        preview: None,
-    }
+    let name = folder_name(repo);
+    Plan::new(
+        Request::Rollback { repo: repo.to_path_buf() },
+        format!("Roll back FORJEN's last change in {name}"),
+        "Restores the files FORJEN last wrote here to what they were; files changed since are left alone.".into(),
+        "Apply the change again (adopt or update).".into(),
+        Risk::Medium,
+    )
 }
 
 #[cfg(test)]
@@ -224,7 +415,10 @@ mod tests {
     use super::*;
 
     fn run(state: &str) -> Run {
-        serde_json::from_str(&format!(r#"{{"id":"0123456789abcdef0123456789abcdef","state":"{state}","label":"test","priority":0}}"#)).unwrap()
+        serde_json::from_str(&format!(
+            r#"{{"id":"0123456789abcdef0123456789abcdef","kind":"supervised","state":"{state}","label":"test","priority":0}}"#
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -237,16 +431,18 @@ mod tests {
 
     #[test]
     fn a_cancel_plan_says_it_is_final_and_shows_the_command() {
-        let plan = plan_for_run(&Machine::Local, &run("running"), Action::Cancel, None).unwrap();
+        let plan = plan_for_run(&Machine::Local, &run("running"), None, Action::Cancel, None).unwrap();
         assert_eq!(plan.reversibility, Reversibility::Final);
+        assert_eq!(plan.risk, Risk::High);
+        assert!(plan.acknowledgement().is_some());
         assert!(plan.command_line().starts_with("forjen engine operate cancel --id "));
         assert!(plan.command_line().contains("--run 0123456789abcdef0123456789abcdef"));
     }
 
     #[test]
     fn plans_refuse_what_does_not_apply() {
-        assert!(plan_for_run(&Machine::Local, &run("passed"), Action::Cancel, None).is_err());
-        assert!(plan_for_run(&Machine::Local, &run("queued"), Action::Priority, Some("max")).is_err());
+        assert!(plan_for_run(&Machine::Local, &run("passed"), None, Action::Cancel, None).is_err());
+        assert!(plan_for_run(&Machine::Local, &run("queued"), None, Action::Priority, Some("max")).is_err());
         assert!(plan_for_queue(&Machine::Local, Action::Cancel, None).is_err());
         assert!(plan_for_queue(&Machine::Local, Action::Pause, None).is_err(), "a pause must end by itself");
         assert!(plan_for_queue(&Machine::Local, Action::Pause, Some(600)).is_err());
@@ -254,7 +450,8 @@ mod tests {
 
     #[test]
     fn a_priority_plan_carries_its_level() {
-        let plan = plan_for_run(&Machine::Remote("legion".into()), &run("queued"), Action::Priority, Some("high")).unwrap();
+        let plan = plan_for_run(&Machine::Remote("legion".into()), &run("queued"), None, Action::Priority, Some("high")).unwrap();
+        assert_eq!(plan.risk, Risk::Low);
         assert_eq!(plan.params(), json!({"level": 1}));
         assert!(plan.command_line().ends_with("--remote legion"));
     }
@@ -274,5 +471,40 @@ mod tests {
         assert_eq!(plan.command_line(), "forjen -C /w/app init --yes --mode local");
         assert!(plan.preview.as_deref().unwrap().contains("forjen.toml"));
         assert_eq!(plan_rollback(Path::new("/w/app")).command_line(), "forjen -C /w/app rollback");
+    }
+
+    fn run_with(fields: &str) -> Run {
+        serde_json::from_str(&format!(r#"{{"id":"0123456789abcdef0123456789abcdef","state":"running","label":"t","priority":0{fields}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn runs_this_queue_does_not_supervise_are_never_acted_on() {
+        let observed = run_with(r#","kind":"observed""#);
+        assert_eq!(guard(&observed, None), Err(Blocked::Observed));
+        assert!(offered(&observed, None).is_empty());
+        assert!(plan_for_run(&Machine::Local, &observed, None, Action::Cancel, None).is_err());
+        let synced = run_with(r#","kind":"supervised","origin":"legion","log":"remote""#);
+        assert_eq!(guard(&synced, Some("m5")), Err(Blocked::Elsewhere("legion".into())));
+        let elsewhere = run_with(r#","kind":"supervised","origin":"legion""#);
+        assert_eq!(guard(&run_with(""), None), Err(Blocked::UnknownProvenance));
+        assert!(guard(&elsewhere, Some("m5")).is_err());
+        assert!(guard(&elsewhere, Some("legion")).is_ok(), "on its own machine it is acted on");
+        assert!(guard(&elsewhere, None).is_ok(), "an unknown home does not block a supervised run");
+    }
+
+    #[test]
+    fn every_change_is_planned_with_a_risk_and_verify_and_mutate_are_changes() {
+        let repo = Path::new("/w/app");
+        for plan in [plan_gate(repo), plan_mutation(repo), plan_pack_rollback("team", "1.2.0", None), plan_evaluate("p1"), plan_publish("p1", None)] {
+            assert!(plan.request().writes(), "{}", plan.title);
+            assert_eq!(plan.risk, Risk::Medium, "{}", plan.title);
+            assert!(plan.acknowledgement().is_none());
+        }
+        assert_eq!(plan_gate(repo).command_line(), "forjen -C /w/app verify --json");
+        assert_eq!(plan_pack_rollback("team", "1.2.0", Some("1.1.0")).command_line(), "forjen pack rollback team --to 1.1.0");
+        assert_eq!(plan_propose(3, Some("team"), "x").risk, Risk::Low);
+        let fleet = plan_fleet_apply(Path::new("/w/fleet.toml"), "would update api\n");
+        assert_eq!(fleet.command_line(), "forjen fleet apply --yes --manifest /w/fleet.toml");
+        assert!(fleet.preview.is_some());
     }
 }

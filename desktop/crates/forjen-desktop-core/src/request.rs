@@ -108,6 +108,8 @@ pub struct RunFilter {
     pub session: Option<String>,
     pub open_only: bool,
     pub limit: u32,
+    /// The page after this cursor (the `next` of the page before): FORJEN 0.4.1, `runs-list-cursor`.
+    pub cursor: Option<String>,
 }
 
 fn plain(text: &str) -> bool {
@@ -132,6 +134,13 @@ impl RunFilter {
         }
         if self.open_only {
             args.push("--open".into());
+        }
+        if let Some(cursor) = &self.cursor {
+            let ok = !cursor.is_empty() && cursor.len() <= 128 && cursor.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.');
+            if !ok {
+                return Err("--cursor: not a cursor FORJEN gave".into());
+            }
+            args.extend(["--cursor".to_owned(), cursor.clone()]);
         }
         Ok(args)
     }
@@ -159,6 +168,8 @@ impl AdoptionMode {
 pub enum Request {
     Version,
     Schemas,
+    /// `schema --json`: the index, with its `features`.
+    SchemaIndex,
     Snapshot(Machine),
     Runs(Machine, RunFilter),
     RunShow(Machine, String),
@@ -169,6 +180,8 @@ pub enum Request {
         run: String,
         tail: u64,
         follow: bool,
+        /// Resume after this record (`seq`): FORJEN 0.4.1, `runs-logs-after`. Replaces `tail`.
+        after: Option<u64>,
     },
     Operate {
         machine: Machine,
@@ -234,6 +247,49 @@ pub enum Request {
     FleetStatus {
         manifest: PathBuf,
     },
+    /// Brings the repositories of a fleet that only lag behind up to date (`--dry-run`: what it would do).
+    FleetApply {
+        manifest: PathBuf,
+        dry_run: bool,
+    },
+    /// What another engine on this machine should count (`engine-reservations`).
+    Reservations,
+    /// Resources registered and not released (`resource-list`).
+    Resources,
+    /// `doctor --json` (FORJEN 0.4.1, `doctor-report`).
+    DoctorReport {
+        repo: PathBuf,
+    },
+    /// The packs of this machine (FORJEN 0.4.1, `pack-catalog`).
+    PackCatalog,
+    /// The versions of a pack kept here (FORJEN 0.4.1, `pack-history`).
+    PackHistory(String),
+    /// Brings back a kept version of a pack (`--to`, else the one before).
+    PackRollback {
+        pack: String,
+        to: Option<String>,
+    },
+    LabOpportunities {
+        since_days: u32,
+        pack: String,
+    },
+    /// Drafts a proposal from an opportunity of the last list, by its number.
+    LabPropose {
+        number: u32,
+        pack: Option<String>,
+    },
+    /// Judges a proposal by the suites of its pack.
+    LabEvaluate(String),
+    /// Writes an approved proposal into its pack's source directory, under a new version.
+    LabPublish {
+        id: String,
+        to: Option<PathBuf>,
+    },
+    /// An experiment written down before (TOML), compared now (`perf-experiment-result`).
+    LabExperiment {
+        file: PathBuf,
+        since_days: u32,
+    },
 }
 
 /// Limits per kind of answer: a snapshot is small, a history can be large.
@@ -245,6 +301,10 @@ fn repo_args(repo: &Path) -> Result<Vec<String>, String> {
         return Err("the repository must be an absolute path".into());
     }
     Ok(vec!["-C".into(), repo.to_string_lossy().into_owned()])
+}
+
+fn absolute(path: &Path) -> Result<String, String> {
+    if path.is_absolute() { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("{}: must be an absolute path", path.display())) }
 }
 
 fn checked_run(run: &str) -> Result<String, String> {
@@ -266,9 +326,19 @@ impl Request {
             | Request::LabProposals
             | Request::LabProposal(_)
             | Request::PackLint { .. }
-            | Request::FleetStatus { .. } => self.lab_argv(),
+            | Request::FleetStatus { .. }
+            | Request::FleetApply { .. }
+            | Request::LabOpportunities { .. }
+            | Request::LabPropose { .. }
+            | Request::LabEvaluate(_)
+            | Request::LabPublish { .. }
+            | Request::LabExperiment { .. } => self.lab_argv(),
+            Request::PackCatalog | Request::PackHistory(_) | Request::PackRollback { .. } => self.pack_argv(),
+            Request::Reservations => Ok(vec!["engine".into(), "reservations".into()]),
+            Request::Resources => Ok(vec!["resource".into(), "list".into(), "--json".into()]),
             Request::Version
             | Request::Schemas
+            | Request::SchemaIndex
             | Request::Snapshot(_)
             | Request::Runs(..)
             | Request::RunShow(..)
@@ -284,14 +354,19 @@ impl Request {
         Ok(match self {
             Request::Version => words(&["--version"]),
             Request::Schemas => words(&["schema"]),
+            Request::SchemaIndex => words(&["schema", "--json"]),
             Request::Snapshot(m) => [words(&["engine", "snapshot"]), m.args()].concat(),
             Request::Runs(m, filter) => [filter.args()?, m.args()].concat(),
             Request::RunShow(m, run) => [words(&["runs", "show"]), vec![checked_run(run)?], words(&["--json"]), m.args()].concat(),
             Request::RunExplain(m, run) => [words(&["runs", "explain"]), vec![checked_run(run)?], words(&["--json"]), m.args()].concat(),
-            Request::RunLogs { machine, run, tail, follow } => {
+            Request::RunLogs { machine, run, tail, follow, after } => {
                 let follow = if *follow { words(&["--follow"]) } else { vec![] };
-                [words(&["runs", "logs"]), vec![checked_run(run)?], words(&["--json", "--tail"]), vec![tail.to_string()], follow, machine.args()]
-                    .concat()
+                let from = match after {
+                    Some(seq) => vec!["--after".to_owned(), seq.to_string()],
+                    None if *tail > 0 => vec!["--tail".to_owned(), tail.to_string()],
+                    None => vec![],
+                };
+                [words(&["runs", "logs"]), vec![checked_run(run)?], words(&["--json"]), from, follow, machine.args()].concat()
             }
             _ => return Err("not an engine request".into()),
         })
@@ -311,6 +386,7 @@ impl Request {
             Request::Verify { repo } => (repo, vec!["verify", "--json"]),
             Request::Mutate { repo } => (repo, vec!["mutate", "--json"]),
             Request::Doctor { repo } => (repo, vec!["doctor"]),
+            Request::DoctorReport { repo } => (repo, vec!["doctor", "--json"]),
             _ => return Err("not a repository request".into()),
         };
         Ok([repo_args(repo)?, command.into_iter().map(str::to_owned).collect()].concat())
@@ -329,7 +405,42 @@ impl Request {
                 [words(&["fleet", "status", "--json", "--manifest"]), vec![manifest.to_string_lossy().into_owned()]].concat()
             }
             Request::FleetStatus { .. } => return Err("the manifest must be an absolute path".into()),
+            Request::FleetApply { manifest, dry_run } => {
+                let mode = if *dry_run { "--dry-run" } else { "--yes" };
+                [words(&["fleet", "apply", mode, "--manifest"]), vec![absolute(manifest)?]].concat()
+            }
+            // FORJEN finds opportunities in one pack at a time: `--pack` is required.
+            Request::LabOpportunities { since_days, pack } => {
+                [words(&["lab", "opportunities", "--json", "--since-days"]), vec![since_days.to_string(), "--pack".to_owned(), name_ok(pack)?]]
+                    .concat()
+            }
+            Request::LabPropose { number, pack } => {
+                let pack = pack.as_deref().map(|p| name_ok(p).map(|p| vec!["--pack".to_owned(), p])).transpose()?.unwrap_or_default();
+                [words(&["lab", "propose"]), vec![number.to_string()], pack].concat()
+            }
+            Request::LabEvaluate(id) => [words(&["lab", "evaluate"]), vec![name_ok(id)?]].concat(),
+            Request::LabPublish { id, to } => {
+                let to = to.as_deref().map(|t| absolute(t).map(|t| vec!["--to".to_owned(), t])).transpose()?.unwrap_or_default();
+                [words(&["lab", "publish"]), vec![name_ok(id)?], to].concat()
+            }
+            Request::LabExperiment { file, since_days } => {
+                [words(&["lab", "experiment"]), vec![absolute(file)?], words(&["--json", "--since-days"]), vec![since_days.to_string()]].concat()
+            }
             _ => return Err("not a lab request".into()),
+        })
+    }
+
+    /// The packs of this machine.
+    fn pack_argv(&self) -> Result<Vec<String>, String> {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        Ok(match self {
+            Request::PackCatalog => words(&["pack", "list", "--json"]),
+            Request::PackHistory(pack) => [words(&["pack", "history"]), vec![name_ok(pack)?], words(&["--json"])].concat(),
+            Request::PackRollback { pack, to } => {
+                let to = to.as_deref().map(|v| name_ok(v).map(|v| vec!["--to".to_owned(), v])).transpose()?.unwrap_or_default();
+                [words(&["pack", "rollback"]), vec![name_ok(pack)?], to].concat()
+            }
+            _ => return Err("not a pack request".into()),
         })
     }
 
@@ -354,19 +465,35 @@ impl Request {
         Ok([args, machine.args()].concat())
     }
 
-    /// Whether the request changes anything: an operation on a queue, or files FORJEN manages in a
-    /// repository. Everything else reads (a verification runs commands, but changes nothing it owns).
+    /// Whether the request changes anything, or starts work on a machine: everything that goes through a
+    /// confirmation and the record. A read changes nothing and starts nothing heavy.
     pub fn writes(&self) -> bool {
-        matches!(self, Request::Operate { .. } | Request::Init { .. } | Request::Rollback { .. })
+        matches!(
+            self,
+            Request::Operate { .. }
+                | Request::Init { .. }
+                | Request::Rollback { .. }
+                | Request::Verify { .. }
+                | Request::Mutate { .. }
+                | Request::PackRollback { .. }
+                | Request::FleetApply { dry_run: false, .. }
+                | Request::LabPropose { .. }
+                | Request::LabEvaluate(_)
+                | Request::LabPublish { .. }
+        )
     }
 
-    /// What it acts on, for the record: a machine or a repository.
+    /// What it acts on, for the record: a machine, a repository, a pack, a proposal.
     pub fn target(&self) -> String {
         match self {
             Request::Operate { machine, .. } => machine.name().to_owned(),
             Request::Init { repo, .. } | Request::Rollback { repo } | Request::Verify { repo } | Request::Mutate { repo } => {
                 repo.display().to_string()
             }
+            Request::PackRollback { pack, .. } => format!("pack {pack}"),
+            Request::FleetApply { manifest, .. } => manifest.display().to_string(),
+            Request::LabPropose { number, pack } => format!("opportunity {number}{}", pack.as_ref().map(|p| format!(" of {p}")).unwrap_or_default()),
+            Request::LabEvaluate(id) | Request::LabPublish { id, .. } => format!("proposal {id}"),
             _ => String::new(),
         }
     }
@@ -379,6 +506,11 @@ impl Request {
             Request::Rollback { .. } => "rollback",
             Request::Verify { .. } => "verify",
             Request::Mutate { .. } => "mutate",
+            Request::PackRollback { .. } => "pack-rollback",
+            Request::FleetApply { .. } => "fleet-apply",
+            Request::LabPropose { .. } => "propose",
+            Request::LabEvaluate(_) => "evaluate",
+            Request::LabPublish { .. } => "publish",
             _ => "read",
         }
     }
@@ -390,7 +522,8 @@ impl Request {
             _ => false,
         };
         match self {
-            Request::Verify { .. } | Request::Mutate { .. } => Duration::from_secs(3 * 3600),
+            Request::Verify { .. } | Request::Mutate { .. } | Request::LabEvaluate(_) => Duration::from_secs(3 * 3600),
+            Request::LabOpportunities { .. } | Request::LabExperiment { .. } | Request::FleetApply { .. } => Duration::from_secs(300),
             Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => Duration::from_secs(300),
             Request::Init { .. } | Request::Rollback { .. } => Duration::from_secs(120),
             Request::FleetStatus { .. } | Request::Doctor { .. } => Duration::from_secs(120),
@@ -402,7 +535,7 @@ impl Request {
     pub fn max_output(&self) -> usize {
         match self {
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
-            Request::LabAnalyze { .. } | Request::LabPerf { .. } => LARGE,
+            Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
             _ => SMALL,
         }
     }
@@ -472,9 +605,31 @@ mod tests {
         let plan = Request::InitPlan { repo: "/r".into(), mode: AdoptionMode::Versioned };
         assert!(!plan.writes());
         assert_eq!(plan.argv().unwrap(), ["-C", "/r", "init", "--dry-run", "--mode", "versioned"]);
-        assert!(!Request::Verify { repo: "/r".into() }.writes());
+        // A gate and mutation testing start work on the machine: they go through a confirmation too.
+        assert!(Request::Verify { repo: "/r".into() }.writes());
+        assert!(Request::Mutate { repo: "/r".into() }.writes());
+        assert!(!Request::FleetApply { manifest: "/f.toml".into(), dry_run: true }.writes());
+        assert!(!Request::PackCatalog.writes() && !Request::LabOpportunities { since_days: 30, pack: "team".into() }.writes());
         let init = Request::Init { repo: "/r".into(), mode: AdoptionMode::Local };
         assert!(init.writes());
         assert_eq!(init.argv().unwrap(), ["-C", "/r", "init", "--yes", "--mode", "local"]);
+    }
+
+    #[test]
+    fn pages_and_log_offsets_become_arguments_only_when_well_formed() {
+        let filter = RunFilter { limit: 500, cursor: Some("41dac6319cd46e54.daf6894e".into()), ..Default::default() };
+        assert_eq!(
+            Request::Runs(Machine::Local, filter).argv().unwrap(),
+            ["runs", "list", "--json", "--limit", "500", "--cursor", "41dac6319cd46e54.daf6894e"]
+        );
+        let bad = RunFilter { limit: 5, cursor: Some("--remote x".into()), ..Default::default() };
+        assert!(Request::Runs(Machine::Local, bad).argv().is_err());
+        let resume = Request::RunLogs { machine: Machine::Remote("legion".into()), run: "abcd1234".into(), tail: 0, follow: true, after: Some(7) };
+        assert_eq!(resume.argv().unwrap(), ["runs", "logs", "abcd1234", "--json", "--after", "7", "--follow", "--remote", "legion"]);
+        let tail = Request::RunLogs { machine: Machine::Local, run: "abcd1234".into(), tail: 4096, follow: false, after: None };
+        assert_eq!(tail.argv().unwrap(), ["runs", "logs", "abcd1234", "--json", "--tail", "4096"]);
+        assert!(Request::LabPublish { id: "p1".into(), to: Some("rel".into()) }.argv().is_err());
+        assert_eq!(Request::PackHistory("team".into()).argv().unwrap(), ["pack", "history", "team", "--json"]);
+        assert!(Request::PackRollback { pack: "../x".into(), to: None }.argv().is_err());
     }
 }

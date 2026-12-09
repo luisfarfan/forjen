@@ -9,7 +9,7 @@ use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandSt
 use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
 use gpui_kit::*;
 
-use crate::actions::{Module, Navigate, OpenProject, OpenRun};
+use crate::actions::{Module, Navigate, OpenPack, OpenProject, OpenRun};
 use crate::hub::Hub;
 
 fn screens() -> CommandGroup {
@@ -57,6 +57,48 @@ fn runs(hub: &Hub) -> CommandGroup {
     CommandGroup::new().label("Runs").items(items)
 }
 
+/// The packs of the machine, found by their skills too; the lab's proposals; the machines.
+fn governance(hub: &Hub) -> CommandGroup {
+    let mut items = Vec::new();
+    if let Some(catalog) = hub.lab.packs.value() {
+        for p in &catalog.packs {
+            let mut keywords = p.skills.clone();
+            keywords.extend([p.owner.clone(), p.description.clone()]);
+            items.push(
+                CommandItem::new()
+                    .label(format!("{} {} · pack · {} skills", p.name, p.version, p.skills.len()))
+                    .icon(IconName::Inbox)
+                    .keywords(keywords)
+                    .action(Box::new(OpenPack(p.name.clone()))),
+            );
+        }
+    }
+    if let Some(list) = hub.lab.proposals.value() {
+        for p in list.iter().rev().take(100) {
+            let mut keywords = p.skills.clone();
+            keywords.extend([p.id.clone(), p.pack.clone()]);
+            items.push(
+                CommandItem::new()
+                    .label(format!("{} · proposal · {}", if p.summary.is_empty() { &p.id } else { &p.summary }, p.state))
+                    .icon(IconName::Inbox)
+                    .keywords(keywords)
+                    .action(Box::new(Navigate(Module::Evolution))),
+            );
+        }
+    }
+    for m in hub.machines() {
+        let host = hub.snapshots.get(&m).and_then(|s| s.value()).map(|s| s.host.id.clone()).unwrap_or_default();
+        items.push(
+            CommandItem::new()
+                .label(format!("{} · machine", m.name()))
+                .icon(IconName::LayoutDashboard)
+                .keywords([host])
+                .action(Box::new(Navigate(Module::Machines))),
+        );
+    }
+    CommandGroup::new().label("Packs, proposals and machines").items(items)
+}
+
 pub fn open(hub: &Entity<Hub>, window: &mut Window, cx: &mut App) {
     let state = cx.new(|cx| CommandState::new(window, cx));
     let hub = hub.clone();
@@ -70,11 +112,12 @@ pub fn open(hub: &Entity<Hub>, window: &mut Window, cx: &mut App) {
         let command = Command::new(&state)
             .bordered(false)
             .rounded(cx.theme().radius_lg)
-            .placeholder("Search screens, projects and runs…")
+            .placeholder("Search screens, projects, runs, packs, skills, proposals and machines…")
             .min_h(px(360.))
             .max_h(px(420.))
             .group(screens())
             .group(projects(h))
+            .group(governance(h))
             .group(runs(h));
         dialog.close_button(false).p_0().w(px(640.)).child(command)
     });
