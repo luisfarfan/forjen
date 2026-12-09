@@ -50,12 +50,7 @@ impl Profile {
     /// Parses a profile; unknown keys are errors, never silently ignored.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let profile: Profile = toml::from_str(text).map_err(|e| e.to_string())?;
-        if profile.schema > crate::SCHEMA {
-            return Err(format!("profile schema {} is newer than this FORJEN ({})", profile.schema, crate::SCHEMA));
-        }
-        if profile.schema == 0 {
-            return Err("profile schema must be 1 or greater".into());
-        }
+        crate::check_schema("profile", profile.schema)?;
         profile.validate()?;
         Ok(profile)
     }

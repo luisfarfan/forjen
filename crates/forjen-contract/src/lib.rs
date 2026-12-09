@@ -28,6 +28,17 @@ pub(crate) fn schema_version() -> u32 {
     SCHEMA
 }
 
+/// A document of `kind` that carries `schema`: refused when newer than this FORJEN, or zero.
+pub(crate) fn check_schema(kind: &str, schema: u32) -> Result<(), String> {
+    if schema > SCHEMA {
+        return Err(format!("{kind} schema {schema} is newer than this FORJEN ({SCHEMA})"));
+    }
+    if schema == 0 {
+        return Err(format!("{kind} schema must be 1 or greater"));
+    }
+    Ok(())
+}
+
 /// Process exit codes shared by every command that judges something.
 pub mod exit {
     /// Everything that was required ran and passed.

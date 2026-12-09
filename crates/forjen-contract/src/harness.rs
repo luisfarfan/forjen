@@ -78,12 +78,7 @@ pub struct Resolution {
 impl HarnessManifest {
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let manifest: HarnessManifest = toml::from_str(text).map_err(|e| e.to_string())?;
-        if manifest.schema > crate::SCHEMA {
-            return Err(format!("harness schema {} is newer than this FORJEN ({})", manifest.schema, crate::SCHEMA));
-        }
-        if manifest.schema == 0 {
-            return Err("harness schema must be 1 or greater".into());
-        }
+        crate::check_schema("harness", manifest.schema)?;
         check_org("org", &manifest.org)?;
         let mut seen = std::collections::BTreeSet::new();
         for resolution in &manifest.resolutions {
