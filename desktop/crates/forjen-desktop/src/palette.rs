@@ -5,9 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use forjen_desktop_core::fmt;
-use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
-use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
 use gpui_kit::*;
+use prism_ui::components::kit::{Command, CommandGroup, CommandItem, CommandState, WindowExt as _};
+use prism_ui::prelude::{ActivePrism as _, IconName};
 
 use crate::actions::{Module, Navigate, OpenPack, OpenProject, OpenRun};
 use crate::hub::Hub;
@@ -111,7 +111,7 @@ pub fn open(hub: &Entity<Hub>, window: &mut Window, cx: &mut App) {
         let h = hub.read(cx);
         let command = Command::new(&state)
             .bordered(false)
-            .rounded(cx.theme().radius_lg)
+            .rounded(px(cx.prism().tokens().geometry.popover_radius))
             .placeholder("Search screens, projects, runs, packs, skills, proposals and machines…")
             .min_h(px(360.))
             .max_h(px(420.))

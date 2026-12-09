@@ -14,6 +14,53 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// The visual language of the window (PRISM UI's four). Kept as words so the file reads plainly and an
+/// unknown value is refused, not guessed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Look {
+    #[default]
+    LiquidGlass,
+    Professional,
+    MaterialExpressive,
+    Minimal,
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::LiquidGlass, Look::Professional, Look::MaterialExpressive, Look::Minimal];
+}
+
+/// Where native materials are worth their cost: PRISM UI's performance policies.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Effects {
+    /// Native glass on navigation, toolbars and floating surfaces; never on repeated content.
+    #[default]
+    Balanced,
+    /// No native glass inside the window: for a laptop on battery or an older Mac.
+    Performance,
+    /// Native glass wherever the platform can.
+    VisualFidelity,
+}
+
+impl Effects {
+    pub const ALL: [Effects; 3] = [Effects::Balanced, Effects::Performance, Effects::VisualFidelity];
+}
+
+/// How much fits on a screen.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Density {
+    Compact,
+    #[default]
+    Regular,
+    Comfortable,
+}
+
+impl Density {
+    pub const ALL: [Density; 3] = [Density::Compact, Density::Regular, Density::Comfortable];
+}
+
 /// How eagerly sources are read again.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +78,9 @@ pub enum Cadence {
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeChoice,
+    pub look: Look,
+    pub effects: Effects,
+    pub density: Density,
     pub cadence: Cadence,
     /// The `forjen` binary; empty to look in the usual places.
     pub binary: Option<PathBuf>,
@@ -52,6 +102,9 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: ThemeChoice::System,
+            look: Look::LiquidGlass,
+            effects: Effects::Balanced,
+            density: Density::Regular,
             cadence: Cadence::Live,
             binary: None,
             remotes: vec![],
@@ -127,6 +180,34 @@ mod tests {
         let settings = Settings { theme: ThemeChoice::Dark, remotes: vec!["legion".into(), "ci-vm".into()], ..Default::default() };
         settings.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
+    fn the_appearance_round_trips_in_plain_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings { look: Look::MaterialExpressive, effects: Effects::Performance, density: Density::Compact, ..Default::default() };
+        settings.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(Settings::file(dir.path())).unwrap();
+        assert!(text.contains("look = \"material-expressive\""), "{text}");
+        assert!(text.contains("effects = \"performance\""), "{text}");
+        assert!(text.contains("density = \"compact\""), "{text}");
+        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_file_written_before_the_appearance_existed_keeps_its_values_and_gets_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(Settings::file(dir.path()), "theme = \"dark\"\ncadence = \"relaxed\"\n").unwrap();
+        let s = Settings::load(dir.path()).unwrap();
+        assert_eq!((s.theme, s.cadence), (ThemeChoice::Dark, Cadence::Relaxed));
+        assert_eq!((s.look, s.effects, s.density), (Look::LiquidGlass, Effects::Balanced, Density::Regular));
+    }
+
+    #[test]
+    fn an_unknown_look_is_reported_not_guessed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(Settings::file(dir.path()), "look = \"neon\"\n").unwrap();
+        assert!(Settings::load(dir.path()).is_err());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! binary's versioned documents; closing it stops nothing.
 
 mod actions;
+mod appearance;
 mod confirm;
 mod hub;
 mod palette;
@@ -17,19 +18,18 @@ use gpui_kit::*;
 
 fn main() {
     let started = std::time::Instant::now();
+    // The appearance is applied before the first frame, so the window never flashes another look; a
+    // damaged settings file is reported by the hub, and the defaults are used meanwhile.
+    let settings = forjen_desktop_core::settings::Settings::load(&forjen_desktop_core::settings::data_dir()).unwrap_or_default();
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
-        gpui_kit::init(cx);
+        prism_ui::init(appearance::prism_settings(&settings), cx);
         actions::bind_keys(cx);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
         cx.set_menus([Menu::new("FORJEN").items([MenuItem::action("Quit FORJEN Desktop", actions::Quit)])]);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1320.), px(860.)), cx)),
-            titlebar: Some(TitlebarOptions { title: Some("FORJEN".into()), ..Default::default() }),
-            window_min_size: Some(size(px(960.), px(600.))),
-            app_id: Some("dev.forjen.desktop".into()),
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(started, window, cx))).detach_and_log_err(cx);
+        let mut options = prism_ui::window_options("FORJEN", size(1320., 860.), cx);
+        options.window_min_size = Some(size(px(960.), px(600.)));
+        options.app_id = Some("dev.forjen.desktop".into());
+        prism_ui::open_window_with_options(options, cx, move |window, cx| cx.new(|cx| shell::Shell::new(started, window, cx)));
         cx.activate(true);
     });
 }

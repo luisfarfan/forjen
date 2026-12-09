@@ -6,9 +6,10 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::overview::{self, Level, Target};
 use forjen_desktop_core::request::Machine;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{Icon, IconName, ToHsla as _};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -23,15 +24,13 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     let local = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()).map(|h| &h.history);
     let o = overview::assess(&machines, local, now());
     let tone = ui::level_tone(o.level);
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
                 .items_end()
                 .child(ui::header("Overview", "The machines, the queue and the last day of work, as FORJEN reports them.", cx))
-                .child(ui::pill(ui::level_text(o.level), tone, cx).text_sm().px_3().py_1()),
+                .child(ui::pill(ui::level_text(o.level), tone, cx).solid()),
         )
         .child(day_stats(o.day.as_ref(), cx))
         .child(
@@ -87,7 +86,7 @@ fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
 
 fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
     if list.is_empty() {
-        return ui::card(cx)
+        return ui::card("overview-1", cx)
             .child(ui::empty(
                 IconName::CircleCheck,
                 "Nothing needs attention",
@@ -99,30 +98,31 @@ fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
     v_flex()
         .gap_2()
         .children(list.iter().enumerate().map(|(i, a)| {
-            let color = ui::tone_color(ui::level_tone(a.level), cx);
+            let status = ui::level_tone(a.level).status().colors(cx);
+            let (color, fill) = (status.base, status.subtle.hsla());
             let target = a.target.clone();
             h_flex()
                 .id(("alert", i))
                 .gap_3()
                 .p_3()
                 .items_start()
-                .rounded(cx.theme().radius)
+                .rounded(ui::radius(cx))
                 .border_1()
-                .border_color(color.opacity(0.35))
-                .bg(color.opacity(0.05))
+                .border_color(color.hsla().opacity(0.35))
+                .bg(fill)
                 .cursor_pointer()
-                .hover(|s| s.bg(color.opacity(0.1)))
+                .hover(move |s| s.bg(fill.opacity(0.7)))
                 .on_click(move |_, window, cx| match &target {
                     Target::Run { machine, id } => window.dispatch_action(Box::new(OpenRun { machine: machine.clone(), id: id.clone() }), cx),
                     Target::Machine(_) => window.dispatch_action(Box::new(Navigate(Module::Machines)), cx),
                     Target::Executions => window.dispatch_action(Box::new(Navigate(Module::Executions)), cx),
                 })
-                .child(Icon::new(if a.level == Level::Critical { IconName::CircleX } else { IconName::TriangleAlert }).text_color(color))
+                .child(Icon::new(if a.level == Level::Critical { IconName::CircleX } else { IconName::TriangleAlert }).size(16.).color(color))
                 .child(
                     v_flex()
                         .gap_0p5()
                         .flex_1()
-                        .child(h_flex().gap_2().child(div().text_sm().font_semibold().child(a.title.clone())).child(ui::pill(
+                        .child(h_flex().gap_2().child(ui::strong_child(cx).child(a.title.clone())).child(ui::pill(
                             a.machine.clone(),
                             Tone::Muted,
                             cx,
@@ -136,7 +136,7 @@ fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
 fn machine_card(m: &overview::MachineHealth, cx: &App) -> impl IntoElement {
     let count = |v: Option<usize>| v.map_or_else(|| fmt::UNKNOWN.to_owned(), |n| n.to_string());
     let slots = m.slots.map_or_else(|| fmt::UNKNOWN.to_owned(), |(u, t)| format!("{u}/{t}"));
-    ui::card(cx)
+    ui::card(SharedString::from(format!("overview-machine-{}", m.name)), cx)
         .gap_2()
         .child(h_flex().justify_between().child(div().font_semibold().child(m.name.clone())).child(ui::status(
             ui::level_text(m.level),
@@ -146,7 +146,7 @@ fn machine_card(m: &overview::MachineHealth, cx: &App) -> impl IntoElement {
         .child(ui::kv("Running · waiting", format!("{} · {}", count(m.running), count(m.waiting)), cx))
         .child(ui::kv("Heavy slots", slots, cx))
         .child(ui::kv("Memory in use", fmt::share(m.memory_used), cx))
-        .child(ui::meter(m.memory_used, cx))
+        .child(ui::meter(SharedString::from(format!("overview-memory-{}", m.name)), m.memory_used, None, cx))
         .when(m.paused == Some(true), |this| this.child(ui::pill("queue paused", Tone::Warn, cx)))
 }
 

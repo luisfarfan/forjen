@@ -8,13 +8,13 @@ use forjen_desktop_core::history::Filter;
 use forjen_desktop_core::model::run::{Outcome, Provenance, Run};
 use forjen_desktop_core::ops::{self, PRIORITIES};
 use forjen_desktop_core::request::{Action, Machine};
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{ActivePrism as _, Button, IconName, ToHsla as _};
 
 use crate::actions::OpenRun;
 use crate::hub::{Focus, Hub, kind_of};
@@ -64,7 +64,7 @@ impl TableDelegate for RunTable {
 
     fn render_td(&mut self, row: usize, col: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
         let Some(run) = self.rows.get(row) else { return div().into_any_element() };
-        let text = |t: String| div().text_sm().truncate().child(t).into_any_element();
+        let text = |t: String| ui::body_child(cx).truncate().child(t).into_any_element();
         match col {
             0 => h_flex()
                 .gap_1()
@@ -193,11 +193,10 @@ impl Executions {
     fn toolbar(&self, hub: &Hub, cx: &Context<Self>) -> impl IntoElement {
         let machines = hub.machines().into_iter().map(|m| {
             let selected = m == hub.selected_machine;
-            Button::new(SharedString::from(format!("machine-{}", m.name())))
+            Button::new(SharedString::from(format!("machine-{}", m.name())), m.name().to_owned())
                 .small()
                 .when(selected, |b| b.primary())
                 .when(!selected, |b| b.ghost())
-                .label(m.name().to_owned())
                 .on_click(cx.listener(move |this, _, _, cx| this.set_machine(m.clone(), cx)))
         });
         let outcomes = [
@@ -210,11 +209,10 @@ impl Executions {
         ];
         let chips = outcomes.into_iter().map(|(o, label)| {
             let selected = self.outcome == o;
-            Button::new(SharedString::from(format!("outcome-{label}")))
-                .xsmall()
+            Button::new(SharedString::from(format!("outcome-{label}")), label)
+                .small()
                 .when(selected, |b| b.primary())
                 .when(!selected, |b| b.outline())
-                .label(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_outcome(o, cx)))
         });
         let observed = self.provenance == Some(Provenance::Observed);
@@ -236,15 +234,12 @@ impl Executions {
                     .child(div().w(px(380.)).child(Input::new(&self.search).small().cleanable(true)))
                     .children(chips)
                     .child(
-                        Button::new("observed")
-                            .xsmall()
-                            .when(observed, |b| b.primary())
-                            .when(!observed, |b| b.outline())
-                            .label("Observed only")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        Button::new("observed", "Observed only").small().when(observed, |b| b.primary()).when(!observed, |b| b.outline()).on_click(
+                            cx.listener(move |this, _, _, cx| {
                                 this.provenance = if observed { None } else { Some(Provenance::Observed) };
                                 this.rebuild(cx);
-                            })),
+                            }),
+                        ),
                     ),
             )
     }
@@ -278,10 +273,9 @@ impl Executions {
             })
             .when(!h.complete && h.history.len() < crate::state::histories::HELD, |this| {
                 this.child(
-                    Button::new("more")
-                        .xsmall()
+                    Button::new("more", "Load older")
+                        .small()
                         .outline()
-                        .label("Load older")
                         .loading(h.paging)
                         .on_click(cx.listener(move |this, _, _, cx| this.hub.update(cx, |hub, cx| hub.histories.load_more(&m, &mut hub.reader, cx)))),
                 )
@@ -340,7 +334,7 @@ fn detail(hub: &Entity<Hub>, f: &Focus, cx: &App) -> AnyElement {
         .p_4()
         .gap_3()
         .border_l_1()
-        .border_color(cx.theme().border)
+        .border_color(ui::separator_color(cx))
         .child(body)
         .child(log(hub, f, cx))
         .into_any_element()
@@ -353,11 +347,11 @@ fn head(run: &Run, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().text_lg().font_semibold().child(run.label.clone()))
+                .child(ui::title_child(cx).child(run.label.clone()))
                 .child(ui::run_state(run, cx))
                 .child(ui::provenance(run, cx)),
         )
-        .child(ui::mono(run.id.clone(), cx).text_color(cx.theme().muted_foreground))
+        .child(ui::mono_muted(run.id.clone(), cx))
         .when(!run.reason.is_empty(), |this| this.child(ui::muted(run.reason.clone(), cx)))
         .when(run.provenance == Provenance::Observed, |this| {
             this.child(ui::muted("Reported by another system: FORJEN did not supervise or measure it.", cx))
@@ -407,7 +401,7 @@ fn ask(
 }
 
 fn priority_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, word: &'static str) -> Button {
-    Button::new(SharedString::from(format!("priority-{word}"))).xsmall().outline().label(format!("Priority {word}")).on_click(ask(
+    Button::new(SharedString::from(format!("priority-{word}")), format!("Priority {word}")).small().outline().on_click(ask(
         hub,
         machine,
         run,
@@ -424,8 +418,8 @@ fn action_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, action: Action
         Action::Continue => "Continue",
         _ => action.as_str(),
     };
-    let button = Button::new(SharedString::from(format!("op-{}", action.as_str()))).small().label(label);
-    let button = if matches!(action, Action::Cancel | Action::Withdraw) { button.danger() } else { button.outline() };
+    let button = Button::new(SharedString::from(format!("op-{}", action.as_str())), label).small();
+    let button = if matches!(action, Action::Cancel | Action::Withdraw) { button.destructive() } else { button.outline() };
     button.on_click(ask(hub, machine, run, action, None))
 }
 
@@ -468,12 +462,12 @@ fn explanation(e: &forjen_desktop_core::model::run::Explanation, cx: &App) -> im
             .gap_2()
             .items_start()
             .child(div().mt(px(7.)).size_1p5().rounded_full().flex_shrink_0().bg(ui::tone_color(tone, cx)))
-            .child(div().text_sm().child(t.clone()))
+            .child(ui::body_child(cx).flex_1().min_w_0().child(t.clone()))
     };
     v_flex()
         .gap_1()
         .child(ui::section("Why it ended so", cx))
-        .child(div().text_sm().font_semibold().child(e.verdict.clone()))
+        .child(ui::strong_child(cx).child(e.verdict.clone()))
         .children(e.evidence.iter().map(|t| bullet(t, Tone::Info)))
         .when(!e.waits.is_empty(), |this| this.children(e.waits.iter().map(|w| ui::kv(format!("waited: {}", w.reason), fmt::seconds(w.seconds), cx))))
         .when(!e.neighbours.is_empty(), |this| {
@@ -496,7 +490,7 @@ fn child_row(machine: &Machine, run: &Run, cx: &App) -> impl IntoElement {
         .cursor_pointer()
         .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
         .child(ui::run_state(run, cx))
-        .child(div().text_sm().child(run.label.clone()))
+        .child(ui::body_child(cx).child(run.label.clone()))
 }
 
 /// What the follow of the log is doing, in words.
@@ -513,8 +507,10 @@ fn follow_status(f: &Focus, cx: &App) -> Option<AnyElement> {
 
 fn log(hub: &Entity<Hub>, f: &Focus, cx: &App) -> impl IntoElement {
     let count = f.log.len();
-    let (red, fg) = (cx.theme().red, cx.theme().foreground);
-    let mono = cx.theme().mono_font_family.clone();
+    let prism = cx.prism();
+    let (red, fg) = (prism.colors().danger.text.hsla(), prism.colors().text.hsla());
+    let mono = prism.mono_font();
+    let mono_size = px(prism.tokens().typography.mono.size);
     let hub = hub.clone();
     let exact = if f.offsets {
         "positions: no line lost or repeated across reconnections"
@@ -540,8 +536,8 @@ fn log(hub: &Entity<Hub>, f: &Focus, cx: &App) -> impl IntoElement {
             _ => {
                 div()
                     .h(px(320.))
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
+                    .rounded(ui::radius(cx))
+                    .bg(ui::code_fill(cx))
                     .p_2()
                     .child(
                         // Rows read the hub's log directly: nothing is copied on each frame.
@@ -552,9 +548,16 @@ fn log(hub: &Entity<Hub>, f: &Focus, cx: &App) -> impl IntoElement {
                                 .map(|r| {
                                     let err = matches!(r.stream.as_str(), "err" | "stderr");
                                     let gap = r.stream == "gap";
-                                    div().font_family(mono.clone()).text_xs().whitespace_nowrap().text_color(if err || gap { red } else { fg }).child(
-                                        if gap { SharedString::from(format!("[forjen: {}]", r.text)) } else { SharedString::from(r.text.clone()) },
-                                    )
+                                    div()
+                                        .font_family(mono.clone())
+                                        .text_size(mono_size)
+                                        .whitespace_nowrap()
+                                        .text_color(if err || gap { red } else { fg })
+                                        .child(if gap {
+                                            SharedString::from(format!("[forjen: {}]", r.text))
+                                        } else {
+                                            SharedString::from(r.text.clone())
+                                        })
                                 })
                                 .collect()
                         })

@@ -1,8 +1,16 @@
 # FORJEN Desktop
 
-The graphical control center of FORJEN: native (Rust, [GPUI Kit](https://github.com/longbridge/gpui-kit)
-`=0.13.0`), local-first, no WebView, no JavaScript, no server. It is optional: a workspace of its own,
-so the `forjen` CLI never builds a graphical dependency.
+The graphical control center of FORJEN: native (Rust, [PRISM UI](https://github.com/luisfarfan/prism-ui)
+`=0.3.0` on [GPUI Kit](https://github.com/longbridge/gpui-kit) `=0.13.0`), local-first, no WebView, no
+JavaScript, no server. It is optional: a workspace of its own, so the `forjen` CLI never builds a
+graphical dependency.
+
+PRISM UI is its only visual source: colours, type, geometry, elevation, icons, materials and motion.
+Settings → Appearance chooses the look (Liquid Glass, Professional, Material Expressive, Minimal),
+light, dark or the system's, PRISM's performance policy (Balanced, Performance, Visual Fidelity) and
+the density; they are kept in the desktop's settings. On macOS 26 Liquid Glass is native glass on the
+sidebar and the toolbar; tables, logs and cards never carry it. Visual work follows `AGENTS.md` here and
+the `forjen-desktop-ui` skill; what PRISM lacks is listed in `docs/prism-upstream.md`.
 
 It does not run anything itself and owns no data. Everything it shows, it read from the `forjen`
 binary's versioned JSON documents; everything it changes, it asked `forjen` to change, after the person
@@ -20,7 +28,11 @@ It finds `forjen` in `FORJEN_DESKTOP_BIN`, Settings, `PATH`, `~/.cargo/bin`, `~/
 Its own files (settings, the log of operations) live in `FORJEN_DESKTOP_HOME`, else the platform's
 application-data folder.
 
-Linux needs the system libraries GPUI Kit lists for Ubuntu 24.04 (see `.github/workflows/desktop.yml`).
+Linux needs the system libraries GPUI Kit lists for Ubuntu 24.04 (see `.github/workflows/desktop.yml`),
+and gets PRISM's fallbacks (translucent or solid), not native glass.
+
+The GPUI backend is `gpui-pre` (the published GPUI, default); `--no-default-features --features
+gpui-fast` builds the other one PRISM supports. `docs/evidence.md` measures both.
 
 `scripts/package.sh` builds and packages for the current platform into `dist/`: `FORJEN.app` and a
 `.dmg` on macOS, a tarball with a `.desktop` entry on Linux. Neither is signed.
