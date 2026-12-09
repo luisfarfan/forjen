@@ -7,8 +7,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
 ## [Unreleased]
 
 The organization's harness. Additive over 0.4.1: every document keeps `schema = 1`, every new field is
-optional, and a reader built for 0.4.1 reads what it printed before unchanged. With no organization set,
-every path is the one of 0.4.1.
+optional, and what 0.4.1 printed before parses unchanged. The reverse does not hold: 0.4.1 refuses the new
+fields (`unknown field org` in a profile's `[harness]`; `adopt` and `id` in a fleet `[[repo]]`), so pin every
+machine and CI that reads a committed `forjen.toml` or `fleet.toml` to the version that wrote it. The generated
+CI needs the first release that has `forjen harness` (0.4.1 has no `harness validate`). With no organization
+set, every path is the one of 0.4.1.
 
 ### Added
 
@@ -21,11 +24,13 @@ every path is the one of 0.4.1.
 - **Identity** `git:<root commit sha>`; **five classes** (`forjen-owned`, `portable`, `repo-specific`,
   `adapter`, `secret-bearing`); **conflicts** with stable ids, decided only by a `[[resolution]]`.
 - **Namespaces**: `FORJEN_ORG`, a profile's `[harness] org` or `harness.toml` name the organization; its
-  packs, pack history, approvals and lab data live in `$FORJEN_HOME/orgs/<org>/`. Sources that disagree
+  packs, pack history, approvals (`trust.json`) and lab data live in `$FORJEN_HOME/orgs/<org>/`. Sources that disagree
   are exit 126.
 - New documents `harness`, `harness-discovery`, `harness-report`; optional `id`, `product`, `team`,
   `adopt` in a fleet `[[repo]]` and `org` in a profile's `[harness]`; the feature `organizational-harness`.
-- Opt-in integrations for GitHub, GitLab, Claude Code, Codex and REIN, written only in the harness root.
+- Opt-in integrations for GitHub, GitLab, Claude Code, Codex and REIN, written only in the harness root. The
+  CI jobs install the pinned release archive directly and check it against a `FORJEN_SHA256` the person fills
+  in (empty: the job fails), with `persist-credentials: false` on checkout.
 - `forjen guide harness`, and certification on synthetic organizations
   ([docs/evidence/harness-0.5.md](docs/evidence/harness-0.5.md)).
 

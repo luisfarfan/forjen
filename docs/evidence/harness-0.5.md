@@ -11,8 +11,8 @@ sh scripts/evidence/harness/certify.sh
 
 From a clean checkout this builds `forjen`, runs the scenarios, builds a synthetic workspace of 200
 repositories (`REPOS` changes the size), times the commands over it and writes
-`target/harness-evidence/evidence.md`. It fetches nothing, reads no secret and runs no script of any
-repository. `FORJEN=<binary>` skips the build; `SKIP_SCENARIOS=1` skips the scenarios.
+`target/harness-evidence/evidence.md`. The build runs `cargo build`, which may fetch crates unless the build is offline or vendored; the scenarios
+and timings fetch nothing, read no secret and run no script of any repository. `FORJEN=<binary>` skips the build; `SKIP_SCENARIOS=1` skips the scenarios.
 
 ## Scenarios
 
@@ -32,10 +32,10 @@ One run on an Apple-silicon Mac, debug build, 200 repositories (milliseconds):
 
 | step | ms |
 |---|---|
-| harness discover | 4949 |
-| harness import | 4310 |
-| harness plan | 15310 |
-| harness update (200 adoptions, each a `forjen init`) | 43141 |
+| harness discover | 3900 |
+| harness import | 4400 |
+| harness plan | 19300 |
+| harness update (200 adoptions, each a `forjen init`) | 44900 |
 
 Bytes an agent loads before the person types anything: the instruction file it starts with (Claude Code
 reads `CLAUDE.md` and its `@AGENTS.md` import; Codex reads `AGENTS.md`) plus the front matter of each
@@ -45,6 +45,8 @@ listed skill. A skill's body is read only when it is used.
 |---|---|---|
 | harness root | 230 | 230 |
 | managed repository | 2193 | 2067 |
+
+`plan` is about 96 ms per repository, dominated by per-repository planning.
 
 Timings depend on the machine and are evidence of scale, not a limit. CI runs the harness tests and
 this script on Linux and macOS.

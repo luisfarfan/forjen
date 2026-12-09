@@ -179,7 +179,11 @@ Set for an adapter: `FORJEN_RESOURCE_KIND`, `FORJEN_RESOURCE_NAME`, `FORJEN_RESO
 ### The organizational harness
 
 `harness` (`harness.toml`), `harness-discovery` and `harness-report` are new documents, each `schema = 1`.
-Existing contracts change only by optional fields, so a reader built for 0.4.1 reads them unchanged:
+Existing contracts change only by optional fields, so files written before this version parse in it. The
+reverse does not hold: 0.4.1 refuses unknown fields in a profile's `[harness]` and in a fleet `[[repo]]`
+(`forjen verify` fails with `unknown field org`; `fleet status` fails on `adopt` or `id`), so a file written
+with the new fields needs this version or later. Pin every machine and CI that reads a committed
+`forjen.toml` or `fleet.toml` to the version that wrote it. The new optional fields are:
 `id`, `product`, `team` and `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]`; `harness.lock`
 keeps the shape of `lock`. `harness` and the profile refuse unknown keys. The identity `git:<sha>`, the
 five classes (`forjen-owned`, `portable`, `repo-specific`, `adapter`, `secret-bearing`), the states

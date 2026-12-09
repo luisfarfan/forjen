@@ -116,13 +116,15 @@ Two sources naming different organizations stop the command with exit 126 rather
 ## Notes by host
 
 **GitHub.** `--with github` writes `.github/workflows/forjen-harness.yml`: it runs
-`forjen harness validate` with `contents: read` and no secret. It pins a FORJEN release; review the
-release and change the pin yourself. The job runs `forjen harness validate --harness-only`: it validates the
+`forjen harness validate` with `contents: read` and no secret. It needs a FORJEN release that has `forjen harness` (the release after 0.4.1; 0.4.1 has no
+`harness validate`). It downloads the release archive for `FORJEN_VERSION` and checks it against
+`FORJEN_SHA256`, which you fill in from that release's `.sha256` file: while it is empty the job fails.
+Review the release and change the pin yourself. The job runs `forjen harness validate --harness-only`: it validates the
 harness repository (manifest, packs, fleet ids, conflicts), not the others, so it passes in a checkout that
 holds the harness root alone.
 
 **GitLab.** `--with gitlab` writes `.gitlab-ci.yml` with the same job. If you already have a
-`.gitlab-ci.yml`, FORJEN keeps yours and reports it: add the job by hand. The job uses no token.
+`.gitlab-ci.yml`, FORJEN keeps yours and reports it: add the job by hand. The job uses no token; fill in its `FORJEN_VERSION`, `FORJEN_SHA256` and pin `FORJEN_IMAGE` to a digest.
 
 **WSL2.** Windows itself is not supported; use a WSL2 distribution and keep both the harness and the
 repositories in the Linux file system (`~/work`), not under `/mnt/c`: git and file hashing are far

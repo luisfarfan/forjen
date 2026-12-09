@@ -210,6 +210,15 @@ fn the_ci_files_validate_read_only_without_a_secret_and_the_rein_gate_names_forj
     }
     let github = text(&root, ".github/workflows/forjen-harness.yml");
     assert!(github.contains("contents: read") && !github.contains("write"), "the workflow is not read-only");
+    assert!(github.contains("persist-credentials: false"), "the checkout keeps credentials");
+    for path in [".github/workflows/forjen-harness.yml", ".gitlab-ci.yml"] {
+        let yaml = text(&root, path);
+        assert!(yaml.contains("FORJEN_SHA256: \"\""), "{path} declares no checksum to fill in");
+        assert!(yaml.contains("[ -z \"$FORJEN_SHA256\" ]") && yaml.contains("exit 1"), "{path} does not fail closed");
+        assert!(yaml.contains("sha256sum") && yaml.contains("not the pinned"), "{path} does not verify the archive");
+        assert!(!yaml.contains("install.sh"), "{path} runs a downloaded script");
+    }
+    assert!(text(&root, ".gitlab-ci.yml").contains("FORJEN_IMAGE"), "the image is not a variable");
     let rein: serde_json::Value = serde_json::from_str(&text(&root, "flow.config.json")).unwrap();
     assert_eq!(rein["gate"]["certifier"]["command"], serde_json::json!(["forjen", "verify"]));
 }
@@ -235,7 +244,7 @@ fn subset_of_yaml(path: &str, yaml: &str) {
         let content = body.strip_prefix("- ").unwrap_or(body);
         assert!(body.starts_with('#') || body.starts_with("- ") || content.contains(':'), "{path}:{number}: not a mapping or a list: {line:?}");
         assert_eq!(content.matches('"').count() % 2, 0, "{path}:{number}: unbalanced quotes");
-        if content.ends_with(": |") || content.ends_with(": >") {
+        if content.ends_with(": |") || content.ends_with(": >") || body == "- |" || body == "- >" {
             block = Some(indent);
         }
     }

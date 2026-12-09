@@ -134,9 +134,32 @@ Stated plainly, so that nobody has to discover them.
 - `update` composes `pack add`, `init` and `fleet apply`; a repository whose profile disagrees with
   `[policy]` is reported and left to its owners.
 - Discovery reads to a bounded depth and number of directories; a workspace larger than that needs
-  several roots. At 200 synthetic repositories `update` took 43 s on one debug build, mostly the 200
-  adoptions.
-- Windows is not supported; use WSL2 and keep the repositories in the Linux file system.
+  several roots. At 200 synthetic repositories `update` took 44.9 s, mostly the 200 adoptions.
+- Windows native is not supported. WSL2 (repositories in the Linux file system) is documented, not
+  executed in CI.
+- Released 0.4.1 cannot read what the harness commands write: it refuses `org` in a profile's `[harness]`
+  and `id`, `adopt` in a fleet `[[repo]]` (`unknown field`). Files from before parse in this version, not
+  the reverse. Pin every machine and CI that reads a committed `forjen.toml` or `fleet.toml` to the
+  version that wrote it.
+- The generated CI needs a release that has `forjen harness` (the one after 0.4.1; 0.4.1 has no
+  `harness validate`). It installs the pinned archive and checks it against a `FORJEN_SHA256` you fill in;
+  empty, the job fails. The GitLab image is a variable (`FORJEN_IMAGE`) whose default is the tag
+  `ubuntu:24.04`: pin it to a digest yourself. The GitLab template is validated structurally, not executed
+  on GitLab.
+- Forks and copies that share history share an identity (`resolve` offers `take` or `skip` only), and a
+  repository's identity can change after an unrelated history is merged into it (the smallest root sha may
+  change). Identity is computed by running git with hooks, the file-system monitor and lazy fetch off.
+- The harness root must be the top level of its git repository. A repository whose profile names an
+  organization is handled by `fleet` and `lab` only when that organization is active. Consumers written by
+  `import` are repository identities (`git:<sha>`), so a rename keeps delivery. In local mode a tracked
+  file is never adopted.
+- The engine queue is machine-wide, not per organization.
+- One intermittent failure of the legacy-migration certification test was seen once under heavy parallel
+  load and not reproduced in 19 further runs; its assertion now names the changed files.
+- Evidence of scale, 200 synthetic repositories on an Apple Silicon Mac: discover 3.9 s, import 4.4 s,
+  plan 19.3 s (about 96 ms per repository, dominated by per-repository planning), `update` with 200
+  adoptions 44.9 s. Bytes loaded per session: harness root 230 (Claude, Codex); managed repository 2193
+  (Claude), 2067 (Codex).
 
 ## Packs and fleets
 

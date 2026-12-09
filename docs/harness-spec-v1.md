@@ -85,7 +85,9 @@ Opt-in, written only in the harness root, never containing a secret, never editi
 | `codex` | `.agents/skills/forjen-harness/SKILL.md` | the same skill for Codex |
 | `rein` | `flow.config.json` | a REIN gate whose certifier is `forjen verify` |
 
-The workflow pins a FORJEN release (`FORJEN_VERSION`); the person reviews and changes the pin.
+The workflow pins a FORJEN release (`FORJEN_VERSION`) and the SHA-256 of its archive (`FORJEN_SHA256`, filled in by
+a person; empty, the job fails). It downloads that archive directly and runs no downloaded script. It needs a
+release that has `forjen harness` (not 0.4.1). The person reviews and changes the pins.
 
 ## Identity
 
@@ -95,8 +97,18 @@ folder name, so a rename or a move does not change it.
 
 - A repository without commits has no identity. Discovery reports it `unable` and never guesses one.
 - Two repositories with one identity are the same project twice: the conflict `identity:<id>`.
-- Identity is read from the repository's git data as text. It is not a secret and not a proof of origin:
-  someone who rewrites history changes it.
+- Identity is computed by running git (`rev-parse`, `rev-list`), not read as text. The runs are hardened:
+  hooks and the file-system monitor are off, there is no lazy fetch of missing objects, no prompt and no
+  optional lock. It is not a secret and not a proof of origin: someone who rewrites history changes it.
+- Forks and copies that share history share an identity; `resolve` offers only `take=<repo>` or `skip`
+  for the conflict.
+- A repository's identity can change after an unrelated history is merged into it: the smallest root sha
+  may become another one. Re-import, and review what moved.
+- The harness root must be the top level of its git repository; a root in a subdirectory is refused.
+- A repository whose profile names an organization is handled by `fleet` and `lab` only when that
+  organization is the active one.
+- Consumers written by `import` are repository identities (`git:<sha>`), so a rename keeps delivery.
+- In local mode a tracked file is never adopted.
 
 ## Classes
 
@@ -135,7 +147,7 @@ The active organization comes from, in order, `FORJEN_ORG`, the current reposito
 | State | No organization | Organization `acme` |
 | --- | --- | --- |
 | local packs, pack history | `$FORJEN_HOME/packs/` | `$FORJEN_HOME/orgs/acme/packs/` |
-| approvals (`forjen trust`) | `$FORJEN_HOME/approvals.jsonl` | `$FORJEN_HOME/orgs/acme/approvals.jsonl` |
+| approvals (`forjen trust`) and their journal | `$FORJEN_HOME/trust.json`, `approvals.jsonl` | `$FORJEN_HOME/orgs/acme/trust.json`, `approvals.jsonl` |
 | lab data | `$FORJEN_HOME/lab/` | `$FORJEN_HOME/orgs/acme/lab/` |
 
 With no organization set, the paths are those of 0.4.1, unchanged. Nothing is read from or copied to
