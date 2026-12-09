@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "run": {
+    "id": "f6bc4f9b97951993d03ba48a6b90886e",
+    "origin": "demo-host",
+    "kind": "supervised",
+    "state": "failed",
+    "class": "code",
+    "cleanup": "none",
+    "label": "lint",
+    "profile": "light",
+    "attempt": 1,
+    "exit_code": 3,
+    "requested": 1796781114.41525,
+    "admitted": 1796781114.428893,
+    "started": 1796781114.436931,
+    "ended": 1796781114.628767,
+    "queue_seconds": 0.021680831909179688,
+    "run_seconds": 0.19183611869812012,
+    "priority": 0,
+    "workers": 1,
+    "cancel_requested": false,
+    "cwd": "/work/demo",
+    "code": {
+      "repo": "demo",
+      "worktree": "/work/demo",
+      "commit": "29bea771a4fc34757d89dee733e3c28c7b59767d",
+      "branch": "main",
+      "dirty": false
+    },
+    "requester": {
+      "kind": "agent",
+      "name": "claude-code",
+      "session": "4850c902"
+    },
+    "command": "75344d9c97a0b6a6",
+    "usage": {
+      "peak_rss_mb": 0,
+      "cpu_seconds": 0.0,
+      "peak_processes": 0
+    },
+    "log": "kept",
+    "log_bytes": 21,
+    "forjen": "0.3.0"
+  },
+  "events": [
+    {
+      "seq": 1,
+      "at": 1796781114.42878,
+      "kind": "requested",
+      "data": {
+        "profile": "light",
+        "label": "lint"
+      }
+    },
+    {
+      "seq": 2,
+      "at": 1796781114.437014,
+      "kind": "started",
+      "data": {
+        "pid": 58055,
+        "workers": 1
+      }
+    },
+    {
+      "seq": 3,
+      "at": 1796781114.628222,
+      "kind": "finished",
+      "data": {
+        "host": {
+          "available_mb": 13487,
+          "swap_used_mb": 10263,
+          "load1": 4.24,
+          "pressure": 0.0,
+          "other_runs": 0
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "at": 1796781114.628807,
+      "kind": "failed",
+      "data": {
+        "reason": "",
+        "exit_code": 3,
+        "signal": null
+      }
+    }
+  ],
+  "samples": [],
+  "resources": [],
+  "incidents": [],
+  "children": []
+}

@@ -1,0 +1,8 @@
+//! The hub's collaborators: each owns one part of what was read from FORJEN and how it is read again.
+
+pub mod focus;
+pub mod histories;
+pub mod lab;
+pub mod operations;
+pub mod reader;
+pub mod repos;

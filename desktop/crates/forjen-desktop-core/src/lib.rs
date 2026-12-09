@@ -1,0 +1,22 @@
+//! FORJEN Desktop's core: everything except the window.
+//!
+//! - [`exec`] runs the `forjen` binary (argument list, process group, limits, cancellation).
+//! - [`request`] is the closed set of questions; [`gateway`] asks them and reads the versioned documents.
+//! - [`model`] holds what the screens show; [`source`] how old it is and why it may be missing.
+//! - [`ops`] plans operations for confirmation; [`audit`] records what a person confirmed.
+//! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
+
+pub mod audit;
+pub mod cadence;
+pub mod doc;
+pub mod exec;
+pub mod fmt;
+pub mod gateway;
+pub mod history;
+pub mod model;
+pub mod ops;
+pub mod overview;
+pub mod projects;
+pub mod request;
+pub mod settings;
+pub mod source;

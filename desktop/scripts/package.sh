@@ -1,0 +1,69 @@
+#!/bin/sh
+# Builds FORJEN Desktop in release and packages it for this platform into desktop/dist:
+#   macOS: FORJEN.app (bundle) and FORJEN-Desktop-VERSION.dmg, unsigned;
+#   Linux: forjen-desktop-VERSION-linux-ARCH.tar.gz with the binary, a .desktop entry and the licence.
+# Signing and notarisation need the project's identities and are done by the release, not here.
+# The app finds `forjen` on its own (PATH, ~/.cargo/bin, ~/.local/bin, /opt/homebrew/bin) or in
+# FORJEN_DESKTOP_BIN; it does not ship one.
+set -eu
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+target_dir=${CARGO_TARGET_DIR:-target}
+cargo build --locked --release -p forjen-desktop
+bin="$target_dir/release/forjen-desktop"
+rm -rf dist && mkdir -p dist
+case "$(uname -s)" in
+Darwin)
+    app=dist/FORJEN.app
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$bin" "$app/Contents/MacOS/forjen-desktop"
+    cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>FORJEN</string>
+  <key>CFBundleDisplayName</key><string>FORJEN</string>
+  <key>CFBundleIdentifier</key><string>dev.forjen.desktop</string>
+  <key>CFBundleExecutable</key><string>forjen-desktop</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+</dict>
+</plist>
+PLIST
+    plutil -lint "$app/Contents/Info.plist"
+    mkdir -p dist/dmg-root
+    cp -R "$app" dist/dmg-root/
+    ln -s /Applications dist/dmg-root/Applications
+    hdiutil create -quiet -volname "FORJEN Desktop" -srcfolder dist/dmg-root -ov -format UDZO "dist/FORJEN-Desktop-$version.dmg"
+    rm -rf dist/dmg-root
+    ;;
+Linux)
+    arch=$(uname -m)
+    root="dist/forjen-desktop-$version-linux-$arch"
+    mkdir -p "$root"
+    cp "$bin" "$root/forjen-desktop"
+    cp ../LICENSE "$root/" 2>/dev/null || true
+    cat > "$root/dev.forjen.desktop.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=FORJEN
+Comment=The control center of FORJEN
+Exec=forjen-desktop
+Categories=Development;
+Terminal=false
+StartupWMClass=dev.forjen.desktop
+DESKTOP
+    tar -C dist -czf "$root.tar.gz" "$(basename "$root")"
+    rm -rf "$root"
+    ;;
+*)
+    echo "package.sh: $(uname -s) is not packaged yet; the binary is $bin" >&2
+    exit 1
+    ;;
+esac
+ls -l dist
