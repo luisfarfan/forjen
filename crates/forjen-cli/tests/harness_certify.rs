@@ -116,7 +116,9 @@ fn a_legacy_harness_is_migrated_without_adapters_secrets_or_writes_to_the_source
     w.init("");
     let ran = w.import();
     ok(&ran);
-    assert!(before == tree(&w.ws()), "the repositories were not written to");
+    let after = tree(&w.ws());
+    let diff: Vec<_> = before.keys().chain(after.keys()).filter(|k| before.get(*k) != after.get(*k)).collect();
+    assert!(before == after, "the repositories were not written to: {diff:?}");
     let pack = tree(&w.harness().join("packs/acme"));
     let names: Vec<&String> = pack.keys().collect();
     assert_eq!(names, ["commands/ship.md", "pack.toml", "rules/style.md", "skills/review/SKILL.md"], "{names:?}");
