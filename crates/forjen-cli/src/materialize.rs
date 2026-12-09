@@ -391,11 +391,18 @@ impl Planner<'_> {
         if self.mode == Mode::Local && (self.tracked)(&managed.path) {
             return gone(self.keep(&item, TRACKED, None));
         }
+        self.remove_what_was_written(&item, managed, &current)
+    }
+
+    /// The managed file, block or hook entry goes if it is as FORJEN wrote it; an edited one is kept.
+    fn remove_what_was_written(&self, item: &Item, managed: &Managed, current: &str) -> Step {
+        let item = item.clone();
+        let gone = |step: Step| Step { owned: None, ..step };
         let edited = |what: &str| self.keep(&item, format!("{what} since FORJEN wrote it"), None);
         match managed.kind {
             ManagedKind::File if sha256_hex(current.as_bytes()) == managed.sha256 => self.step(&item, Action::Remove, None, None),
             ManagedKind::File => edited("edited"),
-            ManagedKind::Block => match split_block(&current) {
+            ManagedKind::Block => match split_block(current) {
                 Ok(Some((before, body, after))) if sha256_hex(body.as_bytes()) == managed.sha256 => {
                     let rest = format!(
                         "{}{}",
@@ -410,7 +417,7 @@ impl Planner<'_> {
                 Err(why) => self.keep(&item, why, None),
             },
             ManagedKind::JsonEntry => {
-                let Ok(mut doc) = serde_json::from_str::<Value>(&current) else {
+                let Ok(mut doc) = serde_json::from_str::<Value>(current) else {
                     return self.keep(&item, "not valid JSON", None);
                 };
                 match find_hook(&doc, &managed.key).map(|(_, _, hook)| hook) {
