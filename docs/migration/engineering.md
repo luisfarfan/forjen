@@ -74,8 +74,9 @@ changed. What was found:
 - **The lint was calibrated on it.** Two checks reported what was not wrong: a pointer to `scripts/x`
   in a skill that has no `scripts/` of its own is the repository's, not a missing file of the skill
   (more than 40 per repository before); and prose that names a secret (`token: lib/tokens.css`,
-  `Authorization: Bearer $TOKEN`) is now a warning, while a value in the shape of a credential is still
-  an error. Twelve such warnings per repository remain, none a credential.
+  `Authorization: Bearer $TOKEN`) is now a warning. After the independent review a doubt became a
+  credential (only a value that plainly refers to something else is prose); rechecked on the same
+  registry, no line is an error, and twelve warnings per repository remain, each a reference or a sentence.
 
 What the converter must do, as checked: skip retired items' files (a retired entry has none), keep the
 active entry when names repeat, expand each rule folder into `rules/<tag>-<file>.md` with the folder's

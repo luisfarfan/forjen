@@ -114,7 +114,13 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
 
 /// The sessions kept here, one JSON document a line, as they are kept: redacted, numbers and shapes.
 pub fn export(since_days: f64, out: Option<&Path>) -> Result<i32, String> {
-    let sessions = super::recent(since_days);
+    let mut sessions = super::recent(since_days);
+    // A session kept without its machine (read before machines were recorded, or from the skill log)
+    // was read here.
+    let here = perf::machine(&forjen_engine::sys::hostname());
+    for session in sessions.iter_mut().filter(|s| s.machine.is_empty()) {
+        session.machine.clone_from(&here);
+    }
     let mut text = String::new();
     for session in &sessions {
         text.push_str(&serde_json::to_string(session).map_err(|e| e.to_string())?);
@@ -132,8 +138,10 @@ pub fn export(since_days: f64, out: Option<&Path>) -> Result<i32, String> {
 /// twice adds nothing. A session that does not say its machine is refused: it could not be told apart.
 pub fn import(file: &Path) -> Result<i32, String> {
     let reader = std::io::BufReader::new(std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?);
+    let _turn = super::turn()?;
     let mut all: BTreeMap<String, Session> = super::sessions();
-    let (mut added, mut skipped) = (0, 0);
+    let mut redactor = super::redactor();
+    let (mut added, mut skipped, mut dropped) = (0, 0, 0);
     for (index, line) in reader.lines().enumerate() {
         let line = line.map_err(|e| format!("{}: {e}", file.display()))?;
         if line.trim().is_empty() {
@@ -147,10 +155,15 @@ pub fn import(file: &Path) -> Result<i32, String> {
             skipped += 1;
             continue;
         }
+        // Another machine's data enters through the lab's redaction, as a transcript would.
+        let Some(session) = super::clean(session, &mut redactor) else {
+            dropped += 1;
+            continue;
+        };
         all.insert(session.id.clone(), session);
         added += 1;
     }
-    let dropped = super::save_sessions(&all)?;
+    super::save_sessions(&all)?;
     println!("imported {added} session(s); {skipped} were already here; {dropped} left out by redaction");
     Ok(exit::PASS)
 }

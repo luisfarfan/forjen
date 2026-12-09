@@ -123,9 +123,10 @@ Stated plainly, so that nobody has to discover them.
   earlier: pin the new version in CI before using them.
 - A pack carries text: images, binaries and executable files are refused (with their names), and so are
   files with characters a reviewer cannot see. Skills that need them stay with the team's installer.
-- The pack lint tells a credential from prose that names a secret by the value's shape (a known token
-  format, a key block, a password in a URL, a long random value): a credential that looks like a word is
-  only a warning.
+- The pack lint tells a credential from prose that names a secret, and a doubt is a credential: only a
+  value that plainly refers to something else (a variable, a placeholder, a template, a path or file name,
+  a type such as `string`, or a lowercase word the sentence goes on after) is a warning. A real password
+  written as a lowercase word followed by more prose would be taken for prose.
 
 ## Improvement lab
 
@@ -138,14 +139,21 @@ Stated plainly, so that nobody has to discover them.
 - Replayed cases need answers given from outside (`--answers`): the lab does not run an agent.
 - A review needs a person: an author never reviews their own proposal (by account name, `USER`), an agent
   that sets its markers is refused, and without a terminal the reviewer pins the fingerprint of the
-  evaluation they read. An agent that hides its markers and is handed a fingerprint is not detected: the
-  review records who decided and how, it does not prove a person was there.
+  evaluation they read (`forjen lab proposals ID` shows it; a refusal does not hand it out). The
+  fingerprint is the digest of a file the person's account can read, so any process running as that
+  person can compute it: a pinned review records who decided and how, it is not proof against an agent
+  that hides its markers and acts as the person.
+- Review and publication take no file's word: both judge the evaluation again from its inputs and refuse
+  one that differs, and publication is refused to an agent by its markers and to removals outside the
+  proposal's skills. What is under `$FORJEN_HOME` is the person's; an agent running as them with markers
+  hidden can still do what they can. FORJEN guards against mistakes and honest agents, not against an
+  account that is already someone else's.
 - "Improvement" is shown by cases gained or by replayed answers given from outside; the lab does not
   produce the answers, so it can only be as honest as the answers it is given (they are kept, digested
   and pinned in the evaluation).
 - Which skills were available is looked at when a session is read, not when it ran: a skill added or
-  removed in between is seen as it is now. Readings more than two days from a session's end are not used
-  for retirement.
+  removed in between is seen as it is now. A reading more than two days from a session's end is not kept
+  at all (neither for availability nor to name the version a session invoked).
 - Extensions were checked at SkillOpt 0.2.0 and SkillLens 0.1.0 (see [lab.md](lab.md#extensions)).
   SkillLens's extraction needs a model and was not run; it keeps no token budget for a run, and reads
   credentials from a `.env` beside its own code, which FORJEN cannot withhold.

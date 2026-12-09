@@ -131,18 +131,41 @@ fn proposal_id(out: &str) -> String {
 fn review_pinned(lab: &Lab, id: &str, reason: &str) -> String {
     let refused = lab.forjen(&["lab", "review", id, "--approve", "--reason", reason], &[("USER", "reviewer")]);
     assert!(refused.code != 0 && refused.err.contains("no terminal"), "a review needs a person at a terminal: {}", refused.err);
-    let fingerprint = refused.err.split("--fingerprint ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    let shown = lab.ok(&["lab", "proposals", id], &[]);
+    let fingerprint = shown.split("evaluation fingerprint: ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+    assert!(!refused.err.contains(&fingerprint), "a refusal does not hand out what a person pins");
     assert!(lab.forjen(&["lab", "review", id, "--approve", "--reason", reason, "--fingerprint", "0000"], &[("USER", "reviewer")]).code != 0);
     lab.ok(&["lab", "review", id, "--approve", "--reason", reason, "--fingerprint", &fingerprint], &[("USER", "reviewer")])
 }
 
+/// `YYYY-MM-DD` of a day counted from 1970-01-01 (the civil calendar, as in Howard Hinnant's algorithm).
+fn date(days: u64) -> String {
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 #[test]
 fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
+    assert_eq!(date(20_795), "2026-12-08");
     let lab = Lab::new();
     lab.pack();
     lab.transcripts();
-    // A skill of the person's own, there for every session of Claude Code and invoked by none.
+    // A skill of the person's own, there for every session of Claude Code and invoked by none. The
+    // sessions are dated yesterday: what is available is only kept when looked at near a session's end.
     lab.put("claude/skills/notes/SKILL.md", "---\nname: notes\ndescription: Take notes.\n---\n");
+    let yesterday = date(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86_400 - 1);
+    for n in 1..=6 {
+        let path = format!("claude/projects/-work-api/S{n}.jsonl");
+        lab.put(&path, &lab.read(&path).replace("2026-12-01", &yesterday));
+    }
     let (claude, codex) = (lab.path("claude").to_string_lossy().into_owned(), lab.path("codex").to_string_lossy().into_owned());
     let dirs = ["--claude-dir", claude.as_str(), "--codex-dir", codex.as_str()];
     let ingest = |lab: &Lab| {
@@ -209,14 +232,22 @@ fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_
     assert!(read.out.contains("no-difference"), "one run a side tells nothing from chance: {}", read.out);
 
     // Another machine's sessions: exported, imported once, told apart by machine.
+    // A session kept without its machine (from a skill log, or read before machines were recorded) was
+    // read here: the export says so.
+    let mut kept = lab.read("home/lab/sessions.jsonl");
+    kept.push_str(&format!(
+        "{{\"schema\":1,\"id\":\"skill-events:s9\",\"source\":\"skill-events\",\"started\":{now},\"ended\":{now}}}\n",
+        now = report["to"]
+    ));
+    lab.put("home/lab/sessions.jsonl", &kept);
     let out = lab.path("sessions.jsonl").to_string_lossy().into_owned();
     lab.ok(&["lab", "export", "--since-days", "100000", "--out", &out], &[]);
     let other = Lab::new();
     let moved = lab.read("sessions.jsonl").replace(report["machines"][0].as_str().unwrap(), "0123456789ab");
     other.put("in.jsonl", &moved);
     let file = other.path("in.jsonl").to_string_lossy().into_owned();
-    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 7 session(s)"));
-    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 0 session(s); 7 were already here"));
+    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 8 session(s)"));
+    assert!(other.ok(&["lab", "import", &file], &[]).contains("imported 0 session(s); 8 were already here"));
     other.put("bad.jsonl", &moved.replace("0123456789ab", ""));
     assert!(other.forjen(&["lab", "import", other.path("bad.jsonl").to_str().unwrap()], &[]).err.contains("machine"));
 }
@@ -241,6 +272,26 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     assert_eq!(evaluate.code, 1, "{}", evaluate.out);
     assert!(evaluate.out.contains("keeps-the-errors"), "{}", evaluate.out);
     assert!(lab.forjen(&["lab", "review", &id, "--approve", "--reason", "fine"], &[("USER", "reviewer")]).err.contains("did not pass"));
+    // An evaluation edited to say it passed, and the approval written by hand beside it, are judged again
+    // from their inputs: neither a review nor a publication takes the files' word.
+    let kept = format!("home/lab/proposals/{id}/evaluation.json");
+    let failed = lab.read(&kept);
+    let forged = failed.replace("\"verdict\": \"fail\"", "\"verdict\": \"pass\"");
+    assert_ne!(forged, failed);
+    lab.put(&kept, &forged);
+    assert!(lab.forjen(&["lab", "review", &id, "--approve", "--reason", "fine"], &[("USER", "reviewer")]).err.contains("not what its inputs give"));
+    let proposal = format!("home/lab/proposals/{id}/proposal.json");
+    let drafted = lab.read(&proposal);
+    lab.put(&proposal, &drafted.replace("\"state\": \"evaluated\"", "\"state\": \"approved\""));
+    let review = serde_json::json!({"schema": 1, "proposal": id, "candidate": "", "evaluation": "", "level": "no-regression", "decision": "approve",
+        "reviewer": "someone", "how": "pinned", "at": "now", "reason": "forged"});
+    lab.put(&format!("home/lab/proposals/{id}/review.json"), &review.to_string());
+    let to = lab.path("source").to_string_lossy().into_owned();
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).code != 0, "a forged approval publishes nothing");
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[("CLAUDECODE", "1")]).err.contains("agent does not publish"));
+    lab.put(&kept, &failed);
+    lab.put(&proposal, &drafted);
+    let _ = fs::remove_file(lab.path(&format!("home/lab/proposals/{id}/review.json")));
 
     // Changed where it is kept, it is judged again; the answers it gives are compared with the skill's.
     let file = format!("home/lab/proposals/{id}/files/skills/api/SKILL.md");

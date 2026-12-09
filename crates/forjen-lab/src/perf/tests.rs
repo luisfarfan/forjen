@@ -113,6 +113,20 @@ fn an_experiment_says_nothing_without_enough_runs_and_tells_a_shift_from_chance(
     let with_failures: Vec<RunView> = side("test", 100.0, 12).into_iter().chain(failed).collect();
     assert_eq!(experiment(&exp(10), &with_failures, "0.4.0", "d").unwrap().candidate_runs, 0, "only runs that passed are measured");
 
+    // Tied medians hide nothing: twelve waits of 0s and eight of 5s against twenty of 0s is lower.
+    let waits = |label: &str, fives: u32| -> Vec<RunView> {
+        (0..20)
+            .map(|i| {
+                let mut r = run(&format!("{label}{i}"), label, RunState::Passed, f64::from(i), 10.0);
+                r.queue_seconds = if i < fives { 5.0 } else { 0.0 };
+                r
+            })
+            .collect()
+    };
+    let queued: Vec<RunView> = waits("test", 8).into_iter().chain(waits("test-split", 0)).collect();
+    let r = experiment(&Experiment { metric: "queue_seconds".into(), ..exp(10) }, &queued, "0.4.0", "d").unwrap();
+    assert_eq!((r.baseline_median, r.candidate_median, r.verdict), (Some(0.0), Some(0.0), ExperimentVerdict::Lower), "{r:?}");
+
     let overlap = Experiment { candidate: Selector::default(), ..exp(1) };
     assert!(experiment(&overlap, &same, "0.4.0", "d").unwrap_err().contains("both sides"));
     assert!(experiment(&Experiment { metric: "vibes".into(), ..exp(1) }, &same, "0.4.0", "d").is_err());

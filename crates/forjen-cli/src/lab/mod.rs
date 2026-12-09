@@ -304,14 +304,19 @@ pub(crate) fn clean<T: serde::Serialize + serde::de::DeserializeOwned>(value: T,
     if clean == text { Some(value) } else { serde_json::from_str(&clean).ok() }
 }
 
-/// Every session kept, whatever source it came from, passes the redaction on its way to the disk; one
-/// that redaction would break is left out. Returns how many were left out.
-pub(crate) fn save_sessions(all: &BTreeMap<String, Session>) -> Result<usize, String> {
-    let mut redactor = redactor();
-    let kept: Vec<String> = all.values().filter_map(|s| clean(s.clone(), &mut redactor)).filter_map(|s| serde_json::to_string(&s).ok()).collect();
-    let text: String = kept.iter().map(|line| format!("{line}\n")).collect();
-    crate::materialize::write_atomic(&dir().join("sessions.jsonl"), text.as_bytes())?;
-    Ok(all.len() - kept.len())
+/// The sessions kept, written whole. Each came in through the redaction (`clean`) where it entered:
+/// a transcript, the skill log, another machine's export; nothing kept is redacted again, so a session
+/// kept once is never lost to a later environment.
+pub(crate) fn save_sessions(all: &BTreeMap<String, Session>) -> Result<(), String> {
+    let text: String = all.values().filter_map(|s| serde_json::to_string(s).ok()).map(|line| line + "\n").collect();
+    crate::materialize::write_atomic(&dir().join("sessions.jsonl"), text.as_bytes())
+}
+
+/// The lab's turn: what reads the sessions, changes them and writes them back (ingest, import) waits for
+/// the other, so that neither loses what the other added.
+pub(crate) fn turn() -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(dir()).map_err(|e| format!("{}: {e}", dir().display()))?;
+    crate::harness::exclusive(&dir().join(".lock"), "changing the lab's sessions")
 }
 
 /// The sessions that started within the last days.

@@ -69,3 +69,19 @@ fn nothing_a_person_or_a_command_said_is_kept() {
         }
     }
 }
+
+#[test]
+fn what_was_available_is_kept_only_when_looked_at_near_the_session() {
+    let ended = claude::read(CLAUDE, &Context::plain()).expect("a session").ended;
+    let read_at = |at: f64| {
+        let api = forjen_contract::lab::SkillRef { name: "api".into(), digest: "v2".into(), ..Default::default() };
+        let available = move |_: &str, _: &str| Some((vec![api.clone()], at));
+        let ctx = Context { available: &available, ..Context::plain() };
+        claude::read(CLAUDE, &ctx).expect("a session")
+    };
+    let fresh = read_at(ended + 3600.0);
+    assert_eq!((fresh.available.len(), fresh.skills()), (1, vec![("api", "v2")]), "read the same day: the version invoked is known");
+    let stale = read_at(ended + 30.0 * 86_400.0);
+    assert!(stale.available.is_empty() && stale.available_at.is_none(), "a month later it says what is there now, not then");
+    assert_eq!(stale.skills(), vec![("api", "")], "an old invocation is not credited to today's version");
+}

@@ -44,12 +44,21 @@ pub fn quantile(sorted: &[f64], share: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * share).round() as usize]
 }
 
-/// The two-sided p of the rank-sum test (Mann-Whitney) of two independent samples: the normal
-/// approximation with the correction for ties and for continuity. Fit for ten values a side and more.
-pub fn rank_sum(a: &[f64], b: &[f64]) -> f64 {
+/// What the rank-sum test says of two samples: its two-sided p, and which way `b` lies from `a`
+/// (negative: `b` tends lower; positive: higher; zero: neither). The direction is the test's own, so tied
+/// medians do not hide a shift.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RankSum {
+    pub p: f64,
+    pub shift: f64,
+}
+
+/// The rank-sum test (Mann-Whitney) of two independent samples: the normal approximation with the
+/// correction for ties and for continuity. Fit for ten values a side and more.
+pub fn rank_sum(a: &[f64], b: &[f64]) -> RankSum {
     let (n1, n2) = (a.len() as f64, b.len() as f64);
     if a.is_empty() || b.is_empty() {
-        return 1.0;
+        return RankSum { p: 1.0, shift: 0.0 };
     }
     let mut all: Vec<(f64, bool)> = a.iter().map(|v| (*v, true)).chain(b.iter().map(|v| (*v, false))).collect();
     all.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -62,13 +71,15 @@ pub fn rank_sum(a: &[f64], b: &[f64]) -> f64 {
         i = j;
     }
     let u = rank_a - n1 * (n1 + 1.0) / 2.0;
+    // `a` ranking above its expectation means `b` lies lower.
+    let shift = n1 * n2 / 2.0 - u;
     let n = n1 + n2;
     let variance = n1 * n2 / 12.0 * ((n + 1.0) - ties / (n * (n - 1.0)));
     if variance <= 0.0 {
-        return 1.0;
+        return RankSum { p: 1.0, shift: 0.0 };
     }
-    let z = ((u - n1 * n2 / 2.0).abs() - 0.5).max(0.0) / variance.sqrt();
-    (2.0 * (1.0 - normal_cdf(z))).clamp(0.0, 1.0)
+    let z = (shift.abs() - 0.5).max(0.0) / variance.sqrt();
+    RankSum { p: (2.0 * (1.0 - normal_cdf(z))).clamp(0.0, 1.0), shift }
 }
 
 /// The standard normal distribution below `z` (Abramowitz and Stegun 7.1.26: error under 1.5e-7).
@@ -138,15 +149,20 @@ mod tests {
     fn the_rank_sum_test_tells_a_shift_from_chance() {
         let a: Vec<f64> = (0..20).map(|i| 100.0 + f64::from(i)).collect();
         let shifted: Vec<f64> = a.iter().map(|v| v + 30.0).collect();
-        assert!(rank_sum(&a, &shifted) < 0.001, "{}", rank_sum(&a, &shifted));
+        let up = rank_sum(&a, &shifted);
+        assert!(up.p < 0.001 && up.shift > 0.0, "{up:?}");
         let mixed: Vec<f64> = a.iter().map(|v| v + if *v as i64 % 2 == 0 { 1.0 } else { -1.0 }).collect();
-        assert!(rank_sum(&a, &mixed) > 0.5, "{}", rank_sum(&a, &mixed));
-        assert_eq!(rank_sum(&[5.0; 12], &[5.0; 12]), 1.0, "all tied: nothing to tell");
-        assert_eq!(rank_sum(&[], &a), 1.0);
+        assert!(rank_sum(&a, &mixed).p > 0.5);
+        assert_eq!(rank_sum(&[5.0; 12], &[5.0; 12]).p, 1.0, "all tied: nothing to tell");
+        assert_eq!(rank_sum(&[], &a).p, 1.0);
         // Known value: two samples of ten, no overlap, p about 0.00018 (normal approximation).
         let low: Vec<f64> = (0..10).map(f64::from).collect();
         let high: Vec<f64> = (10..20).map(f64::from).collect();
-        assert!((rank_sum(&low, &high) - 0.000_18).abs() < 0.000_05, "{}", rank_sum(&low, &high));
+        assert!((rank_sum(&low, &high).p - 0.000_18).abs() < 0.000_05);
+        // Tied medians, a real shift: twelve zeros and eight fives against twenty zeros.
+        let base: Vec<f64> = [0.0; 12].into_iter().chain([5.0; 8]).collect();
+        let down = rank_sum(&base, &[0.0; 20]);
+        assert!(down.p < 0.01 && down.shift < 0.0, "the candidate lies lower: {down:?}");
         assert_eq!(quantile(&[1.0, 2.0, 3.0, 4.0, 5.0], 0.5), 3.0);
     }
 

@@ -156,7 +156,14 @@ fn fold_log(path: &Path, all: &mut BTreeMap<String, Session>) -> Result<usize, S
         .flat_map(|pack| crate::pack::local_pack(&pack).ok())
         .flat_map(|files| files.keys().filter_map(|p| p.strip_prefix("skills/")?.strip_suffix("/SKILL.md").map(str::to_string)).collect::<Vec<_>>())
         .collect();
-    let events = collect::events::read(&text, &|name| known.iter().any(|k| k == name));
+    // The log is written by others: its fields pass the lab's redaction before anything is kept.
+    let mut redactor = super::redactor();
+    let mut events = collect::events::read(&text, &|name| known.iter().any(|k| k == name));
+    for event in &mut events {
+        for field in [&mut event.session, &mut event.repo, &mut event.skill, &mut event.version] {
+            *field = redactor.line(0, field);
+        }
+    }
     let mut list: Vec<Session> = std::mem::take(all).into_values().collect();
     collect::events::fold(&mut list, &events);
     *all = list.into_iter().map(|s| (s.id.clone(), s)).collect();
@@ -164,6 +171,7 @@ fn fold_log(path: &Path, all: &mut BTreeMap<String, Session>) -> Result<usize, S
 }
 
 pub fn run(args: &Args) -> Result<i32, String> {
+    let _turn = super::turn()?;
     let index = super::dir().join("ingested.json");
     let mut seen: Seen = super::read_json(&index).unwrap_or_default();
     let mut all = super::sessions();
@@ -178,14 +186,11 @@ pub fn run(args: &Args) -> Result<i32, String> {
     all.retain(|_, s| s.ended >= horizon);
     let expired = before - all.len();
     seen.retain(|_, (_, modified)| *modified as f64 >= horizon);
-    let dropped = super::save_sessions(&all)?;
+    super::save_sessions(&all)?;
     super::write_json(&index, &seen)?;
     let mut log = if events > 0 { format!(" {events} use(s) of skills came from the log.") } else { String::new() };
     if expired > 0 {
         log.push_str(&format!(" {expired} session(s) older than {} day(s) were let go.", args.keep_days));
-    }
-    if dropped > 0 {
-        log.push_str(&format!(" {dropped} session(s) were left out: redaction would have broken them."));
     }
     println!(
         "Read {} transcript(s) ({:.1} MiB) into {} session(s); {} unchanged since the last time.{log} {} session(s) kept in all.",

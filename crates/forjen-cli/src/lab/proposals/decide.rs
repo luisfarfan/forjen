@@ -22,7 +22,9 @@ pub fn review(id: &str, approve: bool, reason: &str, pinned: Option<&str>) -> Re
         return Err(format!("proposal {id} is {:?}: only an evaluated proposal is reviewed", p.state).to_lowercase());
     }
     let (evaluation, evaluation_digest) = super::judge::current(&p)?;
-    let pin = |fingerprint: &str| format!("forjen lab review {id} --fingerprint {fingerprint} …");
+    // The fingerprint is not handed out in a refusal: a person reads the evaluation (forjen lab proposals
+    // ID shows it with its fingerprint) and pins what they read.
+    let pin = |_: &str| format!("forjen lab review {id} --fingerprint <the evaluation fingerprint `forjen lab proposals {id}` shows> …");
     let matter = Matter {
         act: "review a proposal",
         of: "this evaluation",
@@ -101,6 +103,9 @@ fn approved(p: &Proposal) -> Result<String, String> {
 }
 
 pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
+    if let Some(agent) = Asker::here().agent {
+        return Err(format!("not published: {agent} is driving this session, and an agent does not publish what a person approved"));
+    }
     let mut p = load(id)?;
     let judged_pack = approved(&p)?;
     let to = refuse_installed(to.unwrap_or(Path::new(&p.source)))?;
@@ -146,6 +151,10 @@ pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
 }
 
 fn write<'a>(to: &Path, removes: &[String], files: impl Iterator<Item = (&'a String, &'a String)>) -> Result<(), String> {
+    // Judged already (the scope check), and checked again where the files are removed.
+    if let Some(outside) = removes.iter().find(|p| !p.starts_with("skills/") || forjen_static::safe::relative(p).is_err() || p.contains("..")) {
+        return Err(format!("{outside} is outside the pack's skills: refused"));
+    }
     for path in removes {
         let _ = std::fs::remove_file(to.join(path));
         // The directories the removal emptied go with it; one still holding a file stays.

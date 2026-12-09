@@ -51,8 +51,9 @@ skill log recorded (within five seconds) counts once; two uses apart in time are
 **One redaction.** Everything the lab keeps or shows from outside passes through the same redaction, the
 engine's: sessions from any source on their way to the disk (transcripts, the skill log, another
 machine's import), the answers kept as an evaluation's evidence, what an extension printed, and every
-line a proposal brings (the `secrets` check: a credential fails it; a secret's name beside a path or a
-word is said, and passes).
+line a proposal brings (the `secrets` check: a credential fails it, and a doubt is a credential; a
+secret's name beside a variable, a placeholder, a path or a word of prose is said, and passes). Each
+session is redacted once, where it enters; what is kept is not redacted again.
 
 **Use is not usefulness.** The report counts, per skill and version, the sessions that invoked it, its
 invocations, and the sessions where it was available. A skill available and never invoked is shown as
@@ -80,7 +81,9 @@ pipeline, no check).
 
 Several machines: runs travel with `forjen runs export` / `forjen runs import` (the engine's own), and
 sessions with `forjen lab export` / `forjen lab import` (a session already here is kept; one that does not
-say its machine is refused). Each machine's data stays told apart by its digest.
+say its machine is refused; the export names this machine for a session kept without one, which was read
+here). An import passes the lab's redaction and waits for an ingest under way. Each machine's data stays
+told apart by its digest.
 
 **Experiments.** An experiment is written down before it is read, in a file:
 
@@ -102,7 +105,8 @@ from = 1796000000
 `check`, `profile`, `repo`, `machine`, `requester`, `namespace` and a time window; the sides may not
 overlap) with the rank-sum test, and pins the result to the digest of the file. With fewer runs than
 `min_runs` on a side it says *insufficient evidence* and exits 126; otherwise *no difference* (p ≥ 0.05),
-*lower* or *higher*. It is an observation of runs that happened, not a controlled trial: what else changed
+*lower* or *higher*, by which way the test itself says the candidate lies (two sides with the same median
+can still differ). It is an observation of runs that happened, not a controlled trial: what else changed
 between the sides is not known to it. No pipeline is changed on the strength of it; that is a person's
 decision, with enough days of real use behind it.
 
@@ -207,13 +211,16 @@ pass, `1` fail, `126` unable.
 
 `forjen lab review ID --approve|--reject --reason TEXT` is refused when an agent drives the terminal (by
 the markers agents set), when the reviewer is the author, when the evaluation did not pass (for an
-approval), and when the candidate, the suites or FORJEN changed since the evaluation. The review pins the
-evaluation's digest.
+approval), when the candidate, the pack, the suites, the answers or FORJEN changed since the evaluation,
+and when the evaluation kept is not what judging its inputs again gives. The review pins the
+evaluation's digest; `forjen lab proposals ID` shows it for a review without a terminal.
 
 `forjen lab publish ID --to DIR` writes an approved proposal into the source directory of its pack and
 counts its version up (the patch for a change, the minor for a skill created, merged or retired). It is
-refused when anything pinned changed, when `DIR` is under `$FORJEN_HOME` (what is installed), when `DIR`
-is another pack, and when the proposal's skills changed in `DIR` since it was drafted. The result must
+refused when anything pinned changed, when the evaluation judged again differs from the one kept, when an
+agent drives it, when `DIR` is under `$FORJEN_HOME` (what is installed), when `DIR` is another pack, when
+a removal lies outside the proposal's skills, and when the proposal's skills changed in `DIR` since it was
+drafted. The result must
 still be a valid pack. Nothing installed changes; the command says what to run next.
 
 ## Extensions

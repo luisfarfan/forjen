@@ -267,11 +267,12 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
     let (bv, cv) = (values(&base), values(&cand));
     let enough = bv.len() as u32 >= e.min_runs.max(1) && cv.len() as u32 >= e.min_runs.max(1);
     let (median_b, median_c) = (quantile(&bv, 0.5), quantile(&cv, 0.5));
-    let p = enough.then(|| rank_sum(&bv, &cv));
-    let verdict = match p {
+    let test = enough.then(|| rank_sum(&bv, &cv));
+    let p = test.map(|t| t.p);
+    let verdict = match test {
         None => ExperimentVerdict::InsufficientEvidence,
-        Some(p) if p >= EXPERIMENT_P => ExperimentVerdict::NoDifference,
-        Some(_) if median_c < median_b => ExperimentVerdict::Lower,
+        Some(t) if t.p >= EXPERIMENT_P || t.shift == 0.0 => ExperimentVerdict::NoDifference,
+        Some(t) if t.shift < 0.0 => ExperimentVerdict::Lower,
         Some(_) => ExperimentVerdict::Higher,
     };
     let evidence = base.iter().take(10).chain(cand.iter().take(10)).map(|(r, _)| r.id.clone()).collect();

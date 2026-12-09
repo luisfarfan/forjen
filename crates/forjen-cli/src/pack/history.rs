@@ -133,7 +133,8 @@ pub fn list(name: &str) -> Result<i32, String> {
 /// Brings back a version kept before: the newest other than the installed one, or `to`.
 pub fn rollback(name: &str, to: Option<&str>) -> Result<i32, String> {
     let _turn = super::turn()?;
-    let current = super::local_pack(name)?;
+    super::recover(name)?;
+    let current = super::installed(name)?;
     let installed = identity(&current);
     let target = entries(name)
         .into_iter()
@@ -156,6 +157,15 @@ pub fn rollback(name: &str, to: Option<&str>) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_a_version_and_never_a_path() {
+        let pack = |version: &str| BTreeMap::from([("pack.toml".to_string(), format!("name = \"p\"\nversion = \"{version}\"\nlicense = \"x\"\n"))]);
+        assert!(super::super::validate_pack(&pack("1.2.3-rc.1+build.5")).is_ok());
+        for bad in ["../../../x", "1.0/2", "", ".1", "1..2", "1 2"] {
+            assert!(super::super::validate_pack(&pack(bad)).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_saved_pack_counts_its_patch_up() {

@@ -233,6 +233,12 @@ pub fn list(id: Option<&str>, json: bool) -> Result<i32, String> {
         for (skill, entry) in &p.entries {
             println!("    [skills.{skill}] {:?} for {}", entry.status, entry.consumers.join(", "));
         }
+        // What a person pins when they review without a terminal: the evaluation they read here.
+        if id.is_some()
+            && let Ok(text) = std::fs::read_to_string(place(&p.id).join("evaluation.json"))
+        {
+            println!("    evaluation fingerprint: {}", proposal::sha256(&text));
+        }
     }
     Ok(exit::PASS)
 }

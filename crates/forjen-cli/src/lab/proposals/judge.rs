@@ -113,22 +113,21 @@ fn own_checks(p: &Proposal, files: &BTreeMap<String, String>, pack: &BTreeMap<St
     checks
 }
 
-pub fn evaluate(id: &str, answers_dir: Option<&Path>) -> Result<i32, String> {
-    let mut p = load(id)?;
-    if matches!(p.state, ProposalState::Published | ProposalState::Rejected) {
-        return Err(format!("proposal {id} is {:?}: nothing to judge", p.state).to_lowercase());
-    }
+/// The evaluation of a proposal as its inputs give it now: the candidate, the pack, the suites and the
+/// answers kept (or those given, which are kept first). Deterministic: judging the same inputs again gives
+/// the same evaluation, which is how a review and a publication check the one on disk.
+fn judge(p: &Proposal, answers_dir: Option<&Path>) -> Result<Evaluation, String> {
     let pack = pack_files(&p.pack, &p.source)?;
-    let (files, digest) = candidate(&p);
+    let (files, digest) = candidate(p);
     let (suites, suite_digest) = crate::lab::suites(&p.pack)?;
-    let (answers, evidence) = evidence(id, answers_dir)?;
+    let (answers, evidence) = evidence(&p.id, answers_dir)?;
     let inventory = crate::lab::skills_of(&p.pack, &pack);
     let subject = Subject { kind: p.kind, skills: &p.skills, files: &files, removes: &p.removes, inventory: &inventory };
-    let outcome = evaluate::evaluate(&subject, &suites, answers.as_ref(), own_checks(&p, &files, &pack));
-    let evaluation = Evaluation {
+    let outcome = evaluate::evaluate(&subject, &suites, answers.as_ref(), own_checks(p, &files, &pack));
+    Ok(Evaluation {
         schema: forjen_contract::SCHEMA,
         proposal: p.id.clone(),
-        candidate: digest.clone(),
+        candidate: digest,
         suite: suite_digest,
         evaluator: format!("forjen {VERSION}"),
         at: context::now(),
@@ -139,7 +138,16 @@ pub fn evaluate(id: &str, answers_dir: Option<&Path>) -> Result<i32, String> {
         level: outcome.level,
         required: outcome.required,
         verdict: outcome.verdict,
-    };
+    })
+}
+
+pub fn evaluate(id: &str, answers_dir: Option<&Path>) -> Result<i32, String> {
+    let mut p = load(id)?;
+    if matches!(p.state, ProposalState::Published | ProposalState::Rejected) {
+        return Err(format!("proposal {id} is {:?}: nothing to judge", p.state).to_lowercase());
+    }
+    let evaluation = judge(&p, answers_dir)?;
+    let digest = evaluation.candidate.clone();
     crate::lab::write_json(&place(id).join("evaluation.json"), &evaluation)?;
     let _ = std::fs::remove_file(place(id).join("review.json"));
     p.candidate = digest;
@@ -191,6 +199,17 @@ pub(super) fn current(p: &Proposal) -> Result<(Evaluation, String), String> {
     }
     if evaluation.evaluator != format!("forjen {VERSION}") {
         return stale("FORJEN");
+    }
+    // The file says what was judged; judging it again says whether that is so. An evaluation edited
+    // after it was written (a verdict changed to pass) is refused, whoever edited it.
+    let again = judge(p, None)?;
+    let same = again.verdict == evaluation.verdict
+        && again.level == evaluation.level
+        && again.required == evaluation.required
+        && again.checks == evaluation.checks
+        && again.comparison == evaluation.comparison;
+    if !same {
+        return Err(format!("the evaluation kept for proposal {} is not what its inputs give: forjen lab evaluate {}", p.id, p.id));
     }
     Ok((evaluation, proposal::sha256(&text)))
 }

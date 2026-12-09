@@ -51,9 +51,7 @@ fn base(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-/// How far from a session's end what was available may have been looked at and still say what the
-/// session had.
-pub const AVAILABILITY_FRESH: f64 = 2.0 * 86_400.0;
+pub use crate::collect::AVAILABILITY_FRESH;
 
 /// The sessions known to have had the skill available.
 fn had<'a>(sessions: &'a [Session], skill: &str) -> Vec<&'a Session> {

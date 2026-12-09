@@ -90,16 +90,18 @@ impl Redactor {
 /// What a line that would be masked holds, for text people wrote (a pack, a guide) rather than output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
-    /// A value in the shape of a credential: a known token format, a key block, a password in a URL, a
-    /// value the environment holds as a secret, or a long random value beside a secret's name.
+    /// Anything that may be a credential: a known token format, a key block, a password in a URL, a value
+    /// the environment holds as a secret, or any value beside a secret's name that is not plainly a
+    /// reference to one.
     Credential,
-    /// A secret's name beside a value that does not look like one (a path, a placeholder, a word).
+    /// A secret's name beside what is plainly not a secret: a variable, a placeholder, a path or a file
+    /// name, a type.
     Named,
 }
 
 impl Redactor {
-    /// What the line holds that `line` would mask, if anything. Prose names secrets often; only a value
-    /// that looks like one is a credential.
+    /// What the line holds that `line` would mask, if anything. Prose names secrets often; a value is
+    /// taken for prose only when it plainly refers to something else, so a doubt is a credential.
     pub fn shape(&mut self, stream: usize, line: &str) -> Option<Shape> {
         if self.line(stream, line) == line {
             return None;
@@ -109,21 +111,82 @@ impl Redactor {
             || self.literals.iter().any(|literal| line.contains(literal.as_str()))
             || self.whole.iter().any(|pattern| pattern.is_match(line))
             || self.keep_name[KEEP_NAME.len() - 1].is_match(line)
-            || named.iter().any(|pattern| pattern.captures_iter(line).any(|found| random(found.get(0).map_or("", |m| m.as_str()), &found[1])));
+            || named.iter().any(|pattern| {
+                pattern.captures_iter(line).any(|found| {
+                    let whole = found.get(0).expect("a match");
+                    !reference(whole.as_str(), &found[1]) && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
+                })
+            });
         Some(if credential { Shape::Credential } else { Shape::Named })
     }
 }
 
-/// A value that reads like a generated secret: long, letters and digits mixed, nothing of a path, a
-/// placeholder or a sentence.
-fn random(matched: &str, name: &str) -> bool {
+/// A lowercase word that a sentence goes on after (`secrets: deliver its path`): prose, in any language.
+/// A word with a digit, a capital or a sign is not taken for prose.
+fn sentence(matched: &str, name: &str, rest: &str) -> bool {
+    let value = matched.strip_prefix(name).unwrap_or(matched).trim();
+    let next = rest.split_whitespace().next().unwrap_or("");
+    rest.starts_with(char::is_whitespace)
+        && !value.is_empty()
+        && value.chars().all(|c| c.is_alphabetic() && c.is_lowercase())
+        && next.chars().next().is_some_and(char::is_alphabetic)
+}
+
+/// Words that stand for a value's type or for no value at all.
+const NOT_VALUES: &[&str] = &[
+    "string",
+    "str",
+    "int",
+    "integer",
+    "number",
+    "bool",
+    "boolean",
+    "null",
+    "none",
+    "nil",
+    "true",
+    "false",
+    "required",
+    "optional",
+    "redacted",
+    "[redacted]",
+    "secret",
+    "token",
+    "password",
+];
+
+/// A value that plainly refers to a secret instead of being one: a variable (`$TOKEN`, `${{ secrets.X }}`),
+/// a placeholder (`<token>`, `{{ token }}`, `...`, `***`), code in backticks, a path (`lib/tokens.css`,
+/// `./key.pem`, `~/.netrc`), a file name (`token.txt`), or a type (`string`).
+fn reference(matched: &str, name: &str) -> bool {
     let value = matched.strip_prefix(name).unwrap_or(matched).trim().trim_matches(|c| c == '"' || c == '\'');
-    let value = value.rsplit(char::is_whitespace).next().unwrap_or(value);
-    value.len() >= 16
-        && value.chars().any(|c| c.is_ascii_digit())
-        && value.chars().any(|c| c.is_ascii_alphabetic())
-        && !value.contains(['/', '.', '$', '<', '{', '`'])
-        && value.chars().all(|c| c.is_ascii_graphic())
+    value.is_empty() || templated(value) || masked(value) || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str()) || file_like(value)
+}
+
+/// Code, a variable, a placeholder or a template stands where the value would be.
+fn templated(value: &str) -> bool {
+    const MARKS: &[&str] = &["`", "${", "{{"];
+    value.starts_with('$') || value.starts_with('<') || MARKS.iter().any(|m| value.contains(m))
+}
+
+/// A value already hidden: dots, stars, `x`s and dashes.
+fn masked(value: &str) -> bool {
+    value.chars().all(|c| matches!(c, '.' | '*' | 'x' | 'X' | '-' | '_'))
+}
+
+/// A path, or a file's name with one extension (`token.txt`).
+fn file_like(value: &str) -> bool {
+    let extension = |text: &str| {
+        text.rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    if ["/", "./", "~/"].iter().any(|start| value.starts_with(start)) {
+        return true;
+    }
+    if value.contains('/') {
+        return extension(value);
+    }
+    extension(value) && value.matches('.').count() == 1
 }
 
 /// Keeps the first group (what names the secret) and a closing `@` when the pattern captured one.
@@ -142,13 +205,31 @@ mod tests {
         // Values are built here so that no line of this file is itself in the shape of a credential.
         let random = "9f8e7d6c".repeat(3);
         assert_eq!(r.shape(0, "plain text"), None);
-        assert_eq!(r.shape(0, "the tokens live in token: `lib/tokens.css`"), Some(Shape::Named));
-        assert_eq!(r.shape(0, "send Authorization: Bearer $TOKEN"), Some(Shape::Named));
-        assert_eq!(r.shape(0, &format!("{}: {}", "password", "correct-horse")), Some(Shape::Named), "words are not a generated secret");
-        assert_eq!(r.shape(0, &format!("{} = {random}", "api_key")), Some(Shape::Credential));
-        assert_eq!(r.shape(0, &format!("Authorization: Bearer {random}")), Some(Shape::Credential));
-        assert_eq!(r.shape(0, &format!("postgres://app:{}@db:5432/app", "pw")), Some(Shape::Credential));
-        assert_eq!(r.shape(0, &format!("key {}{}", "gh", "p_".to_string() + &"a".repeat(24))), Some(Shape::Credential));
+        for prose in [
+            "the tokens live in token: `lib/tokens.css`",
+            "send Authorization: Bearer $TOKEN",
+            "password: <your password>",
+            "secret_file: ./keys/deploy.pem",
+            "token: token.txt",
+            "password: string",
+            "tokens: ninguno de color se escribe a mano",
+        ] {
+            assert_eq!(r.shape(0, prose), Some(Shape::Named), "{prose}");
+        }
+        let slashed = format!("{}/{}/{}", "wJalrXUtnFEMI", "K7MDENG", "bPxRfiCYEXAMPLEKEY");
+        for held in [
+            format!("{} = {random}", "api_key"),
+            format!("Authorization: Bearer {random}"),
+            format!("Authorization: Bearer {}.{}", "ya29", "a0AfH6SMB"),
+            format!("{} = {slashed}", "aws_secret_access_key"),
+            format!("{} = {}", "password", "S3cr3tPassw0rd!"),
+            format!("{}: {}", "password", "correct-horse"),
+            format!("{}: {}", "password", "hunter"),
+            format!("postgres://app:{}@db:5432/app", "pw"),
+            format!("key {}{}", "gh", "p_".to_string() + &"a".repeat(24)),
+        ] {
+            assert_eq!(r.shape(0, &held), Some(Shape::Credential), "a doubt is a credential");
+        }
     }
 
     fn redactor() -> Redactor {

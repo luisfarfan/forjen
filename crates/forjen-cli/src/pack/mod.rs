@@ -27,14 +27,29 @@ pub(crate) fn packs_dir() -> PathBuf {
 /// A pack installed on this machine, read whole: a file in it that cannot be read is an error, never a
 /// file left out.
 pub(crate) fn local_pack(name: &str) -> Result<BTreeMap<String, String>, String> {
+    let name = pack_name(name)?;
+    let dir = packs_dir().join(name);
+    // Missing while something is aside: a replacement is between its renames, or stopped there. Only
+    // the packs' turn may put it back; taking it waits for a replacement under way to end.
+    if !dir.is_dir() && (aside(name, "old").exists() || aside(name, "new").exists()) {
+        let _turn = turn()?;
+        recover(name)?;
+    }
+    installed(name)
+}
+
+fn pack_name(name: &str) -> Result<&str, String> {
     let name = safe::relative(name).map_err(|_| format!("{name:?} is not a pack name"))?;
     if name.starts_with('.') {
         return Err(format!("{name:?} is not a pack name"));
     }
-    let dir = packs_dir().join(name);
-    if !dir.is_dir() {
-        recover(name)?;
-    }
+    Ok(name)
+}
+
+/// The pack as it is on disk, with nothing put back: for those who hold the packs' turn and have
+/// recovered first.
+pub(crate) fn installed(name: &str) -> Result<BTreeMap<String, String>, String> {
+    let dir = packs_dir().join(pack_name(name)?);
     if !dir.is_dir() {
         return Err(format!("no pack named {name:?} on this machine"));
     }
@@ -66,7 +81,8 @@ fn aside(name: &str, what: &str) -> PathBuf {
 }
 
 /// A replacement that stopped between its two renames left the previous pack aside: it is put back.
-fn recover(name: &str) -> Result<(), String> {
+/// Called with the packs' turn held.
+pub(crate) fn recover(name: &str) -> Result<(), String> {
     let (dir, old) = (packs_dir().join(name), aside(name, "old"));
     if !dir.exists() && old.is_dir() {
         std::fs::rename(&old, &dir).map_err(|e| format!("{}: {e}", old.display()))?;
@@ -137,44 +153,60 @@ pub fn agent_files(names: &[String]) -> Result<Vec<PackFile>, String> {
 pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
     let manifest: forjen_contract::pack::PackManifest =
         toml::from_str(files.get("pack.toml").ok_or("the pack has no pack.toml")?).map_err(|e| format!("pack.toml: {e}"))?;
-    if manifest.name == "core" || safe::relative(&manifest.name).is_err() || manifest.name.contains('/') {
-        return Err(format!("{:?} cannot be the name of a local pack", manifest.name));
-    }
+    identity(&manifest)?;
     for (path, text) in files {
-        if !pack_file_allowed(path) {
-            return Err(format!(
-                "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md with the files beside it, rules/<name>.md and commands/<name>.md"
-            ));
-        }
-        // What an agent will read as instructions has nothing a reviewer cannot see, and a skill says
-        // what it is for: its description is all an agent knows of it until it opens it.
-        if let Some((kind, ..)) = items::agent_file(path) {
-            if let Some(hidden) = forjen_static::instructions::scan(path, text).first() {
-                return Err(hidden.clone());
-            }
-            if kind == AgentFile::Skill && !forjen_static::instructions::describes_itself(text) {
-                return Err(format!("{path}: a skill starts with a front matter that gives its `name` and its `description`"));
-            }
-        }
-        if path.starts_with("stacks/") {
-            toml::from_str::<forjen_contract::pack::StackDef>(text).map_err(|e| format!("{path}: {e}"))?;
-        }
-        if path == "remediation.toml" {
-            toml::from_str::<Remediation>(text).map_err(|e| format!("{path}: {e}"))?;
-        }
+        pack_file(path, text)?;
     }
     items::validate(&manifest, files)?;
     Ok(manifest)
 }
 
+/// A name and a version that can name directories: the pack's, and the copy kept of each version.
+fn identity(manifest: &forjen_contract::pack::PackManifest) -> Result<(), String> {
+    let name = &manifest.name;
+    if name == "core" || safe::relative(name).is_err() || name.contains('/') || name.starts_with('.') {
+        return Err(format!("{name:?} cannot be the name of a local pack"));
+    }
+    // Letters, digits, `.`, `+` and `-`, as a version is written.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-');
+    let version = &manifest.version;
+    if version.is_empty() || !version.chars().all(plain) || version.starts_with('.') || version.contains("..") {
+        return Err(format!("pack.toml: {version:?} is not a version (letters, digits, `.`, `+` and `-`)"));
+    }
+    Ok(())
+}
+
+/// One file of a pack: allowed where it is, and readable as what its place says it is.
+fn pack_file(path: &str, text: &str) -> Result<(), String> {
+    if !pack_file_allowed(path) {
+        return Err(format!(
+            "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md with the files beside it, rules/<name>.md and commands/<name>.md"
+        ));
+    }
+    // What an agent will read as instructions has nothing a reviewer cannot see, and a skill says
+    // what it is for: its description is all an agent knows of it until it opens it.
+    if let Some((kind, ..)) = items::agent_file(path) {
+        if let Some(hidden) = forjen_static::instructions::scan(path, text).first() {
+            return Err(hidden.clone());
+        }
+        if kind == AgentFile::Skill && !forjen_static::instructions::describes_itself(text) {
+            return Err(format!("{path}: a skill starts with a front matter that gives its `name` and its `description`"));
+        }
+    }
+    if path.starts_with("stacks/") {
+        toml::from_str::<forjen_contract::pack::StackDef>(text).map_err(|e| format!("{path}: {e}"))?;
+    }
+    if path == "remediation.toml" {
+        toml::from_str::<Remediation>(text).map_err(|e| format!("{path}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn install_pack(files: &BTreeMap<String, String>) -> Result<String, String> {
     let manifest = validate_pack(files)?;
     let _turn = turn()?;
-    let current = if packs_dir().join(&manifest.name).exists() || aside(&manifest.name, "old").exists() {
-        local_pack(&manifest.name)?
-    } else {
-        BTreeMap::new()
-    };
+    recover(&manifest.name)?;
+    let current = if packs_dir().join(&manifest.name).exists() { installed(&manifest.name)? } else { BTreeMap::new() };
     if history::before_replacing(&manifest.name, &current, files)? {
         replace(&manifest.name, files)?;
     }

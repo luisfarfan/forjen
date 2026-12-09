@@ -26,6 +26,10 @@ pub struct Context<'a> {
     pub available: &'a dyn Fn(&str, &str) -> Option<Available>,
 }
 
+/// How far from a session's end what was available may have been looked at and still say what the
+/// session had. Read later, a skill may have changed or come since: the reading is not kept.
+pub const AVAILABILITY_FRESH: f64 = 2.0 * 86_400.0;
+
 /// The skills available in a working directory, and when they were looked at.
 pub type Available = (Vec<SkillRef>, f64);
 
@@ -200,6 +204,12 @@ impl Builder {
         }
         self.session.id = format!("{}:{id}", self.session.source);
         self.session.models = self.models.into_values().collect();
+        // What was available is kept only when it was looked at near the session's end: a reading taken
+        // later says what is there now, not what the session had or which version it invoked.
+        if self.session.available_at.is_some_and(|at| (at - self.session.ended).abs() > AVAILABILITY_FRESH) {
+            self.session.available.clear();
+            self.session.available_at = None;
+        }
         // An invocation names a skill; what was available says which version it was.
         let available = &self.session.available;
         for step in &mut self.session.steps {
