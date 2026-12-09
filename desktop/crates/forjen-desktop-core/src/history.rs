@@ -2,12 +2,13 @@
 //! open and recent runs update it without loading the whole history again.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::model::run::{Outcome, Provenance, Run};
 
 #[derive(Default, Clone, Debug)]
 pub struct History {
-    runs: Vec<Run>,
+    runs: Vec<Arc<Run>>,
     index: HashMap<String, usize>,
     /// Bumped on every change, so a screen knows when to rebuild its rows.
     revision: u64,
@@ -66,16 +67,17 @@ impl History {
     }
 
     pub fn get(&self, id: &str) -> Option<&Run> {
-        self.index.get(id).map(|&i| &self.runs[i])
+        self.index.get(id).map(|&i| self.runs[i].as_ref())
     }
 
-    pub fn runs(&self) -> &[Run] {
+    /// Newest first. Shared, so a screen can hold its rows without copying them.
+    pub fn runs(&self) -> &[Arc<Run>] {
         &self.runs
     }
 
     /// Replaces everything with a full reading.
     pub fn replace(&mut self, runs: Vec<Run>) {
-        self.runs = runs;
+        self.runs = runs.into_iter().map(Arc::new).collect();
         self.reorder();
     }
 
@@ -85,13 +87,13 @@ impl History {
         let mut added = false;
         for run in runs {
             match self.index.get(&run.id) {
-                Some(&i) if self.runs[i] == *run => {}
+                Some(&i) if *self.runs[i] == *run => {}
                 Some(&i) => {
-                    self.runs[i] = run.clone();
+                    self.runs[i] = Arc::new(run.clone());
                     changed = true;
                 }
                 None => {
-                    self.runs.push(run.clone());
+                    self.runs.push(Arc::new(run.clone()));
                     added = true;
                 }
             }
@@ -131,7 +133,8 @@ mod tests {
     use super::*;
 
     fn run(id: &str, requested: f64, state: &str) -> Run {
-        serde_json::from_str(&format!(r#"{{"id":"{id}","state":"{state}","requested":{requested},"label":"test","code":{{"repo":"forjen"}}}}"#)).unwrap()
+        serde_json::from_str(&format!(r#"{{"id":"{id}","state":"{state}","requested":{requested},"label":"test","code":{{"repo":"forjen"}}}}"#))
+            .unwrap()
     }
 
     #[test]

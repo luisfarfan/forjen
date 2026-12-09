@@ -41,6 +41,60 @@ pub trait Gateway: Send + Sync {
     fn follow(&self, request: &Request, cancel: &CancelToken, on_line: &mut dyn FnMut(&str) -> Flow) -> Result<Option<i32>, Problem>;
 }
 
+/// A shared gateway is a gateway: the desktop holds the binary (or a recording) behind one.
+impl<G: Gateway + ?Sized> Gateway for std::sync::Arc<G> {
+    fn ask(&self, request: &Request, cancel: &CancelToken) -> Result<Answer, Problem> {
+        (**self).ask(request, cancel)
+    }
+
+    fn follow(&self, request: &Request, cancel: &CancelToken, on_line: &mut dyn FnMut(&str) -> Flow) -> Result<Option<i32>, Problem> {
+        (**self).follow(request, cancel, on_line)
+    }
+}
+
+/// The client the desktop holds: any gateway behind it.
+pub type Shared = Client<std::sync::Arc<dyn Gateway>>;
+
+/// Answers recorded from a real `forjen`, by command line: tests and demonstrations without a binary.
+/// A request with no recording is refused (exit 2), as a FORJEN that does not know it would.
+#[derive(Default)]
+pub struct Recording {
+    answers: std::collections::HashMap<String, Answer>,
+}
+
+impl Recording {
+    /// Records `stdout` with exit `code` for the request whose arguments are `args`, joined by spaces.
+    pub fn answer(mut self, args: &str, code: i32, stdout: &str) -> Self {
+        self.answers.insert(args.to_owned(), Answer { code: Some(code), stdout: stdout.as_bytes().to_vec(), stderr: Vec::new() });
+        self
+    }
+
+    fn find(&self, request: &Request) -> Result<Answer, Problem> {
+        let args = request.argv().map_err(Problem::Unreadable)?.join(" ");
+        Ok(self.answers.get(&args).cloned().unwrap_or_else(|| Answer {
+            code: Some(2),
+            stdout: Vec::new(),
+            stderr: format!("not recorded: {args}").into_bytes(),
+        }))
+    }
+}
+
+impl Gateway for Recording {
+    fn ask(&self, request: &Request, _: &CancelToken) -> Result<Answer, Problem> {
+        self.find(request)
+    }
+
+    fn follow(&self, request: &Request, _: &CancelToken, on_line: &mut dyn FnMut(&str) -> Flow) -> Result<Option<i32>, Problem> {
+        let answer = self.find(request)?;
+        for line in String::from_utf8_lossy(&answer.stdout).lines() {
+            if on_line(line) == Flow::Stop {
+                break;
+            }
+        }
+        Ok(answer.code)
+    }
+}
+
 /// Where the `forjen` binary is. A desktop app does not inherit the shell's `PATH`, so the usual places
 /// are looked at too.
 pub fn locate_binary(configured: Option<&Path>) -> Option<PathBuf> {
@@ -175,7 +229,13 @@ impl<G: Gateway> Client<G> {
     }
 
     /// Follows a running run's log until it ends or `cancel` is set.
-    pub fn follow_log(&self, machine: &Machine, run: &str, cancel: &CancelToken, on_record: &mut dyn FnMut(LogRecord) -> Flow) -> Result<Option<i32>, Problem> {
+    pub fn follow_log(
+        &self,
+        machine: &Machine,
+        run: &str,
+        cancel: &CancelToken,
+        on_record: &mut dyn FnMut(LogRecord) -> Flow,
+    ) -> Result<Option<i32>, Problem> {
         let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail: 0, follow: true };
         self.gateway.follow(&request, cancel, &mut |line| parse_log_line(line).map_or(Flow::Continue, &mut *on_record))
     }
@@ -225,7 +285,8 @@ impl<G: Gateway> Client<G> {
 
     pub fn proposals(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<Vec<Proposal>, Problem> {
         caps.require("lab-proposal")?;
-        self.get(Request::LabProposals, &[0], "lab-proposal", cancel)
+        let list: crate::model::lab::ProposalList = self.get(Request::LabProposals, &[0], "lab-proposal-list", cancel)?;
+        Ok(list.into_vec())
     }
 
     pub fn pack_lint(&self, caps: &Capabilities, pack: &str, repo: &Path, cancel: &CancelToken) -> Result<PackLint, Problem> {
@@ -240,10 +301,40 @@ impl<G: Gateway> Client<G> {
 
     /// Sends an operation. A refusal is an answer, not an error: it comes back as `rejected`.
     pub fn operate(&self, request: &Request, cancel: &CancelToken) -> Result<OperationAnswer, Problem> {
-        if !request.writes() {
+        if !matches!(request, Request::Operate { .. }) {
             return Err(Problem::Unreadable("not an operation".into()));
         }
         self.get(request.clone(), &[0, 1], "engine-operation", cancel)
+    }
+
+    /// Carries out a confirmed plan: an operation on a queue, or a change FORJEN makes in a repository.
+    pub fn execute(&self, plan: &crate::ops::Plan, cancel: &CancelToken) -> Result<OperationAnswer, Problem> {
+        let request = plan.request();
+        if matches!(request, Request::Operate { .. }) {
+            return self.operate(&request, cancel);
+        }
+        if !request.writes() {
+            return Err(Problem::Unreadable("not a change".into()));
+        }
+        let answer = self.gateway.ask(&request, cancel)?;
+        let text = format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr));
+        let state = if answer.code == Some(0) { "applied" } else { "rejected" };
+        Ok(OperationAnswer {
+            id: plan.id.as_str().into(),
+            action: request.verb().into(),
+            state: state.into(),
+            code: answer.code.map(|c| c.to_string()).unwrap_or_default(),
+            message: text.trim().chars().take(4000).collect(),
+        })
+    }
+
+    /// The full verdict of a repository (runs its approved commands). Pass, fail and unable carry it.
+    pub fn verify(&self, repo: &Path, cancel: &CancelToken) -> Result<VerifyReport, Problem> {
+        self.get(Request::Verify { repo: repo.into() }, &[0, 1, 126], "verify-report", cancel)
+    }
+
+    pub fn mutate(&self, repo: &Path, cancel: &CancelToken) -> Result<forjen_contract::mutation::MutationReport, Problem> {
+        self.get(Request::Mutate { repo: repo.into() }, &[0, 1, 126], "mutation-report", cancel)
     }
 }
 

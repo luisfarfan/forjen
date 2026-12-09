@@ -16,6 +16,7 @@ pub struct Entry {
     pub id: String,
     /// `confirmed` before it is sent; `answered` or `failed` after.
     pub phase: String,
+    /// The machine, or the repository, it acts on.
     pub machine: String,
     pub action: String,
     #[serde(default)]
@@ -29,6 +30,20 @@ pub struct Entry {
     pub state: String,
     #[serde(default)]
     pub message: String,
+}
+
+impl Entry {
+    /// The operation again, under the same identifier, for a queue operation whose answer was lost.
+    /// Changes to a repository are not sent again from the record: they are planned anew.
+    pub fn resend(&self) -> Option<crate::request::Request> {
+        use crate::request::{Action, Machine, OperationId, Request};
+        let action = [Action::Cancel, Action::Withdraw, Action::Suspend, Action::Continue, Action::Priority, Action::Pause, Action::Resume]
+            .into_iter()
+            .find(|a| a.as_str() == self.action)?;
+        let machine = if self.machine == "local" { Machine::Local } else { Machine::remote(&self.machine)? };
+        let id = OperationId::parse(&self.id)?;
+        Some(Request::Operate { machine, action, run: self.run.clone(), id, params: self.params.clone() })
+    }
 }
 
 pub struct Audit {
@@ -49,7 +64,8 @@ impl Audit {
         &self.path
     }
 
-    fn append(&self, entry: &Entry) -> Result<(), String> {
+    /// Appends one entry, durably.
+    pub fn record(&self, entry: &Entry) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -64,10 +80,10 @@ impl Audit {
             at: epoch_now(),
             id: plan.id.as_str().to_owned(),
             phase: phase.into(),
-            machine: plan.machine.name().into(),
-            action: plan.action.as_str().into(),
-            run: plan.run.clone(),
-            params: plan.params.clone(),
+            machine: plan.request().target(),
+            action: plan.request().verb().into(),
+            run: plan.run().map(str::to_owned),
+            params: plan.params(),
             title: plan.title.clone(),
             state: state.into(),
             message: message.into(),
@@ -76,15 +92,15 @@ impl Audit {
 
     /// Written before the operation is sent: if this fails, nothing is sent.
     pub fn confirmed(&self, plan: &Plan) -> Result<(), String> {
-        self.append(&Self::entry(plan, "confirmed", "", ""))
+        self.record(&Self::entry(plan, "confirmed", "", ""))
     }
 
     pub fn answered(&self, plan: &Plan, state: &str, message: &str) -> Result<(), String> {
-        self.append(&Self::entry(plan, "answered", state, message))
+        self.record(&Self::entry(plan, "answered", state, message))
     }
 
     pub fn failed(&self, plan: &Plan, message: &str) -> Result<(), String> {
-        self.append(&Self::entry(plan, "failed", "", message))
+        self.record(&Self::entry(plan, "failed", "", message))
     }
 
     /// Every entry, oldest first. A damaged line is skipped, never fatal.
@@ -124,6 +140,7 @@ mod tests {
         assert_eq!(lost.len(), 1);
         assert_eq!(lost[0].id, second.id.as_str());
         assert_eq!(audit.entries().len(), 4);
+        assert_eq!(lost[0].resend(), Some(second.request()), "sent again under the same identifier");
     }
 
     #[test]

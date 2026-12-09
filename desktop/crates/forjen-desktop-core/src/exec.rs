@@ -195,7 +195,12 @@ pub fn stream(spec: &Spec, cancel: &CancelToken, mut on_line: impl FnMut(&str) -
     outcome
 }
 
-fn pump(child: &mut Child, cancel: &CancelToken, lines: &mpsc::Receiver<String>, on_line: &mut impl FnMut(&str) -> Flow) -> Result<Option<i32>, ExecError> {
+fn pump(
+    child: &mut Child,
+    cancel: &CancelToken,
+    lines: &mpsc::Receiver<String>,
+    on_line: &mut impl FnMut(&str) -> Flow,
+) -> Result<Option<i32>, ExecError> {
     loop {
         if cancel.is_cancelled() {
             stop(child);

@@ -1,0 +1,81 @@
+//! ⌘K: one search over the screens, the projects and the runs already read. It searches what is in
+//! memory; it never asks FORJEN anything.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use forjen_desktop_core::fmt;
+use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
+use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
+use gpui_kit::*;
+
+use crate::actions::{Module, Navigate, OpenProject, OpenRun};
+use crate::hub::Hub;
+
+fn screens() -> CommandGroup {
+    CommandGroup::new()
+        .label("Screens")
+        .items(Module::ALL.iter().map(|m| CommandItem::new().label(m.title()).icon(m.icon()).action(Box::new(Navigate(*m)))))
+}
+
+fn projects(hub: &Hub) -> CommandGroup {
+    let items: Vec<CommandItem> = hub
+        .projects()
+        .into_iter()
+        .filter_map(|p| {
+            let root = p.root()?.clone();
+            Some(
+                CommandItem::new()
+                    .label(p.name.clone())
+                    .icon(IconName::Folder)
+                    .keywords([root.display().to_string()])
+                    .action(Box::new(OpenProject(root.display().to_string()))),
+            )
+        })
+        .take(200)
+        .collect();
+    CommandGroup::new().label("Projects").items(items)
+}
+
+/// The most recent runs of every history read, searchable by id, repository, branch, agent and labels.
+fn runs(hub: &Hub) -> CommandGroup {
+    let mut items = Vec::new();
+    for (machine, hist) in hub.histories.iter() {
+        for run in hist.history.runs().iter().take(400) {
+            let label = format!("{} · {} · {} · {}", run.label, fmt::short_id(&run.id), run.state_text(), machine.name());
+            let mut keywords = vec![run.id.clone(), run.code.repo.clone(), run.code.branch.clone(), run.requester.name.clone()];
+            keywords.extend(run.requester.labels.values().cloned());
+            items.push(
+                CommandItem::new()
+                    .label(label)
+                    .icon(IconName::SquareTerminal)
+                    .keywords(keywords)
+                    .action(Box::new(OpenRun { machine: machine.name().to_owned(), id: run.id.clone() })),
+            );
+        }
+    }
+    CommandGroup::new().label("Runs").items(items)
+}
+
+pub fn open(hub: &Entity<Hub>, window: &mut Window, cx: &mut App) {
+    let state = cx.new(|cx| CommandState::new(window, cx));
+    let hub = hub.clone();
+    let focus_on_mount = Rc::new(Cell::new(true));
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if focus_on_mount.replace(false) {
+            let state = state.clone();
+            window.defer(cx, move |window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+        }
+        let h = hub.read(cx);
+        let command = Command::new(&state)
+            .bordered(false)
+            .rounded(cx.theme().radius_lg)
+            .placeholder("Search screens, projects and runs…")
+            .min_h(px(360.))
+            .max_h(px(420.))
+            .group(screens())
+            .group(projects(h))
+            .group(runs(h));
+        dialog.close_button(false).p_0().w(px(640.)).child(command)
+    });
+}

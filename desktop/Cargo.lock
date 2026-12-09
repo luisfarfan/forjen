@@ -1963,9 +1963,13 @@ dependencies = [
 name = "forjen-desktop"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "forjen-contract",
  "forjen-desktop-core",
  "gpui-kit",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

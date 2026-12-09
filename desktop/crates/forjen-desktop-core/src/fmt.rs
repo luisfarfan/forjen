@@ -19,7 +19,13 @@ pub fn opt_seconds(value: Option<f64>) -> String {
 }
 
 pub fn megabytes(value: u64) -> String {
-    if value >= 10 * 1024 { format!("{:.0} GB", value as f64 / 1024.0) } else if value >= 1024 { format!("{:.1} GB", value as f64 / 1024.0) } else { format!("{value} MB") }
+    if value >= 10 * 1024 {
+        format!("{:.0} GB", value as f64 / 1024.0)
+    } else if value >= 1024 {
+        format!("{:.1} GB", value as f64 / 1024.0)
+    } else {
+        format!("{value} MB")
+    }
 }
 
 pub fn opt_megabytes(value: Option<u64>) -> String {

@@ -57,6 +57,8 @@ pub struct Day {
     pub oom: usize,
     pub machine_failures: usize,
     pub observed: usize,
+    /// The history read reaches back past the window: the counts are whole. When false they are a floor.
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,13 +87,31 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
     }
     for run in s.active.iter().filter(|r| r.state.known() == Some(forjen_contract::run::RunState::Orphaned)) {
         let target = Target::Run { machine: name.to_owned(), id: run.id.clone() };
-        alerts.push(alert(Level::Critical, name, format!("Orphaned run {}", run.label), "Its supervisor is gone and its processes are still there.", target));
+        alerts.push(alert(
+            Level::Critical,
+            name,
+            format!("Orphaned run {}", run.label),
+            "Its supervisor is gone and its processes are still there.",
+            target,
+        ));
     }
     if s.pending_cleanup() > 0 {
-        alerts.push(alert(Level::Attention, name, "Cleanup pending", format!("{} run(s) left something that could not be removed or proven theirs.", s.pending_cleanup()), at()));
+        alerts.push(alert(
+            Level::Attention,
+            name,
+            "Cleanup pending",
+            format!("{} run(s) left something that could not be removed or proven theirs.", s.pending_cleanup()),
+            at(),
+        ));
     }
     if !s.queue.foreign.is_empty() {
-        alerts.push(alert(Level::Attention, name, "Another FORJEN queue on this machine", format!("{} run(s) of another queue: admission does not count them.", s.queue.foreign.len()), at()));
+        alerts.push(alert(
+            Level::Attention,
+            name,
+            "Another FORJEN queue on this machine",
+            format!("{} run(s) of another queue: admission does not count them.", s.queue.foreign.len()),
+            at(),
+        ));
     }
     alerts
 }
@@ -102,7 +122,15 @@ fn machine_health(name: &str, source: &Source<Snapshot>, now: f64, alerts: &mut 
         if source.problem().is_some() {
             alerts.push(alert(Level::Attention, name, format!("No answer from {name}"), detail, Target::Machine(name.to_owned())));
         }
-        return MachineHealth { name: name.to_owned(), level: Level::Unknown, running: None, waiting: None, memory_used: None, slots: None, paused: None };
+        return MachineHealth {
+            name: name.to_owned(),
+            level: Level::Unknown,
+            running: None,
+            waiting: None,
+            memory_used: None,
+            slots: None,
+            paused: None,
+        };
     };
     let mine = snapshot_alerts(name, s, now);
     let mut level = mine.iter().map(|a| a.level).max().unwrap_or(Level::Ok);
@@ -140,6 +168,8 @@ pub fn day(history: &History, now: f64) -> Day {
         d.machine_failures += usize::from(run.machine_failure());
         d.observed += usize::from(run.provenance == crate::model::run::Provenance::Observed);
     }
+    // Only a run older than the window proves that none in it was left out of the reading.
+    d.complete = d.total < history.len();
     d
 }
 
@@ -150,14 +180,26 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
     let day = local_history.map(|h| day(h, now));
     if let Some(d) = &day {
         if d.oom > 0 {
-            alerts.push(alert(Level::Critical, "local", format!("{} run(s) killed for memory today", d.oom), "The kernel reported killing them (class oom-confirmed).", Target::Executions));
+            alerts.push(alert(
+                Level::Critical,
+                "local",
+                format!("{} run(s) killed for memory in the last 24 h", d.oom),
+                "The kernel reported killing them (class oom-confirmed).",
+                Target::Executions,
+            ));
         }
         let other = d.machine_failures.saturating_sub(d.oom);
         if other > 0 {
-            alerts.push(alert(Level::Attention, "local", format!("{other} machine failure(s) today"), "Infrastructure, admission or an unexplained kill: worth retrying.", Target::Executions));
+            alerts.push(alert(
+                Level::Attention,
+                "local",
+                format!("{other} machine failure(s) in the last 24 h"),
+                "Infrastructure, admission or an unexplained kill: worth retrying.",
+                Target::Executions,
+            ));
         }
     }
-    alerts.sort_by(|a, b| b.level.cmp(&a.level));
+    alerts.sort_by_key(|a| std::cmp::Reverse(a.level));
     let level = healths.iter().map(|h| h.level).chain(alerts.iter().map(|a| a.level)).max().unwrap_or(Level::Unknown);
     Overview { level, alerts, machines: healths, day }
 }
@@ -165,6 +207,21 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reading_that_ends_inside_the_day_is_a_floor() {
+        let now = 1_000_000.0;
+        let run = |id: &str, at: f64| -> crate::model::run::Run {
+            serde_json::from_value(serde_json::json!({"id": id, "state": "passed", "requested": at})).unwrap()
+        };
+        let mut h = History::default();
+        h.replace(vec![run("a", now - 10.0), run("b", now - 20.0)]);
+        assert!(!day(&h, now).complete);
+        h.replace(vec![run("a", now - 10.0), run("b", now - 100_000.0)]);
+        let d = day(&h, now);
+        assert!(d.complete);
+        assert_eq!(d.total, 1);
+    }
     use crate::source::Problem;
     use std::time::SystemTime;
 

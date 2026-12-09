@@ -5,8 +5,10 @@
 use forjen_contract::run::RunState;
 use serde_json::{Value, json};
 
+use std::path::Path;
+
 use crate::model::run::{Named, Run};
-use crate::request::{Action, Machine, OperationId, Request};
+use crate::request::{Action, AdoptionMode, Machine, OperationId, Request};
 
 /// How hard an operation is to take back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,22 +22,36 @@ pub enum Reversibility {
 /// An operation ready to be shown for confirmation. Nothing has been sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    pub machine: Machine,
-    pub action: Action,
-    pub run: Option<String>,
-    pub params: Value,
+    /// The key of the operation: sent to the queue (idempotency) and used in the desktop's record.
     pub id: OperationId,
+    request: Request,
     pub title: String,
     /// What will happen, in a sentence.
     pub effect: String,
     /// How to take it back, or why it cannot be.
     pub undo: String,
     pub reversibility: Reversibility,
+    /// What FORJEN itself said it would do (a dry run), when it can say it.
+    pub preview: Option<String>,
 }
 
 impl Plan {
     pub fn request(&self) -> Request {
-        Request::Operate { machine: self.machine.clone(), action: self.action, run: self.run.clone(), id: self.id.clone(), params: self.params.clone() }
+        self.request.clone()
+    }
+
+    pub fn run(&self) -> Option<&str> {
+        match &self.request {
+            Request::Operate { run, .. } => run.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn params(&self) -> Value {
+        match &self.request {
+            Request::Operate { params, .. } => params.clone(),
+            _ => Value::Null,
+        }
     }
 
     /// The exact command the desktop will run, for the preview.
@@ -105,7 +121,9 @@ pub fn plan_for_run(machine: &Machine, run: &Run, action: Action, priority: Opti
             Reversibility::Reversible,
             Value::Null,
         ),
-        Action::Continue => (format!("Continue {name}"), format!("Lets {name} go on {on}."), "Suspend it again.".to_owned(), Reversibility::Reversible, Value::Null),
+        Action::Continue => {
+            (format!("Continue {name}"), format!("Lets {name} go on {on}."), "Suspend it again.".to_owned(), Reversibility::Reversible, Value::Null)
+        }
         Action::Priority => {
             let (word, level) = priority.and_then(priority_level).ok_or("priority must be low, normal, high or urgent")?;
             (
@@ -118,7 +136,9 @@ pub fn plan_for_run(machine: &Machine, run: &Run, action: Action, priority: Opti
         }
         Action::Pause | Action::Resume => return Err("not an operation on a run".into()),
     };
-    Ok(Plan { machine: machine.clone(), action, run: Some(run.id.clone()), params, id: OperationId::generate(), title, effect, undo, reversibility })
+    let id = OperationId::generate();
+    let request = Request::Operate { machine: machine.clone(), action, run: Some(run.id.clone()), id: id.clone(), params };
+    Ok(Plan { id, request, title, effect, undo, reversibility, preview: None })
 }
 
 /// Plans holding or releasing new admissions on a machine.
@@ -137,7 +157,43 @@ pub fn plan_for_queue(machine: &Machine, action: Action, minutes: Option<u32>) -
         Action::Resume => (format!("Resume the queue on {on}"), format!("Admits new runs on {on} again."), "Pause it again.".to_owned(), Value::Null),
         _ => return Err("not an operation on a queue".into()),
     };
-    Ok(Plan { machine: machine.clone(), action, run: None, params, id: OperationId::generate(), title, effect, undo, reversibility: Reversibility::Reversible })
+    let id = OperationId::generate();
+    let request = Request::Operate { machine: machine.clone(), action, run: None, id: id.clone(), params };
+    Ok(Plan { id, request, title, effect, undo, reversibility: Reversibility::Reversible, preview: None })
+}
+
+/// Plans adopting FORJEN in a repository, from the plan `forjen init --dry-run` printed for it.
+pub fn plan_adoption(repo: &Path, mode: AdoptionMode, dry_run: &str) -> Plan {
+    let name = repo.file_name().map_or_else(|| repo.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let effect = match mode {
+        AdoptionMode::Local => {
+            format!("Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).")
+        }
+        AdoptionMode::Versioned => format!("Writes FORJEN's files into {name}, with forjen.toml in the repository: commit it to share it."),
+    };
+    Plan {
+        id: OperationId::generate(),
+        request: Request::Init { repo: repo.to_path_buf(), mode },
+        title: format!("Adopt FORJEN in {name} ({} mode)", mode.as_str()),
+        effect,
+        undo: "Rollback undoes the last change FORJEN made here; a file changed since is left alone.".into(),
+        reversibility: Reversibility::Reversible,
+        preview: Some(dry_run.trim().to_owned()),
+    }
+}
+
+/// Plans undoing the last change FORJEN made to a working tree.
+pub fn plan_rollback(repo: &Path) -> Plan {
+    let name = repo.file_name().map_or_else(|| repo.display().to_string(), |n| n.to_string_lossy().into_owned());
+    Plan {
+        id: OperationId::generate(),
+        request: Request::Rollback { repo: repo.to_path_buf() },
+        title: format!("Roll back FORJEN's last change in {name}"),
+        effect: "Restores the files FORJEN last wrote here to what they were; files changed since are left alone.".into(),
+        undo: "Apply the change again (adopt or update).".into(),
+        reversibility: Reversibility::Reversible,
+        preview: None,
+    }
 }
 
 #[cfg(test)]
@@ -176,7 +232,7 @@ mod tests {
     #[test]
     fn a_priority_plan_carries_its_level() {
         let plan = plan_for_run(&Machine::Remote("legion".into()), &run("queued"), Action::Priority, Some("high")).unwrap();
-        assert_eq!(plan.params, json!({"level": 1}));
+        assert_eq!(plan.params(), json!({"level": 1}));
         assert!(plan.command_line().ends_with("--remote legion"));
     }
 
@@ -185,6 +241,15 @@ mod tests {
         let a = plan_for_queue(&Machine::Local, Action::Pause, Some(30)).unwrap();
         let b = plan_for_queue(&Machine::Local, Action::Pause, Some(30)).unwrap();
         assert_ne!(a.id, b.id);
-        assert_eq!(a.params, json!({"minutes": 30}));
+        assert_eq!(a.params(), json!({"minutes": 30}));
+    }
+
+    #[test]
+    fn adoption_is_planned_from_forjen_s_own_dry_run() {
+        let plan = plan_adoption(Path::new("/w/app"), AdoptionMode::Local, "Plan for /w/app:\n  create forjen.toml\n");
+        assert!(plan.request().writes());
+        assert_eq!(plan.command_line(), "forjen -C /w/app init --yes --mode local");
+        assert!(plan.preview.as_deref().unwrap().contains("forjen.toml"));
+        assert_eq!(plan_rollback(Path::new("/w/app")).command_line(), "forjen -C /w/app rollback");
     }
 }

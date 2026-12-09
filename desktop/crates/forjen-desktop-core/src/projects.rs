@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::model::run::{Outcome, Run};
 
@@ -43,7 +44,7 @@ fn name_of(path: &std::path::Path) -> String {
 }
 
 /// Builds the list from histories (machine name, runs) and the folders added by hand.
-pub fn discover(histories: &[(&str, &[Run])], added: &[PathBuf]) -> Vec<Project> {
+pub fn discover(histories: &[(&str, &[Arc<Run>])], added: &[PathBuf]) -> Vec<Project> {
     let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
     for (machine, runs) in histories {
         for run in runs.iter().filter(|r| !r.code.repo.is_empty()) {
@@ -96,13 +97,17 @@ mod tests {
     use super::*;
 
     fn run(repo: &str, worktree: &str, at: f64, state: &str) -> Run {
-        serde_json::from_str(&format!(r#"{{"id":"ab{at}","state":"{state}","requested":{at},"code":{{"repo":"{repo}","worktree":"{worktree}"}}}}"#)).unwrap()
+        serde_json::from_str(&format!(r#"{{"id":"ab{at}","state":"{state}","requested":{at},"code":{{"repo":"{repo}","worktree":"{worktree}"}}}}"#))
+            .unwrap()
     }
 
     #[test]
     fn projects_come_from_the_history_and_from_hand() {
-        let local = vec![run("forjen", "/w/forjen", 10.0, "passed"), run("forjen", "/w/forjen-b", 20.0, "failed"), run("api", "/w/api", 5.0, "passed")];
-        let legion = vec![run("api", "/l/api", 30.0, "passed")];
+        let local: Vec<Arc<Run>> =
+            [run("forjen", "/w/forjen", 10.0, "passed"), run("forjen", "/w/forjen-b", 20.0, "failed"), run("api", "/w/api", 5.0, "passed")]
+                .map(Arc::new)
+                .into();
+        let legion = vec![Arc::new(run("api", "/l/api", 30.0, "passed"))];
         let projects = discover(&[("local", &local), ("legion", &legion)], &[PathBuf::from("/w/new-thing")]);
         let names: Vec<&str> = projects.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["api", "forjen", "new-thing"]);

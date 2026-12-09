@@ -122,3 +122,28 @@ fn a_repository_reads_as_check_and_static_verify_reports() {
     assert!(matches!(verdict.verdict, forjen_contract::report::Verdict::Pass | forjen_contract::report::Verdict::Unable), "{verdict:?}");
     assert!(!repo.path().join("forjen.toml").exists(), "a plan writes nothing");
 }
+
+/// The improvement lab's documents, against a FORJEN 0.4.0 binary named by `FORJEN_DESKTOP_LAB_BIN`, with
+/// a `FORJEN_HOME` and a queue of their own. Skipped without one: 0.4.0 is not released yet.
+#[test]
+fn the_lab_documents_parse_as_forjen_0_4_writes_them() {
+    let Some(binary) = std::env::var_os("FORJEN_DESKTOP_LAB_BIN").map(PathBuf::from) else {
+        eprintln!("FORJEN_DESKTOP_LAB_BIN not set: lab contract not run");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let queue = tempfile::tempdir().unwrap();
+    let env = vec![
+        ("FORJEN_HOME".to_owned(), home.path().to_string_lossy().into_owned()),
+        ("FORJEN_ISOLATED_ENGINE".to_owned(), queue.path().to_string_lossy().into_owned()),
+    ];
+    let client = Client::new(Cli { binary, env });
+    let cancel = CancelToken::new();
+    let caps = client.capabilities(&cancel).unwrap();
+    assert!(caps.lab(), "a 0.4.0 binary lists the lab's schemas: {caps:?}");
+    let report = client.lab_report(&caps, 7, &cancel).unwrap();
+    assert!(report.from <= report.to);
+    let perf = client.perf_report(&caps, 7, &cancel).unwrap();
+    assert!(perf.from <= perf.to);
+    assert!(client.proposals(&caps, &cancel).unwrap().is_empty(), "a fresh FORJEN_HOME has no proposals");
+}

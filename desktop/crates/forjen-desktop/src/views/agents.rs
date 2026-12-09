@@ -1,0 +1,108 @@
+//! Agents: who asks FORJEN for work, what it cost and how it went. With the improvement lab (0.4.0) it
+//! reads sessions, models and tokens from the lab's report; without it, only what the history of runs
+//! records about each requester, and it says that tokens are not known.
+
+use std::collections::BTreeMap;
+
+use forjen_desktop_core::fmt;
+use forjen_desktop_core::model::lab::{LabReport, Usage};
+use forjen_desktop_core::model::run::Outcome;
+use forjen_desktop_core::request::Machine;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::hub::Hub;
+use crate::ui::{self, Tone};
+
+pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
+    v_flex()
+        .gap_5()
+        .p_6()
+        .child(ui::header("Agents", "Sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.", cx))
+        .child(match hub.lab.report.value() {
+            Some(r) => lab(r, cx).into_any_element(),
+            None => v_flex().gap_3().child(ui::source(&hub.lab.report, cx, |_| div().into_any_element())).into_any_element(),
+        })
+        .child(ui::section("Runs per requester (history of this machine)", cx))
+        .child(requesters(hub, cx))
+}
+
+fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
+    let t = &r.totals;
+    v_flex()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .flex_wrap()
+                .child(ui::stat("Sessions", t.sessions.to_string(), format!("{} days read", ((r.to - r.from) / 86_400.0).round()), Tone::Muted, cx))
+                .child(ui::stat("Tokens", fmt::count(t.tokens.total()), format!("{} cache read", fmt::count(t.tokens.cache_read)), Tone::Muted, cx))
+                .child(ui::stat("Verifications", t.verifications.to_string(), format!("{} runs · {} commands", t.runs, t.commands), Tone::Muted, cx))
+                .child(ui::stat(
+                    "Tool errors",
+                    t.tool_errors.to_string(),
+                    "reported by the agents' own logs",
+                    if t.tool_errors > 0 { Tone::Warn } else { Tone::Muted },
+                    cx,
+                )),
+        )
+        .child(usage_table("Models", &r.models, cx))
+        .when(!r.not_seen.is_empty(), |this| this.children(ui::unknowns(&r.not_seen, cx)))
+        .child(ui::muted(format!("Sources read: {}", r.sources.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ")), cx))
+}
+
+pub fn usage_table(title: &str, rows: &[Usage], cx: &App) -> impl IntoElement {
+    ui::card(cx)
+        .child(ui::card_title(title.to_owned(), cx))
+        .when(rows.is_empty(), |this| this.child(ui::muted("None seen in the period.", cx)))
+        .children(rows.iter().map(|u| {
+            let version = if u.version.is_empty() { String::new() } else { format!(" {}", u.version) };
+            ui::kv(
+                format!("{}{version}", u.name),
+                format!("{} sessions · {} uses · {} tokens · {} in trouble", u.sessions, u.invocations, fmt::count(u.tokens.total()), u.troubled),
+                cx,
+            )
+        }))
+}
+
+#[derive(Default)]
+struct Tally {
+    runs: u32,
+    failed: u32,
+    machine: u32,
+    seconds: f64,
+    kind: String,
+}
+
+fn requesters(hub: &Hub, cx: &App) -> AnyElement {
+    let Some(h) = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()) else {
+        return ui::muted("The local history is not read yet.", cx).into_any_element();
+    };
+    let mut by: BTreeMap<String, Tally> = BTreeMap::new();
+    for run in h.history.runs() {
+        let key = if run.requester.name.is_empty() { run.requester.kind.clone() } else { run.requester.name.clone() };
+        let t = by.entry(key).or_default();
+        t.kind.clone_from(&run.requester.kind);
+        t.runs += 1;
+        t.seconds += run.run_seconds;
+        if run.outcome() == Outcome::Failed {
+            t.failed += 1;
+        }
+        if run.machine_failure() {
+            t.machine += 1;
+        }
+    }
+    let mut rows: Vec<_> = by.into_iter().collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1.runs));
+    ui::card(cx)
+        .child(ui::muted(format!("Over the {} runs read. Tokens are not in the run history.", fmt::count(h.history.len() as u64)), cx))
+        .children(rows.iter().take(25).map(|(name, t)| {
+            ui::kv(
+                format!("{name} ({})", if t.kind.is_empty() { fmt::UNKNOWN } else { &t.kind }),
+                format!("{} runs · {} failed · {} machine failures · {} running", t.runs, t.failed, t.machine, fmt::seconds(t.seconds)),
+                cx,
+            )
+        }))
+        .into_any_element()
+}

@@ -267,9 +267,34 @@ pub struct Proposal {
     pub removes: Vec<String>,
 }
 
+/// `forjen lab proposals --json`: a bare array in early 0.4.0 builds, `{"schema":1,"proposals":[…]}`
+/// (schema `lab-proposal-list`) since. Both are read.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ProposalList {
+    Bare(Vec<Proposal>),
+    Listed { proposals: Vec<Proposal> },
+}
+
+impl ProposalList {
+    pub fn into_vec(self) -> Vec<Proposal> {
+        match self {
+            ProposalList::Bare(list) | ProposalList::Listed { proposals: list } => list,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proposals_are_read_bare_or_listed() {
+        let one = r#"{"id":"p1","pack":"core","kind":"modify","state":"proposed"}"#;
+        let bare: ProposalList = serde_json::from_str(&format!("[{one}]")).unwrap();
+        let listed: ProposalList = serde_json::from_str(&format!(r#"{{"schema":1,"proposals":[{one}]}}"#)).unwrap();
+        assert_eq!(bare.into_vec(), listed.into_vec());
+    }
 
     #[test]
     fn an_association_is_never_read_as_measured() {

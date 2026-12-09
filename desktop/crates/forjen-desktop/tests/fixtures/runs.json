@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "runs": [
+    {
+      "id": "f6bc4f9b97951993d03ba48a6b90886e",
+      "origin": "demo-host",
+      "kind": "supervised",
+      "state": "failed",
+      "class": "code",
+      "cleanup": "none",
+      "label": "lint",
+      "profile": "light",
+      "attempt": 1,
+      "exit_code": 3,
+      "requested": 1796781114.41525,
+      "admitted": 1796781114.428893,
+      "started": 1796781114.436931,
+      "ended": 1796781114.628767,
+      "queue_seconds": 0.021680831909179688,
+      "run_seconds": 0.19183611869812012,
+      "priority": 0,
+      "workers": 1,
+      "cancel_requested": false,
+      "cwd": "/work/demo",
+      "code": {
+        "repo": "demo",
+        "worktree": "/work/demo",
+        "commit": "29bea771a4fc34757d89dee733e3c28c7b59767d",
+        "branch": "main",
+        "dirty": false
+      },
+      "requester": {
+        "kind": "agent",
+        "name": "claude-code",
+        "session": "4850c902"
+      },
+      "command": "75344d9c97a0b6a6",
+      "usage": {
+        "peak_rss_mb": 0,
+        "cpu_seconds": 0.0,
+        "peak_processes": 0
+      },
+      "log": "kept",
+      "log_bytes": 21,
+      "forjen": "0.3.0"
+    },
+    {
+      "id": "b9500013926be424a19624cad57704b7",
+      "origin": "demo-host",
+      "kind": "supervised",
+      "state": "passed",
+      "cleanup": "none",
+      "label": "unit-tests",
+      "profile": "light",
+      "attempt": 1,
+      "exit_code": 0,
+      "requested": 1796781114.061548,
+      "admitted": 1796781114.074891,
+      "started": 1796781114.081935,
+      "ended": 1796781114.2684,
+      "queue_seconds": 0.020386934280395508,
+      "run_seconds": 0.18646502494812012,
+      "priority": 0,
+      "workers": 1,
+      "cancel_requested": false,
+      "cwd": "/work/demo",
+      "code": {
+        "repo": "demo",
+        "worktree": "/work/demo",
+        "commit": "29bea771a4fc34757d89dee733e3c28c7b59767d",
+        "branch": "main",
+        "dirty": false
+      },
+      "requester": {
+        "kind": "agent",
+        "name": "claude-code",
+        "session": "4850c902"
+      },
+      "command": "e65dd5317402b9e8",
+      "usage": {
+        "peak_rss_mb": 0,
+        "cpu_seconds": 0.0,
+        "peak_processes": 0
+      },
+      "log": "kept",
+      "log_bytes": 29,
+      "forjen": "0.3.0"
+    }
+  ]
+}

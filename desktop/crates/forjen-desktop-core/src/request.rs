@@ -117,7 +117,8 @@ fn plain(text: &str) -> bool {
 impl RunFilter {
     fn args(&self) -> Result<Vec<String>, String> {
         let mut args = vec!["runs".into(), "list".into(), "--json".into(), "--limit".into(), self.limit.max(1).to_string()];
-        let pairs = [("--repo", &self.repo), ("--state", &self.state), ("--class", &self.class), ("--check", &self.check), ("--session", &self.session)];
+        let pairs =
+            [("--repo", &self.repo), ("--state", &self.state), ("--class", &self.class), ("--check", &self.check), ("--session", &self.session)];
         for (flag, value) in pairs {
             if let Some(value) = value {
                 if !plain(value) {
@@ -136,6 +137,23 @@ impl RunFilter {
     }
 }
 
+/// Where `init` keeps the profile: in the repository, or beside its git data (shadow mode, nothing in
+/// the history changes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdoptionMode {
+    Local,
+    Versioned,
+}
+
+impl AdoptionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AdoptionMode::Local => "local",
+            AdoptionMode::Versioned => "versioned",
+        }
+    }
+}
+
 /// One question for `forjen`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -146,25 +164,75 @@ pub enum Request {
     RunShow(Machine, String),
     RunExplain(Machine, String),
     /// The last bytes of a run's log, as records (`ms`, `stream`, `text`).
-    RunLogs { machine: Machine, run: String, tail: u64, follow: bool },
-    Operate { machine: Machine, action: Action, run: Option<String>, id: OperationId, params: serde_json::Value },
+    RunLogs {
+        machine: Machine,
+        run: String,
+        tail: u64,
+        follow: bool,
+    },
+    Operate {
+        machine: Machine,
+        action: Action,
+        run: Option<String>,
+        id: OperationId,
+        params: serde_json::Value,
+    },
     /// Read-only facts about a repository (`check-report`).
-    Check { repo: PathBuf, fresh: bool },
+    Check {
+        repo: PathBuf,
+        fresh: bool,
+    },
     /// Quality and policy only; runs none of the project's commands (`verify-report`).
-    VerifyStatic { repo: PathBuf },
+    VerifyStatic {
+        repo: PathBuf,
+    },
     /// The approval state of the repository's commands (`approval`); approves nothing.
-    TrustState { repo: PathBuf },
-    Certified { repo: PathBuf },
+    TrustState {
+        repo: PathBuf,
+    },
+    Certified {
+        repo: PathBuf,
+    },
     /// What `init` would write, without writing it.
-    InitPlan { repo: PathBuf },
-    Doctor { repo: PathBuf },
+    InitPlan {
+        repo: PathBuf,
+    },
+    /// Writes the profile and the agents' files (`--yes`: the person confirmed the plan in the desktop).
+    Init {
+        repo: PathBuf,
+        mode: AdoptionMode,
+    },
+    /// Undoes the last change FORJEN made to that working tree.
+    Rollback {
+        repo: PathBuf,
+    },
+    /// The full verdict: runs the repository's approved commands, through the engine.
+    Verify {
+        repo: PathBuf,
+    },
+    /// Mutation testing of the critical functions the profile declares.
+    Mutate {
+        repo: PathBuf,
+    },
+    Doctor {
+        repo: PathBuf,
+    },
     // 0.4.0 contracts (phase 5): asked only when the binary lists their schemas.
-    LabAnalyze { since_days: u32 },
-    LabPerf { since_days: u32 },
+    LabAnalyze {
+        since_days: u32,
+    },
+    LabPerf {
+        since_days: u32,
+    },
     LabProposals,
     LabProposal(String),
-    PackLint { pack: String, repo: PathBuf },
-    FleetStatus { manifest: PathBuf },
+    PackLint {
+        pack: String,
+        repo: PathBuf,
+    },
+    FleetStatus {
+        manifest: PathBuf,
+    },
 }
 
 /// Limits per kind of answer: a snapshot is small, a history can be large.
@@ -190,6 +258,27 @@ fn name_ok(name: &str) -> Result<String, String> {
 impl Request {
     /// The argument list after the program name.
     pub fn argv(&self) -> Result<Vec<String>, String> {
+        match self {
+            Request::Operate { machine, action, run, id, params } => self.operate_args(machine, *action, run.as_deref(), id, params),
+            Request::LabAnalyze { .. }
+            | Request::LabPerf { .. }
+            | Request::LabProposals
+            | Request::LabProposal(_)
+            | Request::PackLint { .. }
+            | Request::FleetStatus { .. } => self.lab_argv(),
+            Request::Version
+            | Request::Schemas
+            | Request::Snapshot(_)
+            | Request::Runs(..)
+            | Request::RunShow(..)
+            | Request::RunExplain(..)
+            | Request::RunLogs { .. } => self.engine_argv(),
+            _ => self.repo_argv(),
+        }
+    }
+
+    /// The engine's queue and runs.
+    fn engine_argv(&self) -> Result<Vec<String>, String> {
         let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
         Ok(match self {
             Request::Version => words(&["--version"]),
@@ -199,40 +288,58 @@ impl Request {
             Request::RunShow(m, run) => [words(&["runs", "show"]), vec![checked_run(run)?], words(&["--json"]), m.args()].concat(),
             Request::RunExplain(m, run) => [words(&["runs", "explain"]), vec![checked_run(run)?], words(&["--json"]), m.args()].concat(),
             Request::RunLogs { machine, run, tail, follow } => {
-                let mut args = [words(&["runs", "logs"]), vec![checked_run(run)?], words(&["--json", "--tail"]), vec![tail.to_string()]].concat();
-                if *follow {
-                    args.push("--follow".into());
-                }
-                [args, machine.args()].concat()
+                let follow = if *follow { words(&["--follow"]) } else { vec![] };
+                [words(&["runs", "logs"]), vec![checked_run(run)?], words(&["--json", "--tail"]), vec![tail.to_string()], follow, machine.args()]
+                    .concat()
             }
-            Request::Operate { machine, action, run, id, params } => self.operate_args(machine, *action, run.as_deref(), id, params)?,
-            Request::Check { repo, fresh } => {
-                let mut args = [repo_args(repo)?, words(&["check", "--json"])].concat();
-                if *fresh {
-                    args.push("--fresh".into());
-                }
-                args
-            }
-            Request::VerifyStatic { repo } => [repo_args(repo)?, words(&["verify", "--static", "--json"])].concat(),
-            Request::TrustState { repo } => [repo_args(repo)?, words(&["trust", "--json"])].concat(),
-            Request::Certified { repo } => [repo_args(repo)?, words(&["certified", "--json"])].concat(),
-            Request::InitPlan { repo } => [repo_args(repo)?, words(&["init", "--dry-run"])].concat(),
-            Request::Doctor { repo } => [repo_args(repo)?, words(&["doctor"])].concat(),
+            _ => return Err("not an engine request".into()),
+        })
+    }
+
+    /// Requests about one repository: `-C REPO` and the command.
+    fn repo_argv(&self) -> Result<Vec<String>, String> {
+        let (repo, command): (&Path, Vec<&str>) = match self {
+            Request::Check { repo, fresh: false } => (repo, vec!["check", "--json"]),
+            Request::Check { repo, fresh: true } => (repo, vec!["check", "--json", "--fresh"]),
+            Request::VerifyStatic { repo } => (repo, vec!["verify", "--static", "--json"]),
+            Request::TrustState { repo } => (repo, vec!["trust", "--json"]),
+            Request::Certified { repo } => (repo, vec!["certified", "--json"]),
+            Request::InitPlan { repo } => (repo, vec!["init", "--dry-run"]),
+            Request::Init { repo, mode } => (repo, vec!["init", "--yes", "--mode", mode.as_str()]),
+            Request::Rollback { repo } => (repo, vec!["rollback"]),
+            Request::Verify { repo } => (repo, vec!["verify", "--json"]),
+            Request::Mutate { repo } => (repo, vec!["mutate", "--json"]),
+            Request::Doctor { repo } => (repo, vec!["doctor"]),
+            _ => return Err("not a repository request".into()),
+        };
+        Ok([repo_args(repo)?, command.into_iter().map(str::to_owned).collect()].concat())
+    }
+
+    /// The improvement lab and governance (FORJEN 0.4.0).
+    fn lab_argv(&self) -> Result<Vec<String>, String> {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        Ok(match self {
             Request::LabAnalyze { since_days } => [words(&["lab", "analyze", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabPerf { since_days } => [words(&["lab", "perf", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabProposals => words(&["lab", "proposals", "--json"]),
             Request::LabProposal(id) => [words(&["lab", "proposals"]), vec![name_ok(id)?], words(&["--json"])].concat(),
             Request::PackLint { pack, repo } => [repo_args(repo)?, words(&["pack", "lint"]), vec![name_ok(pack)?], words(&["--json"])].concat(),
-            Request::FleetStatus { manifest } => {
-                if !manifest.is_absolute() {
-                    return Err("the manifest must be an absolute path".into());
-                }
+            Request::FleetStatus { manifest } if manifest.is_absolute() => {
                 [words(&["fleet", "status", "--json", "--manifest"]), vec![manifest.to_string_lossy().into_owned()]].concat()
             }
+            Request::FleetStatus { .. } => return Err("the manifest must be an absolute path".into()),
+            _ => return Err("not a lab request".into()),
         })
     }
 
-    fn operate_args(&self, machine: &Machine, action: Action, run: Option<&str>, id: &OperationId, params: &serde_json::Value) -> Result<Vec<String>, String> {
+    fn operate_args(
+        &self,
+        machine: &Machine,
+        action: Action,
+        run: Option<&str>,
+        id: &OperationId,
+        params: &serde_json::Value,
+    ) -> Result<Vec<String>, String> {
         let mut args = vec!["engine".into(), "operate".into(), action.as_str().into(), "--id".into(), id.as_str().into(), "--json".into()];
         match (action.targets_run(), run) {
             (true, Some(run)) => args.extend(["--run".into(), checked_run(run)?]),
@@ -246,9 +353,33 @@ impl Request {
         Ok([args, machine.args()].concat())
     }
 
-    /// Whether the request changes anything. Only operations do; everything else reads.
+    /// Whether the request changes anything: an operation on a queue, or files FORJEN manages in a
+    /// repository. Everything else reads (a verification runs commands, but changes nothing it owns).
     pub fn writes(&self) -> bool {
-        matches!(self, Request::Operate { .. })
+        matches!(self, Request::Operate { .. } | Request::Init { .. } | Request::Rollback { .. })
+    }
+
+    /// What it acts on, for the record: a machine or a repository.
+    pub fn target(&self) -> String {
+        match self {
+            Request::Operate { machine, .. } => machine.name().to_owned(),
+            Request::Init { repo, .. } | Request::Rollback { repo } | Request::Verify { repo } | Request::Mutate { repo } => {
+                repo.display().to_string()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The verb, for the record.
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Request::Operate { action, .. } => action.as_str(),
+            Request::Init { .. } => "init",
+            Request::Rollback { .. } => "rollback",
+            Request::Verify { .. } => "verify",
+            Request::Mutate { .. } => "mutate",
+            _ => "read",
+        }
     }
 
     pub fn timeout(&self) -> Duration {
@@ -258,7 +389,9 @@ impl Request {
             _ => false,
         };
         match self {
+            Request::Verify { .. } | Request::Mutate { .. } => Duration::from_secs(3 * 3600),
             Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => Duration::from_secs(300),
+            Request::Init { .. } | Request::Rollback { .. } => Duration::from_secs(120),
             Request::FleetStatus { .. } | Request::Doctor { .. } => Duration::from_secs(120),
             _ if remote => Duration::from_secs(30),
             _ => Duration::from_secs(15),
@@ -267,7 +400,8 @@ impl Request {
 
     pub fn max_output(&self) -> usize {
         match self {
-            Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => LARGE,
+            Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
+            Request::LabAnalyze { .. } | Request::LabPerf { .. } => LARGE,
             _ => SMALL,
         }
     }
@@ -308,7 +442,8 @@ mod tests {
         let id = OperationId::generate();
         let cancel = Request::Operate { machine: Machine::Local, action: Action::Cancel, run: None, id: id.clone(), params: serde_json::Value::Null };
         assert!(cancel.argv().is_err());
-        let pause = Request::Operate { machine: Machine::Local, action: Action::Pause, run: Some("abcd".into()), id, params: serde_json::Value::Null };
+        let pause =
+            Request::Operate { machine: Machine::Local, action: Action::Pause, run: Some("abcd".into()), id, params: serde_json::Value::Null };
         assert!(pause.argv().is_err());
     }
 
@@ -335,5 +470,9 @@ mod tests {
         assert!(!Request::Snapshot(Machine::Local).writes());
         assert!(!Request::InitPlan { repo: "/r".into() }.writes());
         assert_eq!(Request::InitPlan { repo: "/r".into() }.argv().unwrap(), ["-C", "/r", "init", "--dry-run"]);
+        assert!(!Request::Verify { repo: "/r".into() }.writes());
+        let init = Request::Init { repo: "/r".into(), mode: AdoptionMode::Local };
+        assert!(init.writes());
+        assert_eq!(init.argv().unwrap(), ["-C", "/r", "init", "--yes", "--mode", "local"]);
     }
 }

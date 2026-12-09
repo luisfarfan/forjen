@@ -37,22 +37,20 @@ pub struct Reading<T> {
 }
 
 /// One source, as the screens see it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Source<T> {
     /// Never asked yet.
+    #[default]
     Idle,
     /// Asked; no answer yet and nothing older to show.
     Loading,
     Ready(Reading<T>),
     /// The last good value, kept while the newest attempt failed.
-    Stale { last: Reading<T>, problem: Problem },
+    Stale {
+        last: Reading<T>,
+        problem: Problem,
+    },
     Failed(Problem),
-}
-
-impl<T> Default for Source<T> {
-    fn default() -> Self {
-        Source::Idle
-    }
 }
 
 /// How the screens label a value's age.

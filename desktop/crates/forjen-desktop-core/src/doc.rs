@@ -9,15 +9,23 @@ pub const KNOWN_SCHEMA: u64 = 1;
 pub enum DocError {
     NotJson(String),
     /// The document is newer than this desktop: it must not be read as if it were an older one.
-    Newer { name: &'static str, schema: u64 },
-    Shape { name: &'static str, error: String },
+    Newer {
+        name: &'static str,
+        schema: u64,
+    },
+    Shape {
+        name: &'static str,
+        error: String,
+    },
 }
 
 impl std::fmt::Display for DocError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DocError::NotJson(e) => write!(f, "the answer is not JSON: {e}"),
-            DocError::Newer { name, schema } => write!(f, "{name} schema {schema} is newer than this desktop reads ({KNOWN_SCHEMA}): update FORJEN Desktop"),
+            DocError::Newer { name, schema } => {
+                write!(f, "{name} schema {schema} is newer than this desktop reads ({KNOWN_SCHEMA}): update FORJEN Desktop")
+            }
             DocError::Shape { name, error } => write!(f, "{name} is not in the shape expected: {error}"),
         }
     }
