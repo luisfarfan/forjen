@@ -54,10 +54,10 @@ fn command(root: &Path) -> Command {
 impl Repo {
     /// The repository that holds `dir`. `Ok(None)` when it is not in one; `Err` when git cannot run.
     pub fn discover(dir: &Path) -> Result<Option<Repo>, String> {
-        let output = command(dir)
-            .args(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"])
-            .output()
-            .map_err(|e| format!("git is not available: {e}"))?;
+        let ask = |args: &[&str]| command(dir).args(args).output().map_err(|e| format!("git is not available: {e}"));
+        let both = ask(&["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"])?;
+        // git before 2.31 has no --path-format: ask for the top level alone, as before.
+        let output = if both.status.success() { both } else { ask(&["rev-parse", "--show-toplevel"])? };
         if !output.status.success() {
             return Ok(None);
         }

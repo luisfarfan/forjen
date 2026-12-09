@@ -123,8 +123,8 @@ Stated plainly, so that nobody has to discover them.
   an export, is a different repository to FORJEN; one without commits has none. A shallow clone does not
   hold the root commit, so it has no identity (`unable`): fetch the full history before `harness import`
   or `discover`. What a shallow checkout receives still follows from its folder name, which `import`
-  writes beside the identity in `consumers`; a repository that is both renamed and shallow matches
-  neither, and `update` there would plan the removal of the organization's items. A name left in
+  writes beside the identity in `consumers`; a shallow checkout in a folder of another name (a rename,
+  or a CI checkout into a directory named otherwise) matches neither, and `update` there would plan the removal of the organization's items. A name left in
   `consumers` also matches another repository that later takes that folder name.
 - Classification reads names and text, not intent. A skill that is `portable` may still describe one
   team's habits, and a credential written in prose that is not shaped like one is not caught
