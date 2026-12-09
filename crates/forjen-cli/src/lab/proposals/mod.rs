@@ -9,6 +9,7 @@
 
 mod decide;
 mod judge;
+mod publication;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -154,6 +155,7 @@ pub(crate) fn create(new: New) -> Result<String, String> {
         base: proposal::digest(&files_of_skills(&pack, &new.skills), &[]),
         source: new.source,
         entries,
+        review: String::new(),
     };
     save(&p)?;
     Ok(id)

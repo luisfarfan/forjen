@@ -280,16 +280,28 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     assert_ne!(forged, failed);
     lab.put(&kept, &forged);
     assert!(lab.forjen(&["lab", "review", &id, "--approve", "--reason", "fine"], &[("USER", "reviewer")]).err.contains("not what its inputs give"));
+    lab.put(&kept, &failed);
+    // An approval forged whole, every digest right, over the evaluation that failed: the verdict is read
+    // again, and it did not pass.
     let proposal = format!("home/lab/proposals/{id}/proposal.json");
     let drafted = lab.read(&proposal);
-    lab.put(&proposal, &drafted.replace("\"state\": \"evaluated\"", "\"state\": \"approved\""));
-    let review = serde_json::json!({"schema": 1, "proposal": id, "candidate": "", "evaluation": "", "level": "no-regression", "decision": "approve",
-        "reviewer": "someone", "how": "pinned", "at": "now", "reason": "forged"});
-    lab.put(&format!("home/lab/proposals/{id}/review.json"), &review.to_string());
+    let judged: serde_json::Value = serde_json::from_str(&failed).unwrap();
+    let review =
+        serde_json::json!({"schema": 1, "proposal": id, "candidate": judged["candidate"], "evaluation": forjen_lab::proposal::sha256(&failed),
+        "level": judged["level"], "decision": "approve", "reviewer": "someone", "how": "pinned", "at": "now", "reason": "forged"})
+        .to_string();
+    lab.put(&format!("home/lab/proposals/{id}/review.json"), &review);
+    let mut approved: serde_json::Value = serde_json::from_str(&drafted).unwrap();
+    approved["state"] = "approved".into();
+    approved["review"] = forjen_lab::proposal::sha256(&review).into();
+    lab.put(&proposal, &approved.to_string());
     let to = lab.path("source").to_string_lossy().into_owned();
-    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).code != 0, "a forged approval publishes nothing");
+    let forged = lab.forjen(&["lab", "publish", &id, "--to", &to], &[]);
+    assert!(forged.code != 0 && forged.err.contains("did not pass"), "a forged approval of a failed evaluation publishes nothing: {}", forged.err);
+    // The review changed after it was recorded, or of another proposal: refused.
+    lab.put(&format!("home/lab/proposals/{id}/review.json"), &review.replace("forged", "edited"));
+    assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).err.contains("not the one recorded"));
     assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[("CLAUDECODE", "1")]).err.contains("agent does not publish"));
-    lab.put(&kept, &failed);
     lab.put(&proposal, &drafted);
     let _ = fs::remove_file(lab.path(&format!("home/lab/proposals/{id}/review.json")));
 
@@ -325,6 +337,33 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     lab.put(&file, &approved);
     let installed = lab.home().join("packs/house").to_string_lossy().into_owned();
     assert!(lab.forjen(&["lab", "publish", &id, "--to", &installed], &[]).err.contains("installed"), "never into what agents use");
+    // A publication stopped half way (here: the skill's directory refuses the write after pack.toml was
+    // written) is not published, and the next one completes it.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let skill = lab.path("source/skills/api");
+        fs::set_permissions(&skill, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(skill.join(".probe"), "").is_err() {
+            let stopped = lab.forjen(&["lab", "publish", &id, "--to", &to], &[]);
+            fs::set_permissions(&skill, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(stopped.code != 0 && lab.read("source/pack.toml").contains("1.0.1"), "stopped after pack.toml: {}", stopped.err);
+            assert!(lab.read(&format!("home/lab/proposals/{id}/proposal.json")).contains("\"approved\""), "not published half way");
+            // Two at once: they take turns; one completes it, the other finds it published.
+            let runs: Vec<Ran> = std::thread::scope(|s| {
+                let both: Vec<_> = (0..2).map(|_| s.spawn(|| lab.forjen(&["lab", "publish", &id, "--to", &to], &[]))).collect();
+                both.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let done: Vec<&Ran> = runs.iter().filter(|r| r.code == 0).collect();
+            assert_eq!(done.len(), 1, "{:?}", runs.iter().map(|r| &r.err).collect::<Vec<_>>());
+            assert!(done[0].out.contains("interrupted publication, completed"), "{}", done[0].out);
+        } else {
+            fs::set_permissions(&skill, fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = fs::remove_file(skill.join(".probe"));
+            lab.ok(&["lab", "publish", &id, "--to", &to], &[]);
+        }
+    }
+    #[cfg(not(unix))]
     lab.ok(&["lab", "publish", &id, "--to", &to], &[]);
     assert_eq!(lab.read("source/skills/api/SKILL.md"), approved);
     assert!(lab.read("source/pack.toml").contains("version = \"1.0.1\""));

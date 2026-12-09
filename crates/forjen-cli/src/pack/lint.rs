@@ -7,7 +7,7 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::pack::{Level, LintFinding, LintReport, PackManifest, Receiver, Status};
-use forjen_engine::redact::{Redactor, Shape};
+use forjen_engine::redact::Redactor;
 use forjen_lab::evaluate::{MAX_DESCRIPTION, front_matter};
 use forjen_lab::similarity;
 
@@ -76,18 +76,11 @@ fn pointers(all: &BTreeMap<String, String>, files: &[PackFile], out: &mut Vec<Li
     }
 }
 
-/// Lines a redaction would change: a pack is copied into every repository that takes it.
+/// Lines taken for a credential, each named: the same check `pack add`, `forjen update` and a publication
+/// refuse a pack by. A secret's name beside a reference is not one.
 fn secrets(all: &BTreeMap<String, String>, out: &mut Vec<LintFinding>) {
-    for (path, text) in all {
-        let mut redactor = Redactor::new(&[], std::iter::empty());
-        for (index, line) in text.lines().enumerate() {
-            let (level, message) = match redactor.shape(0, line) {
-                None => continue,
-                Some(Shape::Credential) => (Level::Error, "holds a credential (the value is not shown): keep it out of the pack"),
-                Some(Shape::Named) => (Level::Warning, "names a secret beside a value that does not look like one: check that it is not one"),
-            };
-            out.push(finding(level, &format!("{path}:{}", index + 1), message));
-        }
+    for at in super::credentials(all, &mut Redactor::new(&[], std::iter::empty())) {
+        out.push(finding(Level::Error, &at, "holds a credential (the value is not shown): keep it out of the pack"));
     }
 }
 
@@ -137,7 +130,7 @@ fn neighbours(files: &[PackFile], out: &mut Vec<LintFinding>) {
 
 pub fn lint(args: &Args) -> Result<i32, String> {
     let all = read(&args.target)?;
-    let manifest = super::validate_pack(&all)?;
+    let manifest = super::validate_form(&all)?;
     let files = items::files_of(&manifest.name, &manifest, &all);
     let mut out = Vec::new();
     forms(&files, &mut out);

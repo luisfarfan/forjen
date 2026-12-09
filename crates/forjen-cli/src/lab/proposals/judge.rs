@@ -7,7 +7,6 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::lab::{EvalCheck, EvalVerdict, Evaluation, Proposal, ProposalKind, ProposalState};
-use forjen_engine::redact::Shape;
 use forjen_lab::evaluate::{self, Answers, Subject};
 use forjen_lab::proposal;
 
@@ -61,19 +60,9 @@ fn evidence(id: &str, given: Option<&Path>) -> Result<(Option<Answers>, String),
 /// The lab's one redaction, asked of every line a proposal brings, whoever wrote it (a person, an
 /// extension): a credential fails, a secret's name beside a value that is not one is said.
 fn secrets(files: &BTreeMap<String, String>) -> EvalCheck {
-    let mut redactor = crate::lab::redactor();
-    let (mut held, mut named) = (Vec::new(), Vec::new());
-    for (path, text) in files {
-        for (index, line) in text.lines().enumerate() {
-            match redactor.shape(0, line) {
-                Some(Shape::Credential) => held.push(format!("{path}:{}", index + 1)),
-                Some(Shape::Named) => named.push(format!("{path}:{}", index + 1)),
-                None => {}
-            }
-        }
-    }
+    let held = crate::pack::credentials(files, &mut crate::lab::redactor());
     let (verdict, detail) = if held.is_empty() {
-        (EvalVerdict::Pass, if named.is_empty() { String::new() } else { format!("names a secret, holds none: {}", named.join(", ")) })
+        (EvalVerdict::Pass, String::new())
     } else {
         (EvalVerdict::Fail, format!("holds a credential (not shown): {}", held.join(", ")))
     };
@@ -150,6 +139,7 @@ pub fn evaluate(id: &str, answers_dir: Option<&Path>) -> Result<i32, String> {
     let digest = evaluation.candidate.clone();
     crate::lab::write_json(&place(id).join("evaluation.json"), &evaluation)?;
     let _ = std::fs::remove_file(place(id).join("review.json"));
+    p.review.clear();
     p.candidate = digest;
     p.state = ProposalState::Evaluated;
     save(&p)?;
@@ -225,7 +215,7 @@ mod tests {
         let file = |text: String| BTreeMap::from([("skills/x/SKILL.md".to_string(), text)]);
         assert_eq!(secrets(&file("# x\n\nPlain.\n".into())).verdict, EvalVerdict::Pass);
         let named = secrets(&file("Set the token: `config/token.txt`\n".into()));
-        assert!(named.verdict == EvalVerdict::Pass && named.detail.contains("SKILL.md:1"), "{named:?}");
+        assert!(named.verdict == EvalVerdict::Pass && named.detail.is_empty(), "a reference to a secret is no finding: {named:?}");
         let held = secrets(&file(format!("# x\n\napi_key = {value}\n")));
         assert!(held.verdict == EvalVerdict::Fail && held.detail.contains("SKILL.md:3") && !held.detail.contains(&value), "{held:?}");
     }

@@ -150,7 +150,35 @@ pub fn agent_files(names: &[String]) -> Result<Vec<PackFile>, String> {
     Ok(out)
 }
 
+/// A pack FORJEN may install, update from, keep or publish: its form, and no credential in any file. Every
+/// way a pack reaches this machine or a repository passes here; nobody has to remember to run the lint.
 pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
+    let manifest = validate_form(files)?;
+    let held = credentials(files, &mut forjen_engine::redact::Redactor::new(&[], std::iter::empty()));
+    if !held.is_empty() {
+        let shown: Vec<&str> = held.iter().take(12).map(String::as_str).collect();
+        let more = if held.len() > shown.len() { format!(" and {} more", held.len() - shown.len()) } else { String::new() };
+        return Err(format!("the pack holds a credential (the values are not shown): {}{more}. Keep it out of the pack", shown.join(", ")));
+    }
+    Ok(manifest)
+}
+
+/// `path:line` of every line a redaction takes for a credential. A doubt is a credential; a secret's
+/// name beside a reference (a variable, a placeholder, a path) is not.
+pub(crate) fn credentials(files: &BTreeMap<String, String>, redactor: &mut forjen_engine::redact::Redactor) -> Vec<String> {
+    let mut held = Vec::new();
+    for (path, text) in files {
+        for (index, line) in text.lines().enumerate() {
+            if redactor.shape(0, line) == Some(forjen_engine::redact::Shape::Credential) {
+                held.push(format!("{path}:{}", index + 1));
+            }
+        }
+    }
+    held
+}
+
+/// The form of a pack: its name and version, where each file is and what it reads as.
+pub(crate) fn validate_form(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
     let manifest: forjen_contract::pack::PackManifest =
         toml::from_str(files.get("pack.toml").ok_or("the pack has no pack.toml")?).map_err(|e| format!("pack.toml: {e}"))?;
     identity(&manifest)?;

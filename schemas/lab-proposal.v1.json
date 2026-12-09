@@ -278,6 +278,10 @@
       },
       "type": "array"
     },
+    "review": {
+      "description": "Digest of the review as it was written: a review changed afterwards is not the one recorded.",
+      "type": "string"
+    },
     "schema": {
       "format": "uint32",
       "minimum": 0,

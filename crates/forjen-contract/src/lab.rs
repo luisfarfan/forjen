@@ -398,6 +398,9 @@ pub struct Proposal {
     /// consumers a consolidation keeps, a retirement. Part of the candidate: reviewed with its files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entries: BTreeMap<String, crate::pack::Distribution>,
+    /// Digest of the review as it was written: a review changed afterwards is not the one recorded.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub review: String,
 }
 
 /// The verdict of an evaluation or of one of its checks: a failure outranks "unable", which outranks a pass.

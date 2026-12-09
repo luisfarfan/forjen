@@ -6,9 +6,10 @@
 use std::path::{Path, PathBuf};
 
 use forjen_contract::exit;
-use forjen_contract::lab::{Decision, EvalVerdict, Proposal, ProposalKind, ProposalState, Review};
+use forjen_contract::lab::{Decision, EvalVerdict, Evaluation, Proposal, ProposalKind, ProposalState, Review};
 use forjen_lab::proposal;
 
+use super::publication::{self, Publication};
 use super::{candidate, files_of_skills, load, manifest, pack_digest, person, place, save};
 use crate::context;
 use crate::trust::{self, Asker, Matter};
@@ -56,6 +57,7 @@ pub fn review(id: &str, approve: bool, reason: &str, pinned: Option<&str>) -> Re
         reason: reason.trim().into(),
     };
     crate::lab::write_json(&place(id).join("review.json"), &review)?;
+    p.review = proposal::sha256(&std::fs::read_to_string(place(id).join("review.json")).map_err(|e| e.to_string())?);
     p.state = if approve { ProposalState::Approved } else { ProposalState::Rejected };
     save(&p)?;
     let next = if approve { format!(" Publish it into the pack's source: forjen lab publish {id} --to DIR") } else { String::new() };
@@ -88,26 +90,55 @@ fn refuse_installed(to: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-/// Checks everything a publication relies on: the review, the evaluation it approved, the candidate, the
-/// pack, the suites and the evidence as they were judged.
-fn approved(p: &Proposal) -> Result<String, String> {
-    let review: Review = crate::lab::read_json(&place(&p.id).join("review.json")).map_err(|_| format!("proposal {} was not reviewed", p.id))?;
+/// Checks everything a publication relies on, none of it on a file's word: the review is this
+/// proposal's, as it was recorded, by a person other than the author, approving the evaluation that
+/// judging the inputs again gives; and that evaluation passed, at the level it requires.
+pub(super) fn approved(p: &Proposal) -> Result<Evaluation, String> {
+    let path = place(&p.id).join("review.json");
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("proposal {} was not reviewed", p.id))?;
+    let review: Review = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let refuse = |why: &str| Err(format!("proposal {} is not published: {why}", p.id));
     if p.state != ProposalState::Approved || review.decision != Decision::Approve {
-        return Err(format!("proposal {} is {:?}: only an approved proposal is published", p.id, p.state));
+        return refuse("only an approved proposal is published");
+    }
+    if p.review.is_empty() || p.review != proposal::sha256(&text) {
+        return refuse("its review is not the one recorded when it was approved");
+    }
+    if review.proposal != p.id {
+        return refuse("its review is of another proposal");
+    }
+    let author = p.author.kind == "person" && p.author.name == review.reviewer;
+    if review.reviewer.is_empty() || author || !matches!(review.how.as_str(), "terminal" | "pinned") {
+        return refuse("its review is not a person's other than the author's");
     }
     let (evaluation, evaluation_digest) = super::judge::current(p)?;
-    if review.evaluation != evaluation_digest || review.candidate != candidate(p).1 {
-        return Err(format!("proposal {} changed since it was reviewed: evaluate and review it again", p.id));
+    if review.evaluation != evaluation_digest || review.candidate != evaluation.candidate || review.level != evaluation.level {
+        return refuse("it changed since it was reviewed: evaluate and review it again");
     }
-    Ok(evaluation.pack)
+    if evaluation.verdict != EvalVerdict::Pass || evaluation.level < evaluation.required {
+        return refuse(&format!("its evaluation did not pass ({:?}, {} evidence)", evaluation.verdict, evaluation.level.name()).to_lowercase());
+    }
+    Ok(evaluation)
 }
 
 pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
     if let Some(agent) = Asker::here().agent {
         return Err(format!("not published: {agent} is driving this session, and an agent does not publish what a person approved"));
     }
+    // One publication at a time on this machine: two into the same source would each judge the pack as
+    // it was before the other wrote.
+    let _turn = publication::turn()?;
     let mut p = load(id)?;
-    let judged_pack = approved(&p)?;
+    if let Some(interrupted) = publication::interrupted(&p)? {
+        return finish(&mut p, &interrupted, true);
+    }
+    let evaluation = approved(&p)?;
+    // What is published is read once, and is the candidate approved, byte for byte.
+    let (files, digest) = candidate(&p);
+    if digest != evaluation.candidate {
+        return Err(format!("proposal {id} changed since it was reviewed: evaluate and review it again"));
+    }
+    let judged_pack = evaluation.pack;
     let to = refuse_installed(to.unwrap_or(Path::new(&p.source)))?;
     let source = crate::pack::source::read(&to)?;
     let text = source.get("pack.toml").ok_or_else(|| format!("{} holds no pack.toml", to.display()))?;
@@ -130,7 +161,6 @@ pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
             to.display()
         ));
     }
-    let (files, _) = candidate(&p);
     let version = next_version(&current.version, p.kind);
     let manifest = crate::pack::manifest::with_entries(text, "skills", &p.entries, &version)?;
     let mut after = source.clone();
@@ -138,34 +168,30 @@ pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
     after.extend(files.clone());
     after.insert("pack.toml".into(), manifest.clone());
     crate::pack::validate_pack(&after)?;
-    write(&to, &p.removes, files.iter().chain([(&"pack.toml".to_string(), &manifest)]))?;
+    let mut writes = files.clone();
+    writes.insert("pack.toml".into(), manifest);
+    let plan = Publication::new(&to, version, digest, writes, p.removes.clone(), &source)?;
+    publication::begin(id, &plan)?;
+    finish(&mut p, &plan, false)
+}
+
+/// Writes a publication begun (or begun and interrupted) and checks that the source now holds exactly
+/// what was approved before the proposal is called published.
+fn finish(p: &mut Proposal, plan: &Publication, resumed: bool) -> Result<i32, String> {
+    plan.apply()?;
+    plan.check()?;
     p.state = ProposalState::Published;
-    save(&p)?;
-    println!("Published proposal {id} into {} as {} {version}. Nothing installed changed.", to.display(), p.pack);
+    save(p)?;
+    publication::end(&p.id)?;
+    let to = Path::new(&plan.to);
+    let again = if resumed { " (an interrupted publication, completed)" } else { "" };
+    println!("Published proposal {} into {} as {} {}{again}. Nothing installed changed.", p.id, to.display(), p.pack, plan.version);
     for (skill, entry) in &p.entries {
         println!("  [skills.{skill}] {:?} for {}", entry.status, entry.consumers.join(", "));
     }
     let dir = to.display();
     println!("To distribute it: forjen pack lint {dir}, forjen pack add {dir}, then forjen fleet apply (or forjen update in each repository).");
     Ok(exit::PASS)
-}
-
-fn write<'a>(to: &Path, removes: &[String], files: impl Iterator<Item = (&'a String, &'a String)>) -> Result<(), String> {
-    // Judged already (the scope check), and checked again where the files are removed.
-    if let Some(outside) = removes.iter().find(|p| !p.starts_with("skills/") || forjen_static::safe::relative(p).is_err() || p.contains("..")) {
-        return Err(format!("{outside} is outside the pack's skills: refused"));
-    }
-    for path in removes {
-        let _ = std::fs::remove_file(to.join(path));
-        // The directories the removal emptied go with it; one still holding a file stays.
-        for dir in Path::new(path).ancestors().skip(1).filter(|d| d.starts_with("skills/") && *d != Path::new("skills")) {
-            let _ = std::fs::remove_dir(to.join(dir));
-        }
-    }
-    for (path, text) in files {
-        crate::materialize::write_atomic(&to.join(path), text.as_bytes())?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
