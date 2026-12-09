@@ -74,6 +74,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `snapshot-remotes` | `remotes` in `engine-snapshot`: the names `--remote` accepts |
 | `lab-propose-expect` | `lab propose NUMBER --expect OPPORTUNITY` (the entry as `lab opportunities --json` printed it) refuses if the last list was written again since; `--pack` must be the list's pack |
 | `organizational-harness` | `harness`, `harness-discovery` and `harness-report`; `id`, `product`, `team`, `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]` |
+| `lab-export-repo` | `lab export --repo NAME` (repeatable): only the sessions whose `repo` is exactly that name; a session with no `repo` is left out when any is given |
 
 ### Frozen baselines
 

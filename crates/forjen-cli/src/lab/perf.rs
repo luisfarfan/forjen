@@ -175,15 +175,32 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
     Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
 }
 
-/// The sessions kept here, one JSON document a line, as they are kept: redacted, numbers and shapes.
-pub fn export(since_days: f64, out: Option<&Path>) -> Result<i32, String> {
-    let mut sessions = super::recent(since_days);
-    // A session kept without its machine (read before machines were recorded, or from the skill log)
-    // was read here.
+/// The sessions of the repositories named, as many as were left out. With no names, every session stays.
+/// A session with no repository is never selected by a name: it cannot be said to belong to one.
+fn select_repos(sessions: Vec<Session>, repos: &[String]) -> (Vec<Session>, usize) {
+    if repos.is_empty() {
+        return (sessions, 0);
+    }
+    let total = sessions.len();
+    let kept: Vec<Session> = sessions.into_iter().filter(|s| !s.repo.is_empty() && repos.contains(&s.repo)).collect();
+    let left_out = total - kept.len();
+    (kept, left_out)
+}
+
+/// A session kept without its machine (read before machines were recorded, or from the skill log) was
+/// read here.
+fn name_this_machine(sessions: &mut [Session]) {
     let here = perf::machine(&forjen_engine::sys::hostname());
     for session in sessions.iter_mut().filter(|s| s.machine.is_empty()) {
         session.machine.clone_from(&here);
     }
+}
+
+/// The sessions kept here, one JSON document a line, as they are kept: redacted, numbers and shapes.
+/// `repos` selects by the repository's name (exactly); none selects every session.
+pub fn export(since_days: f64, repos: &[String], out: Option<&Path>) -> Result<i32, String> {
+    let (mut sessions, left_out) = select_repos(super::recent(since_days), repos);
+    name_this_machine(&mut sessions);
     let mut text = String::new();
     for session in &sessions {
         text.push_str(&serde_json::to_string(session).map_err(|e| e.to_string())?);
@@ -193,7 +210,11 @@ pub fn export(since_days: f64, out: Option<&Path>) -> Result<i32, String> {
         Some(path) => crate::materialize::write_atomic(path, text.as_bytes())?,
         None => std::io::stdout().lock().write_all(text.as_bytes()).map_err(|e| e.to_string())?,
     }
-    eprintln!("forjen: exported {} session(s)", sessions.len());
+    if repos.is_empty() {
+        eprintln!("forjen: exported {} session(s)", sessions.len());
+    } else {
+        eprintln!("forjen: exported {} session(s); {left_out} left out by --repo", sessions.len());
+    }
     Ok(exit::PASS)
 }
 
