@@ -318,6 +318,22 @@ fn the_github_and_gitlab_integrations_are_opt_in_read_only_and_hold_no_secret() 
 }
 
 #[test]
+fn the_generated_job_passes_in_a_checkout_that_holds_only_the_harness_root() {
+    let w = World::new();
+    w.repo("a", &[("Cargo.toml", STACKS[0].2)]);
+    w.init("github");
+    ok(&w.import());
+    assert!(text(&w.harness(), "fleet.toml").contains("id = "), "import wrote the identity");
+    let alone = w.work().join("elsewhere").join("ci-checkout");
+    for (rel, bytes) in tree(&w.harness()).into_iter().filter(|(p, _)| !p.starts_with(".git/")) {
+        put(&alone, &rel, &String::from_utf8_lossy(&bytes));
+    }
+    assert!(text(&alone, ".github/workflows/forjen-harness.yml").contains("forjen harness validate --harness-only"));
+    ok(&w.forjen(&alone, &["harness", "validate", "--harness-only"]));
+    assert_eq!(w.forjen(&alone, &["harness", "validate"]).code, 1, "the full validation still wants the repositories");
+}
+
+#[test]
 fn nothing_is_committed_pushed_or_run() {
     let w = World::new();
     let a = w.repo("a", &[("Makefile", "test:\n\ttouch ../marker\n")]);

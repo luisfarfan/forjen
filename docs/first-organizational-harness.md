@@ -117,7 +117,9 @@ Two sources naming different organizations stop the command with exit 126 rather
 
 **GitHub.** `--with github` writes `.github/workflows/forjen-harness.yml`: it runs
 `forjen harness validate` with `contents: read` and no secret. It pins a FORJEN release; review the
-release and change the pin yourself. The job validates the harness repository, not the others.
+release and change the pin yourself. The job runs `forjen harness validate --harness-only`: it validates the
+harness repository (manifest, packs, fleet ids, conflicts), not the others, so it passes in a checkout that
+holds the harness root alone.
 
 **GitLab.** `--with gitlab` writes `.gitlab-ci.yml` with the same job. If you already have a
 `.gitlab-ci.yml`, FORJEN keeps yours and reports it: add the job by hand. The job uses no token.

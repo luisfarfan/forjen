@@ -192,8 +192,11 @@ pub fn resolve_organization(ctx: &Ctx) -> Result<Option<String>, String> {
     if let Some(org) = profile_org(ctx) {
         named.push((PROFILE_FILE, org));
     }
-    if let Some(text) = forjen_static::safe::read_text(&ctx.root, "harness.toml", forjen_static::safe::MAX_FILE_BYTES) {
-        let manifest = forjen_contract::harness::HarnessManifest::from_toml(&text).map_err(|e| format!("harness.toml: {e}"))?;
+    // A harness.toml that is not FORJEN's (another tool's) names no organization: it is not an error here.
+    // `forjen harness` reads it itself and reports a manifest it cannot read.
+    if let Some(text) = forjen_static::safe::read_text(&ctx.root, "harness.toml", forjen_static::safe::MAX_FILE_BYTES)
+        && let Ok(manifest) = forjen_contract::harness::HarnessManifest::from_toml(&text)
+    {
         named.push(("harness.toml", manifest.org));
     }
     if let Some((first_source, first)) = named.first()

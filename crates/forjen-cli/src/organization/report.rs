@@ -420,9 +420,9 @@ pub fn plan(args: &Args) -> Result<i32, String> {
 
 /// `forjen harness validate`: whether the harness agrees with itself. Exit 1 for an unresolved conflict
 /// or a problem, 0 for none; 126 (an `Err`) when harness.toml cannot be read.
-pub fn validate(args: &Args) -> Result<i32, String> {
+pub fn validate(args: &Args, harness_only: bool) -> Result<i32, String> {
     let loaded = load(args.dir)?;
-    let located = locate_all(&loaded, args.roots);
+    let located = if harness_only { Vec::new() } else { locate_all(&loaded, args.roots) };
     let checked = check(&loaded, &located);
     let repos: Vec<HarnessRepo> = located
         .iter()

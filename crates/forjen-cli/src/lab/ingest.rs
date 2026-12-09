@@ -151,7 +151,13 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
             s.machine.clone_from(&machine);
             s
         });
-        let session = session.filter(|s| !foreign.borrow().contains(&s.worktree));
+        // With an organization active, a session of another organization's repository, or one that
+        // recorded no repository at all, is not this organization's: left out, and not unreadable.
+        if crate::context::organization().is_some()
+            && session.as_ref().is_some_and(|s| s.worktree.is_empty() || foreign.borrow().contains(&s.worktree))
+        {
+            continue;
+        }
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;

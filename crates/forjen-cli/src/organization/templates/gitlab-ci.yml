@@ -9,7 +9,7 @@ forjen-harness:
     - curl -fsSL "https://raw.githubusercontent.com/luisfarfan/forjen/${FORJEN_VERSION}/scripts/install.sh" -o /tmp/install.sh
     - sh /tmp/install.sh "$FORJEN_VERSION"
     - export PATH="$HOME/.local/bin:$PATH"
-    - forjen harness validate
+    - forjen harness validate --harness-only
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

@@ -357,7 +357,14 @@ enum HarnessCommand {
     /// a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags
     /// contradict, a pack outside the organization's namespace or a credential in a pack; 0 when none;
     /// 126 when harness.toml cannot be read. Writes nothing.
-    Validate(ReportArgs),
+    Validate {
+        #[command(flatten)]
+        report: ReportArgs,
+        /// Judge only the harness root (manifest, packs, fleet ids, conflicts): do not look for the
+        /// fleet's repositories. For a CI checkout that holds the harness alone.
+        #[arg(long)]
+        harness_only: bool,
+    },
     /// Run in the harness root: the repositories by state and the conflicts still waiting for a decision.
     /// Writes nothing.
     Status(ReportArgs),
@@ -867,7 +874,7 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
             organization::resolve::run(&organization::resolve::Args { dir, id: &id, choice: &choice, reason: reason.as_deref(), dry_run })
         }
         HarnessCommand::Plan(given) => organization::report::plan(&report_args(dir, &given)),
-        HarnessCommand::Validate(given) => organization::report::validate(&report_args(dir, &given)),
+        HarnessCommand::Validate { report, harness_only } => organization::report::validate(&report_args(dir, &report), harness_only),
         HarnessCommand::Status(given) => organization::report::status(&report_args(dir, &given)),
         HarnessCommand::Update { roots, worktrees, dry_run, yes } => {
             organization::update::run(&organization::update::Args { dir, roots: &roots, worktrees, dry_run, yes })

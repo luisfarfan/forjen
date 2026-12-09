@@ -611,6 +611,15 @@ fn a_quarantined_check_does_not_block_until_it_expires() {
 }
 
 #[test]
+fn a_harness_toml_that_is_not_forjens_names_no_organization() {
+    let s = Sandbox::new();
+    s.write("harness.toml", "[runner]\nparallel = true\n");
+    s.write("src/app.py", BRANCHY);
+    assert_eq!(s.forjen(&["check"]).code, 0);
+    assert_eq!(s.forjen(&["doctor"]).code, 0);
+}
+
+#[test]
 fn check_reads_and_never_runs() {
     let s = Sandbox::new();
     s.write("package.json", r#"{"scripts": {"test": "touch pwned", "lint": "touch pwned"}}"#);

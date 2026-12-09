@@ -13,11 +13,11 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install FORJEN
         run: |
           curl -fsSL "https://raw.githubusercontent.com/luisfarfan/forjen/${FORJEN_VERSION}/scripts/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh" "$FORJEN_VERSION"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Validate the harness
-        run: forjen harness validate
+        run: forjen harness validate --harness-only
