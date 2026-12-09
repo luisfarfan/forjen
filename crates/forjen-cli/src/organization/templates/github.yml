@@ -1,0 +1,39 @@
+# Validates the organization's harness on every change. It only reads: the job changes nothing and
+# uses no secret. It needs a FORJEN release that has `forjen harness` (not 0.4.1 or older).
+# Pin both values below: the release, and the SHA-256 of its Linux x86_64 archive
+# (forjen-<version>-x86_64-unknown-linux-gnu.tar.gz), which a person reads from the release's
+# published .sha256 file. With the checksum empty the job fails closed.
+name: forjen harness
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  FORJEN_VERSION: v{version}
+  FORJEN_SHA256: ""
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install FORJEN
+        run: |
+          set -eu
+          if [ -z "$FORJEN_SHA256" ]; then
+            echo "FORJEN_SHA256 is empty: set it to the SHA-256 of forjen-$FORJEN_VERSION-x86_64-unknown-linux-gnu.tar.gz, from the .sha256 file of that release" >&2
+            exit 1
+          fi
+          name="forjen-$FORJEN_VERSION-x86_64-unknown-linux-gnu"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/luisfarfan/forjen/releases/download/$FORJEN_VERSION/$name.tar.gz"
+          got="$(sha256sum "$RUNNER_TEMP/$name.tar.gz" | cut -d' ' -f1)"
+          test "$got" = "$FORJEN_SHA256" || { echo "$name.tar.gz is $got, not the pinned $FORJEN_SHA256: nothing was installed" >&2; exit 1; }
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$RUNNER_TEMP/$name/forjen" "$HOME/.local/bin/forjen"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Validate the harness
+        run: forjen harness validate --harness-only

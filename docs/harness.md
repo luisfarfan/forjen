@@ -113,7 +113,7 @@ rules_bytes = 20000
 description_chars = 15000
 
 [skills.release]
-consumers = ["backend", "proxima-api"]   # tags or repository names; default ["_all"]
+consumers = ["backend", "billing-api"]   # tags or repository names; default ["_all"]
 requires = ["python"]           # a receiver without it is an error, never a silent skip
 excludes = ["legacy"]           # a receiver with it is an error too
 agents = ["claude"]             # default: every agent of the profile
@@ -159,7 +159,7 @@ Repositories follow with `forjen update`.
 schema = 1
 
 [[repo]]
-path = "../proxima-api"          # relative to the manifest
+path = "../billing-api"          # relative to the manifest
 tags = ["backend", "python"]     # what its profile should say; absent: not checked
 packs = ["core", "engineering"]
 ```
@@ -175,3 +175,18 @@ the lock). From then on its stacks take part in discovery, and its remedies and 
 `forjen explain` and `forjen guide` print first. `forjen doctor` says when a local pack is no longer the
 one the lock recorded. Local packs cannot add languages: a language needs a grammar compiled into the
 binary.
+
+## An organization's harness
+
+Above one repository sits the organization: the repositories that share engineering knowledge, and the
+knowledge. `forjen harness init` writes its files (`harness.toml`, `fleet.toml`, the organization's pack,
+`harness.lock`); `discover`, `import`, `resolve`, `validate`, `plan`, `status` and `update` find the
+repositories, move the portable knowledge into the pack and distribute it. It reuses what this page
+describes (the profile, packs, fleets, ownership by hash, the journal) and adds three documents and a
+namespace for each organization's state under `$FORJEN_HOME/orgs/<org>/`.
+
+- [harness-spec-v1.md](harness-spec-v1.md) is the specification: levels, files, identity, classes,
+  conflicts, namespaces, lifecycle.
+- [first-organizational-harness.md](first-organizational-harness.md) walks a newcomer from `init` to a
+  first `update`.
+- [evidence/harness-0.5.md](evidence/harness-0.5.md) is how it was certified, on synthetic organizations.

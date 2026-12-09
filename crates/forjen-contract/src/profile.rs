@@ -50,12 +50,7 @@ impl Profile {
     /// Parses a profile; unknown keys are errors, never silently ignored.
     pub fn from_toml(text: &str) -> Result<Self, String> {
         let profile: Profile = toml::from_str(text).map_err(|e| e.to_string())?;
-        if profile.schema > crate::SCHEMA {
-            return Err(format!("profile schema {} is newer than this FORJEN ({})", profile.schema, crate::SCHEMA));
-        }
-        if profile.schema == 0 {
-            return Err("profile schema must be 1 or greater".into());
-        }
+        crate::check_schema("profile", profile.schema)?;
         profile.validate()?;
         Ok(profile)
     }
@@ -65,6 +60,9 @@ impl Profile {
     }
 
     fn validate(&self) -> Result<(), String> {
+        if let Some(org) = &self.harness.org {
+            crate::harness::check_org("[harness] org", org)?;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for check in &self.checks {
             if check.id.is_empty() || !check.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -124,11 +122,15 @@ pub struct Harness {
     /// What this repository is (`backend`, `angular`): the skills and rules of the packs are chosen by it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The organization this repository belongs to (`[a-z0-9-]{1,40}`): its packs, approvals and lab data
+    /// live under that organization's namespace. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
 }
 
 impl Default for Harness {
     fn default() -> Self {
-        Harness { mode: Mode::default(), agents: default_agents(), packs: default_packs(), hooks: true, tags: Vec::new() }
+        Harness { mode: Mode::default(), agents: default_agents(), packs: default_packs(), hooks: true, tags: Vec::new(), org: None }
     }
 }
 
@@ -600,6 +602,19 @@ mod tests {
     fn unknown_keys_are_errors() {
         assert!(Profile::from_toml("schema = 1\nsurprise = true\n").is_err());
         assert!(Profile::from_toml("schema = 1\n[project]\nnmae = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn the_organization_is_optional_bounded_and_adds_no_bytes_when_absent() {
+        let without = Profile::from_toml("schema = 1\n").unwrap();
+        assert!(!without.to_toml().contains("org"));
+        assert_eq!(Profile::from_toml(&without.to_toml()).unwrap(), without);
+        let with = Profile::from_toml("schema = 1\n[harness]\norg = \"acme\"\n").unwrap();
+        assert_eq!(with.harness.org.as_deref(), Some("acme"));
+        for bad in ["Acme", "", "a_b"] {
+            let err = Profile::from_toml(&format!("schema = 1\n[harness]\norg = \"{bad}\"\n")).unwrap_err();
+            assert!(err.contains("[harness] org"), "{err}");
+        }
     }
 
     #[test]

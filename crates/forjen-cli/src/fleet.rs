@@ -12,7 +12,7 @@ use crate::context::{Ctx, VERSION};
 use crate::harness;
 use crate::materialize::Action;
 
-fn manifest(path: &Path) -> Result<(Fleet, PathBuf), String> {
+pub(crate) fn manifest(path: &Path) -> Result<(Fleet, PathBuf), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let fleet = Fleet::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -66,16 +66,41 @@ fn disagreements(expected: &forjen_contract::fleet::FleetRepo, profile: &forjen_
     out
 }
 
+/// The profile of a repository the fleet can work on: present, readable, and of the active organization.
+fn usable_profile(ctx: &Ctx) -> Result<forjen_contract::profile::Profile, String> {
+    let profile = ctx.profile()?.ok_or("no profile: FORJEN is not installed there")?;
+    match other_organization(&profile) {
+        Some(why) => Err(why),
+        None => Ok(profile),
+    }
+}
+
+/// Why a repository whose profile names another organization than the active one is left alone.
+fn other_organization(profile: &forjen_contract::profile::Profile) -> Option<String> {
+    let theirs = profile.harness.org.as_ref()?;
+    match crate::context::organization() {
+        Some(active) if active == theirs => None,
+        Some(active) => Some(format!("its profile names the organization {theirs}, not {active}: left alone")),
+        None => Some(format!(
+            "its profile names the organization {theirs} and none is active: left alone. Run it with FORJEN_ORG={theirs}, or from the root of {theirs}'s harness"
+        )),
+    }
+}
+
 fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {
-    let dir = base.join(&expected.path);
-    let ctx = match Ctx::locate(&dir) {
+    status_at(&base.join(&expected.path), expected)
+}
+
+/// Where one repository of the fleet stands, read in `dir`: the computation `fleet status` and
+/// `harness plan` share. `dir` is where the repository is, which is not always where the fleet lists it.
+pub(crate) fn status_at(dir: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {
+    let ctx = match Ctx::locate(dir) {
         Ok(ctx) => ctx,
         Err(why) => return unable(&expected.path, String::new(), why),
     };
     let name = ctx.repo_name();
-    let profile = match ctx.profile() {
-        Ok(Some(profile)) => profile,
-        Ok(None) => return unable(&expected.path, name, "no profile: FORJEN is not installed there".into()),
+    let profile = match usable_profile(&ctx) {
+        Ok(profile) => profile,
         Err(why) => return unable(&expected.path, name, why),
     };
     let (plan, packs) = match (harness::drift(&ctx), packs(&ctx, &profile.harness.packs)) {

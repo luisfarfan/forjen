@@ -3,6 +3,20 @@
     "FleetRepo": {
       "additionalProperties": false,
       "properties": {
+        "adopt": {
+          "description": "How a legacy harness is adopted: `local` or `versioned`. Absent: never initialized by `harness update`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The repository's identity (`git:<root commit>`) as the organization knows it: it survives a rename.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "packs": {
           "description": "The packs its profile should list. Absent: not checked.",
           "items": {
@@ -17,6 +31,13 @@
           "description": "The repository's directory, relative to the manifest.",
           "type": "string"
         },
+        "product": {
+          "description": "The product it belongs to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tags": {
           "description": "The tags its profile should declare. Absent: not checked.",
           "items": {
@@ -24,6 +45,13 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "team": {
+          "description": "The team that owns it.",
+          "type": [
+            "string",
             "null"
           ]
         }

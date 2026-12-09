@@ -21,6 +21,30 @@ env:
   RUSTUP_MAX_RETRIES: "10"
 
 jobs:
+  # The harness on both systems it is used on: its tests and its certification (scenarios, then the
+  # synthetic workspace of 200 repositories). No secret, no action beyond the two this file already pins.
+  harness:
+    name: harness (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain (rust-toolchain.toml)
+        run: |
+          for i in 1 2 3 4 5; do rustup toolchain install && break; echo "retry $i"; sleep $((i * 10)); done
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: harness tests
+        run: cargo test -p forjen-cli --locked --test 'harness_*'
+      - name: certification on 200 synthetic repositories
+        run: SKIP_SCENARIOS=1 sh scripts/evidence/harness/certify.sh
+
   verify:
     name: forjen verifies forjen (linux)
     runs-on: ubuntu-24.04

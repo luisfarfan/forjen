@@ -154,6 +154,6 @@ mod tests {
                 assert!(text.len() <= 3500, "{path}: a guide is read whole by an agent ({} bytes)", text.len());
             }
         }
-        assert_eq!((skills, guides), (3, 9));
+        assert_eq!((skills, guides), (3, 10));
     }
 }

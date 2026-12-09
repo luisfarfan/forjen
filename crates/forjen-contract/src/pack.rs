@@ -136,9 +136,11 @@ fn everyone() -> Vec<String> {
     vec!["_all".into()]
 }
 
-/// The repository an item is chosen for: its name, its tags and the agent it is written for.
+/// The repository an item is chosen for: its name, its identity (`git:<sha>`, empty when unknown), its tags
+/// and the agent it is written for.
 pub struct Receiver<'a> {
     pub repo: &'a str,
+    pub id: &'a str,
     pub tags: &'a [String],
     pub agent: &'a str,
 }
@@ -150,7 +152,10 @@ impl Distribution {
         if self.status != Status::Active || !(self.agents.is_empty() || self.agents.iter().any(|a| a == receiver.agent)) {
             return Ok(false);
         }
-        let chosen = self.consumers.iter().any(|c| c == "_all" || c == receiver.repo || receiver.tags.contains(c));
+        let chosen = self
+            .consumers
+            .iter()
+            .any(|c| c == "_all" || c == receiver.repo || (!receiver.id.is_empty() && c == receiver.id) || receiver.tags.contains(c));
         if !chosen {
             return Ok(false);
         }
@@ -931,7 +936,7 @@ mod tests {
     use super::*;
 
     fn receiver<'a>(repo: &'a str, tags: &'a [String], agent: &'a str) -> Receiver<'a> {
-        Receiver { repo, tags, agent }
+        Receiver { repo, id: "", tags, agent }
     }
 
     #[test]
@@ -952,6 +957,16 @@ mod tests {
         assert!(entry.selects("x", &receiver("web", &angular_only, "claude")).is_err());
         let excluded = Distribution { excludes: vec!["qa".into()], ..Distribution::default() };
         assert!(excluded.selects("x", &receiver("qa-repo", &["qa".to_string()], "claude")).is_err());
+    }
+
+    #[test]
+    fn a_consumer_can_be_the_identity_which_survives_a_rename() {
+        let entry = Distribution { consumers: vec!["git:abc".into()], ..Distribution::default() };
+        let known = Receiver { repo: "svc-renamed", id: "git:abc", tags: &[], agent: "claude" };
+        assert_eq!(entry.selects("x", &known), Ok(true));
+        assert_eq!(entry.selects("x", &receiver("svc", &[], "claude")), Ok(false), "no identity, no match");
+        let other = Receiver { repo: "svc", id: "git:def", tags: &[], agent: "claude" };
+        assert_eq!(entry.selects("x", &other), Ok(false));
     }
 
     #[test]

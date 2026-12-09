@@ -1,0 +1,11 @@
+# The repositories this harness is distributed to. `path` is relative to this file.
+# Add one `[[repo]]` per repository; `forjen harness discover ROOT` finds the `id` of each.
+#
+# [[repo]]
+# path = "../service"
+# id = "git:0000000000000000000000000000000000000000"
+# product = "platform"
+# team = "core"
+# adopt = "local"
+
+schema = 1

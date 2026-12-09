@@ -34,8 +34,10 @@ pub struct FeatureList {
 ///   (`--tail` with `--json` prints records too);
 /// - `snapshot-remotes`: `remotes` in `engine-snapshot`;
 /// - `lab-propose-expect`: `lab propose NUMBER --expect OPPORTUNITY` drafts only the opportunity shown,
-///   and `--pack` must name the pack of the last list.
-pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect"];
+///   and `--pack` must name the pack of the last list;
+/// - `organizational-harness`: the `harness`, `harness-discovery` and `harness-report` documents, `id`,
+///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`.
+pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness"];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +78,10 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("engine reservations", "engine-reservations"),
     ("pack lint --json", "pack-lint"),
     ("fleet status --json", "fleet-report"),
+    ("harness discover --json", "harness-discovery"),
+    ("harness plan --json", "harness-report"),
+    ("harness validate --json", "harness-report"),
+    ("harness status --json", "harness-report"),
     ("pack list --json", "pack-catalog"),
     ("pack history --json", "pack-history"),
     ("doctor --json", "doctor-report"),

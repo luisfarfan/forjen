@@ -19,6 +19,8 @@ const OWN_DIRS: &[&str] = &["references", "scripts", "assets", "templates", "exa
 pub struct Args {
     pub target: String,
     pub repo: String,
+    /// The repository's identity when it is the one named; empty otherwise.
+    pub id: String,
     pub tags: Vec<String>,
     pub strict: bool,
     pub json: bool,
@@ -138,7 +140,7 @@ pub fn lint(args: &Args) -> Result<i32, String> {
     forms(&files, &mut out);
     pointers(&all, &files, &mut out);
     secrets(&all, &mut out);
-    let receiver = Receiver { repo: &args.repo, tags: &args.tags, agent: "claude" };
+    let receiver = Receiver { repo: &args.repo, id: &args.id, tags: &args.tags, agent: "claude" };
     let (rules_bytes, description_chars, selected) = selection(&manifest, &files, &receiver, &mut out);
     neighbours(&files, &mut out);
     out.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.path.cmp(&b.path)));

@@ -403,6 +403,13 @@
           "$ref": "#/$defs/Mode",
           "default": "versioned"
         },
+        "org": {
+          "description": "The organization this repository belongs to (`[a-z0-9-]{1,40}`): its packs, approvals and lab data\nlive under that organization's namespace. Absent: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "packs": {
           "default": [
             "core"
