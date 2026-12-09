@@ -175,3 +175,14 @@ Set by FORJEN for a supervised command:
 
 Set for an adapter: `FORJEN_RESOURCE_KIND`, `FORJEN_RESOURCE_NAME`, `FORJEN_RESOURCE_TOKEN`,
 `FORJEN_RESOURCE_RUN`.
+
+### The organizational harness
+
+`harness` (`harness.toml`), `harness-discovery` and `harness-report` are new documents, each `schema = 1`.
+Existing contracts change only by optional fields, so a reader built for 0.4.1 reads them unchanged:
+`id`, `product`, `team` and `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]`; `harness.lock`
+keeps the shape of `lock`. `harness` and the profile refuse unknown keys. The identity `git:<sha>`, the
+five classes (`forjen-owned`, `portable`, `repo-specific`, `adapter`, `secret-bearing`), the states
+(`found`, `unable`; `current`, `drift`, `moved`, `unable`) and the conflict ids are part of the contract;
+the text printed for people and the layout of `$FORJEN_HOME/orgs/` are not. See
+[harness-spec-v1.md](harness-spec-v1.md).

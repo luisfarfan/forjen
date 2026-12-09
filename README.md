@@ -133,6 +133,7 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 
 Reference: [docs/commands.md](docs/commands.md) · [docs/profile.md](docs/profile.md) ·
 [docs/evidence.md](docs/evidence.md) · [docs/harness.md](docs/harness.md) ·
+[docs/harness-spec-v1.md](docs/harness-spec-v1.md) · [docs/first-organizational-harness.md](docs/first-organizational-harness.md) ·
 [docs/engine.md](docs/engine.md) · [docs/lab.md](docs/lab.md) · [docs/contracts.md](docs/contracts.md) ·
 [docs/integration.md](docs/integration.md) · [docs/validation.md](docs/validation.md).
 

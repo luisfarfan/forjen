@@ -112,6 +112,32 @@ Stated plainly, so that nobody has to discover them.
 - In local mode the agent files are per working tree: each new worktree needs `forjen init --yes`.
 - Hooks are help, not enforcement. See [threat-model.md](threat-model.md).
 
+## Organizational harness
+
+- Not proven in the field: it was certified on synthetic organizations
+  ([evidence](evidence/harness-0.5.md)), not yet on a team's own workspace.
+- It reads and writes the repositories on this machine. It does not clone, fetch, commit or push, so
+  keeping each checkout current, and committing what `update` changed, stay with people. There is no
+  hosted service, daemon or registry.
+- Identity is the root commit. A repository whose history was rewritten, or that was created again from
+  an export, is a different repository to FORJEN; one without commits has none. A shallow clone may not
+  hold the root commit, and its identity can then differ from a full clone's: fetch the full history first.
+- Classification reads names and text, not intent. A skill that is `portable` may still describe one
+  team's habits, and a credential written in prose that is not shaped like one is not caught
+  (see the credential check under packs). Read what `import --dry-run` would copy.
+- Only `portable` knowledge moves. Hooks, MCP servers, settings and scripts stay in the repositories that
+  own them: copying them is a review a person makes, not a step FORJEN takes.
+- Namespaces keep two organizations' packs, approvals and lab data apart on one machine; they do not
+  isolate the people or processes that use it (see [threat-model.md](threat-model.md), T22).
+- A repository outside the harness's reach (another machine, an unmounted disk) is `unable`, not
+  absent; `update` skips it and reports it.
+- `update` composes `pack add`, `init` and `fleet apply`; a repository whose profile disagrees with
+  `[policy]` is reported and left to its owners.
+- Discovery reads to a bounded depth and number of directories; a workspace larger than that needs
+  several roots. At 200 synthetic repositories `update` took 43 s on one debug build, mostly the 200
+  adoptions.
+- Windows is not supported; use WSL2 and keep the repositories in the Linux file system.
+
 ## Packs and fleets
 
 - A pack distributes data: skills and the files beside them, rules, commands. Hooks, MCP servers,
