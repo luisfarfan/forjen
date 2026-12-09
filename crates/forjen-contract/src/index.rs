@@ -36,8 +36,10 @@ pub struct FeatureList {
 /// - `lab-propose-expect`: `lab propose NUMBER --expect OPPORTUNITY` drafts only the opportunity shown,
 ///   and `--pack` must name the pack of the last list;
 /// - `organizational-harness`: the `harness`, `harness-discovery` and `harness-report` documents, `id`,
-///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`.
-pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness"];
+///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`;
+/// - `pipeline-map`: `pipeline discover --json` and the `pipeline-map` document.
+pub const FEATURES: &[&str] =
+    &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness", "pipeline-map"];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +84,7 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("harness plan --json", "harness-report"),
     ("harness validate --json", "harness-report"),
     ("harness status --json", "harness-report"),
+    ("pipeline discover --json", "pipeline-map"),
     ("pack list --json", "pack-catalog"),
     ("pack history --json", "pack-history"),
     ("doctor --json", "doctor-report"),

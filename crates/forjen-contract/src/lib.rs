@@ -17,6 +17,7 @@ pub mod lock;
 pub mod mutation;
 pub mod pack;
 pub mod perf;
+pub mod pipeline;
 pub mod profile;
 pub mod report;
 pub mod run;
@@ -96,6 +97,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("harness", text::<harness::HarnessManifest>()),
         ("harness-discovery", text::<harness::HarnessDiscovery>()),
         ("harness-report", text::<harness::HarnessReport>()),
+        ("pipeline-map", text::<pipeline::PipelineMap>()),
         ("lab-session", text::<lab::Session>()),
         ("lab-report", text::<lab::LabReport>()),
         ("lab-proposal", text::<lab::Proposal>()),

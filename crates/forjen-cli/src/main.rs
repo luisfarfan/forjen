@@ -19,6 +19,7 @@ mod materialize;
 mod mutate;
 mod organization;
 mod pack;
+mod pipeline;
 mod remote;
 mod render;
 mod reports;
@@ -257,6 +258,12 @@ enum Command {
     Harness {
         #[command(subcommand)]
         command: HarnessCommand,
+    },
+    /// What the CI/CD of repositories declares, read without running anything: pipelines, triggers,
+    /// jobs and their order, what each step runs, and what could not be resolved.
+    Pipeline {
+        #[command(subcommand)]
+        command: pipeline::PipelineCommand,
     },
     /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
     /// name: the list; with `--json`, the index: each document's version and digest, and which command
@@ -853,6 +860,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Pack { command } => pack_command(&ctx, command),
         Command::Lab { command } => lab::command(command),
         Command::Harness { command } => organization_command(dir, command),
+        Command::Pipeline { command } => pipeline::command(dir, command),
         Command::Fleet { command } => fleet_command(&ctx, command),
         machine => machine_command(&ctx, machine),
     }
