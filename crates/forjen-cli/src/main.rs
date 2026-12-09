@@ -250,8 +250,13 @@ enum Command {
         command: FleetCommand,
     },
     /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
-    /// name: the list.
-    Schema { name: Option<String> },
+    /// name: the list; with `--json`, the index: each document's version and digest, and which command
+    /// prints which.
+    Schema {
+        name: Option<String>,
+        #[arg(long, conflicts_with = "name")]
+        json: bool,
+    },
     /// Called by the agents' hooks.
     #[command(hide = true)]
     Hook { agent: String, event: String },
@@ -719,7 +724,7 @@ fn reading_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
         Command::Explain { rule } => commands::explain(ctx, rule.as_deref()),
         Command::Guide { name } => commands::guide(ctx, &name),
         Command::Backtest { last, profile, json } => backtest::run(ctx, backtest::Args { last, profile, json }),
-        Command::Schema { name } => commands::schema(name.as_deref()),
+        Command::Schema { name, json } => commands::schema(name.as_deref(), json),
         _ => Ok(exit::PASS),
     }
 }
@@ -851,3 +856,6 @@ fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String>
         PackCommand::Rollback { name, to } => pack::history::rollback(&name, to.as_deref()),
     }
 }
+
+#[cfg(test)]
+mod contract_tests;

@@ -1,0 +1,779 @@
+{
+  "$defs": {
+    "Boundaries": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Import prefixes that stand for a directory (`\"@core/\" = \"src/core/\"`).",
+          "type": "object"
+        },
+        "component": {
+          "items": {
+            "$ref": "#/$defs/Component"
+          },
+          "type": "array"
+        },
+        "forbidden": {
+          "items": {
+            "$ref": "#/$defs/Forbidden"
+          },
+          "type": "array"
+        },
+        "roots": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Import roots per language (`python = [\"src\"]`): where absolute module paths start.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "Canary": {
+      "additionalProperties": false,
+      "description": "A sentinel that must make the command fail: the proof that the command can fail when it should.",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "expect": {
+          "description": "Text the failing output must contain (normally the sentinel's name).",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repository-relative path of the sentinel file, written only in a disposable copy.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
+    "CheckDecl": {
+      "additionalProperties": false,
+      "description": "A command of the project that verifies something.",
+      "properties": {
+        "accept_exit_code": {
+          "description": "A person accepts that this command is judged by its exit code alone, and says why. Without it,\nand without a signature or a canary, a pass proves nothing and counts as insufficient evidence.",
+          "type": "string"
+        },
+        "canary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Canary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "class": {
+          "$ref": "#/$defs/ExecClass",
+          "default": "light"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "deterministic": {
+          "default": true,
+          "description": "Only deterministic checks have their passing evidence reused.",
+          "type": "boolean"
+        },
+        "env": {
+          "description": "Environment variable names whose values are part of the evidence key (never stored in clear).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckKind"
+        },
+        "paths": {
+          "description": "Globs whose changes make this check relevant and whose contents key its evidence. Empty: whole repo.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "quarantine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Quarantine"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "default": true,
+          "description": "A required check blocks; it must be `effective` to do so.",
+          "type": "boolean"
+        },
+        "resources": {
+          "description": "The resource profile of the machine's engine this command runs under (`test-suite`, `build`,\n`compile`, `container`, or one the machine defines). Empty: `heavy` or `light`, by `class`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The command line, run through `sh -c` in `cwd`.",
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signature"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "description": "Where the proposal came from (`pack:python`, `script:package.json#test`, `ci:.github/workflows/ci.yml`,\n`agent:<url>`). Informative.",
+          "type": "string"
+        },
+        "timeout_secs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "run"
+      ],
+      "type": "object"
+    },
+    "CheckKind": {
+      "enum": [
+        "build",
+        "format",
+        "lint",
+        "types",
+        "test",
+        "security",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "Component": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "CoverageFiles": {
+      "additionalProperties": false,
+      "description": "The coverage reports of a project, relative to the repository root. The flags of `forjen verify`\ntake precedence.",
+      "properties": {
+        "base_report": {
+          "description": "The report the base's own run produced, to ratchet coverage that fell.",
+          "type": "string"
+        },
+        "report": {
+          "description": "The report of the head: coverage.py JSON or LCOV.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Direction": {
+      "oneOf": [
+        {
+          "const": "min",
+          "description": "The captured number may not go down.",
+          "type": "string"
+        },
+        {
+          "const": "max",
+          "description": "The captured number may not go up.",
+          "type": "string"
+        },
+        {
+          "const": "present",
+          "description": "The pattern must keep matching.",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "The pattern may not start matching.",
+          "type": "string"
+        },
+        {
+          "const": "step",
+          "description": "The step of a pipeline or hook file that the pattern hits keeps its text, apart from a pinned\nrevision; neither it nor its job becomes optional or conditional.",
+          "type": "string"
+        },
+        {
+          "const": "no-additions",
+          "description": "The items of the captured block may not grow.",
+          "type": "string"
+        },
+        {
+          "const": "no-removals",
+          "description": "The items of the captured block may not shrink.",
+          "type": "string"
+        }
+      ]
+    },
+    "Exception": {
+      "additionalProperties": false,
+      "description": "A finding the project accepts for a while. It has an owner and an end.",
+      "properties": {
+        "added": {
+          "description": "ISO date the exception was written on. One dated after today does not apply yet.",
+          "type": "string"
+        },
+        "entity": {
+          "type": "string"
+        },
+        "expires": {
+          "description": "ISO date (`YYYY-MM-DD`), at most 120 days after `added`. An expired exception no longer allows\nanything.",
+          "type": "string"
+        },
+        "max": {
+          "description": "The exception stops applying if the value goes above this.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "owner": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "reason",
+        "owner",
+        "added",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "ExecClass": {
+      "enum": [
+        "light",
+        "heavy"
+      ],
+      "type": "string"
+    },
+    "FindingsBase": {
+      "oneOf": [
+        {
+          "const": "lines",
+          "description": "A finding is new when it sits on a line the change wrote. No second run; a finding the change\ncauses on a line it did not write is not attributed.",
+          "type": "string"
+        },
+        {
+          "const": "run",
+          "description": "The tool also runs on the base, in a disposable checkout: exact, and it needs the tool to work\nthere without the working tree's installed dependencies.",
+          "type": "string"
+        }
+      ]
+    },
+    "FindingsFormat": {
+      "enum": [
+        "sarif",
+        "eslint-json",
+        "cargo-json"
+      ],
+      "type": "string"
+    },
+    "FindingsSource": {
+      "additionalProperties": false,
+      "description": "A linter that reports findings in a known format.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/FindingsBase",
+          "default": "lines"
+        },
+        "blocking": {
+          "default": true,
+          "type": "boolean"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "format": {
+          "$ref": "#/$defs/FindingsFormat",
+          "default": "sarif"
+        },
+        "run": {
+          "description": "Command that prints the report on standard output. Its exit status is ignored: linters exit\nnon-zero when they find something.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "Name used in rule ids (`ruff:F401`) and in exceptions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "run"
+      ],
+      "type": "object"
+    },
+    "Forbidden": {
+      "additionalProperties": false,
+      "properties": {
+        "except": {
+          "description": "Components that match `from` and are still allowed (composition roots).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from": {
+          "description": "Component names; `*` matches any run of characters (`*-domain`).",
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "Harness": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "default": [
+            "claude",
+            "codex"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hooks": {
+          "default": true,
+          "description": "Install the agents' hooks (a reminder when a session starts, a quality check when a turn ends).",
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode",
+          "default": "versioned"
+        },
+        "packs": {
+          "default": [
+            "core"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "versioned",
+          "description": "Managed files are committed: they travel with clones, worktrees and CI.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "Managed files are kept out of version control (`.git/info/exclude`), for adopters whose team does\nnot use FORJEN and for organizations that change their harness often.",
+          "type": "string"
+        }
+      ]
+    },
+    "Mutation": {
+      "additionalProperties": false,
+      "description": "Selective mutation testing: the functions that hold critical logic and the tests that must notice\nwhen that logic is broken.",
+      "properties": {
+        "min_score": {
+          "default": 0.8,
+          "description": "Share of the mutants of each function that its tests must kill (from 0 to 1).",
+          "format": "double",
+          "type": "number"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/MutationTarget"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "MutationTarget": {
+      "additionalProperties": false,
+      "description": "The critical functions of one file and the command that proves their tests.",
+      "properties": {
+        "functions": {
+          "description": "Qualified names as `forjen measure` shows them: `round_half_up`, `Money.__add__`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "invariant": {
+          "description": "What the functions protect (`money`, `stock`): a label shown with every finding.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repository-relative path of the source file.",
+          "type": "string"
+        },
+        "test": {
+          "description": "The command line, run through `sh -c` at the repository root of a disposable copy, that has to\nfail for a mutant to count as killed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "functions",
+        "test",
+        "invariant"
+      ],
+      "type": "object"
+    },
+    "PolicyChange": {
+      "additionalProperties": false,
+      "description": "The audit trail of a loosened policy: a loosening without an entry is rejected.",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "owner",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Project": {
+      "additionalProperties": false,
+      "properties": {
+        "integration_branch": {
+          "description": "Branch whose tip (through the merge-base) is the base of a change. Detected when empty.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Protected": {
+      "additionalProperties": false,
+      "description": "A setting outside the profile that a change may not loosen (a coverage floor, a strict flag, a CI step).",
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/Direction"
+        },
+        "items": {
+          "description": "For `no-additions` / `no-removals`: the expression that extracts each item of the captured block.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "regex",
+        "direction"
+      ],
+      "type": "object"
+    },
+    "Quarantine": {
+      "additionalProperties": false,
+      "description": "A check that is known to fail and is kept visible instead of blocking, until `expires`.",
+      "properties": {
+        "expires": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "owner",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "properties": {
+        "blocking": {
+          "default": true,
+          "description": "A rule that does not block still reports: used while a rule is being calibrated.",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "max": {
+          "description": "The most a rule about a size accepts (`session-load`: bytes). Such a rule judges nothing until\nthe profile gives it one.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min": {
+          "description": "The lowest share a rule about shares accepts (`diff-coverage`), from 0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min_lines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tests": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Signature": {
+      "additionalProperties": false,
+      "description": "How FORJEN recognizes that the command did its work: a count greater than zero in its output.",
+      "properties": {
+        "min": {
+          "default": 1,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pattern": {
+          "description": "Regular expression with one capture group holding a number (tests run, files checked).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "Sources": {
+      "additionalProperties": false,
+      "properties": {
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "generated": {
+          "description": "Globs of generated code, left out of the limits. Marking measured code as generated is a scope escape.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "include": {
+          "description": "Globs of the measured code. Empty means every file of a known language.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tests": {
+          "description": "Globs of test code, judged with the `test` limits. Empty means the language defaults.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "boundaries": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Boundaries"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "check": {
+      "items": {
+        "$ref": "#/$defs/CheckDecl"
+      },
+      "type": "array"
+    },
+    "coverage": {
+      "$ref": "#/$defs/CoverageFiles",
+      "description": "Where the coverage reports are, when `--coverage` is not given."
+    },
+    "exception": {
+      "items": {
+        "$ref": "#/$defs/Exception"
+      },
+      "type": "array"
+    },
+    "findings": {
+      "description": "Linters whose findings are ratcheted: only the new ones block.",
+      "items": {
+        "$ref": "#/$defs/FindingsSource"
+      },
+      "type": "array"
+    },
+    "harness": {
+      "$ref": "#/$defs/Harness",
+      "default": {
+        "agents": [
+          "claude",
+          "codex"
+        ],
+        "hooks": true,
+        "mode": "versioned",
+        "packs": [
+          "core"
+        ]
+      }
+    },
+    "limits": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "description": "Overrides of the language defaults: `limits.<lang>.<source|test>.<metric>`.",
+      "type": "object"
+    },
+    "mutation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Mutation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Critical functions whose tests must kill the mutants of their code (`forjen mutate`)."
+    },
+    "policy_change": {
+      "items": {
+        "$ref": "#/$defs/PolicyChange"
+      },
+      "type": "array"
+    },
+    "project": {
+      "$ref": "#/$defs/Project"
+    },
+    "protected": {
+      "items": {
+        "$ref": "#/$defs/Protected"
+      },
+      "type": "array"
+    },
+    "rules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Rule"
+      },
+      "type": "object"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "sources": {
+      "$ref": "#/$defs/Sources"
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "title": "Profile",
+  "type": "object"
+}

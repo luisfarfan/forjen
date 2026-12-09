@@ -300,7 +300,8 @@ fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<us
     let mut out = std::io::stdout().lock();
     for record in &records {
         let written = if as_json {
-            writeln!(out, "{}", serde_json::json!({ "ms": record.ms, "stream": record.stream, "text": record.text }))
+            let line = forjen_contract::run::LogRecord { ms: record.ms, stream: record.stream.clone(), text: record.text.clone() };
+            writeln!(out, "{}", serde_json::to_string(&line).unwrap_or_default())
         } else if record.stream == "gap" {
             writeln!(out, "[forjen: {}]", record.text)
         } else {

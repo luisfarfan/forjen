@@ -641,8 +641,24 @@ pub fn hook(agent: &str, event: &str) -> i32 {
     exit::PASS
 }
 
-pub fn schema(name: Option<&str>) -> Result<i32, String> {
+/// What FORJEN publishes about its contracts: each document's version and digest, and the commands.
+pub fn schema_index() -> forjen_contract::index::SchemaIndex {
+    use forjen_contract::index::{COMMAND_OUTPUTS, CommandOutput, Document, SchemaIndex};
+    let documents = forjen_contract::schemas()
+        .into_iter()
+        .map(|(name, text)| Document { name: name.into(), version: forjen_contract::SCHEMA, sha256: forjen_lab::proposal::sha256(&text) })
+        .collect();
+    let commands =
+        COMMAND_OUTPUTS.iter().map(|(command, document)| CommandOutput { command: (*command).into(), document: (*document).into() }).collect();
+    SchemaIndex { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), documents, commands }
+}
+
+pub fn schema(name: Option<&str>, json: bool) -> Result<i32, String> {
     let all = forjen_contract::schemas();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&schema_index()).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
     match name {
         None => {
             for (name, _) in &all {

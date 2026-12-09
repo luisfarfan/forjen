@@ -672,3 +672,13 @@ mod tests {
         assert_eq!(RunState::parse("done"), None);
     }
 }
+
+/// One line of `forjen runs logs --json`: what a run wrote, as it was kept.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct LogRecord {
+    /// Milliseconds since the run started.
+    pub ms: u64,
+    /// `stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.
+    pub stream: String,
+    pub text: String,
+}

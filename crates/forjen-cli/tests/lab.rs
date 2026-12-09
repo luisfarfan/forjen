@@ -397,7 +397,7 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
     );
     assert!(lab.forjen(&["lab", "publish", &id, "--to", &to], &[]).code != 0, "published once");
     let listed: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "proposals", "--json"], &[])).unwrap();
-    assert_eq!(listed[0]["state"], "published");
+    assert_eq!((listed["schema"].as_u64(), &listed["proposals"][0]["state"]), (Some(1), &serde_json::json!("published")));
 }
 
 #[test]

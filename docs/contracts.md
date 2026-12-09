@@ -25,6 +25,46 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `engine-operation` | `forjen engine operate --json` | panels |
 | `engine-reservations` | `forjen engine reservations` | another engine on the machine |
 | `external-run` | CI jobs, deploys | `forjen runs observe` |
+| `run-log-record` | `forjen runs logs --json`, one per line | panels |
+| `resource-list` | `forjen resource list --json` (an array, as in 0.3.0) | panels |
+| `pack-lint` | `forjen pack lint --json` | pack authors, CI |
+| `fleet`, `fleet-report` | a person · `forjen fleet status --json` | panels |
+| `lab-session`, `lab-inventory` | `forjen lab ingest` · the session-start hook, `forjen lab snapshot` | the lab |
+| `lab-report` | `forjen lab analyze --json` | panels |
+| `lab-opportunities` | `forjen lab opportunities --json` | panels, `forjen lab propose` |
+| `lab-proposal`, `lab-proposal-list`, `lab-evaluation`, `lab-review` | `forjen lab propose\|proposals --json\|evaluate\|review` | panels |
+| `perf-report` | `forjen lab perf --json` | panels |
+| `perf-experiment`, `perf-experiment-result` | a person · `forjen lab experiment --json` | panels |
+| `schema-index` | `forjen schema --json` | every program that reads the others |
+
+### The index, for programs built against FORJEN
+
+`forjen schema --json` prints `schema-index`: the version of FORJEN, each document with its `schema`
+version and the sha256 of its JSON Schema, and which command prints which document. A program (FORJEN
+Desktop, a pipeline) reads it first:
+
+- a document it needs that is absent, or whose `version` is greater than the one it was built for: the
+  FORJEN installed is newer in a way it cannot read; it says so instead of guessing;
+- a different `sha256` with the same `version`: fields were added; it reads on, ignoring what it does
+  not know;
+- the command for a document is the one the index names; a program does not parse the text printed for
+  people.
+
+Which command prints which document is kept by a test that walks every command: a `--json` or
+`--report` the index does not name fails the build. Three outputs are for people and may change in any
+release: `measure --json`, `engine reconcile --json` and `engine maintain --json`; a program asks the
+engine through `engine snapshot` and `engine operate`.
+
+### Frozen baselines
+
+`schemas/baseline/<version>/` holds the schemas each release published, as it published them. A test
+reads every one against the current code and fails when a field was removed or retyped, a field became
+required, or a value was taken from a closed set (a state, a class, a verdict). 0.4.0 is additive over
+0.3.0 by that test; 0.4.0's own schemas are frozen when it is released.
+
+The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a
+document with `schema` (`lab-opportunities`, `lab-proposal-list`) and never a bare array: no released
+version printed them otherwise.
 
 The engine's documents (the run, run list, run detail, run explanation, engine snapshot, engine operation,
 engine reservations and external run schemas) first appeared in the 0.2.0 release candidate, and no stable

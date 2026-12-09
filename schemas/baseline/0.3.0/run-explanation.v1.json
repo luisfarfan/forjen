@@ -1,0 +1,848 @@
+{
+  "$defs": {
+    "Cleanup": {
+      "description": "What became of what a run left behind: processes, temporary files, registered resources.",
+      "oneOf": [
+        {
+          "enum": [
+            "cleaning",
+            "cleaned"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Nothing to clean.",
+          "type": "string"
+        },
+        {
+          "const": "pending",
+          "description": "Something is left that could not be removed, or whose ownership could not be proven.",
+          "type": "string"
+        }
+      ]
+    },
+    "CodeState": {
+      "description": "The exact code a run was about.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "dirty": {
+          "default": false,
+          "description": "The working tree differs from the commit.",
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "snapshot": {
+          "description": "Digest of the uncommitted state (changes and untracked files); empty when clean or not read.",
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "FailureClass": {
+      "description": "Why a run did not pass, as far as the evidence goes. Never a guess: without evidence it is `unknown`.",
+      "oneOf": [
+        {
+          "enum": [
+            "cancellation",
+            "timeout",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "The command judged the code and said no (a lint, a build, a type check).",
+          "type": "string"
+        },
+        {
+          "const": "test",
+          "description": "A test command ran to its end and failed.",
+          "type": "string"
+        },
+        {
+          "const": "infrastructure",
+          "description": "The machine or the tooling failed, not the code.",
+          "type": "string"
+        },
+        {
+          "const": "admission",
+          "description": "It never ran: no room, or admission could not be decided.",
+          "type": "string"
+        },
+        {
+          "const": "oom-confirmed",
+          "description": "The kernel reported killing a process of this run for memory.",
+          "type": "string"
+        },
+        {
+          "const": "killed-unknown",
+          "description": "Killed by a signal nobody here sent, with no evidence of the cause.",
+          "type": "string"
+        },
+        {
+          "const": "stalled",
+          "description": "Stopped after making no progress for the configured time.",
+          "type": "string"
+        }
+      ]
+    },
+    "HostReading": {
+      "description": "The machine at one moment of a run: when it was admitted, or when it ended. What the machine does\nnot report is absent.",
+      "properties": {
+        "available_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cpu_busy": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "load1": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "oom_kills": {
+          "description": "Kills for memory the kernel had counted by then.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "other_runs": {
+          "description": "Other runs of this engine that held room at that moment.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pressure": {
+          "description": "From 0 to 1, where 1 is critical.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "shared_mb": {
+          "description": "Memory in tmpfs and shared segments.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "swap_used_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Incident": {
+      "description": "Something that went wrong around the runs: a kill by the kernel, a full disk, a lost supervisor.",
+      "properties": {
+        "at": {
+          "format": "double",
+          "type": "number"
+        },
+        "detail": true,
+        "kind": {
+          "type": "string"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Neighbour": {
+      "description": "Another run that overlapped the one being explained.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "memory_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "overlap_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "peak_rss_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/RunState"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "profile",
+        "state",
+        "overlap_seconds"
+      ],
+      "type": "object"
+    },
+    "Requester": {
+      "description": "Who or what asked for a run, as names and digests: never arguments, prompts or secrets.",
+      "properties": {
+        "ci": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The closed list of CI facts: repository, sha, ref, run, attempt, job, workflow, event, runner.",
+          "type": "object"
+        },
+        "kind": {
+          "default": "",
+          "description": "`agent`, `ci`, `person` or `unknown`.",
+          "type": "string"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Declared by the caller: task, plan, workflow, deploy and any other label of the integrating tool.",
+          "type": "object"
+        },
+        "name": {
+          "description": "The tool: `claude-code`, `codex`, `github-actions`…",
+          "type": "string"
+        },
+        "session": {
+          "description": "A short digest of the session identifier, enough to group the runs of one session.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ResourceView": {
+      "description": "Something a run created outside its own processes: a container, a database, a directory.",
+      "properties": {
+        "created": {
+          "format": "double",
+          "type": "number"
+        },
+        "disk_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "memory_mb": {
+          "description": "What it was registered to need, in each dimension: memory of its processes, storage on disk,\nand storage in tmpfs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "released": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "run": {
+          "type": "string"
+        },
+        "state": {
+          "description": "`held`, `released`, `pending` (release failed or ownership not proven) or `lost` (already gone).",
+          "type": "string"
+        },
+        "tmpfs_mb": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "$ref": "#/$defs/Used",
+          "description": "What its adapter last measured, by dimension."
+        }
+      },
+      "required": [
+        "id",
+        "run",
+        "kind",
+        "name",
+        "state",
+        "memory_mb",
+        "disk_mb",
+        "created"
+      ],
+      "type": "object"
+    },
+    "RunKind": {
+      "description": "How FORJEN knows about a run.",
+      "oneOf": [
+        {
+          "const": "supervised",
+          "description": "FORJEN started and watched it.",
+          "type": "string"
+        },
+        {
+          "const": "observed",
+          "description": "Reported by another system (a CI job, a step that failed before FORJEN ran).",
+          "type": "string"
+        }
+      ]
+    },
+    "RunState": {
+      "description": "Where a run is in its life. The first seven are open; the rest are final.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "passed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "requested",
+          "description": "Recorded; its code state is being identified.",
+          "type": "string"
+        },
+        {
+          "const": "queued",
+          "description": "Waiting for room on the machine.",
+          "type": "string"
+        },
+        {
+          "const": "held",
+          "description": "Waiting while an operator has paused new admissions.",
+          "type": "string"
+        },
+        {
+          "const": "admitted",
+          "description": "Room was reserved; the command is being started.",
+          "type": "string"
+        },
+        {
+          "const": "suspended",
+          "description": "Stopped in place on request; it keeps its reservation.",
+          "type": "string"
+        },
+        {
+          "const": "orphaned",
+          "description": "Its supervisor is gone and its processes are still there.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The command ran to its end and failed.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Stopped from outside without anyone asking: a time limit, no progress, a signal.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "Stopped on request after it had started.",
+          "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "Taken out of the queue on request before it started.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "Admission could not be decided safely, or the request was invalid: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "No room within the wait: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "reused",
+          "description": "An earlier proof of exactly this was reused: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "abandoned",
+          "description": "Its supervisor disappeared: the outcome is unknown.",
+          "type": "string"
+        },
+        {
+          "const": "not-started",
+          "description": "Admitted, and the command could not be launched.",
+          "type": "string"
+        }
+      ]
+    },
+    "RunView": {
+      "description": "One run as the ledger holds it.",
+      "properties": {
+        "admitted": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "attempt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cancel_requested": {
+          "type": "boolean"
+        },
+        "check": {
+          "description": "The check of the profile this run was, when it was one.",
+          "type": "string"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FailureClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cleanup": {
+          "$ref": "#/$defs/Cleanup"
+        },
+        "code": {
+          "$ref": "#/$defs/CodeState"
+        },
+        "command": {
+          "description": "Digest of the command line. The line itself is never stored.",
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "ended": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "evidence_key": {
+          "description": "Key of what a pass proves, when the caller gave one; and the run whose proof was reused.",
+          "type": "string"
+        },
+        "exclusive": {
+          "type": "string"
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "forjen": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RunKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "log": {
+          "description": "`kept`, `truncated`, `lost` (could not be written), `expired` (removed by retention) or `none`.",
+          "type": "string"
+        },
+        "log_bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "origin": {
+          "description": "The machine that recorded it.",
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "position": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "priority": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "queue_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requested": {
+          "description": "Unix seconds.",
+          "format": "double",
+          "type": "number"
+        },
+        "requester": {
+          "$ref": "#/$defs/Requester"
+        },
+        "retry_of": {
+          "description": "The run this one repeats, and which attempt it is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reused_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "signal": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/RunState"
+        },
+        "supervised": {
+          "description": "Its supervisor is alive and is the process that registered it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "kind",
+        "state",
+        "cleanup",
+        "label",
+        "profile",
+        "attempt",
+        "requested",
+        "queue_seconds",
+        "run_seconds",
+        "priority",
+        "cancel_requested",
+        "code",
+        "requester",
+        "usage",
+        "log",
+        "log_bytes",
+        "forjen"
+      ],
+      "type": "object"
+    },
+    "Usage": {
+      "description": "What a run used, measured while it ran.",
+      "properties": {
+        "cpu_seconds": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_host_swap_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_host_available_mb": {
+          "description": "The least memory the machine had available while it ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "peak_processes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "peak_rss_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pressure_seconds": {
+          "description": "How long the machine was under critical memory pressure while it ran.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unmeasured": {
+          "description": "What could not be measured on this platform, said once.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Used": {
+      "description": "What a resource occupies now, by what it occupies it in. The three are different things and are never\nadded up: memory is what its processes hold, disk is storage, and tmpfs is storage that lives in\nmemory (it counts against the machine's memory and cannot be reclaimed until it is deleted). A\ndimension its adapter does not report is absent, never zero.",
+      "properties": {
+        "disk_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tmpfs_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Wait": {
+      "description": "Time a run spent waiting for one reason.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "reason",
+        "seconds"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen runs explain`: why a run ended as it did, what it used and what else was going on. Every\nstatement comes with the evidence it rests on; what is not known is said to be unknown.",
+  "properties": {
+    "admitted_with": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostReading"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The machine when it was admitted and when it ended, for a run that got that far."
+    },
+    "ended_with": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostReading"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "incidents": {
+      "items": {
+        "$ref": "#/$defs/Incident"
+      },
+      "type": "array"
+    },
+    "neighbours": {
+      "items": {
+        "$ref": "#/$defs/Neighbour"
+      },
+      "type": "array"
+    },
+    "resources_held": {
+      "items": {
+        "$ref": "#/$defs/ResourceView"
+      },
+      "type": "array"
+    },
+    "run": {
+      "$ref": "#/$defs/RunView"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unknown": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "verdict": {
+      "type": "string"
+    },
+    "waits": {
+      "default": [],
+      "description": "Every reason it waited for, with the time each one took.",
+      "items": {
+        "$ref": "#/$defs/Wait"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "run",
+    "verdict",
+    "evidence",
+    "unknown",
+    "neighbours",
+    "resources_held",
+    "incidents"
+  ],
+  "title": "Explanation",
+  "type": "object"
+}

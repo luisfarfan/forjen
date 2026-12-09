@@ -3,9 +3,8 @@
 //! together with something; an association is never shown as a cause.
 
 use forjen_contract::exit;
-use forjen_contract::lab::{Basis, LabReport, Opportunity};
+use forjen_contract::lab::{Basis, LabReport, OpportunityList};
 use forjen_lab::opportunity::{self, Thresholds};
-use serde::{Deserialize, Serialize};
 
 use crate::context::{self, VERSION};
 
@@ -80,13 +79,6 @@ pub fn analyze(since_days: f64, json: bool) -> Result<i32, String> {
     Ok(exit::PASS)
 }
 
-/// The last list of opportunities, so that a proposal can name one by its number.
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Found {
-    pub pack: String,
-    pub list: Vec<Opportunity>,
-}
-
 pub fn opportunities(pack: &str, source: Option<&std::path::Path>, since_days: f64, json: bool) -> Result<i32, String> {
     let files = match source {
         Some(dir) => crate::pack::source::read(dir)?,
@@ -95,9 +87,11 @@ pub fn opportunities(pack: &str, source: Option<&std::path::Path>, since_days: f
     let skills = super::skills_of(pack, &files);
     let report = report(since_days)?;
     let list = opportunity::find(&super::recent(since_days), &skills, &report.insights, &Thresholds::default());
-    super::write_json(&super::dir().join("opportunities.json"), &Found { pack: pack.into(), list: list.clone() })?;
+    // The last list is kept, so that a proposal can name one by its number.
+    let found = OpportunityList { schema: forjen_contract::SCHEMA, pack: pack.into(), opportunities: list.clone() };
+    super::write_json(&super::dir().join("opportunities.json"), &found)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
+        println!("{}", serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);
     }
     if list.is_empty() {

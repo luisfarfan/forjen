@@ -614,3 +614,22 @@ mod tests {
         assert_eq!(text, r#"{"step":"tool-error","at":1.5,"tool":"Bash"}"#);
     }
 }
+
+/// `forjen lab opportunities --json`, and what `forjen lab propose` reads back: the opportunities found
+/// for one pack.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OpportunityList {
+    #[serde(default = "crate::schema_version")]
+    pub schema: u32,
+    pub pack: String,
+    pub opportunities: Vec<Opportunity>,
+}
+
+/// `forjen lab proposals --json`: the proposals kept here, oldest first.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalList {
+    pub schema: u32,
+    pub proposals: Vec<Proposal>,
+}

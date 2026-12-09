@@ -171,9 +171,9 @@ fn source_text(source: Option<&Path>) -> Result<String, String> {
 }
 
 pub fn from_opportunity(number: usize, origin: Origin) -> Result<i32, String> {
-    let found: super::analyze::Found = super::read_json(&super::dir().join("opportunities.json"))
+    let found: forjen_contract::lab::OpportunityList = super::read_json(&super::dir().join("opportunities.json"))
         .map_err(|_| "no list of opportunities yet: forjen lab opportunities --pack NAME")?;
-    let opportunity = found.list.get(number.wrapping_sub(1)).cloned().ok_or_else(|| format!("the last list has no opportunity {number}"))?;
+    let opportunity = found.opportunities.get(number.wrapping_sub(1)).cloned().ok_or_else(|| format!("the last list has no opportunity {number}"))?;
     let source = source_text(origin.source.as_deref())?;
     let pack = pack_files(&found.pack, &source)?;
     let draft = proposal::draft(&opportunity, &super::skills_of(&found.pack, &pack), &files_of(&pack))?;
@@ -227,7 +227,8 @@ pub fn list(id: Option<&str>, json: bool) -> Result<i32, String> {
     }
     all.sort_by(|a, b| a.created.cmp(&b.created));
     if json {
-        println!("{}", serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?);
+        let list = forjen_contract::lab::ProposalList { schema: forjen_contract::SCHEMA, proposals: all };
+        println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);
     }
     for p in &all {
