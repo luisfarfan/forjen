@@ -39,10 +39,9 @@ fn main() {
 
     let mut pages = 1;
     let mut let_go = 0;
-    while let Some(cursor) = next.take() {
-        if history.len() >= HELD {
-            break;
-        }
+    // Up to the cap; the cursor of what is left is kept, as the Executions screen keeps it ("Load older").
+    while history.len() < HELD {
+        let Some(cursor) = next.take() else { break };
         let page = client.runs(&Machine::Local, &RunFilter { limit: PAGE, cursor: Some(cursor), ..Default::default() }, &cancel).expect("page");
         next = page.next.clone();
         history.append_page(page.runs);

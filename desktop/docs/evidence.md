@@ -1,79 +1,90 @@
 # Evidence
 
-Measured on a MacBook Pro M5 (macOS 27), release build, against the real FORJEN 0.3.0 installation of
-this machine (about 12.6k runs locally) and its two remotes (`legion`, a Linux workstation, and `ci-vm`),
-then against a FORJEN 0.4.0 build of `feat/phase5-improvement-lab` for the lab screens.
+Measured on a MacBook Pro M5 (macOS 27), release build, on 2026-12-09:
 
-## Performance
+- against FORJEN 0.4.1 built from this branch and the stable 0.4.0 installed on the machine;
+- with the real queue of the machine (about 15.6k runs) and its two remotes, `legion` (Linux, 16 cores)
+  and `proxima-ci` (`ci-vm`, 8 cores), both on 0.4.0;
+- with synthetic queues of 100 000 and 1 000 000 runs (`forjen runs import` of generated exports, in
+  an isolated engine: `FORJEN_ISOLATED_ENGINE`).
 
-| What | Measured |
-|---|---|
-| binary (release, stripped, thin LTO) | 20.6 MB; `.dmg` 9.1 MB |
-| first frame, warm | 88–110 ms |
-| first frame, cold (first launch after build) | 286 ms |
-| memory, Overview, 2 000 runs loaded | 128–137 MB RSS |
-| memory, Executions, full 12.6k-run history | 191–229 MB RSS |
-| CPU at rest, Overview live (3 machines), 60 s | 1.22 s, which includes the first load; 0.06 s with the full history already loaded |
-| CPU at rest, Executions live, 60 s | 0.34 s |
-| `forjen runs list --limit 20000` (what a full reload costs FORJEN) | 0.22 s, 13.6 MB |
+Heavy work went through `forjen run`, behind the test suites that were using the machine at the same time.
 
-Startup is read from the app itself (`FORJEN_DESKTOP_REPORT_STARTUP=1` prints the time to the first
-frame; the status bar shows it too). Memory and CPU are `ps` of the running process.
+## The app (release, `forjen-desktop`, 21.4 MB)
 
-## Seen working with real data
+Launched with `FORJEN_DESKTOP_REPORT_STARTUP=1`, a scratch `FORJEN_DESKTOP_HOME`, then left on Overview:
 
-- Overview: day stats, pass rate, a real critical "memory pressure" alert from `legion`; alerts open
-  the run or machine they are about.
-- Executions: the full history, live (new runs appear as they are queued), filters and search, a run's
-  detail with FORJEN's explanation ("waited 36.7 s for room"), its log.
-- Machines: local, `legion` and `ci-vm` with load, memory, disk, workers, capacity per profile.
-- Projects and Code Quality on real repositories (check, static verdict, debt, adoption plan).
-- With 0.4.0: the version in the sidebar, the lab screens enabled, Performance Lab with real groups.
-- The lab's documents parse as 0.4.0 writes them (contract test, scratch `FORJEN_HOME`).
+| Queue | First frame | RSS at 20 s / 80 s | CPU at rest, 60 s | Helper processes left running |
+|---|---|---|---|---|
+| real (15.6k runs, 2 remotes) | 282 ms (first launch after build) | 124 / 90 MB | 0.03 s | 0 |
+| 100 000 synthetic | 111 ms | 114 / 103 MB | 0.04 s | 0 |
+| 1 000 000 synthetic | 148 ms | 115 / 87 MB | 0.02 s | 0 |
+
+Each read is a `forjen` process that ends with its answer: none outlives it. A followed log is the only
+long-lived one, and only while a live run is open.
+
+## Histories (`examples/certify.rs`, the path the Executions screen takes)
+
+| Queue | First page | Whole history by cursor | Search / filter | Live merge | Memory |
+|---|---|---|---|---|---|
+| real M5, 0.4.1 | – | 15 600 runs, 8 pages, 0.62 s | – | – | 54 MB |
+| real M5, 0.4.0 (no cursor) | 2 000 runs, 142 ms | by growing limit | – | – | 23 MB |
+| 100 000 | 50 ms | 51 pages, 3.2 s, none repeated | 8 ms / 1.5 ms | 16 ms | 136 MB |
+| 1 000 000 | 65 ms | 125 pages up to the cap of 250 000, 6.8 s, none repeated; the cursor of the rest kept | 18 ms / 3 ms | 23 ms | 315 MB |
+
+FORJEN side: importing 1 000 000 runs took 168 s and 14 MB; the queue holds them in 577 MB. A page of
+2 000 costs FORJEN 50–100 ms at any depth.
+
+## Real data and remotes
+
+- Overview, Executions, Machines, Projects, Code Quality, Skills, Governance, Skill Evolution and
+  Performance Lab against the machine's own FORJEN home, read only.
+- `engine snapshot` names the remotes `ci-vm` and `legion`; both answer (0.03–0.19 s). They run 0.4.0:
+  their histories are read by growing limit, their logs from the beginning, until they run 0.4.1, and
+  the desktop switches by itself when their answers carry cursors and positions.
 
 ## Tests
 
-- core: 54 unit tests; 5 contract tests that run the real `forjen` in an isolated queue (one of them
-  against 0.4.0 when `FORJEN_DESKTOP_LAB_BIN` is set).
-- UI: 7 headless tests driving the whole window against recorded answers: every screen renders, a
-  run opens with its detail and explanation, cancelling a confirmation sends and records nothing and
-  confirming records before sending, an unanswered operation is sent again only through a new
-  confirmation and under the same id, a live log is followed once and not restarted when it ends, a
-  silent FORJEN is shown as such.
-- `cargo clippy -D warnings`, `cargo fmt --check`, and the repository's `forjen verify` (exit 0).
+- core: 70 unit tests; 11 contract tests that run the real `forjen` in an isolated queue and
+  `FORJEN_HOME`, required in CI against the stable 0.4.0 (checked out at `v0.4.0`) and run here against
+  both 0.4.0 and 0.4.1.
+- UI: 18 headless tests driving the whole window against recorded answers (every screen, confirmations,
+  the acknowledgement of irreversible operations, resend under the same id, reconciliation, cursor
+  pages, log resumption without loss or repeat, stale answers dropped).
+- FORJEN core: the tests of what this branch adds (pack catalog, feature list, `lab propose --expect`,
+  half-written log lines, the additivity of released contracts, closed objects included).
+- `cargo clippy -D warnings`, `cargo fmt --check`, `forjen verify` of the repository.
 
 ## Independent review
 
-A reviewer with no part in writing it read the branch against the requirements (only through the
-binary, confirmed and recorded writes, no self-approval, unknown apart from zero, no polling, no stale
-answers). What it found, and what was done:
+A reviewer with no part in writing the integration read it against the requirements. What it found
+and what was done:
 
-| Finding | Done |
-|---|---|
-| a live log was restarted for ever once its follow ended | a follow ends once per focus; it starts after the tail; UI test counts the requests |
-| a command could wait for ever on a process it left behind | the output is waited for 2 s after the command ends; test |
-| "Send again" sent an operation without confirmation | it builds a plan (same id) and goes through the confirmation and the record; UI test |
-| a read started before a change could bring back the old state | reads of a repository carry a generation; older answers are dropped |
-| "commands not approved" while approval was unknown; "nothing got worse" beside "could not be judged" | each said only when known |
-| the adoption preview was the dry run of one mode for both | the dry run is asked per mode and only that mode is offered |
-| a follow's stderr was never read; follows outlived the app | stderr is drained; every command is stopped on quit (tokens derive from the app's) |
-| byte slicing of ids, `schema` exit code unchecked, `~/.cargo/bin` not searched, paths not quoted in commands shown | fixed, with tests where it computes |
-| a larger history read lost while a smaller one was going | reads are keyed by their limit; a smaller answer arriving later is dropped |
+| Severity | Finding | Done |
+|---|---|---|
+| medium | `features` added to `schema-index` broke strict 0.4.0 readers (closed object) | `schema --features` prints its own document; `schema-index` is back to its 0.4.0 shape; the compatibility test now refuses a field added to a closed printed object |
+| medium | "Draft a proposal" could draft another opportunity: the list it numbers is rewritten by any later listing | `lab propose N --expect OPPORTUNITY` refuses if entry N changed; the desktop sends the opportunity it showed |
+| medium | a transient failure reading a run's state ended its log follow | an unreadable state is one more bounded attempt, read again next tick |
+| low | an operation on its way was listed as unanswered and offered for resend | only operations not in flight are offered |
+| low | a half-written last log line could be delivered cut, its end lost | the reader keeps only finished lines; the half one arrives whole at the same position |
+| low | remotes never used log positions | used when the remote's records carry them |
+| low | a failure before any answer was later reported as "interrupted" | it is closed when said; queue operations stay open for reconciliation |
+| low | two desktop instances could lose entries during compaction of the audit record | writing and compacting take a file lock; test with two writers |
 
-Lines written between the end of the tail and the start of the follow can still be missed: the log
-contract has no offset to resume from (contract-extensions.md).
+The earlier review (the first version of the app) and its fixes are in the history of this file.
 
 ## Limitations
 
-- Not signed or notarised; Windows is not packaged (GPUI's Windows support is not evaluated here).
-- Linux was built in CI only, not run on a Linux desktop.
-- Scrolling was verified by hand in the foreground; the background automation used for screenshots
-  cannot send scroll events to a GPUI window, nor reach the rows of the virtualized table or the
-  palette's results (they are not in the accessibility tree). Opening a run and following its log is
-  covered by the UI tests instead.
-- The ⌘K search ranks fuzzily and caps each group; a search may show fewer runs than match (the
-  Executions filter is exact).
-- Icon-only buttons (refresh, theme) have no accessible label yet.
-- History beyond the loaded limit is fetched by asking again with a larger limit (no cursor yet).
-- The 0.4.0 documents listed in contract-extensions.md as "not yet read" are not shown.
-- Validated against 0.3.0 and a pre-release 0.4.0; final compatibility waits for the stable 0.4.0.
+- Not signed or notarised; Windows is not packaged; Linux is built and tested in CI, not run on a
+  Linux desktop.
+- Remotes on 0.4.0 have no cursors or log positions: their histories are read by growing limit (bounded
+  by the history limit of Settings), and a reconnecting follow skips what it already received.
+- The Executions screen holds at most 250 000 runs; older ones are reached by filters or "Load older"
+  after narrowing. The 1M figure is FORJEN's queue, not the window's memory.
+- The ⌘K search ranks fuzzily and caps each group; the Executions filter is exact.
+- Pending contracts (3, 5, 6, 7, 8) are listed in `contract-extensions.md`; their screens say what they
+  cannot show instead of guessing it.
+- A proposal is approved only by `forjen lab review`, which FORJEN accepts from a person at a terminal
+  of their own, or with the fingerprint of the evaluation they read pinned; never from an agent or from
+  the proposal's author. The desktop opens that terminal with the command ready and never approves on
+  its own. The identity is the machine user and the terminal FORJEN sees, not a cryptographic signature.
