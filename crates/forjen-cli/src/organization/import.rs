@@ -503,13 +503,13 @@ pub(super) fn write(dir: &Path, plan: &Plan, lock: Lock, docs: &[(String, String
     Ok(())
 }
 
-fn changed(plan: &Plan, docs: &[(String, String)]) -> bool {
+pub(super) fn changed(plan: &Plan, docs: &[(String, String)]) -> bool {
     let own = |path: &str| docs.iter().any(|(d, _)| d == path);
     !docs.is_empty()
         || plan.steps.iter().any(|s| !own(&s.path) && matches!(s.action, Action::Create | Action::Update | Action::Adopt | Action::Remove))
 }
 
-fn show(dir: &Path, plan: &Plan, docs: &[(String, String)]) {
+pub(super) fn show(dir: &Path, plan: &Plan, docs: &[(String, String)]) {
     println!("Plan for {}:", dir.display());
     let own = |path: &str| docs.iter().any(|(d, _)| d == path);
     for (path, _) in docs {

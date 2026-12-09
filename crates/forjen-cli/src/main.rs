@@ -361,6 +361,26 @@ enum HarnessCommand {
     /// Run in the harness root: the repositories by state and the conflicts still waiting for a decision.
     /// Writes nothing.
     Status(ReportArgs),
+    /// Run in the harness root: refresh its template files, install the organization's packs into its
+    /// namespace, run `forjen init` in each fleet entry with `adopt` that has no profile yet, bring the
+    /// repositories that lag behind up to date, and rewrite the path of a moved repository in fleet.toml.
+    /// A repository that fails is reported and the others go on (exit 1); a rerun converges. A file a person
+    /// edited is kept and reported. Nothing is committed, pushed or fetched, and no script runs. Undo the
+    /// harness root with `forjen rollback`, a repository with `forjen rollback` there.
+    Update {
+        /// Also look for a moved repository under this directory (repeatable).
+        #[arg(long = "root", value_name = "DIR")]
+        roots: Vec<PathBuf>,
+        /// Every working tree of each repository, not only the first.
+        #[arg(long)]
+        worktrees: bool,
+        /// Show what it would do and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 /// What `harness plan`, `validate` and `status` take.
@@ -849,6 +869,9 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
         HarnessCommand::Plan(given) => organization::report::plan(&report_args(dir, &given)),
         HarnessCommand::Validate(given) => organization::report::validate(&report_args(dir, &given)),
         HarnessCommand::Status(given) => organization::report::status(&report_args(dir, &given)),
+        HarnessCommand::Update { roots, worktrees, dry_run, yes } => {
+            organization::update::run(&organization::update::Args { dir, roots: &roots, worktrees, dry_run, yes })
+        }
     }
 }
 
@@ -969,7 +992,7 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
                 ModeArg::Local => Mode::Local,
             });
             let report = commands::diagnose(ctx, &packs, false)?;
-            harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
+            harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, harness::Enrol { packs, ..Default::default() })
         }
         Command::Update { dry_run, yes, worktrees: true } => harness::update_worktrees(ctx, dry_run, yes),
         Command::Update { dry_run, yes, .. } => harness::Apply { ctx, dry_run, yes }.update(),

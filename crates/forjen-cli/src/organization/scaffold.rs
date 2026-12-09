@@ -71,13 +71,13 @@ fn union(a: &Integrations, b: &Integrations) -> Integrations {
 
 /// What the harness root names itself: its text, its manifest, and whether it was already there.
 #[derive(Debug)]
-struct Named {
-    text: String,
-    manifest: HarnessManifest,
+pub(super) struct Named {
+    pub(super) text: String,
+    pub(super) manifest: HarnessManifest,
 }
 
 /// The manifest the root already has, or the one it is given.
-fn named(dir: &Path, org: Option<&str>, chosen: &Integrations) -> Result<Named, String> {
+pub(super) fn named(dir: &Path, org: Option<&str>, chosen: &Integrations) -> Result<Named, String> {
     if let Some(text) = forjen_static::safe::read_text(dir, MANIFEST, forjen_static::safe::MAX_FILE_BYTES) {
         let manifest = HarnessManifest::from_toml(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
         if let Some(org) = org.filter(|org| *org != manifest.org) {
@@ -103,7 +103,7 @@ fn item(path: &str, content: String) -> Item {
 }
 
 /// Every file the root should hold: the harness, then each integration the manifest opts into.
-fn items(named: &Named, enabled: &Integrations) -> Vec<Item> {
+pub(super) fn items(named: &Named, enabled: &Integrations) -> Vec<Item> {
     let org = named.manifest.org.as_str();
     let mut items = vec![
         item(MANIFEST, named.text.clone()),

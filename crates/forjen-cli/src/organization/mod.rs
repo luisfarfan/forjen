@@ -13,6 +13,7 @@ pub mod policy;
 pub mod report;
 pub mod resolve;
 pub mod scaffold;
+pub mod update;
 
 /// `forjen harness discover ROOT`.
 pub fn discover(root: &Path, shown: &str, json: bool) -> Result<i32, String> {

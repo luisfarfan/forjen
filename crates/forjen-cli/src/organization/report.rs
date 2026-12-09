@@ -32,15 +32,15 @@ pub struct Args<'a> {
     pub json: bool,
 }
 
-struct Loaded {
-    manifest: HarnessManifest,
-    fleet: Fleet,
+pub(super) struct Loaded {
+    pub(super) manifest: HarnessManifest,
+    pub(super) fleet: Fleet,
     /// The harness root, absolute: the fleet's paths are relative to it.
-    base: PathBuf,
+    pub(super) base: PathBuf,
 }
 
 /// harness.toml and fleet.toml. A harness.toml that cannot be read is the one thing that cannot be judged.
-fn load(dir: &Path) -> Result<Loaded, String> {
+pub(super) fn load(dir: &Path) -> Result<Loaded, String> {
     let base = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
     let text = forjen_static::safe::read_text(&base, MANIFEST, forjen_static::safe::MAX_FILE_BYTES)
         .ok_or_else(|| format!("no readable {MANIFEST} in {}: run this in the harness root", dir.display()))?;
@@ -87,17 +87,17 @@ impl Search {
     }
 }
 
-enum At {
+pub(super) enum At {
     Here,
     Moved,
     Lost(String),
 }
 
 /// A repository of the fleet and the directory it is in.
-struct Located<'a> {
-    entry: &'a FleetRepo,
-    dir: PathBuf,
-    at: At,
+pub(super) struct Located<'a> {
+    pub(super) entry: &'a FleetRepo,
+    pub(super) dir: PathBuf,
+    pub(super) at: At,
 }
 
 fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located<'a> {
@@ -126,7 +126,7 @@ fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located
     }
 }
 
-fn locate_all<'a>(loaded: &'a Loaded, extra: &[PathBuf]) -> Vec<Located<'a>> {
+pub(super) fn locate_all<'a>(loaded: &'a Loaded, extra: &[PathBuf]) -> Vec<Located<'a>> {
     let search = Search::new(loaded, extra);
     loaded.fleet.repos.iter().map(|entry| locate(loaded, entry, &search)).collect()
 }
@@ -199,7 +199,7 @@ struct Source {
 }
 
 /// `org` or `org-…`: the names the organization's packs have.
-fn in_namespace(org: &str, name: &str) -> bool {
+pub(super) fn in_namespace(org: &str, name: &str) -> bool {
     name == org || name.strip_prefix(org).is_some_and(|rest| rest.starts_with('-') && rest.len() > 1)
 }
 

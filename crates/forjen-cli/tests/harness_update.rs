@@ -1,0 +1,348 @@
+//! `forjen harness update`, on synthetic organizations made in temporary directories: adoption, partial
+//! failure, preservation of what a person edited and rollback. Nothing here names a real company, path or content.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+struct World {
+    dir: tempfile::TempDir,
+}
+
+struct Ran {
+    code: i32,
+    out: String,
+    err: String,
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+impl World {
+    fn new() -> World {
+        let world = World { dir: tempfile::tempdir().unwrap() };
+        fs::create_dir_all(world.home()).unwrap();
+        fs::create_dir_all(world.ws()).unwrap();
+        world
+    }
+
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
+    }
+
+    fn ws(&self) -> PathBuf {
+        self.dir.path().join("work/ws")
+    }
+
+    fn harness(&self) -> PathBuf {
+        self.dir.path().join("work/harness")
+    }
+
+    /// A repository with one commit, holding `files`.
+    fn repo(&self, name: &str) -> PathBuf {
+        let dir = self.ws().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("README.md"), format!("{name}\n")).unwrap();
+        git_in(&dir, &["init", "-q"]);
+        git_in(&dir, &["add", "-A"]);
+        git_in(&dir, &["commit", "-q", "-m", &format!("first of {name}")]);
+        dir
+    }
+
+    fn run_in(&self, cwd: &Path, args: &[&str]) -> Ran {
+        let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+            .current_dir(cwd)
+            .args(args)
+            .env("FORJEN_HOME", self.home())
+            .env("FORJEN_ISOLATED_ENGINE", self.home())
+            .env("FORJEN_CACHE_DIR", self.home().join("cache"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("FORJEN_ORG")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Ran {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into(),
+            err: String::from_utf8_lossy(&out.stderr).into(),
+        }
+    }
+
+    fn at_harness(&self, args: &[&str]) -> Ran {
+        self.run_in(&self.harness(), args)
+    }
+
+    /// The harness root of organization `acme`, scaffolded.
+    fn init(&self) {
+        let work = self.dir.path().join("work");
+        let ran = self.run_in(&work, &["harness", "init", "harness", "--org", "acme", "--yes"]);
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    }
+
+    /// FORJEN installed in a repository, its files kept out of version control.
+    fn install(&self, name: &str) {
+        let ran = self.run_in(&self.ws().join(name), &["init", "--yes", "--mode", "local"]);
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    }
+
+    fn fleet(&self, text: &str) {
+        fs::write(self.harness().join("fleet.toml"), format!("schema = 1\n{text}")).unwrap();
+    }
+}
+
+fn id_of(dir: &Path) -> String {
+    format!("git:{}", git_in(dir, &["rev-list", "--max-parents=0", "HEAD"]).lines().next().unwrap())
+}
+
+/// Every file under `dir` with its bytes, by relative path.
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(path.strip_prefix(root).unwrap().to_string_lossy().into_owned(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+fn put(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// The file FORJEN wrote in `.claude/skills/` of a repository where FORJEN is installed.
+fn skill_of(dir: &Path) -> String {
+    tree(dir).into_keys().find(|p| p.starts_with(".claude/skills/")).expect("init wrote a skill")
+}
+
+fn clean(dir: &Path) -> bool {
+    git_in(dir, &["status", "--porcelain"]).is_empty()
+}
+
+fn head(dir: &Path) -> String {
+    git_in(dir, &["rev-parse", "HEAD"])
+}
+
+/// `a` has a legacy harness to adopt, `b` lags (a file FORJEN wrote is gone), `c` was renamed after the
+/// fleet listed it, and the harness root lost its README.
+struct Scene {
+    w: World,
+    c_id: String,
+    /// The file of `b` that is gone.
+    gone: String,
+}
+
+fn scene() -> Scene {
+    let w = World::new();
+    for name in ["a", "b", "c"] {
+        w.repo(name);
+    }
+    w.install("b");
+    w.install("c");
+    let gone = skill_of(&w.ws().join("b"));
+    fs::remove_file(w.ws().join("b").join(&gone)).unwrap();
+    w.init();
+    let c_id = id_of(&w.ws().join("c"));
+    w.fleet(&format!(
+        "\n[[repo]]\npath = \"../ws/a\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/b\"\n\n# the third\n[[repo]]\npath = \"../ws/c\"\nid = \"{c_id}\"\n"
+    ));
+    fs::rename(w.ws().join("c"), w.ws().join("c2")).unwrap();
+    fs::remove_file(w.harness().join("README.md")).unwrap();
+    Scene { w, c_id, gone }
+}
+
+fn everything(w: &World) -> [BTreeMap<String, Vec<u8>>; 3] {
+    [tree(&w.harness()), tree(&w.home()), tree(&w.ws())]
+}
+
+#[test]
+fn dry_run_prints_what_it_would_do_and_writes_nothing() {
+    let Scene { w, .. } = scene();
+    let before = everything(&w);
+    let ran = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    for line in [
+        "template   create README.md",
+        "pack       install acme 0.1.0 into the namespace of acme",
+        "adopt      ../ws/a: forjen init --mode local",
+        "fleet      ../ws/b",
+        "path fix   fleet.toml: ../ws/c -> ../ws/c2",
+        "Dry run: nothing was changed.",
+    ] {
+        assert!(ran.out.contains(line), "{line:?} is missing from:\n{}", ran.out);
+    }
+    assert!(before == everything(&w), "a dry run changed something");
+}
+
+#[test]
+fn yes_installs_packs_adopts_applies_and_fixes_the_path_then_has_nothing_left_to_do() {
+    let Scene { w, c_id, gone } = scene();
+    let (a, b) = (w.ws().join("a"), w.ws().join("b"));
+    let a_head = head(&a);
+    assert!(!b.join(&gone).exists());
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+
+    assert!(w.home().join("orgs/acme/packs/acme/pack.toml").is_file(), "the pack is in the namespace of its organization");
+    assert!(!w.home().join("packs").exists(), "and in no other: {}", ran.out);
+    assert!(w.harness().join("README.md").is_file(), "the template file is back");
+
+    // Adopted: a profile that names the organization, its files out of version control, nothing committed.
+    let profile = fs::read_to_string(a.join(".git/forjen/forjen.toml")).unwrap();
+    assert!(profile.contains("org = \"acme\"") && profile.contains("acme"), "{profile}");
+    assert!(tree(&a).keys().any(|p| p.starts_with(".claude/skills/")), "its agent files are there");
+    assert!(clean(&a), "local mode leaves git status clean: {}", git_in(&a, &["status", "--porcelain"]));
+    assert_eq!(head(&a), a_head);
+
+    assert!(b.join(&gone).is_file(), "the repository that lagged is brought up to date");
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    assert!(fleet.contains("path = \"../ws/c2\"") && !fleet.contains("../ws/c\""), "{fleet}");
+    assert!(fleet.contains("# the third") && fleet.contains(&c_id), "the rest of fleet.toml is as it was: {fleet}");
+
+    let before = everything(&w);
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    assert!(again.out.contains("Nothing to do."), "{}", again.out);
+    assert!(before == everything(&w), "a second run changed something");
+    let plan = w.at_harness(&["harness", "plan"]);
+    assert_eq!(plan.code, 0, "{}{}", plan.out, plan.err);
+}
+
+#[test]
+fn a_repository_that_fails_is_reported_the_others_are_updated_and_a_rerun_converges() {
+    let Scene { w, gone, .. } = scene();
+    let bad = w.ws().join("c2/.git/forjen/forjen.toml");
+    let good = fs::read_to_string(&bad).unwrap();
+    fs::write(&bad, "schema = \n").unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("../ws/c") && ran.err.contains("profile cannot be read"), "{}", ran.err);
+    assert!(w.ws().join("a/.git/forjen/forjen.toml").is_file(), "the others are adopted: {}", ran.out);
+    assert!(w.ws().join("b").join(&gone).is_file(), "and updated");
+
+    fs::write(&bad, good).unwrap();
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    let last = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(last.out.contains("Nothing to do.") && last.code == 0, "{}{}", last.out, last.err);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_directory_fails_one_repository_and_only_that_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let Scene { w, gone, .. } = scene();
+    let dir = w.ws().join("b").join(gone).parent().unwrap().to_path_buf();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(dir.join("probe"), "x").is_ok();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        return; // permissions do not bind this user (root): there is nothing to observe
+    }
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("../ws/b"), "{}", ran.err);
+    assert!(w.ws().join("a/.git/forjen/forjen.toml").is_file(), "the others went on: {}", ran.out);
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(again.code, 0, "once the cause is removed it converges: {}{}", again.out, again.err);
+}
+
+#[test]
+fn what_a_person_edited_is_kept_and_reported() {
+    let Scene { w, .. } = scene();
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let readme = w.harness().join("README.md");
+    fs::write(&readme, "mine\n").unwrap();
+    let skill = w.ws().join("b").join(skill_of(&w.ws().join("b")));
+    fs::write(&skill, "mine too\n").unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "mine\n");
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "mine too\n");
+    assert!(ran.out.contains("README.md") && ran.out.contains("kept"), "{}", ran.out);
+    assert!(ran.out.contains(&format!("kept       ../ws/b: {}", skill.strip_prefix(w.ws().join("b")).unwrap().display())), "{}", ran.out);
+}
+
+#[test]
+fn rollback_restores_what_update_replaced_in_the_harness_root_and_in_a_repository() {
+    let Scene { w, .. } = scene();
+    let (fleet_before, b) = (fs::read_to_string(w.harness().join("fleet.toml")).unwrap(), w.ws().join("b"));
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_ne!(fs::read_to_string(w.harness().join("fleet.toml")).unwrap(), fleet_before);
+
+    let root = w.at_harness(&["rollback"]);
+    assert_eq!(root.code, 0, "{}{}", root.out, root.err);
+    assert_eq!(fs::read_to_string(w.harness().join("fleet.toml")).unwrap(), fleet_before, "fleet.toml is as it was");
+    assert!(!w.harness().join("README.md").exists(), "the file update created is gone");
+
+    let skill = skill_of(&b);
+    let repo = w.run_in(&b, &["rollback"]);
+    assert_eq!(repo.code, 0, "{}{}", repo.out, repo.err);
+    assert!(!b.join(&skill).exists(), "what update wrote in the repository is gone: {}", repo.out);
+}
+
+#[test]
+fn nothing_is_committed_and_no_script_of_a_repository_runs() {
+    let Scene { w, .. } = scene();
+    let a = w.ws().join("a");
+    let marker = w.dir.path().join("marker");
+    put(&a, "Makefile", &format!("test:\n\ttouch {}\n", marker.display()));
+    put(
+        &a,
+        "package.json",
+        &format!("{{\"name\":\"a\",\"scripts\":{{\"test\":\"touch {}\",\"postinstall\":\"touch {}\"}}}}\n", marker.display(), marker.display()),
+    );
+    git_in(&a, &["add", "-A"]);
+    git_in(&a, &["commit", "-q", "-m", "scripts"]);
+    let heads: Vec<String> = ["a", "b", "c2"].iter().map(|n| head(&w.ws().join(n))).collect();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(!marker.exists(), "a script of the repository ran");
+    let now: Vec<String> = ["a", "b", "c2"].iter().map(|n| head(&w.ws().join(n))).collect();
+    assert_eq!(heads, now, "nothing was committed");
+    assert!(clean(&a));
+}
+
+#[test]
+fn worktrees_get_the_agent_files_when_asked() {
+    let Scene { w, .. } = scene();
+    let a = w.ws().join("a");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let tree_dir = w.dir.path().join("work/a-tree");
+    git_in(&a, &["worktree", "add", "-q", "-b", "side", tree_dir.to_str().unwrap()]);
+    assert!(!tree_dir.join(".claude").exists(), "a new working tree has none of the local files");
+    let plain = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(plain.out.contains("Nothing to do."), "without --worktrees the other trees are not looked at: {}", plain.out);
+    let ran = w.at_harness(&["harness", "update", "--yes", "--worktrees"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(tree(&tree_dir).keys().any(|p| p.starts_with(".claude/skills/")), "{}", ran.out);
+    assert!(clean(&tree_dir));
+}
+
+#[test]
+fn it_runs_only_in_a_harness_root() {
+    let w = World::new();
+    w.repo("a");
+    let ran = w.run_in(&w.ws().join("a"), &["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("harness.toml"), "{}", ran.err);
+}

@@ -182,10 +182,21 @@ fn lock_for(profile: &Profile, pack: &Pack) -> Result<Lock, String> {
     Ok(lock)
 }
 
+/// What a repository is enrolled with beyond what discovery finds: the packs, the tags and the
+/// organization its profile names. `forjen init` gives packs only; `harness update` gives the fleet's.
+#[derive(Default)]
+pub struct Enrol {
+    pub packs: Vec<String>,
+    pub tags: Vec<String>,
+    pub org: Option<String>,
+}
+
 /// The profile `init` proposes: the commands discovery found, for a person to review.
-pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, packs: &[String]) -> Result<String, String> {
+pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, enrol: &Enrol) -> Result<String, String> {
     let mut profile = Profile::from_toml("schema = 1")?;
-    profile.harness.packs.extend(packs.iter().filter(|p| p.as_str() != "core").cloned());
+    profile.harness.packs.extend(enrol.packs.iter().filter(|p| p.as_str() != "core").cloned());
+    profile.harness.tags = enrol.tags.clone();
+    profile.harness.org = enrol.org.clone();
     profile.harness.mode = mode;
     profile.harness.agents = agents;
     profile.checks = report.proposals.clone();
@@ -249,7 +260,7 @@ impl Apply<'_> {
         Ok(true)
     }
 
-    pub fn init(&self, report: &CheckReport, mode: Option<Mode>, agents: Option<Vec<String>>, packs: Vec<String>) -> Result<(), String> {
+    pub fn init(&self, report: &CheckReport, mode: Option<Mode>, agents: Option<Vec<String>>, enrol: Enrol) -> Result<(), String> {
         let existing = self.ctx.profile()?;
         let mode = mode.or(existing.as_ref().map(|p| p.harness.mode)).unwrap_or_default();
         if mode == Mode::Local && self.ctx.repo.is_none() {
@@ -260,7 +271,7 @@ impl Apply<'_> {
             Some(profile) => profile,
             None => {
                 let agents = agents.unwrap_or_else(|| AGENTS.iter().map(|a| a.to_string()).collect());
-                let text = proposed_profile(report, mode, agents, &packs)?;
+                let text = proposed_profile(report, mode, agents, &enrol)?;
                 let profile = Profile::from_toml(&text)?;
                 if mode == Mode::Local {
                     if !self.dry_run {
