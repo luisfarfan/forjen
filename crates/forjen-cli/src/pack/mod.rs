@@ -96,6 +96,15 @@ fn catalog_entry(name: &str, origin: &str, files: &BTreeMap<String, String>) -> 
     let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
     let keys = |map: &BTreeMap<String, forjen_contract::pack::Distribution>| map.keys().cloned().collect::<Vec<_>>();
     let sha256 = history::identity(files);
+    // A skill is a `skills/<name>/SKILL.md` in the pack, whether or not `pack.toml` gives it a
+    // distribution entry; the entries name skills too.
+    let skills = |m: &forjen_contract::pack::PackManifest| {
+        let mut names: std::collections::BTreeSet<String> = m.skills.keys().cloned().collect();
+        names.extend(
+            files.keys().filter_map(|path| path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")).filter(|n| !n.contains('/')).map(str::to_owned),
+        );
+        names.into_iter().collect::<Vec<_>>()
+    };
     match manifest {
         Some(m) => forjen_contract::pack::PackEntry {
             name: name.into(),
@@ -105,7 +114,7 @@ fn catalog_entry(name: &str, origin: &str, files: &BTreeMap<String, String>) -> 
             owner: m.owner.clone(),
             sha256,
             valid: true,
-            skills: keys(&m.skills),
+            skills: skills(&m),
             rules: keys(&m.rules),
             commands: keys(&m.commands),
         },
@@ -385,4 +394,25 @@ pub fn save(ctx: &Ctx, name: &str) -> Result<i32, String> {
     let name = install_pack(&files)?;
     println!("Saved pack {name} in {}. It stays on this machine.", packs_dir().join(&name).display());
     Ok(exit::PASS)
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_is_listed_by_its_file_or_its_entry_once() {
+        let files: BTreeMap<String, String> = [
+            ("pack.toml", "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\n\n[skills.db]\nstatus = \"active\"\n"),
+            ("skills/api/SKILL.md", "---\nname: api\n---\n"),
+            ("skills/db/SKILL.md", "---\nname: db\n---\n"),
+            ("skills/api/refs/SKILL.md", "not a skill of its own"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let entry = catalog_entry("house", "local", &files);
+        assert!(entry.valid, "{entry:?}");
+        assert_eq!(entry.skills, ["api", "db"]);
+    }
 }

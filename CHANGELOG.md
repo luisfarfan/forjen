@@ -29,6 +29,8 @@ built for 0.4.0 reads 0.4.1's documents unchanged. The ledger is not touched.
 
 - A log segment read while it was being compressed was read twice, and the count of dropped segments could
   overflow; a segment compressed between the listing and the read was skipped.
+- `pack list --json` listed only the skills named in `pack.toml`; it lists every `skills/<name>/SKILL.md`
+  of the pack too.
 
 ## [0.4.0] - 2026-12-09
 
