@@ -66,6 +66,21 @@ fn disagreements(expected: &forjen_contract::fleet::FleetRepo, profile: &forjen_
     out
 }
 
+/// The profile of a repository the fleet can work on: present, readable, and of the active organization.
+fn usable_profile(ctx: &Ctx) -> Result<forjen_contract::profile::Profile, String> {
+    let profile = ctx.profile()?.ok_or("no profile: FORJEN is not installed there")?;
+    match other_organization(&profile) {
+        Some(why) => Err(why),
+        None => Ok(profile),
+    }
+}
+
+/// Why a repository whose profile names another organization than the active one is left alone.
+fn other_organization(profile: &forjen_contract::profile::Profile) -> Option<String> {
+    let (active, theirs) = (crate::context::organization()?, profile.harness.org.as_ref()?);
+    (active != theirs).then(|| format!("its profile names the organization {theirs}, not {active}: left alone"))
+}
+
 fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {
     let dir = base.join(&expected.path);
     let ctx = match Ctx::locate(&dir) {
@@ -73,16 +88,10 @@ fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoR
         Err(why) => return unable(&expected.path, String::new(), why),
     };
     let name = ctx.repo_name();
-    let profile = match ctx.profile() {
-        Ok(Some(profile)) => profile,
-        Ok(None) => return unable(&expected.path, name, "no profile: FORJEN is not installed there".into()),
+    let profile = match usable_profile(&ctx) {
+        Ok(profile) => profile,
         Err(why) => return unable(&expected.path, name, why),
     };
-    if let (Some(active), Some(theirs)) = (crate::context::organization(), &profile.harness.org)
-        && active != theirs
-    {
-        return unable(&expected.path, name, format!("its profile names the organization {theirs}, not {active}: left alone"));
-    }
     let (plan, packs) = match (harness::drift(&ctx), packs(&ctx, &profile.harness.packs)) {
         (Ok(plan), Ok(packs)) => (plan, packs),
         (Err(why), _) | (_, Err(why)) => return unable(&expected.path, name, why),
