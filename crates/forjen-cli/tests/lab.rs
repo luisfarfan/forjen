@@ -173,6 +173,27 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
         args.extend(dirs);
         lab.ok(&args, &[])
     };
+    // What one session (S1) could use is recorded as it starts, by the hook FORJEN installs; only where the
+    // lab is in use. The other sessions' is inferred when they are read.
+    let snapshot = |lab: &Lab| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_forjen"))
+            .args(["lab", "snapshot", "--agent", "claude"])
+            .env("FORJEN_HOME", lab.home())
+            .env("CLAUDE_CONFIG_DIR", lab.path("claude"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let payload = serde_json::json!({"session_id": "S1", "cwd": lab.path("").to_string_lossy(), "hook_event_name": "SessionStart"});
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), payload.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success(), "a hook never fails a session");
+    };
+    snapshot(&lab);
+    assert!(!lab.home().join("lab/inventory").exists(), "a hook never starts the lab");
+    lab.put("home/lab/.in-use", "");
+    snapshot(&lab);
+    assert_eq!(fs::read_dir(lab.home().join("lab/inventory")).unwrap().count(), 1);
     assert!(ingest(&lab).contains("Read 7 transcript(s)"));
     assert!(ingest(&lab).contains("Read 0 transcript(s)") && ingest(&lab).contains("7 unchanged"), "a transcript is read once");
     let kept = lab.read("home/lab/sessions.jsonl");
@@ -192,6 +213,9 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
     // What was available is counted beside what was invoked: never a verdict of uselessness.
     let notes = report["skills"].as_array().unwrap().iter().find(|s| s["name"] == "notes").expect("an available skill is listed");
     assert_eq!((notes["sessions"].as_u64(), notes["available"].as_u64(), notes["invocations"].as_u64()), (Some(0), Some(6), Some(0)), "{notes}");
+    assert_eq!(notes["available_observed"].as_u64(), Some(1), "one recorded as the session started, five inferred: {notes}");
+    let s1: serde_json::Value = serde_json::from_str(kept.lines().find(|l| l.contains("claude-code:S1")).unwrap()).unwrap();
+    assert_eq!(s1["availability"], "observed");
     assert!(!kept.contains("Take notes"), "a skill is kept by name and digest, never its text");
 
     // Retention: what ended before the window is let go, and is read again only if asked for.

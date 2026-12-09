@@ -9,7 +9,7 @@ pub mod events;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use forjen_contract::lab::{CommandKind, ModelUse, Session, SkillRef, Step, Tokens};
+use forjen_contract::lab::{Availability, CommandKind, ModelUse, Session, SkillRef, Step, Tokens};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -21,24 +21,25 @@ pub struct Context<'a> {
     pub repo_of: &'a dyn Fn(&str) -> String,
     /// Steps kept per session; the counts go on beyond it.
     pub max_steps: usize,
-    /// The skills an agent (the collector's source) could use in a working directory, and when that was
-    /// looked at.
-    pub available: &'a dyn Fn(&str, &str) -> Option<Available>,
+    /// The skills an agent (the collector's source, the second argument) could use in a working
+    /// directory (the first) during a session (the third, its id as the agent gives it), when that was
+    /// looked at, and how it is known.
+    pub available: &'a dyn Fn(&str, &str, &str) -> Option<Available>,
 }
 
 /// How far from a session's end what was available may have been looked at and still say what the
 /// session had. Read later, a skill may have changed or come since: the reading is not kept.
 pub const AVAILABILITY_FRESH: f64 = 2.0 * 86_400.0;
 
-/// The skills available in a working directory, and when they were looked at.
-pub type Available = (Vec<SkillRef>, f64);
+/// The skills available in a working directory, when they were looked at, and how that is known.
+pub type Available = (Vec<SkillRef>, f64, Availability);
 
 impl Context<'_> {
     pub fn plain() -> Context<'static> {
         Context {
             repo_of: &|cwd: &str| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
             max_steps: 4000,
-            available: &|_, _| None,
+            available: &|_, _, _| None,
         }
     }
 }
@@ -98,6 +99,8 @@ pub struct Builder {
     /// Calls waiting for their result: id → (when, tool, index of the last step it produced).
     calls: BTreeMap<String, (f64, String, Option<usize>)>,
     max_steps: usize,
+    /// Where the session worked, kept to look up what it had available.
+    cwd: String,
 }
 
 impl Builder {
@@ -117,10 +120,7 @@ impl Builder {
         if self.session.worktree.is_empty() && !cwd.is_empty() {
             self.session.worktree = digest(cwd);
             self.session.repo = (ctx.repo_of)(cwd);
-            if let Some((skills, at)) = (ctx.available)(cwd, &self.session.source) {
-                self.session.available = skills;
-                self.session.available_at = Some(at);
-            }
+            self.cwd = cwd.to_string();
         }
     }
 
@@ -198,17 +198,22 @@ impl Builder {
         }
     }
 
-    pub fn finish(mut self, id: &str) -> Option<Session> {
+    pub fn finish(mut self, id: &str, ctx: &Context) -> Option<Session> {
         if id.is_empty() || self.session.started == f64::MAX {
             return None;
         }
         self.session.id = format!("{}:{id}", self.session.source);
         self.session.models = self.models.into_values().collect();
-        // What was available is kept only when it was looked at near the session's end: a reading taken
-        // later says what is there now, not what the session had or which version it invoked.
-        if self.session.available_at.is_some_and(|at| (at - self.session.ended).abs() > AVAILABILITY_FRESH) {
-            self.session.available.clear();
-            self.session.available_at = None;
+        // What was recorded when the session started is what it had. A reading taken when it was read is
+        // kept only near the session's end: later it says what is there now, not what the session had or
+        // which version it invoked.
+        if !self.cwd.is_empty()
+            && let Some((skills, at, how)) = (ctx.available)(&self.cwd, &self.session.source, id)
+            && (how == Availability::Observed || (at - self.session.ended).abs() <= AVAILABILITY_FRESH)
+        {
+            self.session.available = skills;
+            self.session.available_at = Some(at);
+            self.session.availability = Some(how);
         }
         // An invocation names a skill; what was available says which version it was.
         let available = &self.session.available;
@@ -271,7 +276,7 @@ mod tests {
         builder.result("c1", Some(25.0), true, "exit code 137");
         builder.call("c2", "Read", 26.0, Vec::new());
         builder.result("c2", Some(26.5), true, "no such file");
-        let session = builder.finish("x").unwrap();
+        let session = builder.finish("x", &Context::plain()).unwrap();
         assert_eq!(session.id, "t:x");
         let Step::Command { shape, failed, seconds, signals, .. } = &session.steps[0] else { panic!() };
         assert_eq!((shape.as_str(), *failed, *seconds, signals.as_slice()), ("cargo test", Some(true), Some(15.0), &["killed".to_string()][..]));
@@ -285,7 +290,7 @@ mod tests {
         builder.seen(Some(0.0));
         builder.call("c1", "Bash", 0.0, command_steps("docker build . 2>&1 | grep -v Step | tail -5", 0.0));
         builder.result("c1", Some(600.0), false, "the last build was OOMKilled: out of memory");
-        let session = builder.finish("x").unwrap();
+        let session = builder.finish("x", &Context::plain()).unwrap();
         let timed: Vec<(&str, Option<f64>, usize)> = session
             .steps
             .iter()
@@ -302,7 +307,7 @@ mod tests {
         builder.seen(Some(1.0));
         builder.call("", "Edit", 1.0, vec![Step::Edit { at: 1.0 }]);
         builder.call("", "Edit", 2.0, vec![Step::Edit { at: 2.0 }]);
-        let session = builder.finish("x").unwrap();
+        let session = builder.finish("x", &Context::plain()).unwrap();
         assert_eq!((session.steps.len(), session.truncated, session.tools["Edit"].calls), (1, true, 2));
     }
 }

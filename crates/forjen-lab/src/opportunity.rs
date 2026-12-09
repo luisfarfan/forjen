@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forjen_contract::lab::{Basis, CommandKind, Opportunity, ProposalKind, Session, Step};
+use forjen_contract::lab::{Availability, Basis, CommandKind, Opportunity, ProposalKind, Session, Step};
 
 use crate::similarity;
 
@@ -51,21 +51,23 @@ fn base(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-pub use crate::collect::AVAILABILITY_FRESH;
-
 /// The sessions known to have had the skill available.
-fn had<'a>(sessions: &'a [Session], skill: &str) -> Vec<&'a Session> {
-    let known = |s: &Session| s.available_at.is_some_and(|at| (at - s.ended).abs() <= AVAILABILITY_FRESH);
-    sessions.iter().filter(|s| known(s) && s.available.iter().any(|a| a.name == skill)).collect()
+/// The sessions recorded, when they started, as having this skill of this pack available. A reading taken
+/// when a session was read is an inference, and a skill of the same name from elsewhere (the user's, another
+/// pack's) is another skill: neither is evidence that this one went unused.
+fn had<'a>(sessions: &'a [Session], skill: &SkillInfo) -> Vec<&'a Session> {
+    let observed = |s: &Session| s.availability == Some(Availability::Observed);
+    sessions.iter().filter(|s| observed(s) && s.available.iter().any(|a| a.name == skill.name && a.pack == skill.pack)).collect()
 }
 
 fn retire(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opportunity> {
     let mut out = Vec::new();
     for skill in skills.iter().filter(|skill| !skill.critical) {
-        let had = had(sessions, &skill.name);
+        let had = had(sessions, skill);
         let (from, to) = had.iter().fold((f64::MAX, 0.0_f64), |(lo, hi), s| (lo.min(s.started), hi.max(s.ended)));
         let days = if had.is_empty() { 0.0 } else { (to - from) / 86_400.0 };
-        let invoked = had.iter().any(|s| s.skills().iter().any(|(name, _)| base(name) == skill.name));
+        // Invoked in any session, recorded or not, is used.
+        let invoked = sessions.iter().any(|s| s.skills().iter().any(|(name, _)| base(name) == skill.name));
         if (had.len() as u32) < t.retire_min_sessions || days < t.retire_min_days || invoked {
             continue;
         }
@@ -74,8 +76,9 @@ fn retire(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opp
             skills: vec![skill.name.clone()],
             basis: Basis::Measured,
             summary: format!(
-                "`{}` was available in {} session(s) over {days:.0} days and none invoked it. Not invoked is not useless: it may be read \
-                 without an invocation, or be needed rarely (a release, an incident). A person decides",
+                "`{}` was recorded as available, when each started, in {} session(s) over {days:.0} days, and no session read invoked \
+                 it. Not invoked is not useless: it may be read without an invocation, or be needed rarely (a release, an incident). A \
+                 person decides",
                 skill.name,
                 had.len()
             ),
@@ -256,8 +259,10 @@ mod tests {
     }
 
     fn available(mut session: Session, names: &[&str]) -> Session {
-        session.available = names.iter().map(|n| forjen_contract::lab::SkillRef { name: n.to_string(), ..Default::default() }).collect();
-        session.available_at = Some(session.ended + 3600.0);
+        session.available =
+            names.iter().map(|n| forjen_contract::lab::SkillRef { name: n.to_string(), pack: "p".into(), ..Default::default() }).collect();
+        session.available_at = Some(session.started);
+        session.availability = Some(Availability::Observed);
         session
     }
 
@@ -280,15 +285,25 @@ mod tests {
         );
         let unknown: Vec<Session> = (0..30).map(|i| session(&format!("t:{i}"), at(i), Vec::new())).collect();
         assert!(retire(&unknown, &skills, &Thresholds::default()).is_empty(), "without knowing what was available, nothing is said");
-        let stale: Vec<Session> = long
-            .iter()
-            .cloned()
-            .map(|mut s| {
-                s.available_at = Some(s.ended + 30.0 * 86_400.0);
-                s
-            })
-            .collect();
-        assert!(retire(&stale, &skills, &Thresholds::default()).is_empty(), "looked at a month later, it says little about the session");
+        let change = |f: &dyn Fn(&mut Session)| -> Vec<Session> {
+            long.iter()
+                .cloned()
+                .map(|mut s| {
+                    f(&mut s);
+                    s
+                })
+                .collect()
+        };
+        let inferred = change(&|s| s.availability = Some(Availability::Inferred));
+        assert!(retire(&inferred, &skills, &Thresholds::default()).is_empty(), "inferred when read, not recorded when it started: no evidence");
+        let other_pack = change(&|s| s.available.iter_mut().for_each(|a| a.pack = "user-own".into()));
+        assert!(retire(&other_pack, &skills, &Thresholds::default()).is_empty(), "a skill of the same name from elsewhere is another skill");
+        let mut used_once = long.clone();
+        used_once.push(session("t:unrecorded", at(40), vec![Step::Skill { at: 0.0, name: "idle".into(), version: String::new() }]));
+        assert!(
+            retire(&used_once, &skills, &Thresholds::default()).iter().all(|o| o.skills[0] != "idle"),
+            "invoked once, even where availability was not recorded, is used"
+        );
     }
 
     #[test]

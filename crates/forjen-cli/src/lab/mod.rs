@@ -19,7 +19,7 @@ use forjen_static::safe;
 use crate::context;
 
 mod analyze;
-mod available;
+pub(crate) mod available;
 mod extend;
 mod ingest;
 mod perf;
@@ -118,6 +118,14 @@ pub enum LabCommand {
         since_days: f64,
         #[arg(long)]
         json: bool,
+    },
+    /// Record what an agent can use as a session starts, from the JSON a session-start hook is given on
+    /// stdin (`session_id`, `cwd`). FORJEN's own session-start hook does it already; this is for a hook of
+    /// your own. Only where the lab is in use; never fails.
+    Snapshot {
+        /// `claude` or `codex`.
+        #[arg(long, default_value = "claude")]
+        agent: String,
     },
     /// The sessions kept here, to read on another machine (`forjen lab import`). Runs travel with
     /// `forjen runs export`.
@@ -246,6 +254,16 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Perf { since_days, json } => perf::report(since_days, json),
         LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
         LabCommand::Export { since_days, out } => perf::export(since_days, out.as_deref()),
+        LabCommand::Snapshot { agent } => {
+            use std::io::Read;
+            let mut input = String::new();
+            let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
+            let payload = serde_json::from_str(&input).unwrap_or_default();
+            if let Some(file) = available::record(&agent, &payload, &available::homes()) {
+                eprintln!("forjen: recorded what the session can use ({})", file.display());
+            }
+            Ok(forjen_contract::exit::PASS)
+        }
         LabCommand::Import { file } => perf::import(&file),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
         change => life(change),
@@ -335,9 +353,15 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Every text file under a directory, by its path inside it.
+/// Every file under a directory a pack may hold (text, a declared script, a skill's image), by its path
+/// inside it, in the form a pack keeps it.
 pub(crate) fn tree(root: &Path) -> BTreeMap<String, String> {
-    safe::walk(root, &|_| false).into_iter().filter_map(|path| safe::read_text(root, &path, safe::MAX_FILE_BYTES).map(|text| (path, text))).collect()
+    let fits = |path: &str| std::fs::metadata(root.join(path)).is_ok_and(|m| m.len() <= safe::MAX_FILE_BYTES);
+    safe::walk(root, &|_| false)
+        .into_iter()
+        .filter(|path| fits(path))
+        .filter_map(|path| crate::pack::content::read(&root.join(&path), &path).ok().map(|text| (path, text)))
+        .collect()
 }
 
 /// The skills of a pack as the lab knows them.

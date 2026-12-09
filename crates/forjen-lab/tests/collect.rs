@@ -1,6 +1,7 @@
 //! The collectors read transcripts of each agent (`fixtures/`, written in their formats) and keep only
 //! what the contract allows: numbers, names of tools and skills, and the shapes of commands.
 
+use forjen_contract::lab::Availability;
 use forjen_contract::lab::{CommandKind, Outcome, Step};
 use forjen_lab::collect::{Context, claude, codex};
 
@@ -73,15 +74,22 @@ fn nothing_a_person_or_a_command_said_is_kept() {
 #[test]
 fn what_was_available_is_kept_only_when_looked_at_near_the_session() {
     let ended = claude::read(CLAUDE, &Context::plain()).expect("a session").ended;
-    let read_at = |at: f64| {
+    let read = |at: f64, how: Availability| {
         let api = forjen_contract::lab::SkillRef { name: "api".into(), digest: "v2".into(), ..Default::default() };
-        let available = move |_: &str, _: &str| Some((vec![api.clone()], at));
+        let available = move |_: &str, _: &str, id: &str| (id == "S1").then(|| (vec![api.clone()], at, how));
         let ctx = Context { available: &available, ..Context::plain() };
         claude::read(CLAUDE, &ctx).expect("a session")
     };
+    let read_at = |at: f64| read(at, Availability::Inferred);
     let fresh = read_at(ended + 3600.0);
+    assert_eq!(fresh.availability, Some(Availability::Inferred));
     assert_eq!((fresh.available.len(), fresh.skills()), (1, vec![("api", "v2")]), "read the same day: the version invoked is known");
     let stale = read_at(ended + 30.0 * 86_400.0);
     assert!(stale.available.is_empty() && stale.available_at.is_none(), "a month later it says what is there now, not then");
     assert_eq!(stale.skills(), vec![("api", "")], "an old invocation is not credited to today's version");
+    // Recorded when the session started, it is what the session had, however late the session is read.
+    let recorded = read(ended - 7200.0, Availability::Observed);
+    let late = read(ended + 30.0 * 86_400.0, Availability::Observed);
+    assert_eq!((recorded.availability, recorded.skills()), (Some(Availability::Observed), vec![("api", "v2")]));
+    assert_eq!(late.available.len(), 1, "an inventory is kept whatever its age: it was taken then");
 }

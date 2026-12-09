@@ -110,7 +110,12 @@ fn usage(sessions: &[Session]) -> (Vec<Usage>, Vec<Usage>) {
             let as_invoked = invoked.iter().find(|(name, _)| name.rsplit(':').next() == Some(skill.name.as_str()));
             let (name, version) = as_invoked.map_or((skill.name.as_str(), skill.digest.as_str()), |(n, v)| (*n, *v));
             let entry = skills.entry((name.to_string(), version.to_string()));
-            entry.or_insert_with(|| Usage { name: name.to_string(), version: version.to_string(), ..Usage::default() }).available += 1;
+            let entry = entry.or_insert_with(|| Usage { name: name.to_string(), version: version.to_string(), ..Usage::default() });
+            entry.available += 1;
+            entry.available_observed += u32::from(session.availability == Some(forjen_contract::lab::Availability::Observed));
+            if entry.pack.is_empty() {
+                entry.pack.clone_from(&skill.pack);
+            }
         }
     }
     let ranked = |mut list: Vec<Usage>| {

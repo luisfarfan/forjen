@@ -141,7 +141,7 @@ pub fn read(text: &str, ctx: &Context) -> Option<forjen_contract::lab::Session> 
     }
     reader.builder.session.outcome = reader.outcome;
     let id = reader.id.clone();
-    reader.builder.finish(&id)
+    reader.builder.finish(&id, ctx)
 }
 
 #[cfg(test)]

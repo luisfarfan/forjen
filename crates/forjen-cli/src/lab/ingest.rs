@@ -107,7 +107,11 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
     let repo_of = |cwd: &str| cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone();
     let homes = super::available::Homes { claude: args.claude_dir.clone(), codex: args.codex_dir.clone() };
     let looked: RefCell<BTreeMap<(String, String), Option<collect::Available>>> = RefCell::default();
-    let available = |cwd: &str, source: &str| {
+    // What a session had when it started, when that was recorded; otherwise what is there now, inferred.
+    let available = |cwd: &str, source: &str, id: &str| {
+        if let Some(recorded) = super::available::recorded(&format!("{source}:{id}")) {
+            return Some(recorded);
+        }
         let key = (cwd.to_string(), source.to_string());
         looked.borrow_mut().entry(key).or_insert_with(|| super::available::skills(cwd, source, &homes)).clone()
     };
@@ -186,6 +190,7 @@ pub fn run(args: &Args) -> Result<i32, String> {
     all.retain(|_, s| s.ended >= horizon);
     let expired = before - all.len();
     seen.retain(|_, (_, modified)| *modified as f64 >= horizon);
+    super::available::forget_before(horizon);
     super::save_sessions(&all)?;
     super::write_json(&index, &seen)?;
     let mut log = if events > 0 { format!(" {events} use(s) of skills came from the log.") } else { String::new() };

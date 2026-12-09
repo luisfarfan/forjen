@@ -130,6 +130,32 @@ pub struct SkillRef {
     /// `repo` or `user`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub scope: String,
+    /// The version of the pack it came from, as the repository's lock records it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
+}
+
+/// How a session's available skills are known.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Availability {
+    /// Recorded when the session started (FORJEN's session-start hook, or `forjen lab snapshot`): what it
+    /// had.
+    Observed,
+    /// Looked at when the session was read, near its end: what is there now, taken for what it had.
+    Inferred,
+}
+
+/// The skills an agent could use when a session started, recorded then (`$FORJEN_HOME/lab/inventory/`).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Inventory {
+    pub schema: u32,
+    /// The session, as the lab names it (`claude-code:<id>`).
+    pub session: String,
+    /// Unix seconds.
+    pub at: f64,
+    pub available: Vec<SkillRef>,
 }
 
 /// How a session ended, as far as its record shows.
@@ -195,6 +221,9 @@ pub struct Session {
     /// end it says little about what the session had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available_at: Option<f64>,
+    /// Whether `available` was recorded when the session started or inferred when it was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Availability>,
 }
 
 impl Session {
@@ -275,6 +304,9 @@ pub struct Usage {
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
+    /// For a skill: the pack it came from, when known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pack: String,
     pub sessions: u32,
     /// Times it was invoked, over those sessions.
     #[serde(default)]
@@ -283,6 +315,10 @@ pub struct Usage {
     /// useless (it may be read without an invocation, or be needed rarely).
     #[serde(default)]
     pub available: u32,
+    /// Of those, the sessions where it was recorded as available when they started; the rest were
+    /// inferred when the session was read.
+    #[serde(default)]
+    pub available_observed: u32,
     pub tokens: Tokens,
     /// Sessions that ended interrupted, or with a failed verification as their last.
     pub troubled: u32,

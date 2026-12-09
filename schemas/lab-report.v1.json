@@ -157,6 +157,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "available_observed": {
+          "default": 0,
+          "description": "Of those, the sessions where it was recorded as available when they started; the rest were\ninferred when the session was read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "invocations": {
           "default": 0,
           "description": "Times it was invoked, over those sessions.",
@@ -165,6 +172,10 @@
           "type": "integer"
         },
         "name": {
+          "type": "string"
+        },
+        "pack": {
+          "description": "For a skill: the pack it came from, when known.",
           "type": "string"
         },
         "sessions": {

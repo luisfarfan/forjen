@@ -153,5 +153,5 @@ pub fn read(text: &str, ctx: &Context) -> Option<forjen_contract::lab::Session> 
         _ => Outcome::Unknown,
     };
     let id = reader.id.clone();
-    reader.builder.finish(&id)
+    reader.builder.finish(&id, ctx)
 }

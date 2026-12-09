@@ -1,5 +1,20 @@
 {
   "$defs": {
+    "Availability": {
+      "description": "How a session's available skills are known.",
+      "oneOf": [
+        {
+          "const": "observed",
+          "description": "Recorded when the session started (FORJEN's session-start hook, or `forjen lab snapshot`): what it\nhad.",
+          "type": "string"
+        },
+        {
+          "const": "inferred",
+          "description": "Looked at when the session was read, near its end: what is there now, taken for what it had.",
+          "type": "string"
+        }
+      ]
+    },
     "CommandKind": {
       "description": "What a command was, as far as its shape tells. Never a judgement of its result.",
       "oneOf": [
@@ -102,6 +117,10 @@
         },
         "scope": {
           "description": "`repo` or `user`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the pack it came from, as the repository's lock records it.",
           "type": "string"
         }
       },
@@ -298,6 +317,17 @@
     "agent_version": {
       "description": "The agent's own version, when it says.",
       "type": "string"
+    },
+    "availability": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Availability"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Whether `available` was recorded when the session started or inferred when it was read."
     },
     "available": {
       "description": "The skills the agent could use where the session worked, as found when it was read.",

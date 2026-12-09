@@ -78,6 +78,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lab-proposal", text::<lab::Proposal>()),
         ("lab-evaluation", text::<lab::Evaluation>()),
         ("lab-review", text::<lab::Review>()),
+        ("lab-inventory", text::<lab::Inventory>()),
         ("perf-report", text::<perf::PerfReport>()),
         ("perf-experiment", text::<perf::Experiment>()),
         ("perf-experiment-result", text::<perf::ExperimentResult>()),

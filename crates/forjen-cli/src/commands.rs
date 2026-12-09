@@ -600,6 +600,8 @@ pub fn hook(agent: &str, event: &str) -> i32 {
     }
     match event {
         "session-start" => {
+            // What the session can use, recorded as it starts, where the lab is in use.
+            crate::lab::available::record(agent, &payload, &crate::lab::available::homes());
             println!(
                 "This repository is verified by FORJEN {VERSION}. Run `forjen verify` before reporting a change as done (exit 0 = done, 1 = the change made something worse, 126 = could not be judged). Guides: `forjen guide start|improve|maintain`."
             );
