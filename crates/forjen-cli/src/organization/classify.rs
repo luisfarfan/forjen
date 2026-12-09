@@ -123,7 +123,7 @@ fn classify(path: &str, text: Option<&str>, executable: bool, locked: &BTreeSet<
 }
 
 /// Where the same item would be in a pack: skills, rules and commands, whatever agent reads them.
-fn item_path(path: &str) -> Option<String> {
+pub(super) fn item_path(path: &str) -> Option<String> {
     let rest = [".claude/", ".agents/", ".codex/"].iter().find_map(|prefix| path.strip_prefix(prefix))?;
     let (kind, _) = rest.split_once('/')?;
     ["skills", "rules", "commands"].contains(&kind).then(|| rest.to_string())

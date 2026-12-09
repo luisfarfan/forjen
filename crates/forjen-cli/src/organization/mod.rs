@@ -1,12 +1,15 @@
 //! The organizational harness: what an organization's harness is made of, and finding it in a workspace.
 //! Identity (`identity`), reading a workspace without running it (`discover`) and the class of each agent
-//! file (`classify`), and writing the files of a harness root (`scaffold`).
+//! file (`classify`), writing the files of a harness root (`scaffold`), adopting a legacy harness (`import`)
+//! and deciding what clashes (`resolve`).
 
 use std::path::Path;
 
 pub mod classify;
 pub mod discover;
 pub mod identity;
+pub mod import;
+pub mod resolve;
 pub mod scaffold;
 
 /// `forjen harness discover ROOT`.

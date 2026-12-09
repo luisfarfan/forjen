@@ -317,6 +317,37 @@ enum HarnessCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Run in the harness root: add each repository under ROOT to fleet.toml (its `id`, its path from the
+    /// manifest, its detected tags) and copy the `portable` skills, rules and commands of their legacy
+    /// harnesses into the organization's pack source, each with the repositories that held it as its
+    /// `consumers`. Adapters, repository-specific files and files holding a credential are never copied,
+    /// and the repositories are not written to. A name two repositories hold with different content is a
+    /// conflict left out until `forjen harness resolve`. Undo with `forjen rollback` in the harness root.
+    Import {
+        root: PathBuf,
+        /// Show the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Run in the harness root: record how a conflict (`skill:<n>`, `rule:<n>`, `command:<n>`,
+    /// `identity:<id>`) is decided, as a `[[resolution]]` in harness.toml: `take=<repo>` (that repository's
+    /// version is the organization's), `skip` (nothing of that name is imported) or `rename=<name>` (the
+    /// second version is kept under this name). `forjen harness import` then completes it.
+    Resolve {
+        /// The conflict, as `import` or `discover` print it.
+        id: String,
+        /// `take=<repo>`, `skip` or `rename=<name>`.
+        choice: String,
+        /// Why, in a sentence; recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Show the decision and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(clap::Args)]
@@ -785,6 +816,12 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
             organization::scaffold::init(&organization::scaffold::Args { dir: &dir.join(target), org: org.as_deref(), with: &with, dry_run, yes })
         }
         HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
+        HarnessCommand::Import { root, dry_run, yes } => {
+            organization::import::run(&organization::import::Args { dir, root: &dir.join(&root), shown: &root.display().to_string(), dry_run, yes })
+        }
+        HarnessCommand::Resolve { id, choice, reason, dry_run } => {
+            organization::resolve::run(&organization::resolve::Args { dir, id: &id, choice: &choice, reason: reason.as_deref(), dry_run })
+        }
     }
 }
 

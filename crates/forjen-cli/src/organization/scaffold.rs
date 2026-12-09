@@ -129,7 +129,7 @@ fn without_credentials(items: &[Item]) -> Result<(), String> {
     if held.is_empty() { Ok(()) } else { Err(format!("a template holds a credential-shaped value ({}): this is a defect", held.join(", "))) }
 }
 
-fn read_lock(dir: &Path) -> Result<Option<Lock>, String> {
+pub(super) fn read_lock(dir: &Path) -> Result<Option<Lock>, String> {
     let Some(text) = forjen_static::safe::read_text(dir, LOCK, forjen_static::safe::MAX_FILE_BYTES) else {
         return Ok(None);
     };
@@ -140,7 +140,7 @@ fn read_lock(dir: &Path) -> Result<Option<Lock>, String> {
     }
 }
 
-fn lock_for(previous: Option<&Lock>) -> Lock {
+pub(super) fn lock_for(previous: Option<&Lock>) -> Lock {
     let mut lock = Lock::new(VERSION, previous.map_or(Mode::Versioned, |l| l.mode));
     lock.template = Some(TEMPLATE);
     lock
@@ -154,7 +154,7 @@ fn show(dir: &Path, plan: &materialize::Plan, lock_exists: bool) {
     harness::print_plan(plan, &[]);
 }
 
-fn report_kept(plan: &materialize::Plan) {
+pub(super) fn report_kept(plan: &materialize::Plan) {
     for step in plan.kept() {
         if let materialize::Action::Keep(why) = &step.action {
             println!("  kept as it is: {} ({why})", step.path);
