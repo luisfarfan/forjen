@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-09
 
 The organization's harness. Additive over 0.4.1: every document keeps `schema = 1`, every new field is
 optional, and what 0.4.1 printed before parses unchanged. The reverse does not hold: 0.4.1 refuses the new

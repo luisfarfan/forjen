@@ -96,8 +96,8 @@ fn the_documents_that_describe_the_change_name_it_and_its_limits() {
         );
     }
     let changelog = repo_file("CHANGELOG.md");
-    let unreleased = changelog.split("\n## ").find(|s| s.starts_with("[Unreleased]")).expect("CHANGELOG.md has an Unreleased section");
-    assert!(unreleased.contains("forjen harness"), "the Unreleased section does not describe the harness");
+    let section = changelog.split("\n## ").find(|s| s.starts_with("[0.5.0]")).expect("CHANGELOG.md has a 0.5.0 section");
+    assert!(section.contains("forjen harness"), "the 0.5.0 section does not describe the harness");
     assert!(repo_file("docs/contracts.md").contains("harness-discovery"));
 }
 
