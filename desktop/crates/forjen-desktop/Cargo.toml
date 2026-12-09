@@ -12,14 +12,21 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The GPUI backend; exactly one. gpui-pre is the published GPUI (docs/evidence.md compares both).
+default = ["gpui-pre"]
+gpui-pre = ["gpui-kit/gpui-pre", "prism-ui/gpui-pre"]
+gpui-fast = ["gpui-kit/gpui-fast", "prism-ui/gpui-fast"]
+
 [dependencies]
 async-channel = "2"
 forjen-contract.workspace = true
 forjen-desktop-core.workspace = true
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = ["component", "assets", "x11"] }
+prism-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-gpui-kit = { version = "=0.13.0", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"

@@ -56,7 +56,7 @@ fn open_with(cx: &mut TestAppContext, gateway: Recording, seed: impl FnOnce(&std
 /// Opens the window; the test keeps `gateway` to count what was asked of it.
 fn open_shared(cx: &mut TestAppContext, gateway: Arc<Recording>, seed: impl FnOnce(&std::path::Path)) -> Opened {
     cx.update(|cx| {
-        gpui_kit::init(cx);
+        prism_ui::init(prism_ui::PrismSettings::default(), cx);
         crate::actions::bind_keys(cx);
     });
     let dir = tempfile::tempdir().unwrap();
@@ -423,4 +423,47 @@ fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) 
     navigate(cx, &o, Module::Governance);
     assert!(has(cx, "rollback-house-1.0.0"));
     assert!(!has(cx, "rollback-house-1.1.0"), "the installed version is not offered");
+}
+
+#[gpui_kit::test]
+fn the_appearance_chosen_reaches_prism_and_is_kept(cx: &mut TestAppContext) {
+    use forjen_desktop_core::settings::{Density, Effects, Look, Settings, ThemeChoice};
+    use prism_ui::prelude::{ActivePrism as _, PerformancePolicy, VisualLanguage};
+    let o = open(cx, recorded());
+    cx.update(|cx| {
+        crate::appearance::change(&o.hub, cx, |s| {
+            s.look = Look::Minimal;
+            s.theme = ThemeChoice::Dark;
+            s.effects = Effects::Performance;
+            s.density = Density::Compact;
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let prism = cx.prism();
+        assert_eq!(prism.language(), VisualLanguage::Minimal);
+        assert!(prism.is_dark());
+        assert_eq!(prism.settings().performance_policy, PerformancePolicy::Performance);
+        assert_eq!(prism.settings().density, prism_ui::Density::Compact);
+        assert_eq!(prism.settings().brand, Some(crate::appearance::BRAND));
+    });
+    let dir = o.hub.read_with(cx, |hub, _| hub.dir.clone());
+    let saved = Settings::load(&dir).unwrap();
+    assert_eq!((saved.look, saved.theme, saved.effects, saved.density), (Look::Minimal, ThemeChoice::Dark, Effects::Performance, Density::Compact));
+}
+
+#[gpui_kit::test]
+fn every_screen_draws_in_every_look_light_and_dark(cx: &mut TestAppContext) {
+    use forjen_desktop_core::settings::{Look, ThemeChoice};
+    let o = open(cx, recorded_lab());
+    for look in Look::ALL {
+        for theme in [ThemeChoice::Light, ThemeChoice::Dark] {
+            cx.update(|cx| crate::appearance::change(&o.hub, cx, |s| (s.look, s.theme) = (look, theme)));
+            cx.run_until_parked();
+            for module in Module::ALL {
+                navigate(cx, &o, module);
+                o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, module, "{look:?} {theme:?}"));
+            }
+        }
+    }
 }

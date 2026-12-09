@@ -23,6 +23,46 @@ Launched with `FORJEN_DESKTOP_REPORT_STARTUP=1`, a scratch `FORJEN_DESKTOP_HOME`
 Each read is a `forjen` process that ends with its answer: none outlives it. A followed log is the only
 long-lived one, and only while a live run is open.
 
+## PRISM UI 0.3.0 (before and after, gpui-pre and gpui-fast)
+
+The same measurement (`FORJEN_DESKTOP_REPORT_STARTUP`, `ps` CPU time and RSS, `footprint`; screens,
+scrolling and toggles driven by synthetic keys and scroll events) ran on three release binaries, one
+after the other, with the real queue, a scratch `FORJEN_DESKTOP_HOME` and defaults (Liquid Glass, Balanced,
+Live): *before* is `main` at 8a8ecf8 (GPUI Kit only), *pre* and *fast* are this branch on each
+backend. Binary: 21.4 MB before, 21.8 MB pre, 23.9 MB fast.
+
+| | before | PRISM, gpui-pre | PRISM, gpui-fast |
+|---|---|---|---|
+| First frame (3 launches) | 266 / 206 / 186 ms | 245 / 193 / 171 ms | 406 / 215 / 193 ms |
+| RSS at 20 s / 80 s | 102 / 97 MB | 127 / 86 MB | 106 / 79 MB |
+| Physical footprint at 20 s / 80 s | 198 / 199 MB | 89 / 83 MB | 244 / 161 MB |
+| CPU at rest, Overview, 60 s | 0.16 s | 0.17 s | 0.96 s |
+| CPU, Executions live (a run followed), 60 s | 0.35 s | 0.51 s | 0.99 s |
+| CPU, 80 scroll steps over the Executions table | 8.1 s | 12.4 s | 18.7 s |
+| 40 light/dark toggles: CPU, RSS before → after | 5.3 s, 108 → 109 MB | 6.9 s, 88 → 90 MB | 10.2 s, 104 → 102 MB |
+| Helper processes left running | 0 | 0 | 0 |
+
+What the numbers came to:
+
+- **The animated meter.** A first run had the Overview at rest at 0.33 s per 20 s against 0.08 s. A
+  `sample` of the process showed the display link drawing frames with nothing moving on screen:
+  PRISM's `ProgressBar` animates every change of value, and the memory meters change a little on every
+  3-second snapshot. `ui::meter` now draws the bar from tokens without animation (gap 11 in
+  `prism-upstream.md`); at rest the Overview went back to 0.01–0.05 s per 20 s, like before.
+- **Scrolling** is driven by synthetic scroll events whose delivery takes 37–60 s for 80 steps, and the
+  CPU follows the wall time: about 0.26 s of CPU per second of scrolling in every variant (before,
+  Liquid Glass, Performance policy, Professional), and with a manual cadence the PRISM build used
+  9.3 s against 10.5 s before. The difference in the table is the time the events took, not the table.
+- **Light/dark** recomputes PRISM's tokens and redraws native glass: 0.17 s per toggle against 0.13 s.
+  It is a choice made by hand, and memory comes back to where it was.
+- **Backend.** gpui-fast is worse on every measure here: six times the CPU at rest, twice with a live
+  log, twice the physical footprint and 2 MB larger. **gpui-pre stays the default**; gpui-fast is
+  built and linted in CI so either can be chosen again from evidence.
+
+Liquid Glass sits on the sidebar, the toolbar capsule and floating surfaces only (Balanced: at most
+8 per window); the cards, tables and logs are plain token surfaces in every look. The Performance
+policy draws no native glass at all.
+
 ## Histories (`examples/certify.rs`, the path the Executions screen takes)
 
 | Queue | First page | Whole history by cursor | Search / filter | Live merge | Memory |

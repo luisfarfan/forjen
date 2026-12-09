@@ -6,14 +6,13 @@ use std::time::Instant;
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::settings::ThemeChoice;
 use forjen_desktop_core::source::Source;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, Theme, ThemeMode, WindowExt as _, button::Button, button::ButtonVariants as _, h_flex, kbd::Kbd,
-    notification::Notification, v_flex,
-};
+use gpui_kit::component::{WindowExt as _, h_flex, notification::Notification, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{
+    ActivePrism as _, AppShell, Button, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Text, ToHsla as _, Toolbar,
+    ToolbarGroup,
+};
 
 use crate::actions::{
     CloseDetail, Module, Navigate, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
@@ -21,6 +20,27 @@ use crate::actions::{
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
 use crate::views;
+
+/// Each machine's state in a word: what its last snapshot came to.
+fn machine_statuses(hub: &Hub, cx: &App) -> Vec<prism_ui::prelude::Badge> {
+    hub.machines()
+        .into_iter()
+        .map(|m| {
+            let tone = match hub.snapshots.get(&m) {
+                Some(Source::Ready(_)) => Tone::Good,
+                Some(Source::Stale { .. }) => Tone::Warn,
+                Some(Source::Failed(_)) => Tone::Bad,
+                _ => Tone::Muted,
+            };
+            ui::status(m.name().to_owned(), tone, cx)
+        })
+        .collect()
+}
+
+/// The sidebar's width, before PRISM's inset.
+const SIDEBAR_WIDTH: f32 = 224.;
+/// The room macOS's window controls take at the left of a transparent title bar.
+const TRAFFIC_LIGHTS_WIDTH: f32 = 64.;
 
 pub struct Shell {
     pub hub: Entity<Hub>,
@@ -42,7 +62,8 @@ impl Shell {
     }
 
     pub fn with_hub(hub: Entity<Hub>, started: Instant, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        apply_theme(hub.read(cx).settings.theme, window, cx);
+        let settings = hub.read(cx).settings.clone();
+        crate::appearance::apply(&settings, cx);
         let executions = cx.new(|cx| views::executions::Executions::new(hub.clone(), window, cx));
         let settings = cx.new(|cx| views::settings::SettingsView::new(hub.clone(), window, cx));
         let projects = cx.new(|cx| views::projects::ProjectsView::new(hub.clone(), window, cx));
@@ -51,11 +72,6 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 this.hub.update(cx, |hub, cx| hub.set_window_active(active, cx));
-            }),
-            cx.observe_window_appearance(window, |this, window, cx| {
-                if this.hub.read(cx).settings.theme == ThemeChoice::System {
-                    Theme::sync_system_appearance(Some(window), cx);
-                }
             }),
         ];
         let focus = cx.focus_handle();
@@ -133,12 +149,9 @@ impl Shell {
         cx.notify();
     }
 
-    fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut Context<Self>) {
-        let next = if cx.theme().mode.is_dark() { ThemeChoice::Light } else { ThemeChoice::Dark };
-        self.hub.update(cx, |hub, _| hub.settings.theme = next);
-        let dir = self.hub.read(cx).dir.clone();
-        let _ = self.hub.read(cx).settings.save(&dir);
-        apply_theme(next, window, cx);
+    fn toggle_theme(&mut self, _: &ToggleTheme, _: &mut Window, cx: &mut Context<Self>) {
+        let next = if cx.prism().is_dark() { ThemeChoice::Light } else { ThemeChoice::Dark };
+        crate::appearance::change(&self.hub, cx, |s| s.theme = next);
     }
 
     fn close_detail(&mut self, _: &CloseDetail, _: &mut Window, cx: &mut Context<Self>) {
@@ -154,130 +167,91 @@ impl Shell {
 
     fn sidebar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
         let lab = hub.caps.value().is_some_and(|c| c.lab());
-        let groups = ["Operate", "Understand", "Improve"].map(|group| {
-            let items = Module::ALL.iter().filter(|m| m.group() == group).map(|m| {
-                let module = *m;
-                let item = SidebarMenuItem::new(module.title())
-                    .icon(module.icon())
-                    .active(hub.module == module)
-                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(module)), cx));
-                if module.needs_lab() && !lab {
-                    item.suffix(|_, cx| div().text_xs().text_color(cx.theme().muted_foreground).child("0.4"))
-                } else {
-                    item
-                }
-            });
-            SidebarGroup::new(group).child(SidebarMenu::new().children(items))
-        });
-        let version = hub.caps.value().map_or_else(|| "FORJEN not connected".to_owned(), |c| format!("FORJEN {}", c.version));
-        Sidebar::new("forjen-sidebar")
-            .collapsed(self.collapsed)
-            .w(px(232.))
-            .header(
-                SidebarHeader::new().child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .size_7()
-                                .flex_shrink_0()
-                                .rounded(cx.theme().radius)
-                                .bg(cx.theme().primary)
-                                .text_color(cx.theme().primary_foreground)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .font_semibold()
-                                .child("F"),
-                        )
-                        .when(!self.collapsed, |this| {
-                            this.child(
-                                v_flex()
-                                    .child(div().font_semibold().child("FORJEN"))
-                                    .child(div().text_xs().text_color(cx.theme().muted_foreground).child(version)),
-                            )
-                        }),
-                ),
-            )
-            .children(groups)
-            .child(
-                SidebarGroup::new("System").child(
-                    SidebarMenu::new().child(
-                        SidebarMenuItem::new("Settings")
-                            .icon(IconName::Settings)
-                            .active(hub.module == Module::Settings)
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Settings)), cx)),
-                    ),
-                ),
-            )
+        let item = |module: Module| {
+            let item = SidebarItem::new(SharedString::from(format!("nav-{module:?}")), module.title(), module.icon())
+                .selected(hub.module == module)
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(module)), cx));
+            // A screen the installed FORJEN cannot feed says from which version it can.
+            if module.needs_lab() && !lab { item.badge("0.4") } else { item }
+        };
+        let sections = ["Operate", "Understand", "Improve"]
+            .map(|group| SidebarSection::new(group).items(Module::ALL.iter().filter(|m| m.group() == group).map(|m| item(*m))));
+        let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
+        let prism = cx.prism();
+        let (c, t) = (prism.colors(), prism.tokens());
+        let mark = div()
+            .size(px(t.geometry.control_md))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(t.geometry.radius_sm))
+            .bg(c.accent.hsla())
+            .text_color(c.on_accent.hsla())
+            .font_weight(FontWeight::BOLD)
+            .child("F");
+        let machines = machine_statuses(hub, cx);
+        let mut bar = Sidebar::new("forjen-sidebar")
+            .width(SIDEBAR_WIDTH)
+            .header(ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())))
+            .footer(
+                v_flex()
+                    .gap(px(t.spacing.xs))
+                    .child(ui::section("Machines", cx))
+                    .child(h_flex().flex_wrap().gap(px(t.spacing.xxs)).children(machines)),
+            );
+        for section in sections {
+            bar = bar.section(section);
+        }
+        bar.section(SidebarSection::new("System").item(item(Module::Settings)))
     }
 
-    fn top_bar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
+    fn toolbar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
         let live = hub.settings.cadence != forjen_desktop_core::settings::Cadence::Manual;
-        let shortcut = crate::actions::PALETTE_KEY;
-        h_flex()
-            .h(px(48.))
-            .px_4()
-            .gap_3()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(div().text_sm().font_semibold().child(hub.module.title()))
-            .child(div().flex_1())
-            .child(
-                Button::new("search")
+        let dark = cx.prism().is_dark();
+        let collapsed = self.collapsed;
+        Toolbar::new("forjen-toolbar")
+            // With the sidebar hidden the window's controls sit over the toolbar: leave them their room.
+            .when(collapsed && cfg!(target_os = "macos"), |t| t.leading(div().w(px(TRAFFIC_LIGHTS_WIDTH))))
+            .leading(ui::tip(
+                "toggle-sidebar",
+                "Show or hide the sidebar (⌘B)",
+                IconButton::new("toggle-sidebar", IconName::PanelLeft, "Show or hide the sidebar")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
+            ))
+            .title(Text::headline(hub.module.title()).truncate())
+            .trailing(
+                Button::new("search", "Search")
                     .ghost()
                     .small()
                     .icon(IconName::Search)
-                    .label("Search")
-                    .child(Kbd::new(Keystroke::parse(shortcut).expect("valid key")))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePalette), cx)),
             )
-            .child(ui::status(if live { "Live" } else { "Manual" }, if live { Tone::Good } else { Tone::Muted }, cx))
-            .child(
-                Button::new("refresh")
-                    .ghost()
-                    .small()
-                    .icon(IconName::RefreshCw)
-                    .tooltip("Read again (⌘R)")
-                    .accessibility_label("Read again")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
-            )
-            .child(
-                Button::new("theme")
-                    .ghost()
-                    .small()
-                    .icon(if cx.theme().mode.is_dark() { IconName::Sun } else { IconName::Moon })
-                    .tooltip("Light or dark (⌘⇧L)")
-                    .accessibility_label("Switch between light and dark")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
+            .trailing(Text::caption(crate::actions::PALETTE_LABEL))
+            .trailing(ui::status(if live { "Live" } else { "Manual" }, if live { Tone::Good } else { Tone::Muted }, cx))
+            .trailing(
+                ToolbarGroup::new("toolbar-actions")
+                    .child(ui::tip(
+                        "refresh",
+                        "Read again (⌘R)",
+                        IconButton::new("refresh", IconName::RefreshCw, "Read again")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
+                    ))
+                    .child(ui::tip(
+                        "theme",
+                        "Light or dark (⌘⇧L)",
+                        IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, "Switch between light and dark")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
+                    )),
             )
     }
 
     fn status_bar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let machines = hub.machines().into_iter().map(|m| {
-            let source = hub.snapshots.get(&m);
-            let tone = match source {
-                Some(Source::Ready(_)) => Tone::Good,
-                Some(Source::Stale { .. }) => Tone::Warn,
-                Some(Source::Failed(_)) => Tone::Bad,
-                _ => Tone::Muted,
-            };
-            ui::status(m.name().to_owned(), tone, cx)
-        });
         let binary = hub.reader.binary.as_ref().map_or_else(|| "forjen: not found".to_owned(), |b| b.display().to_string());
         let startup = self.first_frame.map(|ms| format!("first frame {ms:.0} ms")).unwrap_or_default();
-        h_flex()
-            .h(px(28.))
-            .px_4()
-            .gap_4()
-            .items_center()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().status_bar)
-            .text_xs()
-            .children(machines)
+        StatusBar::new()
+            // Always on screen, the sidebar shown or not: a machine that stops answering is seen at once.
+            .children(machine_statuses(hub, cx))
             .when_some(hub.settings_problem.clone(), |this, p| {
                 this.child(
                     div()
@@ -288,8 +262,8 @@ impl Shell {
                 )
             })
             .child(div().flex_1())
-            .child(div().text_color(cx.theme().muted_foreground).child(startup))
-            .child(div().text_color(cx.theme().muted_foreground).child(binary))
+            .child(startup)
+            .child(div().min_w_0().truncate().child(binary))
     }
 
     fn content(&self, hub: &Hub, cx: &App) -> AnyElement {
@@ -309,14 +283,6 @@ impl Shell {
     }
 }
 
-pub fn apply_theme(choice: ThemeChoice, window: &mut Window, cx: &mut App) {
-    match choice {
-        ThemeChoice::System => Theme::sync_system_appearance(Some(window), cx),
-        ThemeChoice::Light => Theme::change(ThemeMode::Light, Some(window), cx),
-        ThemeChoice::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-    }
-}
-
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame.is_none() {
@@ -328,11 +294,13 @@ impl Render for Shell {
         }
         let hub_entity = self.hub.clone();
         let hub = hub_entity.read(cx);
-        let sidebar = self.sidebar(hub, cx);
-        let top = self.top_bar(hub, cx);
+        let toolbar = self.toolbar(hub, cx);
         let content = self.content(hub, cx);
         let status = self.status_bar(hub, cx);
-        h_flex()
+        let shell =
+            AppShell::new().toolbar(toolbar).content(div().id("content").size_full().min_h_0().overflow_y_scroll().child(content)).status_bar(status);
+        let shell = if self.collapsed { shell } else { shell.sidebar(self.sidebar(hub, cx)) };
+        div()
             .id("forjen-shell")
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
@@ -346,17 +314,6 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_palette))
             .on_action(cx.listener(Self::close_detail))
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(sidebar)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(top)
-                    .child(div().id("content").flex_1().min_h_0().overflow_y_scroll().child(content))
-                    .child(status),
-            )
+            .child(shell)
     }
 }

@@ -7,23 +7,23 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use forjen_desktop_core::ops::{Plan, Risk};
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, WindowExt as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{ActivePrism as _, Banner, Button, Checkbox, Icon, IconName, Status, Text, TextRole, ToHsla as _};
 
 use crate::hub::Hub;
 use crate::ui::{self, Tone};
 
-fn risk_badge(risk: Risk, cx: &App) -> impl IntoElement {
-    let (tone, text) = match risk {
-        Risk::Low => (Tone::Muted, "Low risk: another operation undoes it"),
-        Risk::Medium => (Tone::Warn, "Medium risk: starts work or writes files; it can be undone or run again"),
-        Risk::High => (Tone::Bad, "High risk: it cannot be undone"),
+/// What the risk means, said where the person reads first.
+fn risk_banner(risk: Risk) -> Banner {
+    let (tone, title, message) = match risk {
+        Risk::Low => (Tone::Muted, "Low risk", "Another operation undoes it."),
+        Risk::Medium => (Tone::Warn, "Medium risk", "It starts work or writes files; it can be undone or run again."),
+        Risk::High => (Tone::Bad, "High risk", "It cannot be undone."),
     };
-    ui::pill(text, tone, cx)
+    Banner::new(tone.status(), title).message(message)
 }
 
 pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
@@ -35,52 +35,52 @@ pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
         let hub = hub.clone();
         let ack = acknowledged.clone();
         let ready = !high || acknowledged.get();
-        let confirm = if high { Button::new("confirm").danger() } else { Button::new("confirm").primary() };
+        let confirm = Button::new("confirm", plan.title.clone()).disabled(!ready);
+        let confirm = if high { confirm.destructive() } else { confirm.primary() };
+        let prism = cx.prism();
+        let (c, t) = (prism.colors(), prism.tokens());
+        let undo_color = if high { Status::Danger.colors(cx).base } else { c.text_secondary };
         dialog
             .title(plan.title.clone())
             .w(px(580.))
             .child(
-                v_flex()
-                    .gap_3()
-                    .child(risk_badge(plan.risk, cx))
-                    .child(div().text_sm().child(plan.effect.clone()))
+                ui::stack(cx)
+                    .child(risk_banner(plan.risk))
+                    .child(Text::body(plan.effect.clone()))
                     .child(
-                        h_flex()
-                            .gap_2()
+                        ui::h_row(cx)
                             .items_start()
-                            .child(Icon::new(if high { IconName::TriangleAlert } else { IconName::Undo2 }).text_color(if high {
-                                cx.theme().red
-                            } else {
-                                cx.theme().muted_foreground
-                            }))
+                            .child(Icon::new(if high { IconName::TriangleAlert } else { IconName::Undo2 }).size(16.).color(undo_color))
                             .child(ui::muted(plan.undo.clone(), cx)),
                     )
                     .when_some(plan.preview.clone(), |this, preview| {
-                        this.child(ui::section("What FORJEN says it will do", cx))
-                            .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(preview, cx)))
+                        this.child(ui::section("What FORJEN says it will do", cx)).child(
+                            div().p(px(t.spacing.sm)).rounded(px(t.geometry.radius_sm)).bg(c.code_background.hsla()).child(ui::mono(preview, cx)),
+                        )
                     })
                     .child(ui::section("Command", cx))
                     .child(ui::terminal_command(plan.command_line(), cx))
                     .when_some(plan.acknowledgement(), |this, sentence| {
                         let ack = ack.clone();
                         this.child(
-                            Checkbox::new("acknowledge").label(sentence.clone()).accessibility_label(sentence).checked(acknowledged.get()).on_click(
+                            Checkbox::new("acknowledge").label(sentence.clone()).accessibility_label(sentence).checked(acknowledged.get()).on_change(
                                 move |checked, window, _| {
-                                    ack.set(*checked);
+                                    ack.set(checked);
                                     window.refresh();
                                 },
                             ),
                         )
                     })
-                    .child(ui::muted(
-                        format!("Recorded in the desktop's log of operations, with its risk ({}), before it is sent.", plan.risk.as_str()),
-                        cx,
-                    )),
+                    .child(
+                        Text::new(format!("Recorded in the desktop's log of operations, with its risk ({}), before it is sent.", plan.risk.as_str()))
+                            .role(TextRole::Footnote)
+                            .tone(prism_ui::prelude::Tone::Tertiary),
+                    ),
             )
             .footer(
                 DialogFooter::new()
-                    .child(DialogClose::new().child(Button::new("cancel").label("Cancel").outline()))
-                    .child(DialogAction::new().child(confirm.label(plan.title.clone()).disabled(!ready))),
+                    .child(DialogClose::new().child(Button::new("cancel", "Cancel").outline()))
+                    .child(DialogAction::new().child(confirm)),
             )
             .on_ok(move |_, _, cx| {
                 let acknowledged = ack.get();
