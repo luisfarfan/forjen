@@ -575,3 +575,28 @@ fn the_life_of_a_skill_respects_who_receives_it() {
     lab.ok(&["pack", "add", &source], &[]);
     assert!(lab.ok(&["pack", "show", "house"], &[]).contains("1.3.0"));
 }
+
+#[test]
+fn an_extension_of_an_organization_finds_exactly_its_namespace() {
+    let lab = Lab::new();
+    let org = [("FORJEN_ORG", "acme")];
+    lab.put("source/pack.toml", "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\nowner = \"platform\"\n");
+    lab.put(
+        "source/skills/api/SKILL.md",
+        "---\nname: api\ndescription: Work on the api. Use when asked about the api.\n---\n\n# api\n\n## Errors\n\nEach code.\n",
+    );
+    lab.ok(&["pack", "add", lab.path("source").to_str().unwrap()], &org);
+    lab.put("suite.toml", SUITE);
+    lab.ok(&["lab", "suite", lab.path("suite.toml").to_str().unwrap(), "--pack", "house"], &org);
+    let seen = lab.path("seen");
+    lab.put("sleep.sh", &format!("printf '%s|%s' \"$FORJEN_HOME\" \"$FORJEN_ORG\" > {}\nexit 3\n", seen.display()));
+    let script = lab.path("sleep.sh").to_string_lossy().into_owned();
+    lab.put(
+        "home/orgs/acme/lab/extensions.toml",
+        &format!("[[extension]]\nname = \"sleep\"\nstage = \"modify\"\nformat = \"skillopt-sleep\"\ncommand = [\"sh\", {script:?}, \"{{out}}\", \"{{skill}}\"]\ntimeout = 60\n"),
+    );
+    lab.forjen(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &org);
+    let found = lab.read("seen");
+    assert_eq!(found, format!("{}|acme", lab.home().display()), "the child gets the base home and the organization, which it resolves itself");
+    assert!(!lab.home().join("orgs/acme/orgs").exists(), "no namespace inside the namespace");
+}

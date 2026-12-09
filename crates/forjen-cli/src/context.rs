@@ -16,6 +16,8 @@ pub struct Ctx {
     pub repo: Option<Repo>,
     /// The repository root, or the directory the command was started in when there is no repository.
     pub root: PathBuf,
+    /// The directory the command was started in (canonical): `root` or a directory under it.
+    pub cwd: PathBuf,
 }
 
 /// A profile named on the command line, and the bytes it must have when whoever names it knows them.
@@ -64,9 +66,9 @@ impl Ctx {
         match Repo::discover(&dir) {
             Ok(Some(repo)) => {
                 let root = repo.root().canonicalize().unwrap_or_else(|_| repo.root().to_path_buf());
-                Ok(Ctx { repo: Some(repo), root })
+                Ok(Ctx { repo: Some(repo), root, cwd: dir })
             }
-            Ok(None) | Err(_) => Ok(Ctx { repo: None, root: dir }),
+            Ok(None) | Err(_) => Ok(Ctx { repo: None, root: dir.clone(), cwd: dir }),
         }
     }
 
@@ -192,12 +194,13 @@ pub fn resolve_organization(ctx: &Ctx) -> Result<Option<String>, String> {
     if let Some(org) = profile_org(ctx) {
         named.push((PROFILE_FILE, org));
     }
-    // A harness.toml that is not FORJEN's (another tool's) names no organization: it is not an error here.
-    // `forjen harness` reads it itself and reports a manifest it cannot read.
-    if let Some(text) = forjen_static::safe::read_text(&ctx.root, "harness.toml", forjen_static::safe::MAX_FILE_BYTES)
-        && let Ok(manifest) = forjen_contract::harness::HarnessManifest::from_toml(&text)
-    {
+    if let Some(manifest) = harness_manifest(&ctx.root)? {
         named.push(("harness.toml", manifest.org));
+    }
+    // A harness root is the top level of its repository: one in a subdirectory would silently leave the
+    // organization's namespace for the global one.
+    if ctx.cwd != ctx.root && harness_manifest(&ctx.cwd)?.is_some() {
+        return Err(not_the_top_level(&ctx.cwd, &ctx.root));
     }
     if let Some((first_source, first)) = named.first()
         && let Some((source, other)) = named.iter().find(|(_, org)| org != first)
@@ -207,6 +210,30 @@ pub fn resolve_organization(ctx: &Ctx) -> Result<Option<String>, String> {
         ));
     }
     Ok(named.into_iter().next().map(|(_, org)| org))
+}
+
+/// Why a harness root cannot be a subdirectory of a repository.
+pub fn not_the_top_level(dir: &Path, top: &Path) -> String {
+    format!(
+        "{} is inside the git repository {} but is not its top level: a harness root must be the top level of its repository (or a directory that is in none). Nothing was read or written",
+        dir.display(),
+        top.display()
+    )
+}
+
+/// The `harness.toml` of `dir` when it is FORJEN's. One that is not TOML, or has no top-level `org`, belongs to
+/// another tool and names no organization. One that has `org` is FORJEN's: if it then cannot be read as the
+/// manifest, that is an error naming the file, never a namespace silently left.
+pub fn harness_manifest(dir: &Path) -> Result<Option<forjen_contract::harness::HarnessManifest>, String> {
+    let Some(text) = forjen_static::safe::read_text(dir, "harness.toml", forjen_static::safe::MAX_FILE_BYTES) else {
+        return Ok(None);
+    };
+    if !toml::from_str::<toml::Table>(&text).is_ok_and(|table| table.contains_key("org")) {
+        return Ok(None);
+    }
+    forjen_contract::harness::HarnessManifest::from_toml(&text)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}. Nothing was read or written", dir.join("harness.toml").display()))
 }
 
 /// Resolves and fixes the active organization for the rest of the process.

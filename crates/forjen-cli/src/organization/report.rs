@@ -161,6 +161,12 @@ fn plan_of(loaded: &Loaded, at: &Located) -> HarnessRepo {
     }
     repo.changes = status.changes;
     repo.problems = status.problems;
+    if lacks_org(at) {
+        repo.problems.push(missing_org(&loaded.manifest.org));
+        if repo.state == HarnessState::Current {
+            repo.state = HarnessState::Drift;
+        }
+    }
     repo
 }
 
@@ -203,9 +209,26 @@ pub(super) fn in_namespace(org: &str, name: &str) -> bool {
     name == org || name.strip_prefix(org).is_some_and(|rest| rest.starts_with('-') && rest.len() > 1)
 }
 
+/// What a repository adopted into the harness with a profile that names no organization must do: its
+/// commands would use the global namespace while the harness installs into the organization's.
+pub(super) fn missing_org(org: &str) -> String {
+    format!(
+        "its profile names no organization, so FORJEN there reads the global namespace, not {org}'s: add `org = \"{org}\"` under [harness] in its forjen.toml (the profile is the repository's, so it was left as it is)"
+    )
+}
+
+/// A repository whose profile is there and names no organization: a policy conflict that only its owner settles.
+fn lacks_org(at: &Located) -> bool {
+    !matches!(at.at, At::Lost(_)) && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
+}
+
 /// The pack sources under `packs/` of the harness root.
 fn sources(loaded: &Loaded, checked: &mut Checked) -> Vec<Source> {
     let org = loaded.manifest.org.as_str();
+    if loaded.base.join("packs").symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        checked.problems.push("packs/ is a symbolic link: FORJEN follows no links, so no pack of it is read".into());
+        return Vec::new();
+    }
     let mut dirs: Vec<String> = std::fs::read_dir(loaded.base.join("packs"))
         .into_iter()
         .flatten()
@@ -350,6 +373,12 @@ fn check(loaded: &Loaded, located: &[Located]) -> Checked {
             }
         };
         if let Some(profile) = &profile {
+            if profile.harness.org.is_none() {
+                // Never settled by a decision: the repository would keep reading the wrong namespace.
+                let id = format!("policy:{}:org", entry.path);
+                checked.conflicts.push(Conflict { resolved: false, id, between: vec![entry.path.clone()] });
+                problems.push(missing_org(org));
+            }
             for (what, why) in policy::contradictions(&loaded.manifest.policy, profile) {
                 let found = conflict(&loaded.manifest, format!("policy:{}:{what}", entry.path), vec![entry.path.clone()]);
                 // A person's decision settles it: it is no longer a problem of the repository.

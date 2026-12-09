@@ -77,8 +77,14 @@ fn usable_profile(ctx: &Ctx) -> Result<forjen_contract::profile::Profile, String
 
 /// Why a repository whose profile names another organization than the active one is left alone.
 fn other_organization(profile: &forjen_contract::profile::Profile) -> Option<String> {
-    let (active, theirs) = (crate::context::organization()?, profile.harness.org.as_ref()?);
-    (active != theirs).then(|| format!("its profile names the organization {theirs}, not {active}: left alone"))
+    let theirs = profile.harness.org.as_ref()?;
+    match crate::context::organization() {
+        Some(active) if active == theirs => None,
+        Some(active) => Some(format!("its profile names the organization {theirs}, not {active}: left alone")),
+        None => Some(format!(
+            "its profile names the organization {theirs} and none is active: left alone. Run it with FORJEN_ORG={theirs}, or from the root of {theirs}'s harness"
+        )),
+    }
 }
 
 fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {

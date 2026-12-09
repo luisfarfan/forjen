@@ -109,6 +109,14 @@ impl World {
 
     /// FORJEN installed in a repository, its files kept out of version control.
     fn install(&self, name: &str) {
+        self.install_without_org(name);
+        let profile = self.ws().join(name).join(".git/forjen/forjen.toml");
+        let text = fs::read_to_string(&profile).unwrap();
+        fs::write(&profile, text.replace("[harness]\n", "[harness]\norg = \"acme\"\n")).unwrap();
+    }
+
+    /// FORJEN installed in a repository whose profile names no organization.
+    fn install_without_org(&self, name: &str) {
         let ran = self.run_in(&self.ws().join(name), &["init", "--yes", "--mode", "local"]);
         assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     }
@@ -399,4 +407,46 @@ fn none_of_the_three_commands_writes_a_file() {
         }
     }
     assert_eq!((tree(&w.dir.path().join("work")), tree(&w.home())), before, "a read-only command wrote a file");
+}
+
+#[test]
+fn a_profile_that_names_no_organization_is_a_policy_conflict_nobody_settles_by_decision() {
+    let w = World::new();
+    for name in ["a", "b"] {
+        w.repo(name);
+    }
+    w.install("a");
+    w.install_without_org("b");
+    w.init();
+    w.fleet("\n[[repo]]\npath = \"../ws/a\"\n\n[[repo]]\npath = \"../ws/b\"\n");
+    let profile = fs::read_to_string(w.ws().join("b/.git/forjen/forjen.toml")).unwrap();
+
+    let (code, report) = w.json(&["harness", "validate", "--json"]);
+    assert_eq!(code, 1, "{report}");
+    let ids: Vec<&str> = report["conflicts"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["policy:../ws/b:org"], "{report}");
+    assert!(report["repos"][0]["problems"][0].as_str().unwrap().contains("org = \"acme\""), "{report}");
+    // A resolution does not make the repository read the right namespace.
+    assert_eq!(w.at_harness(&["harness", "resolve", "policy:../ws/b:org", "skip"]).code, 0);
+    assert_eq!(w.at_harness(&["harness", "validate"]).code, 1);
+
+    let (code, plan) = w.json(&["harness", "plan", "--json"]);
+    assert_eq!(code, 1, "{plan}");
+    assert_eq!(plan["repos"][0]["state"], "current", "{plan}");
+    assert_eq!(plan["repos"][1]["state"], "drift", "{plan}");
+    assert_eq!(w.at_harness(&["harness", "status"]).code, 1);
+    assert_eq!(fs::read_to_string(w.ws().join("b/.git/forjen/forjen.toml")).unwrap(), profile, "the profile is the repository's");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_packs_directory_that_is_a_link_is_a_finding_and_is_not_followed() {
+    let w = World::new();
+    w.init();
+    let elsewhere = w.dir.path().join("elsewhere");
+    fs::rename(w.harness().join("packs"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, w.harness().join("packs")).unwrap();
+    let (code, report) = w.json(&["harness", "validate", "--json"]);
+    assert_eq!(code, 1, "{report}");
+    assert!(report["problems"][0].as_str().unwrap().contains("symbolic link"), "{report}");
 }

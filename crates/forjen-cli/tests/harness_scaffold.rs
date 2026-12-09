@@ -299,3 +299,40 @@ fn rollback_in_the_harness_root_undoes_the_init() {
     assert_eq!(back.code, 0, "{}{}", back.out, back.err);
     assert!(files(&w.root()).is_empty(), "left behind: {:?}", files(&w.root()));
 }
+
+/// A git repository at `work/repo`, which a harness root cannot be a subdirectory of.
+fn repo_with_subdir_root(w: &World) -> (PathBuf, PathBuf) {
+    let top = w.dir.path().join("work/repo");
+    fs::create_dir_all(&top).unwrap();
+    let git = Command::new("git").current_dir(&top).args(["init", "-q"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+    assert!(git.status.success());
+    (top.clone(), top.join("harness"))
+}
+
+#[test]
+fn a_harness_root_inside_a_repository_but_not_at_its_top_is_refused_and_nothing_is_written() {
+    let w = World::new();
+    let (top, sub) = repo_with_subdir_root(&w);
+    let ran = w.run_in(&top, &["harness", "init", "harness", "--org", "acme", "--yes"]);
+    assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("top level"), "{}", ran.err);
+    assert!(!sub.exists() && tree(&w.home()).is_empty(), "nothing was written");
+    // The top level itself is a harness root.
+    let ran = w.run_in(&top, &["harness", "init", ".", "--org", "acme", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+}
+
+#[test]
+fn every_command_run_in_a_harness_that_is_below_a_repositorys_top_refuses() {
+    let w = World::new();
+    let (top, sub) = repo_with_subdir_root(&w);
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("harness.toml"), "schema = 1\norg = \"acme\"\n").unwrap();
+    for args in [["harness", "validate"], ["harness", "plan"], ["harness", "status"], ["harness", "update"], ["rollback", ""]] {
+        let args: Vec<&str> = args.into_iter().filter(|a| !a.is_empty()).collect();
+        let ran = w.run_in(&sub, &args);
+        assert_eq!(ran.code, 126, "{args:?}: {}{}", ran.out, ran.err);
+        assert!(ran.err.contains("top level"), "{args:?}: {}", ran.err);
+    }
+    assert!(tree(&w.home()).is_empty() && tree(&top).keys().all(|p| p.starts_with("harness/") || p.starts_with(".git/")), "nothing was written");
+}

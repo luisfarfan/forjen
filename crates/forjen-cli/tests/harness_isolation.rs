@@ -212,3 +212,58 @@ fn lab_ingest_keeps_only_the_sessions_of_the_organization() {
     assert!(kept.contains("claude-code:SA"), "{kept}");
     assert!(!w.home().join("lab").exists(), "the lab of the machine is untouched");
 }
+
+#[test]
+fn without_an_organization_the_fleet_does_not_touch_a_repository_that_names_one() {
+    let w = World::new();
+    let repo = w.repo("fleet/a", Some("acme"));
+    w.put("fleet/fleet.toml", "schema = 1\n\n[[repo]]\npath = \"a\"\n");
+    let manifest = w.path("fleet/fleet.toml");
+    // A pack of the same name sits in the global namespace.
+    let pack = w.pack("acme");
+    assert_eq!(w.forjen(None, &["pack", "add", pack.to_str().unwrap()]).code, 0);
+    let (before, files) = (fs::read_to_string(repo.join("forjen.toml")).unwrap(), fs::read_dir(&repo).unwrap().count());
+    let applied = w.run(&w.path("fleet"), None, &["fleet", "apply", "--manifest", manifest.to_str().unwrap(), "--yes"]);
+    assert_eq!(applied.code, 126, "{}{}", applied.out, applied.err);
+    assert!(applied.out.contains("organization acme") && applied.out.contains("FORJEN_ORG=acme"), "{}", applied.out);
+    assert_eq!(fs::read_dir(&repo).unwrap().count(), files, "nothing was written to it");
+    assert_eq!(fs::read_to_string(repo.join("forjen.toml")).unwrap(), before);
+    let status = w.run(&w.path("fleet"), None, &["fleet", "status", "--manifest", manifest.to_str().unwrap(), "--json"]);
+    assert_eq!(status.code, 126, "{}{}", status.out, status.err);
+}
+
+#[test]
+fn without_an_organization_lab_ingest_keeps_no_session_of_a_repository_that_names_one() {
+    let w = World::new();
+    let (named, plain) = (w.repo("work/named", Some("a")), w.repo("work/plain", None));
+    for (id, repo) in [("SA", &named), ("SN", &plain)] {
+        let cwd = repo.canonicalize().unwrap();
+        let text = CLAUDE.replace("\"S1\"", &format!("\"{id}\"")).replace("/work/api/src", cwd.to_str().unwrap());
+        w.put(&format!("claude/projects/-p-{id}/{id}.jsonl"), &text);
+    }
+    w.put("codex/sessions/.keep", "");
+    let (claude, codex) = (w.path("claude"), w.path("codex"));
+    let ran = w
+        .forjen(None, &["lab", "ingest", "--since-days", "100000", "--claude-dir", claude.to_str().unwrap(), "--codex-dir", codex.to_str().unwrap()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let kept = fs::read_to_string(w.home().join("lab/sessions.jsonl")).unwrap();
+    assert_eq!(kept.lines().count(), 1, "{kept}");
+    assert!(kept.contains("claude-code:SN") && !kept.contains("claude-code:SA"), "{kept}");
+}
+
+#[test]
+fn a_harness_toml_that_is_forjens_and_wrong_names_the_file_and_turns_nothing_off() {
+    let w = World::new();
+    let pack = w.pack("acme");
+    w.put("root/harness.toml", "schema = 1\norg = \"acme\"\n[policy]\nmodes = \"local\"\n");
+    let root = w.path("root");
+    for args in [vec!["pack", "add", pack.to_str().unwrap()], vec!["harness", "validate"], vec!["pack", "list"]] {
+        let ran = w.run(&root, None, &args);
+        assert_eq!(ran.code, 126, "{args:?}: {}{}", ran.out, ran.err);
+        assert!(ran.err.contains("harness.toml") && ran.err.contains("modes"), "{args:?}: {}", ran.err);
+    }
+    assert_eq!(fs::read_dir(w.home()).unwrap().count(), 0, "nothing was written, not even in the global namespace");
+    // Another tool's harness.toml, with no organization of FORJEN's, is none of FORJEN's business.
+    w.put("other/harness.toml", "[runner]\nparallel = true\n");
+    assert_eq!(w.run(&w.path("other"), None, &["pack", "list"]).code, 0);
+}

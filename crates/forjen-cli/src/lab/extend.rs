@@ -31,11 +31,16 @@ fn declared(name: &str) -> Result<Extension, String> {
 fn launch(ext: &Extension, work: &Path, argv: &[String]) -> Result<(i32, String), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let keep = |key: &str| BASE_ENV.contains(&key) || key.starts_with("FORJEN_") || ext.env.iter().any(|e| e == key);
-    let output = Command::new(me)
-        .current_dir(work)
-        .env_clear()
-        .envs(std::env::vars().filter(|(k, _)| keep(k)))
-        .env("FORJEN_HOME", crate::context::home())
+    let mut command = Command::new(me);
+    command.current_dir(work).env_clear().envs(std::env::vars().filter(|(k, _)| keep(k)));
+    // The base home with the organization: the child resolves `<base>/orgs/<org>` itself. The namespaced
+    // home together with the organization would nest `orgs/<org>/orgs/<org>`.
+    command.env("FORJEN_HOME", crate::context::machine_home());
+    match crate::context::organization() {
+        Some(org) => command.env("FORJEN_ORG", org),
+        None => command.env_remove("FORJEN_ORG"),
+    };
+    let output = command
         // A home of its own: what it reads and keeps under `~` (SkillOpt-Sleep's configuration and state,
         // an agent's transcripts) is the work's, never the person's.
         .env("HOME", work.join("home"))

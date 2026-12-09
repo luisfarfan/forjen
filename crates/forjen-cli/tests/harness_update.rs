@@ -106,6 +106,14 @@ impl World {
 
     /// FORJEN installed in a repository, its files kept out of version control.
     fn install(&self, name: &str) {
+        self.install_without_org(name);
+        let profile = self.ws().join(name).join(".git/forjen/forjen.toml");
+        let text = fs::read_to_string(&profile).unwrap();
+        fs::write(&profile, text.replace("[harness]\n", "[harness]\norg = \"acme\"\n")).unwrap();
+    }
+
+    /// FORJEN installed in a repository whose profile names no organization.
+    fn install_without_org(&self, name: &str) {
         let ran = self.run_in(&self.ws().join(name), &["init", "--yes", "--mode", "local"]);
         assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     }
@@ -385,4 +393,35 @@ fn renaming_a_folder_after_a_local_adoption_leaves_a_committed_file_where_it_is(
     assert_eq!(second.code, 0, "{}{}", second.out, second.err);
     assert!(renamed.join(skill).is_file(), "the committed file is still there: {}", second.out);
     assert!(clean(&renamed), "git status is clean: {}", git_in(&renamed, &["status", "--porcelain"]));
+}
+
+#[test]
+fn a_repository_whose_profile_names_no_organization_is_left_alone_and_never_marked_current() {
+    let w = World::new();
+    w.repo("a");
+    w.install_without_org("a");
+    w.init();
+    w.fleet("\n[[repo]]\npath = \"../ws/a\"\n");
+    let (a, before) = (w.ws().join("a"), tree(&w.ws().join("a")));
+    let profile = fs::read_to_string(a.join(".git/forjen/forjen.toml")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("left       ../ws/a") && ran.err.contains("org = \"acme\""), "{}{}", ran.out, ran.err);
+    assert!(!ran.out.contains("Nothing to do."), "{}", ran.out);
+    assert_eq!(fs::read_to_string(a.join(".git/forjen/forjen.toml")).unwrap(), profile, "the profile is not rewritten");
+    assert!(before == tree(&a), "nothing was installed into it");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_packs_directory_that_is_a_link_is_not_followed_by_update() {
+    let w = World::new();
+    w.init();
+    let elsewhere = w.dir.path().join("elsewhere");
+    fs::rename(w.harness().join("packs"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, w.harness().join("packs")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("symbolic link"), "{}", ran.out);
+    assert!(!w.home().join("orgs/acme/packs/acme").exists(), "nothing was installed through the link");
 }

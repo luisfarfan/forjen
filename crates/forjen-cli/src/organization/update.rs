@@ -49,7 +49,8 @@ fn fix_paths(text: &str, fixes: &[(String, String)]) -> Result<String, String> {
     for line in text.split_inclusive('\n') {
         let head = line.trim();
         if head.starts_with('[') {
-            in_repo = head == "[[repo]]";
+            // A table header may carry a comment.
+            in_repo = head.split('#').next().unwrap_or("").trim() == "[[repo]]";
         } else if in_repo && head.starts_with("path") && head["path".len()..].trim_start().starts_with('=') {
             let old = toml::from_str::<toml::Table>(head).ok().and_then(|t| t.get("path")?.as_str().map(str::to_string));
             if let Some((from, to)) = old.and_then(|old| fixes.iter().find(|(from, _)| *from == old)) {
@@ -136,6 +137,10 @@ struct PackPlan {
 /// The pack sources under `packs/` of the harness root and what installing each would do.
 fn pack_plans(loaded: &Loaded) -> Vec<PackPlan> {
     let org = loaded.manifest.org.as_str();
+    if loaded.base.join("packs").symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        let why = "packs/ is a symbolic link: FORJEN follows no links, so no pack of it is read or installed".to_string();
+        return vec![PackPlan { dir: loaded.base.join("packs"), name: String::new(), version: String::new(), doing: PackDo::Failed(why) }];
+    }
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(loaded.base.join("packs"))
         .into_iter()
         .flatten()
@@ -241,6 +246,9 @@ fn decide(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -
     };
     if let Some(theirs) = profile.harness.org.as_deref().filter(|theirs| *theirs != org) {
         return Ok((Do::Left(format!("its profile names the organization {theirs}, not {org}: left alone")), Vec::new()));
+    }
+    if profile.harness.org.is_none() {
+        return Ok((Do::Left(report::missing_org(org)), Vec::new()));
     }
     let status = crate::fleet::status_at(&at.dir, at.entry);
     let kept = status.kept.clone();
@@ -479,5 +487,8 @@ mod tests {
         let fixed = fix_paths(text, &[("../ws/a".into(), "../ws/c".into())]).unwrap();
         assert_eq!(fixed, text.replace("../ws/a", "../ws/c"));
         assert!(fix_paths(text, &[("../ws/zz".into(), "x".into())]).is_err());
+        let commented = text.replace("[[repo]]\npath = \"../ws/a\"", "[[repo]] # the first\npath = \"../ws/a\"");
+        let fixed = fix_paths(&commented, &[("../ws/a".into(), "../ws/c".into())]).unwrap();
+        assert_eq!(fixed, commented.replace("../ws/a", "../ws/c"));
     }
 }

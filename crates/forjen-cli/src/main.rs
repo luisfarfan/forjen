@@ -727,7 +727,12 @@ enum PackCommand {
     Save { name: String },
     /// Add a pack from a directory, after checking that it is only data. A pack that changes takes a new
     /// version; the one it replaces is kept.
-    Add { dir: PathBuf },
+    Add {
+        /// The pack's directory. Its id differs from the global `--dir`, which would otherwise take this value
+        /// and place the command (its organization, its repository) at the pack instead of where it is run.
+        #[arg(id = "pack_dir", value_name = "DIR")]
+        dir: PathBuf,
+    },
     /// Judge a pack (by name, or a directory) as one repository would receive it: the form of its skills,
     /// the files they point to, what looks like a secret, the budgets of a session, near duplicates.
     Lint {

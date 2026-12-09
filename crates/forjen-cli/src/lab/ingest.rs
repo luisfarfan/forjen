@@ -103,9 +103,11 @@ struct Tally {
 }
 
 /// With an organization active, a session of another organization's repository, or one that recorded no
-/// repository at all, is not this organization's: left out, and not counted as unreadable.
+/// repository at all, is not this organization's: left out, and not counted as unreadable. With none
+/// active, a session of a repository whose profile names an organization belongs to that one's lab.
 fn not_this_organizations(session: Option<&Session>, foreign: &std::collections::BTreeSet<String>) -> bool {
-    crate::context::organization().is_some() && session.is_some_and(|s| s.worktree.is_empty() || foreign.contains(&s.worktree))
+    let none_recorded = |s: &Session| crate::context::organization().is_some() && s.worktree.is_empty();
+    session.is_some_and(|s| none_recorded(s) || foreign.contains(&s.worktree))
 }
 
 fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
@@ -113,11 +115,9 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
     // With an organization active, a session of a repository whose profile does not name it is not kept.
     let foreign: RefCell<std::collections::BTreeSet<String>> = RefCell::default();
     let repo_of = |cwd: &str| {
-        if let Some(active) = crate::context::organization() {
-            let named = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
-            if named.as_deref() != Some(active) {
-                foreign.borrow_mut().insert(collect::digest(cwd));
-            }
+        let named = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
+        if named.as_deref() != crate::context::organization() {
+            foreign.borrow_mut().insert(collect::digest(cwd));
         }
         cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone()
     };

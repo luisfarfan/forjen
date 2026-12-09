@@ -169,7 +169,22 @@ fn note_unlisted(named: &Named, enabled: &Integrations) {
     }
 }
 
+/// A harness root is the top level of its repository, or in none: refused before anything is written.
+fn at_a_top_level(dir: &Path) -> Result<(), String> {
+    let Some(existing) = dir.ancestors().find(|a| a.is_dir()) else {
+        return Ok(());
+    };
+    let Ok(Some(repo)) = forjen_static::vcs::Repo::discover(existing) else {
+        return Ok(());
+    };
+    let top = repo.root().canonicalize().unwrap_or_else(|_| repo.root().to_path_buf());
+    // A directory that does not exist yet is below the nearest one that does.
+    let here = if existing == dir { dir.canonicalize().ok() } else { None };
+    if here.as_deref() == Some(top.as_path()) { Ok(()) } else { Err(crate::context::not_the_top_level(dir, &top)) }
+}
+
 pub fn init(args: &Args) -> Result<i32, String> {
+    at_a_top_level(args.dir)?;
     let chosen = parse_with(args.with)?;
     let named = named(args.dir, args.org, &chosen)?;
     let enabled = union(&named.manifest.integrations, &chosen);
