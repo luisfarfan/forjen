@@ -13,7 +13,7 @@ use forjen_desktop_core::exec::{CancelToken, Flow};
 use forjen_desktop_core::model::run::{Explanation, LogRecord, RunDetail};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::source::Source;
-use gpui_kit::{AsyncApp, Context, WeakEntity};
+use gpui_kit::{App, AsyncApp, Context, WeakEntity};
 
 use super::reader::Reader;
 use crate::hub::Hub;
@@ -59,17 +59,21 @@ pub struct Focus {
     following: Option<CancelToken>,
 }
 
-/// The hub's focus, if it is still the run `machine`/`id`: answers for a run no longer open are dropped.
-/// Reads `runs logs --follow` on a thread of its own, skipping the first `skip` records, and sends each
-/// record on; stops when nobody receives any more.
-fn read_in_thread(
+/// One reading of `runs logs --follow`: from `after` (a position) or skipping the first `skip` records,
+/// each sent on until nobody receives any more or `stop` is cancelled.
+struct FollowJob {
     client: std::sync::Arc<forjen_desktop_core::gateway::Shared>,
-    (machine, id): (Machine, String),
-    (after, mut skip): (Option<u64>, usize),
+    machine: Machine,
+    id: String,
+    after: Option<u64>,
+    skip: usize,
     stop: CancelToken,
     sender: async_channel::Sender<LogRecord>,
-) {
-    std::thread::spawn(move || {
+}
+
+impl FollowJob {
+    fn read(self) {
+        let FollowJob { client, machine, id, after, mut skip, stop, sender } = self;
         let _ = client.follow_log(&machine, &id, after, &stop, &mut |record| {
             if skip > 0 {
                 skip -= 1;
@@ -77,7 +81,18 @@ fn read_in_thread(
             }
             if sender.send_blocking(record).is_ok() { Flow::Continue } else { Flow::Stop }
         });
-    });
+    }
+
+    /// A follow blocks for as long as the run goes on: a thread of its own, not one of the app's pool. The
+    /// headless tests answer at once from a recording, and run it on their scheduler so that it stays
+    /// deterministic.
+    fn start(self, cx: &App) {
+        if cfg!(test) {
+            cx.background_executor().spawn(async move { self.read() }).detach();
+        } else {
+            std::thread::spawn(move || self.read());
+        }
+    }
 }
 
 /// Appends what the thread sends to the open run, in batches; returns how many records were kept.
@@ -254,7 +269,7 @@ impl Focus {
         let (after, skip) = self.resume_point();
         self.follow = Follow::Running;
         let (sender, receiver) = async_channel::bounded::<LogRecord>(4096);
-        read_in_thread(client, (self.machine.clone(), self.id.clone()), (after, skip), cancel.clone(), sender);
+        FollowJob { client, machine: self.machine.clone(), id: self.id.clone(), after, skip, stop: cancel.clone(), sender }.start(cx);
         let (machine, id) = (self.machine.clone(), self.id.clone());
         cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
             let got = deliver(&this, receiver, &machine, &id, cx).await;

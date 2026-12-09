@@ -201,7 +201,9 @@ fn the_lab_documents_parse_as_forjen_writes_them() {
         // A list read again since it was shown: the draft is refused rather than made of another one.
         let other = r#"{"kind":"create","skills":["elsewhere"],"basis":"association","summary":"not shown","support":1}"#;
         let plan = forjen_desktop_core::ops::plan_propose(1, Some("house"), "not shown", Some(other.into()));
-        assert!(f.client.execute(&plan, &cancel).is_err(), "a mismatched opportunity is refused");
+        let answer = f.client.execute(&plan, &cancel).expect("FORJEN answers").answer;
+        eprintln!("propose --expect answered: {answer:?}");
+        assert_eq!(answer.state, "rejected", "a mismatched opportunity is refused: {answer:?}");
         assert!(f.client.lab().proposals(&caps, &cancel).unwrap().is_empty(), "and nothing was drafted");
     }
     if caps.has("pack-history") {
