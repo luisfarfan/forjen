@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [0.4.1] - Unreleased
+## [0.4.1] - 2026-12-09
 
 Additive over 0.4.0: what a panel needs to read a large history page by page and to follow a log without
 losing or repeating a line. Every document keeps `schema = 1`; every new field is optional, and a reader
@@ -22,8 +22,6 @@ built for 0.4.0 reads 0.4.1's documents unchanged. The ledger is not touched.
   commands) and **`pack history NAME --json`** (`pack-history`: the installed version and each version
   kept, with whether it can be brought back).
 - **`doctor --json`** (`doctor-report`): each check with its state; the exit code is unchanged.
-- A log line still being written is no longer read half: `runs logs --follow` and `--after` deliver it
-  whole once the writer finishes it (before, its end was lost to a reader that resumed after it).
 - **`lab propose NUMBER --expect OPPORTUNITY`**: drafts only if entry NUMBER of the last list is still the
   opportunity shown (another `lab opportunities` renumbers them); `--pack` with a number must name the
   list's pack.
@@ -31,8 +29,18 @@ built for 0.4.0 reads 0.4.1's documents unchanged. The ledger is not touched.
 - **`schema --features`** (`feature-list`): the options above, by name, for a program to use only where
   offered. A document of its own: `schema-index` keeps its closed 0.4.0 shape.
 
+- **FORJEN Desktop** (`desktop/`, its own workspace and version, 0.1.0): a native control center that
+  reads FORJEN only through these documents. The CLI builds no graphical dependency.
+
+### Changed
+
+- The compatibility test of released contracts also refuses a field added to an object that a released
+  version prints closed (`additionalProperties: false`): its readers refuse unknown fields.
+
 ### Fixed
 
+- A log line still being written is no longer read half: `runs logs --follow` and `--after` deliver it
+  whole once the writer finishes it (before, its end was lost to a reader that resumed after it).
 - A log segment read while it was being compressed was read twice, and the count of dropped segments could
   overflow; a segment compressed between the listing and the read was skipped.
 - `pack list --json` listed only the skills named in `pack.toml`; it lists every `skills/<name>/SKILL.md`

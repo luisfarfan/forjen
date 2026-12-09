@@ -81,11 +81,12 @@ required, a value stopped (or started) taking null, a value was taken from a clo
 class, a verdict), or a variant of a choice (a step of a session, an allowance of a finding) went away
 or changed in any of those ways.
 
-`additionalProperties: false` in a schema says what that version writes, not what a later version of the
-same `schema` may add: a program validates a document with the schema the index names for the FORJEN
-that wrote it, or ignores properties it does not know. Adding a property, a value or a variant is the
-change this contract allows. 0.4.0 is additive over
-0.3.0 by that test, and its own schemas are frozen in `schemas/baseline/0.4.0/`.
+Adding a property, a value or a variant is the change this contract allows, except a property added to
+an object that a released version prints closed (`additionalProperties: false`): programs built against
+that version, FORJEN's own included, refuse fields they do not know, so such an addition goes in a new
+document (as `feature-list` did in 0.4.1). A file FORJEN reads (a pack, a profile) may take new fields:
+an older FORJEN refusing them is expected. 0.4.0 is additive over 0.3.0 and 0.4.1 over 0.4.0 by that
+test; their schemas are frozen in `schemas/baseline/0.4.0/` and `schemas/baseline/0.4.1/`.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a
 document with `schema` (`lab-opportunities`, `lab-proposal-list`) and never a bare array: no released
