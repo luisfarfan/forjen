@@ -120,11 +120,28 @@ pub fn next_patch(version: &str) -> String {
     format!("{}.{}.{}", parts[0], parts[1], parts[2])
 }
 
-pub fn list(name: &str) -> Result<i32, String> {
+pub fn list(name: &str, json: bool) -> Result<i32, String> {
     let current = super::local_pack(name)?;
-    println!("{name} {} (installed, {})", version_of(&current), &identity(&current)[..12]);
-    for entry in entries(name).iter().rev() {
-        let state = if entry.event == "restored" || kept(name, &entry.version, &entry.sha256).is_ok() { "" } else { "  (kept copy damaged)" };
+    let installed = forjen_contract::pack::PackVersion { version: version_of(&current), sha256: identity(&current) };
+    let entries: Vec<forjen_contract::pack::PackHistoryEntry> = entries(name)
+        .into_iter()
+        .rev()
+        .map(|entry| forjen_contract::pack::PackHistoryEntry {
+            restorable: entry.event == "restored" || kept(name, &entry.version, &entry.sha256).is_ok(),
+            at: entry.at,
+            version: entry.version,
+            sha256: entry.sha256,
+            event: entry.event,
+        })
+        .collect();
+    if json {
+        let history = forjen_contract::pack::PackHistory { schema: forjen_contract::SCHEMA, name: name.into(), installed, entries };
+        println!("{}", serde_json::to_string_pretty(&history).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
+    println!("{name} {} (installed, {})", installed.version, &installed.sha256[..12]);
+    for entry in &entries {
+        let state = if entry.restorable { "" } else { "  (kept copy damaged)" };
         println!("  {}  {} ({})  {}{state}", entry.at, entry.version, &entry.sha256[..12.min(entry.sha256.len())], entry.event);
     }
     Ok(exit::PASS)

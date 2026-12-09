@@ -231,7 +231,10 @@ enum Command {
         command: ResourceCommand,
     },
     /// What this machine and this repository are missing.
-    Doctor,
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Local packs: reusable knowledge that stays on this machine.
     Pack {
         #[command(subcommand)]
@@ -358,6 +361,9 @@ enum RunsCommand {
         open: bool,
         #[arg(long, default_value_t = 30)]
         limit: u32,
+        /// Continue after a page: the `next` of the list before (newest first, so older runs).
+        #[arg(long)]
+        cursor: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -385,6 +391,9 @@ enum RunsCommand {
         /// One JSON record per line, with the stream and the time of each.
         #[arg(long)]
         json: bool,
+        /// Only the records after this one (the `seq` of a JSON record): resume where a reader stopped.
+        #[arg(long, value_name = "SEQ", conflicts_with = "tail")]
+        after: Option<u64>,
     },
     /// Write the finished runs as JSON lines, to merge into another machine's history.
     Export {
@@ -587,7 +596,10 @@ enum FleetCommand {
 #[derive(Subcommand)]
 enum PackCommand {
     /// The packs available on this machine.
-    List,
+    List {
+        #[arg(long)]
+        json: bool,
+    },
     /// What a pack holds.
     Show { name: String },
     /// Save this repository's declared commands as a local pack.
@@ -612,7 +624,11 @@ enum PackCommand {
         json: bool,
     },
     /// The versions of a pack this machine has held.
-    History { name: String },
+    History {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Bring back the version of a pack kept before this one (or `--to VERSION`). Repositories follow with
     /// `forjen update`.
     Rollback {
@@ -706,7 +722,7 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
             commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, given, json })
         }
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
-        Command::Doctor => commands::doctor(&ctx),
+        Command::Doctor { json } => commands::doctor(&ctx, json),
         Command::Pack { command } => pack_command(&ctx, command),
         Command::Lab { command } => lab::command(command),
         Command::Fleet { command } => match command {
@@ -769,12 +785,12 @@ fn run_args(run: RunCommand) -> runs::RunArgs {
 
 fn runs_command(ctx: &context::Ctx, command: RunsCommand) -> Result<i32, String> {
     match command {
-        RunsCommand::List { repo, state, class, since, session, check, parent, open, limit, json } => {
-            runs::list(runs::ListArgs { repo, state, class, since_hours: since, session, check, parent, open, limit, json })
+        RunsCommand::List { repo, state, class, since, session, check, parent, open, limit, cursor, json } => {
+            runs::list(runs::ListArgs { repo, state, class, since_hours: since, session, check, parent, open, limit, cursor, json })
         }
         RunsCommand::Show { run, json } => runs::show(&run, json),
         RunsCommand::Explain { run, json } => runs::explain(&run, json),
-        RunsCommand::Logs { run, follow, tail, json } => runs::logs(&run, follow, tail, json),
+        RunsCommand::Logs { run, follow, tail, json, after } => runs::logs(&run, follow, tail, json, after),
         RunsCommand::Export { since, out } => runs::export(since, out.as_deref()),
         RunsCommand::Import { file } => runs::import(&file),
         RunsCommand::Observe { file } => runs::observe(&file),
@@ -842,7 +858,7 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
 
 fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String> {
     match command {
-        PackCommand::List => pack::list(),
+        PackCommand::List { json } => pack::list(json),
         PackCommand::Show { name } => pack::show(&name),
         PackCommand::Save { name } => pack::save(ctx, &name),
         PackCommand::Add { dir } => pack::add(&dir),
@@ -852,7 +868,7 @@ fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String>
                 pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), tags: tags.unwrap_or_else(profile_tags), strict, json };
             pack::lint::lint(&args)
         }
-        PackCommand::History { name } => pack::history::list(&name),
+        PackCommand::History { name, json } => pack::history::list(&name, json),
         PackCommand::Rollback { name, to } => pack::history::rollback(&name, to.as_deref()),
     }
 }

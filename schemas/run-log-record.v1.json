@@ -8,6 +8,15 @@
       "minimum": 0,
       "type": "integer"
     },
+    "seq": {
+      "description": "Where the record is in the run's log: increasing, and stable while the log is kept. A reader that\nlost its connection resumes after the last one it saw (`runs logs RUN --json --after SEQ`), so no\nline is missed or read twice. Absent from FORJEN before 0.4.1.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "stream": {
       "description": "`stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.",
       "type": "string"

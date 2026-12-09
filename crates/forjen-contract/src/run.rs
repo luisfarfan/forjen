@@ -400,6 +400,10 @@ pub struct RunDetail {
 pub struct RunList {
     pub schema: u32,
     pub runs: Vec<RunView>,
+    /// When the list stopped at its limit: the cursor of the next, older page (`runs list --cursor`).
+    /// Absent on the last page, and from FORJEN before 0.4.1. Opaque: it is only given back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// The machine at one moment of a run: when it was admitted, or when it ended. What the machine does
@@ -606,6 +610,10 @@ pub struct Snapshot {
     pub recent: Vec<RunView>,
     pub resources: Vec<ResourceView>,
     pub operations: Vec<Operation>,
+    /// The machines this queue can reach (`--remote NAME`), by name only: how it reaches them stays in its
+    /// settings. Absent from FORJEN before 0.4.1, and when it reaches none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remotes: Vec<String>,
 }
 
 /// `forjen engine reservations`: what this engine holds, for another engine on the same machine to count.
@@ -676,6 +684,11 @@ mod tests {
 /// One line of `forjen runs logs --json`: what a run wrote, as it was kept.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 pub struct LogRecord {
+    /// Where the record is in the run's log: increasing, and stable while the log is kept. A reader that
+    /// lost its connection resumes after the last one it saw (`runs logs RUN --json --after SEQ`), so no
+    /// line is missed or read twice. Absent from FORJEN before 0.4.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
     /// Milliseconds since the run started.
     pub ms: u64,
     /// `stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.

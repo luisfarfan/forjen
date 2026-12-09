@@ -92,6 +92,9 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("perf-report", text::<perf::PerfReport>()),
         ("perf-experiment", text::<perf::Experiment>()),
         ("perf-experiment-result", text::<perf::ExperimentResult>()),
+        ("pack-catalog", text::<pack::PackCatalog>()),
+        ("pack-history", text::<pack::PackHistory>()),
+        ("doctor-report", text::<evidence::DoctorReport>()),
         ("schema-index", text::<index::SchemaIndex>()),
     ]
 }

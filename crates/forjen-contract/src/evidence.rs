@@ -117,3 +117,22 @@ pub struct Certification {
     pub forjen: String,
     pub certified_at: String,
 }
+
+/// `forjen doctor --json`: what this machine and this repository are missing, one check at a time.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct DoctorReport {
+    pub schema: u32,
+    pub forjen: String,
+    pub os: String,
+    pub arch: String,
+    pub checks: Vec<DoctorCheck>,
+    /// How many checks are not ok: the exit code is 1 when any.
+    pub problems: u32,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct DoctorCheck {
+    pub ok: bool,
+    /// What was found, for a person; with the command that fixes it when there is one.
+    pub text: String,
+}

@@ -968,6 +968,13 @@
       },
       "type": "array"
     },
+    "remotes": {
+      "description": "The machines this queue can reach (`--remote NAME`), by name only: how it reaches them stays in its\nsettings. Absent from FORJEN before 0.4.1, and when it reaches none.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "resources": {
       "items": {
         "$ref": "#/$defs/ResourceView"

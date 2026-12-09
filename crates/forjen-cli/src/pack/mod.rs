@@ -91,18 +91,47 @@ pub(crate) fn recover(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn list() -> Result<i32, String> {
+/// One entry of the catalogue, from a pack's files.
+fn catalog_entry(name: &str, origin: &str, files: &BTreeMap<String, String>) -> forjen_contract::pack::PackEntry {
+    let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
+    let keys = |map: &BTreeMap<String, forjen_contract::pack::Distribution>| map.keys().cloned().collect::<Vec<_>>();
+    let sha256 = history::identity(files);
+    match manifest {
+        Some(m) => forjen_contract::pack::PackEntry {
+            name: name.into(),
+            version: m.version.clone(),
+            origin: origin.into(),
+            description: m.description.clone(),
+            owner: m.owner.clone(),
+            sha256,
+            valid: true,
+            skills: keys(&m.skills),
+            rules: keys(&m.rules),
+            commands: keys(&m.commands),
+        },
+        None => forjen_contract::pack::PackEntry { name: name.into(), origin: origin.into(), sha256, ..Default::default() },
+    }
+}
+
+pub fn list(json: bool) -> Result<i32, String> {
     let core = packs::core();
-    let manifest = core.manifest()?;
-    println!("{:<16}{:<10}{:<10}{}", manifest.name, manifest.version, "embedded", manifest.description);
+    let mut packs = vec![catalog_entry(&core.manifest()?.name, "embedded", &core.files)];
     for name in list_names() {
         let Ok(files) = local_pack(&name) else {
             continue;
         };
-        let manifest: Option<forjen_contract::pack::PackManifest> = files.get("pack.toml").and_then(|text| toml::from_str(text).ok());
-        match manifest {
-            Some(m) => println!("{:<16}{:<10}{:<10}{}", m.name, m.version, "local", m.description),
-            None => println!("{name:<16}{:<10}{:<10}invalid: no readable pack.toml", "?", "local"),
+        packs.push(catalog_entry(&name, "local", &files));
+    }
+    if json {
+        let catalog = forjen_contract::pack::PackCatalog { schema: forjen_contract::SCHEMA, packs };
+        println!("{}", serde_json::to_string_pretty(&catalog).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
+    for pack in &packs {
+        if pack.valid {
+            println!("{:<16}{:<10}{:<10}{}", pack.name, pack.version, pack.origin, pack.description);
+        } else {
+            println!("{:<16}{:<10}{:<10}invalid: no readable pack.toml", pack.name, "?", pack.origin);
         }
     }
     Ok(exit::PASS)

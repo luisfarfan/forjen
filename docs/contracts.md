@@ -28,6 +28,8 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `run-log-record` | `forjen runs logs --json`, one per line | panels |
 | `resource-list` | `forjen resource list --json` (an array, as in 0.3.0) | panels |
 | `pack-lint` | `forjen pack lint --json` | pack authors, CI |
+| `pack-catalog`, `pack-history` | `forjen pack list --json`, `forjen pack history NAME --json` (0.4.1) | panels |
+| `doctor-report` | `forjen doctor --json` (0.4.1) | panels |
 | `fleet`, `fleet-report` | a person · `forjen fleet status --json` | panels |
 | `lab-session`, `lab-inventory` | `forjen lab ingest` · the session-start hook, `forjen lab snapshot` | the lab |
 | `lab-report` | `forjen lab analyze --json` | panels |
@@ -54,6 +56,18 @@ Which command prints which document is kept by a test that walks every command: 
 `--report` the index does not name fails the build. Three outputs are for people and may change in any
 release: `measure --json`, `engine reconcile --json` and `engine maintain --json`; a program asks the
 engine through `engine snapshot` and `engine operate`.
+
+### Features (0.4.1)
+
+`features` in `schema-index` names what a program may ask beyond reading a document's shape. A program
+uses a feature only where the index of the FORJEN it asks lists it; through `--remote` it asks the other
+machine's FORJEN, which may be older, and falls back when the option is refused (exit `2`).
+
+| Feature | What it offers |
+| --- | --- |
+| `runs-list-cursor` | `runs list --cursor NEXT`; `next` in `run-list` when the page is full. Opaque: given back as printed |
+| `runs-logs-after` | `seq` in every `run-log-record`, increasing and stable while the log is kept; `runs logs --json --after SEQ [--follow]` |
+| `snapshot-remotes` | `remotes` in `engine-snapshot`: the names `--remote` accepts |
 
 ### Frozen baselines
 

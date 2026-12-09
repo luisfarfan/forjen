@@ -13,7 +13,18 @@ pub struct SchemaIndex {
     pub forjen: String,
     pub documents: Vec<Document>,
     pub commands: Vec<CommandOutput>,
+    /// Options a program may use beyond the documents' shapes, by name (`FEATURES`). Absent from FORJEN
+    /// before 0.4.1: a program then uses none of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
+
+/// What a program can ask of this version beyond reading its documents:
+/// - `runs-list-cursor`: `runs list --cursor NEXT`, and `next` in `run-list`;
+/// - `runs-logs-after`: `runs logs --json --after SEQ`, and `seq` in each `run-log-record`
+///   (`--tail` with `--json` prints records too);
+/// - `snapshot-remotes`: `remotes` in `engine-snapshot`.
+pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes"];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +65,9 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("engine reservations", "engine-reservations"),
     ("pack lint --json", "pack-lint"),
     ("fleet status --json", "fleet-report"),
+    ("pack list --json", "pack-catalog"),
+    ("pack history --json", "pack-history"),
+    ("doctor --json", "doctor-report"),
     ("lab analyze --json", "lab-report"),
     ("lab opportunities --json", "lab-opportunities"),
     ("lab proposals --json", "lab-proposal-list"),

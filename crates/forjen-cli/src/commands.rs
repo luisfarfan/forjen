@@ -400,6 +400,8 @@ fn on_path(program: &str) -> bool {
 struct Doctor<'a> {
     ctx: &'a Ctx,
     problems: u32,
+    /// With `--json` the checks are kept and printed as one document at the end.
+    kept: Option<Vec<forjen_contract::evidence::DoctorCheck>>,
 }
 
 impl Doctor<'_> {
@@ -407,7 +409,11 @@ impl Doctor<'_> {
         if !ok {
             self.problems += 1;
         }
-        println!("  {} {}", if ok { "ok" } else { "!!" }, what.into());
+        let text = what.into();
+        match &mut self.kept {
+            Some(kept) => kept.push(forjen_contract::evidence::DoctorCheck { ok, text }),
+            None => println!("  {} {}", if ok { "ok" } else { "!!" }, text),
+        }
     }
 
     fn repository(&mut self) {
@@ -577,12 +583,25 @@ impl Doctor<'_> {
 /// An exception or a quarantine this close to its end is said by `doctor`.
 const EXPIRES_SOON_DAYS: i64 = 14;
 
-pub fn doctor(ctx: &Ctx) -> Result<i32, String> {
-    let mut doctor = Doctor { ctx, problems: 0 };
-    println!("forjen {VERSION} ({} {})", std::env::consts::OS, std::env::consts::ARCH);
+pub fn doctor(ctx: &Ctx, json: bool) -> Result<i32, String> {
+    let mut doctor = Doctor { ctx, problems: 0, kept: json.then(Vec::new) };
+    if !json {
+        println!("forjen {VERSION} ({} {})", std::env::consts::OS, std::env::consts::ARCH);
+    }
     doctor.say(on_path("git"), "git on PATH");
     doctor.repository();
     doctor.machine();
+    if let Some(checks) = doctor.kept.take() {
+        let report = forjen_contract::evidence::DoctorReport {
+            schema: forjen_contract::SCHEMA,
+            forjen: VERSION.into(),
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            checks,
+            problems: doctor.problems,
+        };
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    }
     Ok(if doctor.problems == 0 { exit::PASS } else { exit::FAIL })
 }
 
@@ -650,7 +669,8 @@ pub fn schema_index() -> forjen_contract::index::SchemaIndex {
         .collect();
     let commands =
         COMMAND_OUTPUTS.iter().map(|(command, document)| CommandOutput { command: (*command).into(), document: (*document).into() }).collect();
-    SchemaIndex { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), documents, commands }
+    let features = forjen_contract::index::FEATURES.iter().map(|f| (*f).to_owned()).collect();
+    SchemaIndex { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), documents, commands, features }
 }
 
 pub fn schema(name: Option<&str>, json: bool) -> Result<i32, String> {

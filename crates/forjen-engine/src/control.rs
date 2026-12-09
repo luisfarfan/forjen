@@ -258,6 +258,7 @@ pub fn snapshot(queue: &Authority, config: &Config, history: u32) -> Result<Snap
         recent: Vec::new(),
         resources: Vec::new(),
         operations: Vec::new(),
+        remotes: config.remotes.keys().cloned().collect(),
     };
     let Some(store) = Store::read_only(home)? else {
         let sample = crate::host::sample(if home.exists() { home } else { Path::new("/") });
