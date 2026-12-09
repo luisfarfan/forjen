@@ -122,10 +122,12 @@ fn a_legacy_harness_is_migrated_without_adapters_secrets_or_writes_to_the_source
     let pack = tree(&w.harness().join("packs/acme"));
     let names: Vec<&String> = pack.keys().collect();
     assert_eq!(names, ["commands/ship.md", "pack.toml", "rules/style.md", "skills/review/SKILL.md"], "{names:?}");
-    let both = format!("consumers = [\"{}\", \"{}\"]", id_of(&w.ws().join("a")), id_of(&w.ws().join("b")));
     let (a, b) = (id_of(&w.ws().join("a")), id_of(&w.ws().join("b")));
     let pack_toml = text(&w.harness(), "packs/acme/pack.toml");
-    assert!(pack_toml.contains(&both) || pack_toml.contains(&format!("consumers = [\"{b}\", \"{a}\"]")), "{pack_toml}");
+    let line = pack_toml.lines().find(|l| l.starts_with("consumers")).unwrap_or_default();
+    for consumer in [a.as_str(), b.as_str(), "\"a\"", "\"b\""] {
+        assert!(line.contains(consumer), "identities and names of both holders: {pack_toml}");
+    }
     assert!(!ran.all().contains(TOKEN) && !tree(&w.harness()).values().any(|b| String::from_utf8_lossy(b).contains(TOKEN)), "the secret is nowhere");
     assert!(ran.all().contains("leaky"), "and the file holding it is named: {}", ran.all());
 

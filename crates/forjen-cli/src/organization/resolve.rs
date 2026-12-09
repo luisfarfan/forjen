@@ -68,6 +68,9 @@ fn choose_of(id: &str, argument: &str) -> Result<String, String> {
 
 /// The ids of D6: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`, `policy:<repo>:<what>`.
 fn check_id(id: &str) -> Result<(), String> {
+    if id.starts_with("policy:") && id.ends_with(":org") {
+        return Err(format!("{id}: no decision settles it; add `org = \"<org>\"` under [harness] in that repository's forjen.toml"));
+    }
     let known = ["skill:", "rule:", "command:", "identity:", "policy:"];
     match known.iter().find_map(|p| id.strip_prefix(p)) {
         Some(rest) if !rest.trim().is_empty() => Ok(()),

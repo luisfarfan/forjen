@@ -380,7 +380,7 @@ fn renaming_a_folder_after_a_local_adoption_leaves_a_committed_file_where_it_is(
     let imported = w.at_harness(&["harness", "import", "../ws", "--yes"]);
     assert_eq!(imported.code, 0, "{}{}", imported.out, imported.err);
     let pack = fs::read_to_string(w.harness().join("packs/acme/pack.toml")).unwrap();
-    assert!(pack.contains(&id_of(&svc)) && !pack.contains("\"svc\""), "consumers are identities, not folder names: {pack}");
+    assert!(pack.contains(&id_of(&svc)) && pack.contains("\"svc\""), "consumers carry the identity and the name: {pack}");
     let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
     w.fleet(&fleet.replacen("schema = 1\n", "", 1).replace("path = \"../ws/svc\"\n", "path = \"../ws/svc\"\nadopt = \"local\"\n"));
     let first = w.at_harness(&["harness", "update", "--yes"]);
@@ -393,6 +393,33 @@ fn renaming_a_folder_after_a_local_adoption_leaves_a_committed_file_where_it_is(
     assert_eq!(second.code, 0, "{}{}", second.out, second.err);
     assert!(renamed.join(skill).is_file(), "the committed file is still there: {}", second.out);
     assert!(clean(&renamed), "git status is clean: {}", git_in(&renamed, &["status", "--porcelain"]));
+}
+
+#[test]
+fn a_shallow_clone_keeps_what_the_organization_gives_it() {
+    let w = World::new();
+    let svc = w.repo("svc");
+    let skill = ".claude/skills/rev/SKILL.md";
+    put(&svc, skill, "---\nname: rev\ndescription: Review.\n---\nRead the diff.\n");
+    git_in(&svc, &["add", "-A"]);
+    git_in(&svc, &["commit", "-q", "-m", "the team's skill"]);
+    w.init();
+    assert_eq!(w.at_harness(&["harness", "import", "../ws", "--yes"]).code, 0);
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    w.fleet(&fleet.replacen("schema = 1\n", "", 1).replace("path = \"../ws/svc\"\n", "path = \"../ws/svc\"\nadopt = \"versioned\"\n"));
+    let adopted = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(adopted.code, 0, "{}{}", adopted.out, adopted.err);
+    git_in(&svc, &["add", "-A"]);
+    git_in(&svc, &["commit", "-q", "-m", "the harness"]);
+
+    // What CI checks out by default: one commit, no root commit, so no identity.
+    let ci = w.dir.path().join("ci");
+    fs::create_dir_all(&ci).unwrap();
+    git_in(&ci, &["clone", "-q", "--depth", "1", &format!("file://{}", svc.display()), "svc"]);
+    let clone = ci.join("svc");
+    let ran = w.run_in(&clone, &["update", "--dry-run"]);
+    assert!(!ran.out.contains("remove"), "nothing the organization gives it is taken away: {}{}", ran.out, ran.err);
+    assert!(clone.join(skill).is_file());
 }
 
 #[test]

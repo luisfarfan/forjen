@@ -228,7 +228,7 @@ pub fn harness_manifest(dir: &Path) -> Result<Option<forjen_contract::harness::H
     let Some(text) = forjen_static::safe::read_text(dir, "harness.toml", forjen_static::safe::MAX_FILE_BYTES) else {
         return Ok(None);
     };
-    if !toml::from_str::<toml::Table>(&text).is_ok_and(|table| table.contains_key("org")) {
+    if !toml::from_str::<toml::Table>(&text).is_ok_and(|table| table.contains_key("org") && table.contains_key("schema")) {
         return Ok(None);
     }
     forjen_contract::harness::HarnessManifest::from_toml(&text)

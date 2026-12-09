@@ -617,6 +617,9 @@ fn a_harness_toml_that_is_not_forjens_names_no_organization() {
     s.write("src/app.py", BRANCHY);
     assert_eq!(s.forjen(&["check"]).code, 0);
     assert_eq!(s.forjen(&["doctor"]).code, 0);
+    // Another tool's `org`, with no `schema`: still not FORJEN's.
+    s.write("harness.toml", "org = \"Acme Corp\"\n");
+    assert_eq!(s.forjen(&["check"]).code, 0);
 }
 
 #[test]

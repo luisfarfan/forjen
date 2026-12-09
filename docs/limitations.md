@@ -120,8 +120,12 @@ Stated plainly, so that nobody has to discover them.
   keeping each checkout current, and committing what `update` changed, stay with people. There is no
   hosted service, daemon or registry.
 - Identity is the root commit. A repository whose history was rewritten, or that was created again from
-  an export, is a different repository to FORJEN; one without commits has none. A shallow clone may not
-  hold the root commit, and its identity can then differ from a full clone's: fetch the full history first.
+  an export, is a different repository to FORJEN; one without commits has none. A shallow clone does not
+  hold the root commit, so it has no identity (`unable`): fetch the full history before `harness import`
+  or `discover`. What a shallow checkout receives still follows from its folder name, which `import`
+  writes beside the identity in `consumers`; a repository that is both renamed and shallow matches
+  neither, and `update` there would plan the removal of the organization's items. A name left in
+  `consumers` also matches another repository that later takes that folder name.
 - Classification reads names and text, not intent. A skill that is `portable` may still describe one
   team's habits, and a credential written in prose that is not shaped like one is not caught
   (see the credential check under packs). Read what `import --dry-run` would copy.
@@ -134,7 +138,7 @@ Stated plainly, so that nobody has to discover them.
 - `update` composes `pack add`, `init` and `fleet apply`; a repository whose profile disagrees with
   `[policy]` is reported and left to its owners.
 - Discovery reads to a bounded depth and number of directories; a workspace larger than that needs
-  several roots. At 200 synthetic repositories `update` took 44.9 s, mostly the 200 adoptions.
+  several roots. At 200 synthetic repositories `update` took about 35 s, mostly the 200 adoptions.
 - Windows native is not supported. WSL2 (repositories in the Linux file system) is documented, not
   executed in CI.
 - Released 0.4.1 cannot read what the harness commands write: it refuses `org` in a profile's `[harness]`
@@ -151,14 +155,21 @@ Stated plainly, so that nobody has to discover them.
   change). Identity is computed by running git with hooks, the file-system monitor and lazy fetch off.
 - The harness root must be the top level of its git repository. A repository whose profile names an
   organization is handled by `fleet` and `lab` only when that organization is active. Consumers written by
-  `import` are repository identities (`git:<sha>`), so a rename keeps delivery. In local mode a tracked
+  `import` are each repository's identity (`git:<sha>`) and its folder name, so a rename or a shallow
+  clone keeps delivery. In local mode a tracked
   file is never adopted.
 - The engine queue is machine-wide, not per organization.
-- One intermittent failure of the legacy-migration certification test was seen once under heavy parallel
-  load and not reproduced in 19 further runs; its assertion now names the changed files.
-- Evidence of scale, 200 synthetic repositories on an Apple Silicon Mac: discover 3.9 s, import 4.4 s,
-  plan 19.3 s (about 96 ms per repository, dominated by per-repository planning), `update` with 200
-  adoptions 44.9 s. Bytes loaded per session: harness root 230 (Claude, Codex); managed repository 2193
+- A `harness.toml` with top-level `schema` and `org` keys is taken to be FORJEN's: if it then does not
+  parse as the manifest, every command in that repository exits 126 naming the file. Another tool's
+  `harness.toml` without both keys is ignored.
+- The legacy-migration certification test failed intermittently under heavy parallel load. The cause was
+  git's background maintenance after the fixtures' own commits writing `.git/objects/maintenance.lock`
+  into a source repository; the fixtures now turn it off (`maintenance.auto=false`, `gc.auto=0`). It is a
+  property of the test fixtures, not of FORJEN, whose git calls run with optional locks off.
+- Evidence of scale, 200 synthetic repositories on an Apple Silicon Mac, debug build, with other work on
+  the machine: discover 5.5 s, import 4.6 s, plan 21.8 s (about 110 ms per repository, dominated by
+  per-repository planning and its git calls), `update` with 200 adoptions 34.6 s. Timings move with the
+  machine's load: on 60 repositories with the machine otherwise idle, plan took 2.4 s. Bytes loaded per session: harness root 230 (Claude, Codex); managed repository 2193
   (Claude), 2067 (Codex).
 
 ## Packs and fleets

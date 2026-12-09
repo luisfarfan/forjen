@@ -32,10 +32,15 @@ One run on an Apple-silicon Mac, debug build, 200 repositories (milliseconds):
 
 | step | ms |
 |---|---|
-| harness discover | 3900 |
-| harness import | 4400 |
-| harness plan | 19300 |
-| harness update (200 adoptions, each a `forjen init`) | 44900 |
+| harness discover | 5468 |
+| harness import | 4647 |
+| harness plan | 21771 |
+| harness update (200 adoptions, each a `forjen init`) | 34614 |
+
+Measured with other work on the machine. On a workspace of 60 synthetic repositories with the machine
+otherwise idle, `harness plan` took 3.28 s before the review fixes and 2.41 s after them: asking git for
+the top level and the common directory in one call (`Repo::discover`) and computing each repository's
+identity once per command took git invocations from 601 to 361.
 
 Bytes an agent loads before the person types anything: the instruction file it starts with (Claude Code
 reads `CLAUDE.md` and its `@AGENTS.md` import; Codex reads `AGENTS.md`) plus the front matter of each
@@ -46,7 +51,7 @@ listed skill. A skill's body is read only when it is used.
 | harness root | 230 | 230 |
 | managed repository | 2193 | 2067 |
 
-`plan` is about 96 ms per repository, dominated by per-repository planning.
+`plan` is about 110 ms per repository under load, dominated by per-repository planning and its git calls.
 
 Timings depend on the machine and are evidence of scale, not a limit. CI runs the harness tests and
 this script on Linux and macOS.

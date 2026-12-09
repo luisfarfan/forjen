@@ -107,7 +107,8 @@ folder name, so a rename or a move does not change it.
 - The harness root must be the top level of its git repository; a root in a subdirectory is refused.
 - A repository whose profile names an organization is handled by `fleet` and `lab` only when that
   organization is the active one.
-- Consumers written by `import` are repository identities (`git:<sha>`), so a rename keeps delivery.
+- Consumers written by `import` are each repository's identity (`git:<sha>`) and its folder name: the
+  identity keeps delivery through a rename, the name through a shallow clone, which has no identity.
 - In local mode a tracked file is never adopted.
 
 ## Classes
@@ -133,6 +134,7 @@ A conflict has a stable id, and only a `[[resolution]]` in `harness.toml` decide
 | `skill:<n>`, `rule:<n>`, `command:<n>` | two repositories hold one name with different content |
 | `identity:<id>` | two repositories have the same identity |
 | `policy:<repo>:<what>` | a repository's profile contradicts `[policy]`: `what` is `mode`, `agents` or `packs` |
+| `policy:<repo>:org` | a repository's profile names no organization; no decision settles it (`resolve` refuses it): add `org = "<org>"` under `[harness]` in its `forjen.toml` |
 
 An unresolved conflict blocks only the item it names. `forjen harness resolve ID CHOICE` records the
 decision (`take=<repo>`, `skip`, `rename=<name>`); `import` then completes it. A policy conflict is

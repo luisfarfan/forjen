@@ -427,13 +427,16 @@ fn a_profile_that_names_no_organization_is_a_policy_conflict_nobody_settles_by_d
     assert_eq!(ids, ["policy:../ws/b:org"], "{report}");
     assert!(report["repos"][0]["problems"][0].as_str().unwrap().contains("org = \"acme\""), "{report}");
     // A resolution does not make the repository read the right namespace.
-    assert_eq!(w.at_harness(&["harness", "resolve", "policy:../ws/b:org", "skip"]).code, 0);
+    let refused = w.at_harness(&["harness", "resolve", "policy:../ws/b:org", "skip"]);
+    assert_ne!(refused.code, 0, "no decision is recorded for it: {}{}", refused.out, refused.err);
+    assert!(refused.err.contains("org = "), "{}", refused.err);
     assert_eq!(w.at_harness(&["harness", "validate"]).code, 1);
 
     let (code, plan) = w.json(&["harness", "plan", "--json"]);
     assert_eq!(code, 1, "{plan}");
     assert_eq!(plan["repos"][0]["state"], "current", "{plan}");
     assert_eq!(plan["repos"][1]["state"], "drift", "{plan}");
+    assert!(plan["repos"][1]["changes"].as_array().is_none_or(Vec::is_empty), "update leaves it to a person, so nothing is planned: {plan}");
     assert_eq!(w.at_harness(&["harness", "status"]).code, 1);
     assert_eq!(fs::read_to_string(w.ws().join("b/.git/forjen/forjen.toml")).unwrap(), profile, "the profile is the repository's");
 }

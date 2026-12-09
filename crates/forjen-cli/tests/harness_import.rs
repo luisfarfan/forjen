@@ -227,7 +227,7 @@ fn portable_items_are_copied_once_with_the_repositories_that_held_them() {
     for (group, name) in [("skills", "review"), ("commands", "ship"), ("rules", "style")] {
         let mut held: Vec<&str> = manifest[group][name]["consumers"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
         held.sort();
-        let mut want = [id_of(&w.ws().join("a")), id_of(&w.ws().join("b"))];
+        let mut want = [id_of(&w.ws().join("a")), id_of(&w.ws().join("b")), "a".to_string(), "b".to_string()];
         want.sort();
         assert_eq!(held, want, "{group}.{name}");
     }
@@ -313,8 +313,9 @@ fn skip_leaves_the_name_out_and_rename_keeps_both_versions() {
     let second = text(&pack, "skills/review-b/SKILL.md");
     assert!(second.contains("name: review-b") && second.contains("Start from the tests."), "{second}");
     let manifest: toml::Table = toml::from_str(&text(&pack, "pack.toml")).unwrap();
-    assert_eq!(manifest["skills"]["review"]["consumers"].as_array().unwrap().len(), 1);
-    assert_eq!(manifest["skills"]["review-b"]["consumers"][0].as_str(), Some(id_of(&renamed.ws().join("b")).as_str()));
+    assert_eq!(manifest["skills"]["review"]["consumers"].as_array().unwrap().len(), 2, "one holder: its identity and its name");
+    let b: Vec<&str> = manifest["skills"]["review-b"]["consumers"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+    assert!(b.contains(&"b") && b.contains(&id_of(&renamed.ws().join("b")).as_str()), "{b:?}");
     assert_eq!(renamed.run_in(&renamed.harness(), &["pack", "lint", "packs/acme"]).code, 0);
 }
 

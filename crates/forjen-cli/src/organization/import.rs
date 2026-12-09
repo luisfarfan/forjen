@@ -262,7 +262,9 @@ struct Entry {
 
 impl Entry {
     fn from(group: Group, name: &str, variant: &Variant, repos: &[Repo]) -> Entry {
-        let consumers = repos.iter().filter(|r| variant.holders.contains(&r.path)).map(|r| r.id.clone()).collect();
+        // The identity survives a rename; the name serves where git cannot tell the identity (a shallow clone).
+        let holders = repos.iter().filter(|r| variant.holders.contains(&r.path));
+        let consumers = holders.flat_map(|r| [r.id.clone(), r.name.clone()]).filter(|c| !c.is_empty()).collect();
         let source = format!("import/{}", variant.holders.iter().next().map_or("", String::as_str));
         Entry { group, name: name.into(), files: variant.files.clone(), consumers, source }
     }

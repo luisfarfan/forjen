@@ -162,6 +162,8 @@ fn plan_of(loaded: &Loaded, at: &Located) -> HarnessRepo {
     repo.changes = status.changes;
     repo.problems = status.problems;
     if lacks_org(at) {
+        // Left to a person by update: what it would write there is not a plan.
+        repo.changes.clear();
         repo.problems.push(missing_org(&loaded.manifest.org));
         if repo.state == HarnessState::Current {
             repo.state = HarnessState::Drift;
