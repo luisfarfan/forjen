@@ -1,0 +1,170 @@
+{
+  "$defs": {
+    "CheckKind": {
+      "enum": [
+        "build",
+        "format",
+        "lint",
+        "types",
+        "test",
+        "security",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "CheckResult": {
+      "description": "One run of one check.",
+      "properties": {
+        "duration_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "description": "Content key of this run's evidence.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckKind"
+        },
+        "output_tail": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "What a person or an agent needs to know: why it was skipped, what is missing, the tail of the output.",
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "reused": {
+          "default": false,
+          "description": "The passing evidence came from the cache (same content, command, tools and environment).",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "The run of the machine's ledger that produced this result (`forjen runs show`).",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "required"
+      ],
+      "type": "object"
+    },
+    "CheckStatus": {
+      "description": "The state of a check. Ordered from least to most established for the first four.",
+      "oneOf": [
+        {
+          "const": "detected",
+          "description": "Seen in a script, a CI file or a pack; never run.",
+          "type": "string"
+        },
+        {
+          "const": "proposed",
+          "description": "Proposed for the profile with its source; never run.",
+          "type": "string"
+        },
+        {
+          "const": "runnable",
+          "description": "The command starts.",
+          "type": "string"
+        },
+        {
+          "const": "effective",
+          "description": "The command was seen doing its job and failing when it must.",
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "An effective command ran and succeeded.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "An effective command ran and failed.",
+          "type": "string"
+        },
+        {
+          "const": "insufficient",
+          "description": "The command exited 0 but nothing shows that it checked anything.",
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "The environment could not run it (missing tool, timeout, killed).",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "The project declares no command of this kind.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "Not run this time, with the reason (selection, quarantine).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A record that a full verification passed for an exact tree.",
+  "properties": {
+    "base": {
+      "type": "string"
+    },
+    "certified_at": {
+      "type": "string"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/CheckResult"
+      },
+      "type": "array"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tree": {
+      "description": "Git tree hash of what was verified: the same content certifies wherever it is committed.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "tree",
+    "commit",
+    "base",
+    "checks",
+    "forjen",
+    "certified_at"
+  ],
+  "title": "Certification",
+  "type": "object"
+}

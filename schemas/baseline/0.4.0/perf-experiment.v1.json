@@ -1,0 +1,90 @@
+{
+  "$defs": {
+    "Selector": {
+      "additionalProperties": false,
+      "description": "Which runs a side of an experiment is made of. Every field given must match; none given matches all.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Unix seconds: runs requested from, and before.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "requester": {
+          "description": "`agent:claude-code`, `ci:github-actions`, or a kind alone (`ci`).",
+          "type": "string"
+        },
+        "until": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An experiment written down before it is read: what is compared, by which measure, and how many runs a\nside needs before anything is said.",
+  "properties": {
+    "baseline": {
+      "$ref": "#/$defs/Selector"
+    },
+    "candidate": {
+      "$ref": "#/$defs/Selector"
+    },
+    "hypothesis": {
+      "type": "string"
+    },
+    "metric": {
+      "description": "`run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.",
+      "type": "string"
+    },
+    "min_runs": {
+      "default": 10,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "name",
+    "hypothesis",
+    "metric",
+    "baseline",
+    "candidate"
+  ],
+  "title": "Experiment",
+  "type": "object"
+}

@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-09
 
 The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say
 which repositories and agents get each skill, rule and command, keeps its versions, and is checked and
@@ -71,8 +71,9 @@ keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile 
 - **`forjen schema --json`**: the `schema-index` (each document's version and schema digest, and which
   command prints which), for programs such as a desktop application. A test fails the build when a
   command's `--json` or `--report` is not in it.
-- **Frozen baselines**: `schemas/baseline/0.3.0/` holds what 0.3.0 published, and a test fails when a
-  released field is removed, retyped or newly required, or a closed set loses a value.
+- **Frozen baselines**: `schemas/baseline/0.3.0/` and `schemas/baseline/0.4.0/` hold what each release
+  published, and a test fails when a released field is removed, retyped, newly required or changes
+  whether it takes null, a closed set loses a value, or a variant of a choice goes away.
 - Schemas `pack-lint`, `fleet`, `fleet-report`, `lab-session`, `lab-inventory`, `lab-report`,
   `lab-opportunities`, `lab-proposal`, `lab-proposal-list`, `lab-evaluation`, `lab-review`,
   `perf-report`, `perf-experiment`, `perf-experiment-result`, `run-log-record`, `resource-list`,
@@ -113,7 +114,8 @@ keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile 
 - **A publication is whole.** One at a time per machine (a lock), the candidate read once and checked
   against the evaluation, a journal of every file's state before and after, each file replaced
   atomically and the result checked and validated again. An interrupted publication is completed by the
-  next `publish` if nothing else touched its files, and refused, naming the file, if something did.
+  next `publish` if nothing else touched its files, and refused, naming the file, if something did. The
+  journal is bound to its proposal by digest: one written or edited by hand is never resumed.
 
 ### Fixed
 

@@ -67,7 +67,7 @@ or changed in any of those ways.
 same `schema` may add: a program validates a document with the schema the index names for the FORJEN
 that wrote it, or ignores properties it does not know. Adding a property, a value or a variant is the
 change this contract allows. 0.4.0 is additive over
-0.3.0 by that test; 0.4.0's own schemas are frozen when it is released.
+0.3.0 by that test, and its own schemas are frozen in `schemas/baseline/0.4.0/`.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a
 document with `schema` (`lab-opportunities`, `lab-proposal-list`) and never a bare array: no released
