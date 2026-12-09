@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "Conflict": {
+      "additionalProperties": false,
+      "description": "Two things that cannot both be the organization's.",
+      "properties": {
+        "between": {
+          "description": "The repositories or files in conflict, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`, `policy:<repo>:<what>`.",
+          "type": "string"
+        },
+        "resolved": {
+          "default": false,
+          "description": "A `[[resolution]]` decided it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "between"
+      ],
+      "type": "object"
+    },
+    "HarnessRepo": {
+      "additionalProperties": false,
+      "description": "One repository of the fleet against the harness.",
+      "properties": {
+        "id": {
+          "description": "The fleet's `id`, or the discovered identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/HarnessState"
+        }
+      },
+      "required": [
+        "path",
+        "state"
+      ],
+      "type": "object"
+    },
+    "HarnessState": {
+      "description": "Where the harness stands.",
+      "enum": [
+        "current",
+        "drift",
+        "unable"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen harness validate --json`.",
+  "properties": {
+    "conflicts": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Conflict"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "org": {
+      "type": "string"
+    },
+    "problems": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "repos": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/HarnessRepo"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "state": {
+      "$ref": "#/$defs/HarnessState"
+    }
+  },
+  "required": [
+    "forjen",
+    "org",
+    "state"
+  ],
+  "title": "HarnessReport",
+  "type": "object"
+}

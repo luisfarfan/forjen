@@ -1,0 +1,85 @@
+{
+  "$defs": {
+    "Integrations": {
+      "additionalProperties": false,
+      "description": "Opt-in files of the harness root (`[integrations]`).",
+      "properties": {
+        "claude": {
+          "default": false,
+          "type": "boolean"
+        },
+        "codex": {
+          "default": false,
+          "type": "boolean"
+        },
+        "github": {
+          "default": false,
+          "type": "boolean"
+        },
+        "gitlab": {
+          "default": false,
+          "type": "boolean"
+        },
+        "rein": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Resolution": {
+      "additionalProperties": false,
+      "description": "A decision about one conflict (`[[resolution]]`).",
+      "properties": {
+        "choose": {
+          "description": "What was decided: the path or the repository that wins, or `skip`.",
+          "type": "string"
+        },
+        "conflict": {
+          "description": "The stable id of the conflict: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`,\n`policy:<repo>:<what>`.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why, in a sentence.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "conflict",
+        "choose"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`harness.toml`, at the root of an organization's harness.",
+  "properties": {
+    "integrations": {
+      "$ref": "#/$defs/Integrations",
+      "description": "What to write besides the harness itself; each is opt-in."
+    },
+    "org": {
+      "description": "The organization: `[a-z0-9-]{1,40}`.",
+      "type": "string"
+    },
+    "resolution": {
+      "description": "How each conflict was decided, by a person.",
+      "items": {
+        "$ref": "#/$defs/Resolution"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "org"
+  ],
+  "title": "HarnessManifest",
+  "type": "object"
+}

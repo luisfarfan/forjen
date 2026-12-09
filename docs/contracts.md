@@ -31,6 +31,7 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `pack-catalog`, `pack-history` | `forjen pack list --json`, `forjen pack history NAME --json` (0.4.1) | panels |
 | `doctor-report` | `forjen doctor --json` (0.4.1) | panels |
 | `fleet`, `fleet-report` | a person · `forjen fleet status --json` | panels |
+| `harness`, `harness-discovery`, `harness-report` | a person · `forjen harness discover --json` · `forjen harness validate --json` (from the next release) | panels |
 | `lab-session`, `lab-inventory` | `forjen lab ingest` · the session-start hook, `forjen lab snapshot` | the lab |
 | `lab-report` | `forjen lab analyze --json` | panels |
 | `lab-opportunities` | `forjen lab opportunities --json` | panels, `forjen lab propose` |
@@ -72,6 +73,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `runs-logs-after` | `seq` in every `run-log-record`, increasing and stable while the log is kept; `runs logs --json --after SEQ [--follow]` |
 | `snapshot-remotes` | `remotes` in `engine-snapshot`: the names `--remote` accepts |
 | `lab-propose-expect` | `lab propose NUMBER --expect OPPORTUNITY` (the entry as `lab opportunities --json` printed it) refuses if the last list was written again since; `--pack` must be the list's pack |
+| `organizational-harness` | `harness`, `harness-discovery` and `harness-report`; `id`, `product`, `team`, `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]` |
 
 ### Frozen baselines
 

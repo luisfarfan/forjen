@@ -1,0 +1,258 @@
+//! The organizational harness: what an organization's harness is (`harness.toml`), what discovery finds
+//! in a workspace (`harness-discovery`) and what a validation of the whole says (`harness-report`).
+//!
+//! `fleet.toml` stays the list of repositories, `pack.toml` the pack and `forjen.toml` the repository's
+//! policy: this module adds only the three documents none of them can be.
+
+use serde::{Deserialize, Serialize};
+
+/// An organization name: `[a-z0-9-]{1,40}`. It names a directory under `$FORJEN_HOME/orgs/`.
+pub fn valid_org(name: &str) -> bool {
+    (1..=40).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `Ok` when `name` can name an organization; the error names `field`.
+pub fn check_org(field: &str, name: &str) -> Result<(), String> {
+    if valid_org(name) { Ok(()) } else { Err(format!("{field} {name:?} must be 1 to 40 characters of [a-z0-9-]")) }
+}
+
+/// How an adopted repository gets its harness: the two values of `adopt` in a fleet entry.
+pub const ADOPT: &[&str] = &["local", "versioned"];
+
+/// `Ok` when `value` is an `adopt` a fleet entry may carry; the error names the field.
+pub fn check_adopt(value: &str) -> Result<(), String> {
+    if ADOPT.contains(&value) { Ok(()) } else { Err(format!("[[repo]] adopt {value:?} must be \"local\" or \"versioned\"")) }
+}
+
+/// `harness.toml`, at the root of an organization's harness.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessManifest {
+    pub schema: u32,
+    /// The organization: `[a-z0-9-]{1,40}`.
+    pub org: String,
+    /// What to write besides the harness itself; each is opt-in.
+    #[serde(default, skip_serializing_if = "Integrations::is_empty")]
+    pub integrations: Integrations,
+    /// How each conflict was decided, by a person.
+    #[serde(default, rename = "resolution", skip_serializing_if = "Vec::is_empty")]
+    pub resolutions: Vec<Resolution>,
+}
+
+/// Opt-in files of the harness root (`[integrations]`).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Integrations {
+    #[serde(default)]
+    pub github: bool,
+    #[serde(default)]
+    pub gitlab: bool,
+    #[serde(default)]
+    pub claude: bool,
+    #[serde(default)]
+    pub codex: bool,
+    #[serde(default)]
+    pub rein: bool,
+}
+
+impl Integrations {
+    pub fn is_empty(&self) -> bool {
+        *self == Integrations::default()
+    }
+}
+
+/// A decision about one conflict (`[[resolution]]`).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Resolution {
+    /// The stable id of the conflict: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`,
+    /// `policy:<repo>:<what>`.
+    pub conflict: String,
+    /// What was decided: the path or the repository that wins, or `skip`.
+    pub choose: String,
+    /// Why, in a sentence.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+impl HarnessManifest {
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let manifest: HarnessManifest = toml::from_str(text).map_err(|e| e.to_string())?;
+        if manifest.schema > crate::SCHEMA {
+            return Err(format!("harness schema {} is newer than this FORJEN ({})", manifest.schema, crate::SCHEMA));
+        }
+        if manifest.schema == 0 {
+            return Err("harness schema must be 1 or greater".into());
+        }
+        check_org("org", &manifest.org)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for resolution in &manifest.resolutions {
+            if resolution.conflict.trim().is_empty() || resolution.choose.trim().is_empty() {
+                return Err("[[resolution]] needs a conflict and a choose".into());
+            }
+            if !seen.insert(&resolution.conflict) {
+                return Err(format!("[[resolution]] conflict {:?} is decided twice", resolution.conflict));
+            }
+        }
+        Ok(manifest)
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("a harness always serializes")
+    }
+}
+
+/// What discovery could say about a repository.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscoveryState {
+    /// Read, with an identity.
+    Found,
+    /// Not judged: no commits, unreadable. Never guessed.
+    Unable,
+}
+
+/// The class of one agent file. Exactly one each; only `portable` can be imported.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum KnowledgeClass {
+    ForjenOwned,
+    Portable,
+    RepoSpecific,
+    /// Hooks, MCP, settings, scripts, executables: never imported.
+    Adapter,
+    /// Holds a credential-shaped value: refused by path and line, the value never shown.
+    SecretBearing,
+}
+
+/// A file of an agent's configuration found in a repository.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFile {
+    /// Relative to the repository.
+    pub path: String,
+    pub class: KnowledgeClass,
+    /// sha256 of the contents; absent for a `secret-bearing` file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// For `secret-bearing`: the line that holds the value (never the value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveredRepo {
+    /// Relative to the root that was read.
+    pub path: String,
+    /// `git:<root commit sha>`; absent when the repository has no commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    pub state: DiscoveryState,
+    /// Linked worktrees of this repository, relative to the root.
+    #[serde(default)]
+    pub worktrees: Vec<String>,
+    /// From the stacks of the core pack and the organization's packs.
+    #[serde(default)]
+    pub technologies: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<AgentFile>,
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+/// Two things that cannot both be the organization's.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Conflict {
+    /// Stable: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`, `policy:<repo>:<what>`.
+    pub id: String,
+    /// The repositories or files in conflict, sorted.
+    pub between: Vec<String>,
+    /// A `[[resolution]]` decided it.
+    #[serde(default)]
+    pub resolved: bool,
+}
+
+/// `forjen harness discover --json`: sorted, so one tree gives one document.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessDiscovery {
+    #[serde(default = "crate::schema_version")]
+    pub schema: u32,
+    pub forjen: String,
+    /// The root as given.
+    pub root: String,
+    pub repos: Vec<DiscoveredRepo>,
+    #[serde(default)]
+    pub conflicts: Vec<Conflict>,
+}
+
+/// Where the harness stands.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HarnessState {
+    Current,
+    Drift,
+    Unable,
+}
+
+/// One repository of the fleet against the harness.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessRepo {
+    pub path: String,
+    /// The fleet's `id`, or the discovered identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub state: HarnessState,
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+/// `forjen harness validate --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessReport {
+    #[serde(default = "crate::schema_version")]
+    pub schema: u32,
+    pub forjen: String,
+    pub org: String,
+    pub state: HarnessState,
+    #[serde(default)]
+    pub repos: Vec<HarnessRepo>,
+    #[serde(default)]
+    pub conflicts: Vec<Conflict>,
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn organization_names_are_bounded() {
+        assert!(valid_org("acme-2") && valid_org(&"a".repeat(40)));
+        for bad in ["", "Acme", "a_b", "a b", "../x", &"a".repeat(41)] {
+            assert!(check_org("org", bad).unwrap_err().starts_with("org "), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_round_trips_and_refuses_what_it_does_not_know() {
+        let text = "schema = 1\norg = \"acme\"\n\n[integrations]\ngithub = true\n\n[[resolution]]\nconflict = \"skill:review\"\nchoose = \"a\"\n";
+        let manifest = HarnessManifest::from_toml(text).unwrap();
+        assert_eq!(HarnessManifest::from_toml(&manifest.to_toml()).unwrap(), manifest);
+        assert!(HarnessManifest::from_toml("schema = 1\norg = \"Acme\"\n").unwrap_err().contains("org"));
+        assert!(HarnessManifest::from_toml("schema = 1\norg = \"a\"\nextra = 1\n").is_err());
+        let twice = format!("{text}\n[[resolution]]\nconflict = \"skill:review\"\nchoose = \"b\"\n");
+        assert!(HarnessManifest::from_toml(&twice).unwrap_err().contains("twice"));
+    }
+
+    #[test]
+    fn adopt_is_local_or_versioned() {
+        assert!(check_adopt("local").is_ok() && check_adopt("versioned").is_ok());
+        assert!(check_adopt("auto").unwrap_err().contains("adopt"));
+    }
+}
