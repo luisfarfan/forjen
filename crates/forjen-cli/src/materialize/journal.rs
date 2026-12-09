@@ -30,6 +30,18 @@ fn journals(dir: &Path) -> Vec<PathBuf> {
 /// Carries out a plan and writes the lock. `extra` are further whole files to write in the same change
 /// (the profile). Returns the lock as written.
 pub fn apply(root: &Path, plan: &Plan, lock: Lock, extra: &[(String, String)], journal_dir: &Path, what: &str) -> Result<Lock, String> {
+    apply_as(root, plan, lock, (extra, crate::context::LOCK_FILE), journal_dir, what)
+}
+
+/// `apply`, recording ownership in `lock_file` (`harness.lock` in an organization's harness root).
+pub fn apply_as(
+    root: &Path,
+    plan: &Plan,
+    lock: Lock,
+    (extra, lock_file): (&[(String, String)], &str),
+    journal_dir: &Path,
+    what: &str,
+) -> Result<Lock, String> {
     let mut lock = lock;
     lock.files = plan
         .steps
@@ -62,7 +74,7 @@ pub fn apply(root: &Path, plan: &Plan, lock: Lock, extra: &[(String, String)], j
     }
     let lock_text = lock.to_json();
     let keep_lock = !lock.files.is_empty() || !extra.is_empty() || what != "uninstall";
-    writes.insert(crate::context::LOCK_FILE.into(), keep_lock.then_some(lock_text));
+    writes.insert(lock_file.into(), keep_lock.then_some(lock_text));
     let mut entries = Vec::new();
     for (path, content) in &writes {
         let before = read(root, path)?;

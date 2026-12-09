@@ -12,6 +12,10 @@ pub struct Lock {
     /// Version of FORJEN that wrote the lock. A binary older than this refuses to judge.
     pub forjen: String,
     pub mode: Mode,
+    /// Version of the embedded templates that wrote the files of an organization's harness root
+    /// (`harness.lock`). Absent in a repository's lock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<u32>,
     #[serde(default)]
     pub packs: Vec<LockedPack>,
     #[serde(default)]
@@ -20,7 +24,7 @@ pub struct Lock {
 
 impl Lock {
     pub fn new(forjen: &str, mode: Mode) -> Self {
-        Lock { schema: crate::SCHEMA, forjen: forjen.into(), mode, packs: Vec::new(), files: Vec::new() }
+        Lock { schema: crate::SCHEMA, forjen: forjen.into(), mode, template: None, packs: Vec::new(), files: Vec::new() }
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {

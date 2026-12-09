@@ -1,0 +1,8 @@
+{
+  "gate": {
+    "certifier": {
+      "command": ["forjen", "verify"],
+      "covers": ["verify"]
+    }
+  }
+}

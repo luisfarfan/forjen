@@ -19,7 +19,7 @@ use crate::pack::{AgentFile, PackFile};
 /// The guides an agent gets a skill for: the three ways into a piece of work.
 pub const GUIDES: [&str; 3] = ["start", "improve", "maintain"];
 /// The guides by topic, read on demand with `forjen guide <topic>`.
-pub const TOPICS: [&str; 6] = ["architecture", "design", "testing", "security", "observability", "regressions"];
+pub const TOPICS: [&str; 7] = ["architecture", "design", "testing", "security", "observability", "regressions", "harness"];
 pub const AGENTS: [&str; 2] = ["claude", "codex"];
 
 fn hook(path: &str, agent: &str, event: &str, name: &str, timeout: u64) -> Item {
@@ -54,8 +54,15 @@ fn rules_agent(profile: &Profile) -> &str {
 
 /// The files of the local packs this agent gets in this repository, where it reads each kind.
 fn from_packs(ctx: &Ctx, profile: &Profile, given: &[PackFile], agent: &str, skills: &str) -> Result<Vec<Item>, String> {
+    if given.is_empty() {
+        return Ok(Vec::new());
+    }
     let repo = ctx.repo_name();
-    let receiver = Receiver { repo: &repo, tags: &profile.harness.tags, agent };
+    let id = match crate::organization::identity::of(&ctx.root) {
+        crate::organization::identity::Identity::Known(id) => id,
+        crate::organization::identity::Identity::Unable(_) => String::new(),
+    };
+    let receiver = Receiver { repo: &repo, id: &id, tags: &profile.harness.tags, agent };
     let mut items = Vec::new();
     for file in given {
         if !file.for_receiver(&receiver)? {
@@ -160,7 +167,7 @@ pub fn print_plan(plan: &Plan, extra: &[(String, String)]) {
     }
 }
 
-fn confirm(question: &str, yes: bool) -> Result<bool, String> {
+pub fn confirm(question: &str, yes: bool) -> Result<bool, String> {
     if yes {
         return Ok(true);
     }
@@ -182,10 +189,21 @@ fn lock_for(profile: &Profile, pack: &Pack) -> Result<Lock, String> {
     Ok(lock)
 }
 
+/// What a repository is enrolled with beyond what discovery finds: the packs, the tags and the
+/// organization its profile names. `forjen init` gives packs only; `harness update` gives the fleet's.
+#[derive(Default)]
+pub struct Enrol {
+    pub packs: Vec<String>,
+    pub tags: Vec<String>,
+    pub org: Option<String>,
+}
+
 /// The profile `init` proposes: the commands discovery found, for a person to review.
-pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, packs: &[String]) -> Result<String, String> {
+pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, enrol: &Enrol) -> Result<String, String> {
     let mut profile = Profile::from_toml("schema = 1")?;
-    profile.harness.packs.extend(packs.iter().filter(|p| p.as_str() != "core").cloned());
+    profile.harness.packs.extend(enrol.packs.iter().filter(|p| p.as_str() != "core").cloned());
+    profile.harness.tags = enrol.tags.clone();
+    profile.harness.org = enrol.org.clone();
     profile.harness.mode = mode;
     profile.harness.agents = agents;
     profile.checks = report.proposals.clone();
@@ -249,7 +267,7 @@ impl Apply<'_> {
         Ok(true)
     }
 
-    pub fn init(&self, report: &CheckReport, mode: Option<Mode>, agents: Option<Vec<String>>, packs: Vec<String>) -> Result<(), String> {
+    pub fn init(&self, report: &CheckReport, mode: Option<Mode>, agents: Option<Vec<String>>, enrol: Enrol) -> Result<(), String> {
         let existing = self.ctx.profile()?;
         let mode = mode.or(existing.as_ref().map(|p| p.harness.mode)).unwrap_or_default();
         if mode == Mode::Local && self.ctx.repo.is_none() {
@@ -260,7 +278,7 @@ impl Apply<'_> {
             Some(profile) => profile,
             None => {
                 let agents = agents.unwrap_or_else(|| AGENTS.iter().map(|a| a.to_string()).collect());
-                let text = proposed_profile(report, mode, agents, &packs)?;
+                let text = proposed_profile(report, mode, agents, &enrol)?;
                 let profile = Profile::from_toml(&text)?;
                 if mode == Mode::Local {
                     if !self.dry_run {

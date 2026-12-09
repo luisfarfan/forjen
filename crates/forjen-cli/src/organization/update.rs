@@ -1,0 +1,494 @@
+//! `forjen harness update`: brings an organization's harness and its repositories up to date by composing
+//! what exists. In the harness root, the template files are refreshed and a moved repository's path is
+//! rewritten in fleet.toml, as one journaled change (`forjen rollback` there undoes it); the organization's
+//! packs are installed into its namespace; a fleet entry with `adopt` and no profile is initialized
+//! (`forjen init`); a repository that only lags behind is updated. Each repository is its own turn and its
+//! own journal: one that fails is reported, the others go on, and a rerun converges. Nothing is committed,
+//! pushed or fetched, and no file of a repository is run.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use forjen_contract::exit;
+use forjen_contract::fleet::FleetState;
+use forjen_contract::lock::Lock;
+use forjen_contract::profile::Mode;
+
+use super::report::{self, At, Loaded, Located};
+use super::{import, scaffold};
+use crate::context::{self, Ctx};
+use crate::harness::{self, Enrol};
+use crate::materialize::{Action, Item, Plan, Planner};
+use crate::pack;
+
+pub struct Args<'a> {
+    /// The harness root.
+    pub dir: &'a Path,
+    /// Where else to look for a repository that moved.
+    pub roots: &'a [PathBuf],
+    pub worktrees: bool,
+    pub dry_run: bool,
+    pub yes: bool,
+}
+
+// --- the harness root ---------------------------------------------------------------------------------------
+
+/// What the harness root changes: the template files, and fleet.toml where a repository moved.
+struct Template {
+    plan: Plan,
+    /// fleet.toml with its paths fixed, written whole: the person's document, not a template.
+    docs: Vec<(String, String)>,
+    lock: Option<Lock>,
+}
+
+/// Rewrites the `path` of each `[[repo]]` named in `fixes` and nothing else in the file.
+fn fix_paths(text: &str, fixes: &[(String, String)]) -> Result<String, String> {
+    let mut out = String::new();
+    let mut in_repo = false;
+    let mut done = BTreeSet::new();
+    for line in text.split_inclusive('\n') {
+        let head = line.trim();
+        if head.starts_with('[') {
+            // A table header may carry a comment.
+            in_repo = head.split('#').next().unwrap_or("").trim() == "[[repo]]";
+        } else if in_repo && head.starts_with("path") && head["path".len()..].trim_start().starts_with('=') {
+            let old = toml::from_str::<toml::Table>(head).ok().and_then(|t| t.get("path")?.as_str().map(str::to_string));
+            if let Some((from, to)) = old.and_then(|old| fixes.iter().find(|(from, _)| *from == old)) {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                out.push_str(&format!("{indent}path = {}\n", toml::Value::String(to.clone())));
+                done.insert(from.clone());
+                continue;
+            }
+        }
+        out.push_str(line);
+    }
+    match fixes.iter().find(|(from, _)| !done.contains(from)) {
+        Some((from, _)) => Err(format!("fleet.toml: no [[repo]] with the path {from:?} to fix")),
+        None => Ok(out),
+    }
+}
+
+fn template(loaded: &Loaded, fixes: &[(String, String)]) -> Result<Template, String> {
+    let named = scaffold::named(&loaded.base, None, &Default::default())?;
+    let lock = scaffold::read_lock(&loaded.base)?;
+    let mut docs = Vec::new();
+    if !fixes.is_empty() {
+        let text = forjen_static::safe::read_text(&loaded.base, "fleet.toml", forjen_static::safe::MAX_FILE_BYTES)
+            .ok_or("fleet.toml cannot be read: its paths cannot be fixed")?;
+        let fixed = fix_paths(&text, fixes)?;
+        forjen_contract::fleet::Fleet::from_toml(&fixed).map_err(|e| format!("fleet.toml after the fix: {e}"))?;
+        docs.push(("fleet.toml".to_string(), fixed));
+    }
+    let ours = |path: &str| lock.as_ref().is_some_and(|l| l.files.iter().any(|m| m.path == path));
+    // A document that is there and that FORJEN does not own was handed to the person (an import edited it,
+    // or it was theirs before): it is not refreshed. One FORJEN owns and a person edited is kept and said.
+    let mut desired: Vec<Item> = scaffold::items(&named, &named.manifest.integrations)
+        .into_iter()
+        .filter(|i| !docs.iter().any(|(d, _)| *d == i.path) && (ours(&i.path) || !loaded.base.join(&i.path).exists()))
+        .collect();
+    let except: BTreeSet<String> = desired.iter().map(|i| i.path.clone()).chain(docs.iter().map(|(d, _)| d.clone())).collect();
+    desired.extend(import::carried(&loaded.base, lock.as_ref(), &except));
+    let planner = Planner { root: &loaded.base, lock: lock.as_ref(), mode: Mode::Versioned, tracked: &|_| false, pending: Default::default() };
+    Ok(Template { plan: planner.plan(&desired), docs, lock })
+}
+
+/// Carries the template plan out under the harness root's own turn and journal, which `forjen rollback`
+/// reads there. What it kept was said in the plan.
+fn write_template(dir: &Path, template: &Template) -> Result<(), String> {
+    let ctx = Ctx::locate(dir)?;
+    let _turn = harness::turn(&ctx)?;
+    let journal = ctx.repo_state().join("journal").join(&forjen_static::packs::sha256_hex(dir.to_string_lossy().as_bytes())[..12]);
+    let lock = scaffold::lock_for(template.lock.as_ref());
+    crate::materialize::apply_as(dir, &template.plan, lock, (&template.docs, scaffold::LOCK), &journal, "harness update").map(|_| ())
+}
+
+fn show_template(base: &Path, template: &Template, fixes: &[(String, String)]) {
+    let own = |path: &str| template.docs.iter().any(|(d, _)| d == path);
+    for step in template.plan.steps.iter().filter(|s| !own(&s.path)) {
+        match &step.action {
+            Action::Create => println!("  template   create {}", step.path),
+            Action::Update => println!("  template   update {}", step.path),
+            Action::Adopt => println!("  template   adopt {}", step.path),
+            Action::Remove => println!("  template   remove {}", step.path),
+            Action::Keep(why) => println!("  kept       {}: {why}", step.path),
+            Action::Unchanged => {}
+        }
+    }
+    for (from, to) in fixes {
+        println!("  path fix   fleet.toml: {from} -> {to} ({})", base.join(to).display());
+    }
+}
+
+// --- the packs ---------------------------------------------------------------------------------------------
+
+enum PackDo {
+    Install,
+    Current,
+    Failed(String),
+}
+
+struct PackPlan {
+    dir: PathBuf,
+    name: String,
+    version: String,
+    doing: PackDo,
+}
+
+/// The pack sources under `packs/` of the harness root and what installing each would do.
+fn pack_plans(loaded: &Loaded) -> Vec<PackPlan> {
+    let org = loaded.manifest.org.as_str();
+    if loaded.base.join("packs").symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+        let why = "packs/ is a symbolic link: FORJEN follows no links, so no pack of it is read or installed".to_string();
+        return vec![PackPlan { dir: loaded.base.join("packs"), name: String::new(), version: String::new(), doing: PackDo::Failed(why) }];
+    }
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(loaded.base.join("packs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.'))
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    dirs.into_iter()
+        .map(|dir| {
+            let shown = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let failed = |why: String| PackPlan { dir: dir.clone(), name: shown.clone(), version: String::new(), doing: PackDo::Failed(why) };
+            let files = match pack::source::read(&dir) {
+                Ok(files) => files,
+                Err(why) => return failed(why),
+            };
+            let manifest = match pack::validate_form(&files) {
+                Ok(manifest) => manifest,
+                Err(why) => return failed(why),
+            };
+            if !report::in_namespace(org, &manifest.name) {
+                return failed(format!("the pack {:?} is outside the namespace of {org} (its packs are named {org} or {org}-…)", manifest.name));
+            }
+            let current = match pack::installed(&manifest.name) {
+                Ok(current) => pack::history::identity(&current) == pack::history::identity(&files),
+                Err(_) => false,
+            };
+            PackPlan { dir, name: manifest.name, version: manifest.version, doing: if current { PackDo::Current } else { PackDo::Install } }
+        })
+        .collect()
+}
+
+// --- the repositories --------------------------------------------------------------------------------------
+
+struct Adoption {
+    mode: Mode,
+    packs: Vec<String>,
+    tags: Vec<String>,
+}
+
+enum Do {
+    Current,
+    /// Not installed and not asked to be: nothing is done, and it is not a failure.
+    Skip(String),
+    /// Its profile disagrees with the fleet or names another organization: the repository's policy, left to a person.
+    Left(String),
+    Failed(String),
+    Adopt(Adoption),
+    Update(Vec<String>),
+}
+
+struct RepoPlan {
+    path: String,
+    doing: Do,
+    kept: Vec<String>,
+}
+
+/// The profile of a repository: absent, or present and read. A profile that is there and cannot be read is
+/// an error, not an absence.
+fn profile_of(ctx: &Ctx) -> Result<Option<forjen_contract::profile::Profile>, String> {
+    let theirs = ctx.root.join(forjen_static::policy_delta::PROFILE_FILE);
+    for path in [theirs, ctx.local_profile_path()] {
+        if path.symlink_metadata().is_ok()
+            && let Err(e) = std::fs::read_to_string(&path)
+        {
+            return Err(format!("its profile cannot be read: {}: {e}", path.display()));
+        }
+    }
+    ctx.profile().map_err(|why| format!("its profile cannot be read: {why}"))
+}
+
+fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -> RepoPlan {
+    let mut plan = RepoPlan { path: at.entry.path.clone(), doing: Do::Current, kept: Vec::new() };
+    match decide(loaded, at, worktrees, packs_pending) {
+        Ok((doing, kept)) => (plan.doing, plan.kept) = (doing, kept),
+        Err(why) => plan.doing = Do::Failed(why),
+    }
+    plan
+}
+
+/// What the fleet entry says to do when FORJEN is not installed in the repository.
+fn unprofiled(entry: &forjen_contract::fleet::FleetRepo, org: &str) -> Do {
+    match entry.adopt.as_deref() {
+        Some(how) => Do::Adopt(Adoption {
+            mode: if how == "local" { Mode::Local } else { Mode::Versioned },
+            packs: entry.packs.clone().unwrap_or_else(|| vec![org.to_string()]),
+            tags: entry.tags.clone().unwrap_or_default(),
+        }),
+        None => Do::Skip("FORJEN is not installed there and its fleet entry has no `adopt`".into()),
+    }
+}
+
+/// What to do in one repository, and the files of it that are kept as a person left them. An `Err` is a
+/// repository that cannot be judged.
+fn decide(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -> Result<(Do, Vec<String>), String> {
+    if let At::Lost(why) = &at.at {
+        return Err(why.clone());
+    }
+    let org = loaded.manifest.org.as_str();
+    let ctx = Ctx::locate(&at.dir)?;
+    let Some(profile) = profile_of(&ctx)? else {
+        return Ok((unprofiled(at.entry, org), Vec::new()));
+    };
+    if let Some(theirs) = profile.harness.org.as_deref().filter(|theirs| *theirs != org) {
+        return Ok((Do::Left(format!("its profile names the organization {theirs}, not {org}: left alone")), Vec::new()));
+    }
+    if profile.harness.org.is_none() {
+        return Ok((Do::Left(report::missing_org(org)), Vec::new()));
+    }
+    let status = crate::fleet::status_at(&at.dir, at.entry);
+    let kept = status.kept.clone();
+    Ok((judge(status, &ctx, at, (worktrees, packs_pending)), kept))
+}
+
+fn judge(status: forjen_contract::fleet::RepoReport, ctx: &Ctx, at: &Located, (worktrees, packs_pending): (bool, bool)) -> Do {
+    match status.state {
+        FleetState::Unable if packs_pending && status.problems.iter().any(|p| p.contains("no pack named")) => {
+            Do::Update(vec!["(judged once the packs are installed)".into()])
+        }
+        FleetState::Unable => Do::Failed(status.problems.join("; ")),
+        _ if !status.problems.is_empty() => Do::Left(status.problems.join("; ")),
+        FleetState::Drift if status.changes.is_empty() => Do::Update(vec!["packs of another version".into()]),
+        FleetState::Drift => Do::Update(status.changes),
+        FleetState::Current if worktrees && lagging_trees(ctx, at) => Do::Update(vec!["its other working trees".into()]),
+        FleetState::Current => Do::Current,
+    }
+}
+
+/// Whether a working tree of the repository other than this one is behind.
+fn lagging_trees(ctx: &Ctx, at: &Located) -> bool {
+    let Some(repo) = ctx.repo.as_ref() else {
+        return false;
+    };
+    repo.worktrees().into_iter().filter(|tree| tree.canonicalize().ok().as_deref() != Some(ctx.root.as_path())).any(|tree| {
+        // A tree with no profile is skipped by the update too.
+        Ctx::locate(&tree).is_ok_and(|here| here.profile().ok().flatten().is_some())
+            && crate::fleet::status_at(&tree, at.entry).state != FleetState::Current
+    })
+}
+
+fn show_repo(plan: &RepoPlan) {
+    match &plan.doing {
+        Do::Current => {}
+        Do::Skip(why) => println!("  skip       {}: {why}", plan.path),
+        Do::Left(why) => println!("  left       {}: {why}", plan.path),
+        Do::Failed(why) => println!("  failed     {}: {why}", plan.path),
+        Do::Adopt(a) => {
+            let mode = if a.mode == Mode::Local { "local" } else { "versioned" };
+            println!("  adopt      {}: forjen init --mode {mode} (packs {:?}, tags {:?})", plan.path, a.packs, a.tags);
+        }
+        Do::Update(changes) => {
+            println!("  fleet      {}", plan.path);
+            for change in changes {
+                println!("               {change}");
+            }
+        }
+    }
+    for kept in &plan.kept {
+        println!("  kept       {}: {kept}", plan.path);
+    }
+}
+
+fn adopt(ctx: &Ctx, a: &Adoption, org: &str) -> Result<(), String> {
+    let _turn = harness::turn(ctx)?;
+    let report = crate::commands::diagnose(ctx, &a.packs, false)?;
+    let enrol = Enrol { packs: a.packs.clone(), tags: a.tags.clone(), org: Some(org.to_string()) };
+    harness::Apply { ctx, dry_run: false, yes: true }.init(&report, Some(a.mode), None, enrol)
+}
+
+fn bring_up_to_date(ctx: &Ctx, worktrees: bool) -> Result<(), String> {
+    let _turn = harness::turn(ctx)?;
+    if worktrees { harness::update_worktrees(ctx, false, true) } else { harness::Apply { ctx, dry_run: false, yes: true }.update() }
+}
+
+// --- the command -------------------------------------------------------------------------------------------
+
+/// What each moved repository's path becomes in fleet.toml.
+fn path_fixes(loaded: &Loaded, located: &[Located]) -> Vec<(String, String)> {
+    located
+        .iter()
+        .filter(|at| matches!(at.at, At::Moved))
+        .map(|at| {
+            let dir = at.dir.canonicalize().unwrap_or_else(|_| at.dir.clone());
+            (at.entry.path.clone(), import::relative(&loaded.base, &dir))
+        })
+        .collect()
+}
+
+/// Everything `update` would do, judged once.
+struct Plans {
+    template: Template,
+    fixes: Vec<(String, String)>,
+    template_changes: bool,
+    packs: Vec<PackPlan>,
+    repos: Vec<RepoPlan>,
+}
+
+impl Plans {
+    fn packs_pending(&self) -> bool {
+        self.packs.iter().any(|p| matches!(p.doing, PackDo::Install))
+    }
+
+    /// Something FORJEN can write.
+    fn writes(&self) -> bool {
+        self.template_changes || self.packs_pending() || self.repos.iter().any(|r| matches!(r.doing, Do::Adopt(_) | Do::Update(_)))
+    }
+
+    /// What FORJEN cannot do alone: a pack or a repository that is unusable, or that is a person's to decide.
+    fn problems(&self) -> Vec<String> {
+        let repos = self.repos.iter().filter_map(|r| match &r.doing {
+            Do::Failed(why) | Do::Left(why) => Some(format!("{}: {why}", r.path)),
+            _ => None,
+        });
+        self.packs.iter().filter_map(failed_pack).chain(repos).collect()
+    }
+
+    fn show(&self, loaded: &Loaded) {
+        println!("Harness root {}:", loaded.base.display());
+        show_template(&loaded.base, &self.template, &self.fixes);
+        for pack in &self.packs {
+            match &pack.doing {
+                PackDo::Install => println!("  pack       install {} {} into the namespace of {}", pack.name, pack.version, loaded.manifest.org),
+                PackDo::Failed(why) => println!("  failed     packs/{}: {why}", pack.name),
+                PackDo::Current => {}
+            }
+        }
+        self.repos.iter().for_each(show_repo);
+    }
+}
+
+fn plans(loaded: &Loaded, located: &[Located], args: &Args) -> Result<Plans, String> {
+    let fixes = path_fixes(loaded, located);
+    let template = template(loaded, &fixes)?;
+    let packs = pack_plans(loaded);
+    let packs_pending = packs.iter().any(|p| matches!(p.doing, PackDo::Install));
+    let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, packs_pending)).collect();
+    let template_changes = import::changed(&template.plan, &template.docs);
+    Ok(Plans { template, fixes, template_changes, packs, repos })
+}
+
+pub fn run(args: &Args) -> Result<i32, String> {
+    let loaded = report::load(args.dir)?;
+    let org = loaded.manifest.org.clone();
+    if context::organization() != Some(org.as_str()) {
+        return Err(format!("this is not the harness root of {org}: run `forjen harness update` in the directory that holds its harness.toml"));
+    }
+    let located = report::locate_all(&loaded, args.roots);
+    let plans = plans(&loaded, &located, args)?;
+    plans.show(&loaded);
+    let problems = plans.problems();
+    if !plans.writes() && problems.is_empty() {
+        println!("Nothing to do.");
+        return Ok(exit::PASS);
+    }
+    if args.dry_run {
+        println!("Dry run: nothing was changed.");
+        return Ok(if problems.is_empty() { exit::PASS } else { exit::FAIL });
+    }
+    // Only what needs a person: there is nothing to apply.
+    if !plans.writes() {
+        return finish(problems);
+    }
+    if !harness::confirm("Apply?", args.yes)? {
+        println!("Nothing was changed.");
+        return Ok(exit::PASS);
+    }
+    let failures = apply(&loaded, &located, &plans, args);
+    println!("\nUpdated. Nothing was committed, pushed or fetched. To undo the harness root: forjen rollback; a repository: forjen rollback there");
+    finish(failures)
+}
+
+/// Carries the plans out: the harness root, the packs, then each repository in its own turn. What fails is
+/// said and returned; the rest goes on.
+fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Vec<String> {
+    let mut failures: Vec<String> = plans.packs.iter().filter_map(failed_pack).collect();
+    if plans.template_changes
+        && let Err(why) = write_template(&loaded.base, &plans.template)
+    {
+        println!("  failed     harness root: {why}");
+        failures.push(format!("the harness root: {why}"));
+    }
+    for pack in plans.packs.iter().filter(|p| matches!(p.doing, PackDo::Install)) {
+        if let Err(why) = pack::add(&pack.dir) {
+            println!("  failed     packs/{}: {why}", pack.name);
+            failures.push(format!("pack {}: {why}", pack.name));
+        }
+    }
+    // Judged again: the packs are on this machine now.
+    for at in located {
+        let now = plan_repo(loaded, at, args.worktrees, false);
+        println!("== {}", now.path);
+        if let Err(why) = carry_out(&now, at, &loaded.manifest.org, args.worktrees) {
+            println!("  not updated: {why}");
+            failures.push(format!("{}: {why}", now.path));
+        }
+    }
+    failures
+}
+
+fn carry_out(now: &RepoPlan, at: &Located, org: &str, worktrees: bool) -> Result<(), String> {
+    match &now.doing {
+        Do::Adopt(a) => adopt(&Ctx::locate(&at.dir)?, a, org),
+        Do::Update(_) => bring_up_to_date(&Ctx::locate(&at.dir)?, worktrees),
+        Do::Failed(why) => Err(why.clone()),
+        Do::Left(why) => Err(format!("left to a person: {why}")),
+        Do::Skip(why) => {
+            println!("  skipped: {why}");
+            Ok(())
+        }
+        Do::Current => {
+            println!("  nothing to change");
+            Ok(())
+        }
+    }
+}
+
+fn failed_pack(pack: &PackPlan) -> Option<String> {
+    match &pack.doing {
+        PackDo::Failed(why) => Some(format!("packs/{}: {why}", pack.name)),
+        _ => None,
+    }
+}
+
+fn finish(mut failures: Vec<String>) -> Result<i32, String> {
+    if failures.is_empty() {
+        return Ok(exit::PASS);
+    }
+    failures.sort();
+    failures.dedup();
+    eprintln!("forjen: {} part(s) of the harness were not brought up to date; a rerun picks them up once the cause is removed:", failures.len());
+    for failure in &failures {
+        eprintln!("  {failure}");
+    }
+    Ok(exit::FAIL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_named_path_of_a_repo_table_changes() {
+        let text = "schema = 1\n\n# keep\n[[repo]]\npath = \"../ws/a\"\nid = \"git:1\"\n\n[[repo]]\npath = \"../ws/b\"\npacks = [\"path\"]\n";
+        let fixed = fix_paths(text, &[("../ws/a".into(), "../ws/c".into())]).unwrap();
+        assert_eq!(fixed, text.replace("../ws/a", "../ws/c"));
+        assert!(fix_paths(text, &[("../ws/zz".into(), "x".into())]).is_err());
+        let commented = text.replace("[[repo]]\npath = \"../ws/a\"", "[[repo]] # the first\npath = \"../ws/a\"");
+        let fixed = fix_paths(&commented, &[("../ws/a".into(), "../ws/c".into())]).unwrap();
+        assert_eq!(fixed, commented.replace("../ws/a", "../ws/c"));
+    }
+}

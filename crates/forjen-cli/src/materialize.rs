@@ -228,6 +228,8 @@ pub struct Planner<'a> {
     pub pending: std::cell::RefCell<BTreeMap<String, Option<String>>>,
 }
 
+const TRACKED: &str = "tracked file: local mode does not change files under version control";
+
 impl Planner<'_> {
     fn owned(&self, item: &Item) -> Option<&Managed> {
         self.lock.and_then(|l| l.files.iter().find(|m| m.path == item.path && m.kind == item.kind && m.key == item.key))
@@ -289,8 +291,10 @@ impl Planner<'_> {
         };
         let now = sha256_hex(current.as_bytes());
         match owned {
+            // A tracked file is never taken over in local mode: a later removal could delete a person's file.
+            _ if now == wanted && owned.is_none() && local_tracked => self.keep(item, TRACKED, None),
             _ if now == wanted => self.step(item, if owned.is_some() { Action::Unchanged } else { Action::Adopt }, None, Some(wanted)),
-            Some(_) if local_tracked => self.keep(item, "tracked file: local mode does not change files under version control", None),
+            Some(_) if local_tracked => self.keep(item, TRACKED, None),
             Some(managed) if managed.sha256 == now => self.step(item, Action::Update, Some(item.content.clone()), Some(wanted)),
             Some(managed) => self.keep(item, "edited since FORJEN wrote it", Some(managed.sha256.clone())),
             None => self.keep(item, "exists and is not managed by FORJEN", None),
@@ -301,10 +305,13 @@ impl Planner<'_> {
     /// one that local mode does not change.
     fn settled(&self, item: &Item, owned: Option<&Managed>, now: Option<&String>, wanted: &str, local_tracked: bool) -> Option<Step> {
         if now.map(String::as_str) == Some(wanted) {
+            if owned.is_none() && local_tracked {
+                return Some(self.keep(item, TRACKED, None));
+            }
             let action = if owned.is_some() { Action::Unchanged } else { Action::Adopt };
             return Some(self.step(item, action, None, Some(wanted.to_string())));
         }
-        local_tracked.then(|| self.keep(item, "tracked file: local mode does not change files under version control", None))
+        local_tracked.then(|| self.keep(item, TRACKED, None))
     }
 
     fn want_block(&self, item: &Item, current: Option<String>, local_tracked: bool) -> Step {
@@ -380,11 +387,22 @@ impl Planner<'_> {
             Ok(None) => return gone(self.step(&item, Action::Unchanged, None, None)),
             Err(why) => return self.keep(&item, why, Some(managed.sha256.clone())),
         };
+        // Whatever the lock says, local mode never removes from a file under version control.
+        if self.mode == Mode::Local && (self.tracked)(&managed.path) {
+            return gone(self.keep(&item, TRACKED, None));
+        }
+        self.remove_what_was_written(&item, managed, &current)
+    }
+
+    /// The managed file, block or hook entry goes if it is as FORJEN wrote it; an edited one is kept.
+    fn remove_what_was_written(&self, item: &Item, managed: &Managed, current: &str) -> Step {
+        let item = item.clone();
+        let gone = |step: Step| Step { owned: None, ..step };
         let edited = |what: &str| self.keep(&item, format!("{what} since FORJEN wrote it"), None);
         match managed.kind {
             ManagedKind::File if sha256_hex(current.as_bytes()) == managed.sha256 => self.step(&item, Action::Remove, None, None),
             ManagedKind::File => edited("edited"),
-            ManagedKind::Block => match split_block(&current) {
+            ManagedKind::Block => match split_block(current) {
                 Ok(Some((before, body, after))) if sha256_hex(body.as_bytes()) == managed.sha256 => {
                     let rest = format!(
                         "{}{}",
@@ -399,7 +417,7 @@ impl Planner<'_> {
                 Err(why) => self.keep(&item, why, None),
             },
             ManagedKind::JsonEntry => {
-                let Ok(mut doc) = serde_json::from_str::<Value>(&current) else {
+                let Ok(mut doc) = serde_json::from_str::<Value>(current) else {
                     return self.keep(&item, "not valid JSON", None);
                 };
                 match find_hook(&doc, &managed.key).map(|(_, _, hook)| hook) {
@@ -416,7 +434,7 @@ impl Planner<'_> {
 }
 
 mod journal;
-pub use journal::{apply, rollback};
+pub use journal::{apply, apply_as, rollback};
 
 /// Keeps the given paths out of version control without touching any tracked file, through the
 /// repository's own exclude list. An empty list removes FORJEN's entries.

@@ -10,6 +10,7 @@ pub mod evidence;
 pub mod exec;
 pub mod finding;
 pub mod fleet;
+pub mod harness;
 pub mod index;
 pub mod lab;
 pub mod lock;
@@ -25,6 +26,17 @@ pub const SCHEMA: u32 = 1;
 
 pub(crate) fn schema_version() -> u32 {
     SCHEMA
+}
+
+/// A document of `kind` that carries `schema`: refused when newer than this FORJEN, or zero.
+pub(crate) fn check_schema(kind: &str, schema: u32) -> Result<(), String> {
+    if schema > SCHEMA {
+        return Err(format!("{kind} schema {schema} is newer than this FORJEN ({SCHEMA})"));
+    }
+    if schema == 0 {
+        return Err(format!("{kind} schema must be 1 or greater"));
+    }
+    Ok(())
 }
 
 /// Process exit codes shared by every command that judges something.
@@ -81,6 +93,9 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("pack-lint", text::<pack::LintReport>()),
         ("fleet", text::<fleet::Fleet>()),
         ("fleet-report", text::<fleet::FleetReport>()),
+        ("harness", text::<harness::HarnessManifest>()),
+        ("harness-discovery", text::<harness::HarnessDiscovery>()),
+        ("harness-report", text::<harness::HarnessReport>()),
         ("lab-session", text::<lab::Session>()),
         ("lab-report", text::<lab::LabReport>()),
         ("lab-proposal", text::<lab::Proposal>()),

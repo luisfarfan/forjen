@@ -31,6 +31,7 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `pack-catalog`, `pack-history` | `forjen pack list --json`, `forjen pack history NAME --json` (0.4.1) | panels |
 | `doctor-report` | `forjen doctor --json` (0.4.1) | panels |
 | `fleet`, `fleet-report` | a person · `forjen fleet status --json` | panels |
+| `harness`, `harness-discovery`, `harness-report` | a person · `forjen harness discover --json` · `forjen harness validate --json` (from the next release) | panels |
 | `lab-session`, `lab-inventory` | `forjen lab ingest` · the session-start hook, `forjen lab snapshot` | the lab |
 | `lab-report` | `forjen lab analyze --json` | panels |
 | `lab-opportunities` | `forjen lab opportunities --json` | panels, `forjen lab propose` |
@@ -72,6 +73,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `runs-logs-after` | `seq` in every `run-log-record`, increasing and stable while the log is kept; `runs logs --json --after SEQ [--follow]` |
 | `snapshot-remotes` | `remotes` in `engine-snapshot`: the names `--remote` accepts |
 | `lab-propose-expect` | `lab propose NUMBER --expect OPPORTUNITY` (the entry as `lab opportunities --json` printed it) refuses if the last list was written again since; `--pack` must be the list's pack |
+| `organizational-harness` | `harness`, `harness-discovery` and `harness-report`; `id`, `product`, `team`, `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]` |
 
 ### Frozen baselines
 
@@ -85,8 +87,9 @@ Adding a property, a value or a variant is the change this contract allows, exce
 an object that a released version prints closed (`additionalProperties: false`): programs built against
 that version, FORJEN's own included, refuse fields they do not know, so such an addition goes in a new
 document (as `feature-list` did in 0.4.1). A file FORJEN reads (a pack, a profile) may take new fields:
-an older FORJEN refusing them is expected. 0.4.0 is additive over 0.3.0 and 0.4.1 over 0.4.0 by that
-test; their schemas are frozen in `schemas/baseline/0.4.0/` and `schemas/baseline/0.4.1/`.
+an older FORJEN refusing them is expected. 0.4.0 is additive over 0.3.0, 0.4.1 over 0.4.0 and 0.5.0 over 0.4.1 by
+that test; their schemas are frozen in `schemas/baseline/0.4.0/`, `schemas/baseline/0.4.1/` and
+`schemas/baseline/0.5.0/`.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a
 document with `schema` (`lab-opportunities`, `lab-proposal-list`) and never a bare array: no released
@@ -173,3 +176,18 @@ Set by FORJEN for a supervised command:
 
 Set for an adapter: `FORJEN_RESOURCE_KIND`, `FORJEN_RESOURCE_NAME`, `FORJEN_RESOURCE_TOKEN`,
 `FORJEN_RESOURCE_RUN`.
+
+### The organizational harness
+
+`harness` (`harness.toml`), `harness-discovery` and `harness-report` are new documents, each `schema = 1`.
+Existing contracts change only by optional fields, so files written before this version parse in it. The
+reverse does not hold: 0.4.1 refuses unknown fields in a profile's `[harness]` and in a fleet `[[repo]]`
+(`forjen verify` fails with `unknown field org`; `fleet status` fails on `adopt` or `id`), so a file written
+with the new fields needs this version or later. Pin every machine and CI that reads a committed
+`forjen.toml` or `fleet.toml` to the version that wrote it. The new optional fields are:
+`id`, `product`, `team` and `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]`; `harness.lock`
+keeps the shape of `lock`. `harness` and the profile refuse unknown keys. The identity `git:<sha>`, the
+five classes (`forjen-owned`, `portable`, `repo-specific`, `adapter`, `secret-bearing`), the states
+(`found`, `unable`; `current`, `drift`, `moved`, `unable`) and the conflict ids are part of the contract;
+the text printed for people and the layout of `$FORJEN_HOME/orgs/` are not. See
+[harness-spec-v1.md](harness-spec-v1.md).

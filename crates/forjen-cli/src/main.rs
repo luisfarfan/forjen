@@ -17,6 +17,7 @@ mod harness;
 mod lab;
 mod materialize;
 mod mutate;
+mod organization;
 mod pack;
 mod remote;
 mod render;
@@ -252,6 +253,11 @@ enum Command {
         #[command(subcommand)]
         command: FleetCommand,
     },
+    /// An organization's harness: finding its repositories, and what each holds.
+    Harness {
+        #[command(subcommand)]
+        command: HarnessCommand,
+    },
     /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
     /// name: the list; with `--json`, the index: each document's version and digest, and which command
     /// prints which.
@@ -281,6 +287,118 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum HarnessCommand {
+    /// Write the files of an organization's harness in DIR: harness.toml, fleet.toml, the organization's
+    /// pack source, a README and harness.lock. A file that is already there is kept, never overwritten.
+    Init {
+        #[arg(value_name = "DIR")]
+        target: PathBuf,
+        /// The organization: 1 to 40 characters of a-z, 0-9 and `-`. Needed when DIR has no harness.toml.
+        #[arg(long)]
+        org: Option<String>,
+        /// Opt-in files to write as well: github, gitlab, claude, codex, rein.
+        #[arg(long, value_delimiter = ',', value_name = "INTEGRATION")]
+        with: Vec<String>,
+        /// Show the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// The repositories under ROOT, each with its identity, technologies and agent files, and what
+    /// clashes. Reads only: nothing found is run and no link is followed. Exit 0 when all were read and
+    /// nothing clashes, 1 for an unresolved conflict, 126 when a repository could not be judged.
+    Discover {
+        root: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run in the harness root: add each repository under ROOT to fleet.toml (its `id`, its path from the
+    /// manifest, its detected tags) and copy the `portable` skills, rules and commands of their legacy
+    /// harnesses into the organization's pack source, each with the repositories that held it as its
+    /// `consumers`. Adapters, repository-specific files and files holding a credential are never copied,
+    /// and the repositories are not written to. A name two repositories hold with different content is a
+    /// conflict left out until `forjen harness resolve`. Undo with `forjen rollback` in the harness root.
+    Import {
+        root: PathBuf,
+        /// Show the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Run in the harness root: record how a conflict (`skill:<n>`, `rule:<n>`, `command:<n>`,
+    /// `identity:<id>`) is decided, as a `[[resolution]]` in harness.toml: `take=<repo>` (that repository's
+    /// version is the organization's), `skip` (nothing of that name is imported) or `rename=<name>` (the
+    /// second version is kept under this name). `forjen harness import` then completes it.
+    Resolve {
+        /// The conflict, as `import` or `discover` print it.
+        id: String,
+        /// `take=<repo>`, `skip` or `rename=<name>`.
+        choice: String,
+        /// Why, in a sentence; recorded with the decision.
+        #[arg(long)]
+        reason: Option<String>,
+        /// Show the decision and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Run in the harness root: each repository of fleet.toml, where it stands and what `update` would
+    /// change there, from the computation `forjen fleet status` uses. A repository that is not at its
+    /// fleet path is looked for by its `id` and reported `moved`. Writes nothing. Exit 0 when all are
+    /// current, 1 for a change or a move, 126 when one could not be judged.
+    Plan(ReportArgs),
+    /// Run in the harness root: whether the harness agrees with itself. Exit 1 on an unresolved conflict,
+    /// a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags
+    /// contradict, a pack outside the organization's namespace or a credential in a pack; 0 when none;
+    /// 126 when harness.toml cannot be read. Writes nothing.
+    Validate {
+        #[command(flatten)]
+        report: ReportArgs,
+        /// Judge only the harness root (manifest, packs, fleet ids, conflicts): do not look for the
+        /// fleet's repositories. For a CI checkout that holds the harness alone.
+        #[arg(long)]
+        harness_only: bool,
+    },
+    /// Run in the harness root: the repositories by state and the conflicts still waiting for a decision.
+    /// Writes nothing.
+    Status(ReportArgs),
+    /// Run in the harness root: refresh its template files, install the organization's packs into its
+    /// namespace, run `forjen init` in each fleet entry with `adopt` that has no profile yet, bring the
+    /// repositories that lag behind up to date, and rewrite the path of a moved repository in fleet.toml.
+    /// A repository that fails is reported and the others go on (exit 1); a rerun converges. A file a person
+    /// edited is kept and reported. Nothing is committed, pushed or fetched, and no script runs. Undo the
+    /// harness root with `forjen rollback`, a repository with `forjen rollback` there.
+    Update {
+        /// Also look for a moved repository under this directory (repeatable).
+        #[arg(long = "root", value_name = "DIR")]
+        roots: Vec<PathBuf>,
+        /// Every working tree of each repository, not only the first.
+        #[arg(long)]
+        worktrees: bool,
+        /// Show what it would do and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+/// What `harness plan`, `validate` and `status` take.
+#[derive(clap::Args)]
+struct ReportArgs {
+    /// Also look for a moved repository under this directory (repeatable). The directories the fleet's
+    /// repositories are in are always searched.
+    #[arg(long = "root", value_name = "DIR")]
+    roots: Vec<PathBuf>,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -609,7 +727,12 @@ enum PackCommand {
     Save { name: String },
     /// Add a pack from a directory, after checking that it is only data. A pack that changes takes a new
     /// version; the one it replaces is kept.
-    Add { dir: PathBuf },
+    Add {
+        /// The pack's directory. Its id differs from the global `--dir`, which would otherwise take this value
+        /// and place the command (its organization, its repository) at the pack instead of where it is run.
+        #[arg(id = "pack_dir", value_name = "DIR")]
+        dir: PathBuf,
+    },
     /// Judge a pack (by name, or a directory) as one repository would receive it: the form of its skills,
     /// the files they point to, what looks like a secret, the budgets of a session, near duplicates.
     Lint {
@@ -704,6 +827,7 @@ fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
+    context::activate(&ctx)?;
     match cli.command {
         Command::Check { fresh, head, coverage, json } => {
             commands::check(&ctx, json, fresh, &commands::Reading { head: head.as_deref(), coverage: coverage.as_deref() })
@@ -728,12 +852,43 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Doctor { json } => commands::doctor(&ctx, json),
         Command::Pack { command } => pack_command(&ctx, command),
         Command::Lab { command } => lab::command(command),
-        Command::Fleet { command } => match command {
-            FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
-            FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),
-        },
+        Command::Harness { command } => organization_command(dir, command),
+        Command::Fleet { command } => fleet_command(&ctx, command),
         machine => machine_command(&ctx, machine),
     }
+}
+
+fn fleet_command(ctx: &context::Ctx, command: FleetCommand) -> Result<i32, String> {
+    match command {
+        FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
+        FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),
+    }
+}
+
+/// An organization's harness: what is found in a workspace, and what the organization decided.
+fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Result<i32, String> {
+    match command {
+        HarnessCommand::Init { target, org, with, dry_run, yes } => {
+            organization::scaffold::init(&organization::scaffold::Args { dir: &dir.join(target), org: org.as_deref(), with: &with, dry_run, yes })
+        }
+        HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
+        HarnessCommand::Import { root, dry_run, yes } => {
+            organization::import::run(&organization::import::Args { dir, root: &dir.join(&root), shown: &root.display().to_string(), dry_run, yes })
+        }
+        HarnessCommand::Resolve { id, choice, reason, dry_run } => {
+            organization::resolve::run(&organization::resolve::Args { dir, id: &id, choice: &choice, reason: reason.as_deref(), dry_run })
+        }
+        HarnessCommand::Plan(given) => organization::report::plan(&report_args(dir, &given)),
+        HarnessCommand::Validate { report, harness_only } => organization::report::validate(&report_args(dir, &report), harness_only),
+        HarnessCommand::Status(given) => organization::report::status(&report_args(dir, &given)),
+        HarnessCommand::Update { roots, worktrees, dry_run, yes } => {
+            organization::update::run(&organization::update::Args { dir, roots: &roots, worktrees, dry_run, yes })
+        }
+    }
+}
+
+fn report_args<'a>(dir: &'a std::path::Path, given: &'a ReportArgs) -> organization::report::Args<'a> {
+    organization::report::Args { dir, roots: &given.roots, json: given.json }
 }
 
 /// The commands that only read and tell: they change nothing and judge no change.
@@ -849,7 +1004,7 @@ fn harness_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
                 ModeArg::Local => Mode::Local,
             });
             let report = commands::diagnose(ctx, &packs, false)?;
-            harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, packs)
+            harness::Apply { ctx, dry_run, yes }.init(&report, mode, agents, harness::Enrol { packs, ..Default::default() })
         }
         Command::Update { dry_run, yes, worktrees: true } => harness::update_worktrees(ctx, dry_run, yes),
         Command::Update { dry_run, yes, .. } => harness::Apply { ctx, dry_run, yes }.update(),
@@ -867,8 +1022,14 @@ fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String>
         PackCommand::Add { dir } => pack::add(&dir),
         PackCommand::Lint { target, repo, tags, strict, json } => {
             let profile_tags = || ctx.profile().ok().flatten().map(|p| p.harness.tags).unwrap_or_default();
+            // The identity is this repository's own, so it only goes with its own name.
+            let own = repo.is_none().then(|| organization::identity::of(&ctx.root));
+            let id = match own {
+                Some(organization::identity::Identity::Known(id)) => id,
+                _ => String::new(),
+            };
             let args =
-                pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), tags: tags.unwrap_or_else(profile_tags), strict, json };
+                pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), id, tags: tags.unwrap_or_else(profile_tags), strict, json };
             pack::lint::lint(&args)
         }
         PackCommand::History { name, json } => pack::history::list(&name, json),

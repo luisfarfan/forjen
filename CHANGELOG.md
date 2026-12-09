@@ -4,6 +4,42 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [0.5.0] - 2026-12-09
+
+The organization's harness. Additive over 0.4.1: every document keeps `schema = 1`, every new field is
+optional, and what 0.4.1 printed before parses unchanged. The reverse does not hold: 0.4.1 refuses the new
+fields (`unknown field org` in a profile's `[harness]`; `adopt` and `id` in a fleet `[[repo]]`), so pin every
+machine and CI that reads a committed `forjen.toml` or `fleet.toml` to the version that wrote it. The generated
+CI needs the first release that has `forjen harness` (0.4.1 has no `harness validate`). With no organization
+set, every path is the one of 0.4.1.
+
+### Added
+
+- **`forjen harness`**: `init`, `discover`, `import`, `resolve`, `validate`, `plan`, `status` and `update`
+  (see [docs/harness-spec-v1.md](docs/harness-spec-v1.md) and
+  [docs/first-organizational-harness.md](docs/first-organizational-harness.md)). They find the
+  repositories of a workspace, give each an identity that survives a rename, adopt a legacy harness by
+  moving only its `portable` knowledge into the organization's pack, and distribute it by composing
+  `pack add`, `init` and `fleet apply`. Nothing is committed, pushed, fetched or run.
+- **Identity** `git:<root commit sha>`; **five classes** (`forjen-owned`, `portable`, `repo-specific`,
+  `adapter`, `secret-bearing`); **conflicts** with stable ids, decided only by a `[[resolution]]`.
+- **Namespaces**: `FORJEN_ORG`, a profile's `[harness] org` or `harness.toml` name the organization; its
+  packs, pack history, approvals (`trust.json`) and lab data live in `$FORJEN_HOME/orgs/<org>/`. Sources that disagree
+  are exit 126.
+- New documents `harness`, `harness-discovery`, `harness-report`; optional `id`, `product`, `team`,
+  `adopt` in a fleet `[[repo]]` and `org` in a profile's `[harness]`; the feature `organizational-harness`.
+- Opt-in integrations for GitHub, GitLab, Claude Code, Codex and REIN, written only in the harness root. The
+  CI jobs install the pinned release archive directly and check it against a `FORJEN_SHA256` the person fills
+  in (empty: the job fails), with `persist-credentials: false` on checkout.
+- `forjen guide harness`, and certification on synthetic organizations
+  ([docs/evidence/harness-0.5.md](docs/evidence/harness-0.5.md)).
+
+### Limits
+
+It reads and writes this machine's repositories only, does not clone or push, classifies by name and
+text, and has not been run on a team's own workspace. See
+[docs/limitations.md](docs/limitations.md#organizational-harness).
+
 ## [0.4.1] - 2026-12-09
 
 Additive over 0.4.0: what a panel needs to read a large history page by page and to follow a log without

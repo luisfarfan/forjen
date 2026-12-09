@@ -344,6 +344,34 @@ prints `pack-history`.
 
 See [harness.md](harness.md#versions-and-fleets). `status --json` prints the `fleet-report` document.
 
+## `forjen harness init|discover|import|resolve|validate|plan|status|update`
+
+An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
+[first-organizational-harness.md](first-organizational-harness.md).
+
+- `init DIR --org NAME [--with github,gitlab,claude,codex,rein] [--dry-run] [--yes]` writes the harness
+  root (`harness.toml`, `fleet.toml`, `packs/NAME/`, `README.md`, `harness.lock`). A file already there is
+  kept.
+- `discover ROOT [--json]` reads a workspace and runs nothing: each repository's identity
+  (`git:<root commit>`), technologies, agent files and their class, and the conflicts. Prints the
+  `harness-discovery` document. Exit `0` all read and no conflict, `1` an unresolved conflict, `126` a
+  repository could not be judged.
+- `import ROOT [--dry-run] [--yes]` (in the harness root) adds the repositories to `fleet.toml` and copies
+  their `portable` skills, rules and commands into the pack. Nothing is written to the repositories.
+- `resolve ID take=REPO|skip|rename=NAME [--reason TEXT] [--dry-run]` records a `[[resolution]]`.
+- `validate [--root DIR]… [--json]`, `plan [--root DIR]… [--json]` and `status [--root DIR]… [--json]`
+  write nothing and print the `harness-report` document. `validate` exits `1` on a conflict or a
+  contradiction, `plan` exits `1` when `update` would change something or a repository moved; both `126`
+  when not judged.
+- `update [--root DIR]… [--worktrees] [--dry-run] [--yes]` refreshes the root, installs the
+  organization's packs into its namespace, runs `forjen init` where a fleet entry says `adopt`, brings
+  lagging repositories up to date and rewrites the path of a moved one. A repository that fails is
+  reported and the others go on (exit `1`). It never commits, pushes or fetches. Undo with
+  `forjen rollback`.
+
+The active organization is `FORJEN_ORG`, else the repository's `[harness] org`, else the harness root's;
+two that differ are exit `126`. See [harness-spec-v1.md](harness-spec-v1.md#namespaces).
+
 ## `forjen lab ingest|snapshot|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
 See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,

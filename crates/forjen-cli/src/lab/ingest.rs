@@ -102,9 +102,25 @@ struct Tally {
     unreadable: usize,
 }
 
+/// With an organization active, a session of another organization's repository, or one that recorded no
+/// repository at all, is not this organization's: left out, and not counted as unreadable. With none
+/// active, a session of a repository whose profile names an organization belongs to that one's lab.
+fn not_this_organizations(session: Option<&Session>, foreign: &std::collections::BTreeSet<String>) -> bool {
+    let none_recorded = |s: &Session| crate::context::organization().is_some() && s.worktree.is_empty();
+    session.is_some_and(|s| none_recorded(s) || foreign.contains(&s.worktree))
+}
+
 fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
     let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
-    let repo_of = |cwd: &str| cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone();
+    // With an organization active, a session of a repository whose profile does not name it is not kept.
+    let foreign: RefCell<std::collections::BTreeSet<String>> = RefCell::default();
+    let repo_of = |cwd: &str| {
+        let named = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
+        if named.as_deref() != crate::context::organization() {
+            foreign.borrow_mut().insert(collect::digest(cwd));
+        }
+        cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone()
+    };
     let homes = super::available::Homes { claude: args.claude_dir.clone(), codex: args.codex_dir.clone() };
     let looked: RefCell<BTreeMap<(String, String), Option<collect::Available>>> = RefCell::default();
     // What a session had when it started, when that was recorded; otherwise what is there now, inferred.
@@ -141,6 +157,9 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
             s.machine.clone_from(&machine);
             s
         });
+        if not_this_organizations(session.as_ref(), &foreign.borrow()) {
+            continue;
+        }
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;
