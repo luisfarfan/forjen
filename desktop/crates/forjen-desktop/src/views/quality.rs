@@ -12,10 +12,10 @@ use forjen_desktop_core::model::run::Outcome;
 use forjen_desktop_core::model::{CheckReport, VerifyReport};
 use forjen_desktop_core::ops;
 use forjen_desktop_core::request::Machine;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{Button, IconName};
 
 use crate::actions::OpenProject;
 use crate::hub::{Hub, Repo};
@@ -29,9 +29,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     };
     let empty = Repo::default();
     let repo = hub.repos.get(&path).unwrap_or(&empty);
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(header)
         .child(project_bar(entity, hub, &path, repo, cx))
         .child(ui::muted(
@@ -66,18 +64,18 @@ fn choose_project(hub: &Hub, header: impl IntoElement, cx: &App) -> Div {
     let projects = hub.projects();
     let choices = projects.into_iter().filter_map(|p| p.root().cloned()).take(12).map(|root| {
         let action = OpenProject(root.display().to_string());
-        Button::new(SharedString::from(format!("q-{}", root.display())))
-            .small()
-            .outline()
-            .label(root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
-            .on_click(move |_, window, cx| {
-                window.dispatch_action(Box::new(action.clone()), cx);
-                window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Quality)), cx);
-            })
+        Button::new(
+            SharedString::from(format!("q-{}", root.display())),
+            root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        )
+        .small()
+        .outline()
+        .on_click(move |_, window, cx| {
+            window.dispatch_action(Box::new(action.clone()), cx);
+            window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Quality)), cx);
+        })
     });
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(header)
         .child(ui::empty(
             IconName::ChartPie,
@@ -94,21 +92,20 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
     let (h_read, p_read) = (entity.clone(), path.to_path_buf());
     let confirm = |id: &'static str, label: &'static str, plan: forjen_desktop_core::ops::Plan| {
         let hub = entity.clone();
-        Button::new(id).small().label(label).on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx))
+        Button::new(id, label).small().on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx))
     };
     h_flex()
         .gap_2()
         .items_center()
         .child(
             v_flex()
-                .child(div().text_lg().font_semibold().child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
-                .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
+                .child(ui::title_child(cx).child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
+                .child(ui::mono_muted(path.display().to_string(), cx)),
         )
         .child(div().flex_1())
         .child(
-            Button::new("q-read")
+            Button::new("q-read", "Read again")
                 .small()
-                .label("Read again")
                 .ghost()
                 .icon(IconName::RefreshCw)
                 .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| hub.repos.refresh(&p_read, &mut hub.reader, cx))),
@@ -127,7 +124,7 @@ fn verdict_tone(v: Verdict) -> (Tone, &'static str) {
 
 fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
     let (tone, word) = verdict_tone(r.verdict);
-    ui::card(cx)
+    ui::card("quality-1", cx)
         .child(
             h_flex()
                 .gap_2()
@@ -145,7 +142,7 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .child(ui::pill(f.rule.clone(), if advisory { Tone::Muted } else { Tone::Bad }, cx))
-                .child(div().text_sm().flex_1().truncate().child(format!("{}:{} {}", f.path, f.line, f.entity)))
+                .child(ui::body_child(cx).flex_1().truncate().child(format!("{}:{} {}", f.path, f.line, f.entity)))
                 .child(ui::muted(figure, cx))
         }))
         .when(!r.policy.is_empty(), |this| {
@@ -157,13 +154,13 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
 
 fn gate(source: &forjen_desktop_core::source::Source<VerifyReport>, cx: &App) -> AnyElement {
     if matches!(source, forjen_desktop_core::source::Source::Idle) {
-        return ui::card(cx)
+        return ui::card("quality-2", cx)
             .child(ui::muted("Not run in this session. `forjen verify` runs the approved checks and judges the change; exit 0 is the only pass.", cx))
             .into_any_element();
     }
     ui::source(source, cx, |r| {
         let (tone, word) = verdict_tone(r.verdict);
-        ui::card(cx)
+        ui::card("quality-3", cx)
             .child(h_flex().gap_2().child(ui::pill(word, tone, cx)).child(ui::muted(format!("exit {}", r.exit_code), cx)))
             .children(r.checks.iter().map(|c| {
                 let status = format!("{:?}{}", c.status, if c.reused { " (reused proof)" } else { "" }).to_lowercase();
@@ -179,7 +176,7 @@ fn mutation(m: &MutationReport, cx: &App) -> impl IntoElement {
     let (tone, word) = verdict_tone(m.verdict);
     let killed: u32 = m.targets.iter().map(|t| t.killed).sum();
     let mutants: u32 = m.targets.iter().map(|t| t.mutants).sum();
-    ui::card(cx)
+    ui::card("quality-4", cx)
         .child(
             h_flex()
                 .gap_2()
@@ -201,14 +198,14 @@ fn debt(c: &CheckReport, cx: &App) -> impl IntoElement {
         .child(h_flex().gap_3().flex_wrap().children(c.debt.iter().map(|d| ui::stat(&d.rule, d.count.to_string(), "over the limit now", if d.count > 0 { Tone::Warn } else { Tone::Good }, cx))))
         .when(c.debt.is_empty(), |this| this.child(ui::muted("No debt over the limits.", cx)))
         .child(
-            ui::card(cx)
+            ui::card("quality-5", cx)
                 .child(ui::card_title("Hotspots: complex code that changes often", cx))
                 .when(c.hotspots.is_empty(), |this| this.child(ui::muted("None found (or the repository has no history to rank by).", cx)))
                 .children(c.hotspots.iter().take(12).map(|h| ui::kv(format!("{}:{} {}", h.path, h.line, h.entity), format!("{} {:.0}/{:.0} · {} changes", h.metric, h.value, h.limit, h.changes), cx))),
         )
         .when(!c.spread.is_empty(), |this| {
             this.child(
-                ui::card(cx)
+                ui::card("quality-6", cx)
                     .child(ui::card_title("How the code is spread", cx))
                     .children(c.spread.iter().map(|s| ui::kv(s.metric.clone(), format!("p50 {} · p90 {} · p99 {} · max {} ({} units)", s.p50, s.p90, s.p99, s.max, s.count), cx))),
             )
@@ -241,8 +238,8 @@ fn trend(hub: &Hub, path: &Path, cx: &App) -> AnyElement {
     }
     let recent: Vec<_> = days.into_iter().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
     let max = recent.iter().map(|(_, (p, f))| p + f).max().unwrap_or(1).max(1) as f32;
-    let (green, red) = (cx.theme().green, cx.theme().red);
-    ui::card(cx)
+    let (green, red) = (ui::tone_color(Tone::Good, cx), ui::tone_color(Tone::Bad, cx));
+    ui::card("quality-7", cx)
         .child(ui::card_title(format!("Passed and failed checks per day, last {} days with activity", recent.len()), cx))
         .child(h_flex().h(px(120.)).items_end().gap_1().children(recent.iter().map(|(_, (p, f))| {
             v_flex()

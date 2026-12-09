@@ -7,10 +7,10 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::snapshot::Snapshot;
 use forjen_desktop_core::ops::plan_for_queue;
 use forjen_desktop_core::request::{Action, Machine};
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{Button, Card, IconName};
 
 use crate::actions::OpenRun;
 use crate::hub::{Hub, kind_of};
@@ -21,9 +21,7 @@ fn now() -> f64 {
 }
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(ui::header("Machines", "Capacity, memory, disk and work of each host, read from its own FORJEN. Add hosts in Settings.", cx))
         .children(hub.machines().into_iter().map(|m| machine(entity, hub, &m, cx)))
         .child(reservations(hub, cx))
@@ -36,18 +34,16 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         })
 }
 
-fn machine(entity: &Entity<Hub>, hub: &Hub, m: &Machine, cx: &App) -> Div {
+fn machine(entity: &Entity<Hub>, hub: &Hub, m: &Machine, cx: &App) -> Card {
     let source = hub.snapshots.get(m).cloned().unwrap_or_default();
     let max_age = forjen_desktop_core::cadence::max_age(kind_of(m));
     let title = match source.value() {
         Some(s) if !s.host.id.is_empty() => format!("{} · {}", m.name(), s.host.id),
         _ => m.name().to_owned(),
     };
-    ui::card(cx)
+    ui::card(SharedString::from(format!("machine-{}", m.name())), cx)
         .gap_4()
-        .child(
-            h_flex().justify_between().items_center().child(div().text_lg().font_semibold().child(title)).child(ui::freshness(&source, max_age, cx)),
-        )
+        .child(h_flex().justify_between().items_center().child(ui::title_child(cx).child(title)).child(ui::freshness(&source, max_age, cx)))
         .child(ui::source(&source, cx, |s| body(entity, m, s, cx).into_any_element()))
 }
 
@@ -55,8 +51,13 @@ fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
     v_flex()
         .gap_4()
         .when(!s.ledger, |this| this.child(ui::muted("FORJEN has never run work here: there is no history yet. Nothing is wrong.", cx)))
-        .child(host_stats(s, cx))
-        .child(ui::meter(s.host.memory_used_share(), cx))
+        .child(host_stats(m, s, cx))
+        .child(ui::meter(
+            SharedString::from(format!("memory-{}", m.name())),
+            s.host.memory_used_share(),
+            Some(format!("Memory in use · {}", fmt::share(s.host.memory_used_share())).into()),
+            cx,
+        ))
         .child(capacity(s, cx))
         .child(queue_controls(entity, m, s, cx))
         .child(active(m, s, cx))
@@ -69,27 +70,38 @@ fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
 }
 
 /// Cores and load, memory, swap and pressure, disk.
-fn host_stats(s: &Snapshot, cx: &App) -> Div {
+fn host_stats(m: &Machine, s: &Snapshot, cx: &App) -> Div {
+    let scope = m.name();
     let (h, c) = (&s.host, &s.capacity);
     h_flex()
         .gap_3()
         .flex_wrap()
-        .child(ui::stat(
+        .child(ui::stat_in(
+            scope,
             "Cores · load",
             format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
             h.platform.clone(),
             Tone::Muted,
             cx,
         ))
-        .child(ui::stat("Memory available", fmt::opt_megabytes(h.available_mb), format!("of {}", fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
-        .child(ui::stat(
+        .child(ui::stat_in(
+            scope,
+            "Memory available",
+            fmt::opt_megabytes(h.available_mb),
+            format!("of {}", fmt::opt_megabytes(h.total_mb)),
+            Tone::Muted,
+            cx,
+        ))
+        .child(ui::stat_in(
+            scope,
             "Swap used",
             fmt::opt_megabytes(h.swap_used_mb),
             if h.pressure.is_some_and(|p| p > 0.0) { "under pressure" } else { "no critical pressure" },
             if h.pressure.is_some_and(|p| p > 0.0) { Tone::Bad } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat(
+        .child(ui::stat_in(
+            scope,
             "Disk free",
             fmt::opt_megabytes(h.disk_free_mb),
             format!("{} promised to runs", fmt::megabytes(c.disk_promised_mb)),
@@ -135,7 +147,7 @@ fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> 
         if paused { (Action::Resume, None, "Resume", IconName::Play) } else { (Action::Pause, Some(30), "Pause 30 min", IconName::Pause) };
     let (hub, machine) = (entity.clone(), m.clone());
     let id = format!("{}-{}", if paused { "resume" } else { "pause" }, m.name());
-    let button = Button::new(SharedString::from(id)).small().icon(icon).label(label).on_click(move |_, window, cx| {
+    let button = Button::new(SharedString::from(id), label).small().icon(icon).on_click(move |_, window, cx| {
         if let Ok(plan) = plan_for_queue(&machine, action, minutes) {
             crate::confirm::ask(&hub, plan, window, cx);
         }
@@ -180,7 +192,7 @@ fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
 fn reservations(hub: &Hub, cx: &App) -> AnyElement {
     match &hub.reservations {
         forjen_desktop_core::source::Source::Idle => div().into_any_element(),
-        source => ui::card(cx)
+        source => ui::card("machines-2", cx)
             .child(ui::card_title("Held for other engines on this host", cx))
             .child(ui::source(source, cx, |r| {
                 if r.workers == 0 && r.reserved_mb == 0 {
@@ -215,12 +227,12 @@ fn active(m: &Machine, s: &Snapshot, cx: &App) -> AnyElement {
                 .gap_3()
                 .px_2()
                 .py_1()
-                .rounded(cx.theme().radius)
+                .rounded(ui::radius(cx))
                 .cursor_pointer()
-                .hover(|st| st.bg(cx.theme().list_hover))
+                .hover(|st| st.bg(ui::hover_fill(cx)))
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
                 .child(ui::run_state(r, cx))
-                .child(div().text_sm().flex_1().child(format!("{} · {}", r.label, r.code.repo)))
+                .child(ui::body_child(cx).flex_1().child(format!("{} · {}", r.label, r.code.repo)))
                 .child(ui::muted(format!("{} · {}", r.requester_text(), fmt::seconds(r.run_seconds.max(r.queue_seconds))), cx))
         }))
         .into_any_element()

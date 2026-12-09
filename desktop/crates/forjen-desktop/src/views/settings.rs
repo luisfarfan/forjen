@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::request::Machine;
-use forjen_desktop_core::settings::{Cadence, ThemeChoice};
-use gpui_kit::base::StyledExt as _;
+use forjen_desktop_core::settings::{Cadence, Density, Effects, Look, Settings, ThemeChoice};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, Field, IconName, SegmentedControl};
 
 use crate::hub::Hub;
 use crate::ui::{self, Tone};
@@ -87,77 +87,57 @@ impl SettingsView {
         });
         window.push_notification(gpui_kit::component::notification::Notification::success("Settings saved"), cx);
     }
-
-    fn set_theme(&mut self, choice: ThemeChoice, window: &mut Window, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, _| hub.settings.theme = choice);
-        let hub = self.hub.read(cx);
-        let _ = hub.settings.save(&hub.dir);
-        crate::shell::apply_theme(choice, window, cx);
-    }
-
-    fn set_cadence(&mut self, cadence: Cadence, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| {
-            hub.settings.cadence = cadence;
-            hub.settings_problem = hub.settings.save(&hub.dir).err();
-            hub.schedule(cx);
-            cx.notify();
-        });
-    }
 }
 
-fn field(label: &str, hint: &str, input: &Entity<InputState>, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_1()
-        .child(div().text_sm().font_semibold().child(label.to_owned()))
-        .child(Input::new(input).small())
-        .child(ui::muted(hint.to_owned(), cx).text_xs())
+fn field(label: &str, hint: &str, input: &Entity<InputState>, _: &App) -> impl IntoElement {
+    Field::new(label.to_owned(), Input::new(input).small()).description(hint.to_owned())
+}
+
+/// One of the desktop's settings chosen among a few values.
+struct Choice<'a, T> {
+    id: &'static str,
+    label: &'a str,
+    options: &'a [(T, &'static str)],
+    current: T,
+    hint: Option<&'a str>,
+    set: fn(&mut Settings, T),
+}
+
+/// A labelled choice among a few: PRISM's segmented control, the selection the settings' value.
+fn choice<T: Copy + PartialEq + 'static>(c: Choice<'_, T>, hub: &Entity<Hub>, cx: &App) -> impl IntoElement {
+    let Choice { id, label, options, current, hint, set } = c;
+    let values: Vec<T> = options.iter().map(|(v, _)| *v).collect();
+    let selected = values.iter().position(|v| *v == current).unwrap_or(0);
+    let hub = hub.clone();
+    let control =
+        SegmentedControl::new(id).options(options.iter().map(|(_, l)| *l)).selected(selected).size(ControlSize::Small).on_select(move |i, _, cx| {
+            if let Some(v) = values.get(i).copied() {
+                crate::appearance::change(&hub, cx, |s| set(s, v));
+            }
+        });
+    ui::h_row(cx).items_start().child(ui::muted(label.to_owned(), cx).w(px(110.)).flex_shrink_0().pt(px(4.))).child(
+        v_flex()
+            .items_start()
+            .gap(px(cx.prism().tokens().spacing.xxs))
+            .child(control)
+            .when_some(hint, |this, h| this.child(ui::caption(h.to_owned(), cx))),
+    )
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub_entity = self.hub.clone();
         let hub = hub_entity.read(cx);
-        let theme = hub.settings.theme;
-        let cadence = hub.settings.cadence;
-        let themes = [(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark")].map(|(c, label)| {
-            Button::new(SharedString::from(format!("theme-{label}")))
-                .small()
-                .when(theme == c, |b| b.primary())
-                .when(theme != c, |b| b.outline())
-                .label(label)
-                .on_click(cx.listener(move |this, _, window, cx| this.set_theme(c, window, cx)))
-        });
-        let cadences = [
-            (Cadence::Live, "Live", "every 3 s here, 20 s for remotes, while shown"),
-            (Cadence::Relaxed, "Relaxed", "five times slower"),
-            (Cadence::Manual, "Manual", "only when asked (⌘R)"),
-        ]
-        .map(|(c, label, _)| {
-            Button::new(SharedString::from(format!("cadence-{label}")))
-                .small()
-                .when(cadence == c, |b| b.primary())
-                .when(cadence != c, |b| b.outline())
-                .label(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_cadence(c, cx)))
-        });
-        v_flex()
-            .gap_5()
-            .p_6()
+        let st = hub.settings.clone();
+        let (appearance, refresh) = (appearance(&hub_entity, &st, cx), refresh(&hub_entity, &st, cx));
+        ui::screen(cx)
             .max_w(px(980.))
             .child(ui::header("Settings", format!("Kept in {}. FORJEN's own configuration is not changed from here.", hub.dir.display()), cx))
             .when_some(hub.settings_problem.clone(), |this, p| this.child(ui::pill(p, Tone::Bad, cx)))
+            .child(appearance)
+            .child(refresh)
             .child(
-                ui::card(cx)
-                    .child(ui::card_title("Appearance and refresh", cx))
-                    .child(h_flex().gap_2().child(ui::muted("Theme", cx).w(px(90.))).children(themes))
-                    .child(h_flex().gap_2().child(ui::muted("Refresh", cx).w(px(90.))).children(cadences))
-                    .child(ui::muted(
-                        "Nothing is read for a screen that is not shown, and far less often while the window is in the background.",
-                        cx,
-                    )),
-            )
-            .child(
-                ui::card(cx)
+                ui::card("settings-2", cx)
                     .child(ui::card_title("Connection", cx))
                     .child(field(
                         "forjen binary",
@@ -181,10 +161,9 @@ impl Render for SettingsView {
                     .child(field("Lab period (days)", "How far back the lab reads (Agents, Skills, Performance).", &self.days, cx))
                     .child(
                         h_flex().child(
-                            Button::new("save-settings")
+                            Button::new("save-settings", "Save and reconnect")
                                 .small()
                                 .primary()
-                                .label("Save and reconnect")
                                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                         ),
                     ),
@@ -195,18 +174,91 @@ impl Render for SettingsView {
     }
 }
 
+/// Look, light or dark, PRISM's effects policy and density: applied as they are chosen.
+fn appearance(hub_entity: &Entity<Hub>, st: &Settings, cx: &App) -> Card {
+    ui::card("settings-appearance", cx)
+        .child(ui::card_title("Appearance", cx))
+        .child(choice(
+            Choice {
+                id: "look",
+                label: "Look",
+                options: &Look::ALL.map(|l| (l, crate::appearance::look_name(l))),
+                current: st.look,
+                hint: Some("PRISM UI's visual languages. Liquid Glass draws native glass on navigation from macOS 26."),
+                set: |s, v| s.look = v,
+            },
+            hub_entity,
+            cx,
+        ))
+        .child(choice(
+            Choice {
+                id: "mode",
+                label: "Mode",
+                options: &[(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark")],
+                current: st.theme,
+                hint: None,
+                set: |s, v| s.theme = v,
+            },
+            hub_entity,
+            cx,
+        ))
+        .child(choice(
+            Choice {
+                id: "effects",
+                label: "Effects",
+                options: &Effects::ALL.map(|e| (e, crate::appearance::effects_name(e))),
+                current: st.effects,
+                hint: Some(crate::appearance::effects_hint(st.effects)),
+                set: |s, v| s.effects = v,
+            },
+            hub_entity,
+            cx,
+        ))
+        .child(choice(
+            Choice {
+                id: "density",
+                label: "Density",
+                options: &Density::ALL.map(|d| (d, crate::appearance::density_name(d))),
+                current: st.density,
+                hint: None,
+                set: |s, v| s.density = v,
+            },
+            hub_entity,
+            cx,
+        ))
+}
+
+/// How often the desktop reads FORJEN again.
+fn refresh(hub_entity: &Entity<Hub>, st: &Settings, cx: &App) -> Card {
+    ui::card("settings-refresh", cx).child(ui::card_title("Refresh", cx)).child(choice(
+        Choice {
+            id: "cadence",
+            label: "Read again",
+            options: &[(Cadence::Live, "Live"), (Cadence::Relaxed, "Relaxed"), (Cadence::Manual, "Manual")],
+            current: st.cadence,
+            hint: Some(match st.cadence {
+                Cadence::Live => "Every 3 s here and 20 s for remotes, only for the screen shown and far less often in the background.",
+                Cadence::Relaxed => "Five times slower than Live: for a laptop on battery or a slow remote.",
+                Cadence::Manual => "Only when asked (⌘R).",
+            }),
+            set: |s, v| s.cadence = v,
+        },
+        hub_entity,
+        cx,
+    ))
+}
+
 /// The binary, what it offers, where operations are recorded, and `forjen doctor`.
-fn diagnostics(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
+fn diagnostics(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Card {
     let h_doc = hub_entity.clone();
     let doctor = &hub.doctor;
-    ui::card(cx)
+    ui::card("settings-3", cx)
         .child(
             h_flex().justify_between().child(ui::card_title("Diagnostics", cx)).child(
-                Button::new("doctor")
+                Button::new("doctor", "forjen doctor")
                     .small()
                     .ghost()
                     .icon(IconName::RefreshCw)
-                    .label("forjen doctor")
                     .on_click(move |_, _, cx| h_doc.update(cx, |hub, cx| hub.refresh_doctor(cx))),
             ),
         )
@@ -245,8 +297,8 @@ fn diagnostics(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
 }
 
 /// What the person confirmed in this session, and how each went.
-fn session_operations(hub: &Hub, cx: &App) -> Div {
-    ui::card(cx)
+fn session_operations(hub: &Hub, cx: &App) -> Card {
+    ui::card("settings-4", cx)
         .child(ui::card_title("This session's operations", cx))
         .when(hub.ops.activity.is_empty(), |this| this.child(ui::muted("None yet.", cx)))
         .children(hub.ops.activity.iter().rev().take(20).map(|a| {
@@ -261,21 +313,21 @@ fn session_operations(hub: &Hub, cx: &App) -> Div {
                     h_flex()
                         .gap_2()
                         .child(ui::pill(word, tone, cx))
-                        .child(div().text_sm().flex_1().child(a.title.clone()))
+                        .child(ui::body_child(cx).flex_1().child(a.title.clone()))
                         .child(ui::muted(fmt::ago(a.at, now()), cx)),
                 )
-                .when(!a.command.is_empty(), |this| this.child(ui::mono(a.command.clone(), cx).text_color(cx.theme().muted_foreground)))
+                .when(!a.command.is_empty(), |this| this.child(ui::mono_muted(a.command.clone(), cx)))
         }))
 }
 
 /// Operations confirmed and sent that FORJEN never answered. A queue operation can be sent again under
 /// the same id, after a new confirmation, while the intent is recent; one found in the queue's own record
 /// was answered from it. A change in a repository or the lab that was interrupted is said, never resent.
-fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
+fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Card {
     let unanswered = hub.ops.unanswered();
     let recovered = &hub.ops.recovered;
     let now = now();
-    ui::card(cx)
+    ui::card("settings-5", cx)
         .child(ui::card_title("Operations without an answer", cx))
         .child(ui::muted(
             "Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). The queue's own record is read first; sending again uses the same id, so FORJEN applies it at most once.",
@@ -288,15 +340,14 @@ fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
             h_flex()
                 .gap_2()
                 .child(ui::pill(e.risk.clone(), if e.risk == "high" { Tone::Bad } else { Tone::Muted }, cx))
-                .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
+                .child(ui::body_child(cx).flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
                 .child(ui::muted(fmt::ago(e.at, now), cx))
                 .map(|this| match plan {
                     // Shown and confirmed again like any operation; recorded before it is sent.
                     Some(plan) => this.child(
-                        Button::new(SharedString::from(format!("resend-{}", e.id)))
-                            .xsmall()
+                        Button::new(SharedString::from(format!("resend-{}", e.id)), "Send again…")
+                            .small()
                             .outline()
-                            .label("Send again…")
                             .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)),
                     ),
                     None => this.child(ui::muted("over an hour old: plan it again from what the queue shows now", cx)),

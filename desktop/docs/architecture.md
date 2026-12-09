@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-forjen-desktop (GPUI Kit)             forjen-desktop-core (no GUI)            forjen (the CLI)
+forjen-desktop (PRISM UI, GPUI Kit)   forjen-desktop-core (no GUI)            forjen (the CLI)
   shell, views, palette, confirm  ->    gateway: Request -> argv -> Answer  ->  versioned JSON on stdout
   hub + state/* (what was read)         model/* (serde of the contracts)        exit codes
                                         projections: overview, projects,
@@ -55,6 +55,15 @@ is used only where offered. A remote may run another FORJEN than this machine; i
 the fastest machine on it (`cadence.rs`: slower when the window is in the background, never for
 screens that show nothing live). Live logs stream; nothing polls them.
 
+**Look.** PRISM UI draws the window: `prism_ui::init` before the first frame with the saved settings
+(`appearance.rs` maps the desktop's words to `PrismSettings`, and is the only place the look changes, via
+`Prism::update`, which re-themes PRISM's components and GPUI Kit's widgets together). The shell is
+PRISM's `AppShell` (glass `Sidebar`, `Toolbar` with a glass group, `StatusBar`); `ui.rs` is the screens'
+vocabulary on PRISM components and tokens. Nothing in the views names a colour (CI checks it); spacing,
+type and radii come from PRISM's tokens, while a few layout widths (the run detail, a column of labels)
+are still fixed in points.
+
 **Views** are functions of the hub plus small entities for input state (search, settings fields).
 The run table is GPUI Kit's virtualized `DataTable` and rebuilds rows only when the history's revision
-changes; the log is a `uniform_list`.
+changes; the log is a `uniform_list` that reads the hub's buffer by index, drawn with PRISM's mono font and code
+background (PRISM's `LogView` would copy the buffer on every append; see `prism-upstream.md`).
