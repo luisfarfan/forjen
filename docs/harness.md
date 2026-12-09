@@ -67,10 +67,23 @@ its repositories to have. Nothing in a pack is executed.
   `skills/<name>/SKILL.md` with the files beside it (`skills/<name>/references/api.md`, up to three
   levels, no hidden files), `rules/<name>.md` and `commands/<name>.md`. Any other file is refused. A file
   of a skill is written beside its `SKILL.md`; FORJEN never runs it.
+- A skill's files are text, with two exceptions a pack states plainly. **Images** (PNG, JPEG, GIF,
+  WebP, recognized by their first bytes and an extension that agrees) under `skills/<name>/assets/`,
+  written byte for byte. **Scripts** the skill's instructions tell an agent to run, listed in
+  `pack.toml` (`executables = ["skills/impeccable/scripts/impeccable"]`), text that starts with `#!`,
+  written with mode 0755. An executable file the pack does not declare, a declared one without `#!`, an
+  image outside `assets/` or whose bytes are not the image its name says, and any other binary are
+  refused by name. FORJEN still never runs any of them; a script runs when an agent or a person runs it.
+- **No credential crosses a pack.** `pack add`, `update` (also from `fleet apply`) and `lab publish`
+  read every text file of a pack for a value in the shape of a credential and refuse it by file and line,
+  never showing the value; `pack lint` is not needed for that. In code files (`.js`, `.ts`, `.py`, `.rs`
+  and the like, and declared scripts) an unquoted value is an expression, not a secret.
 - A skill of a pack is written where each agent of the profile reads skills
   (`.claude/skills/<name>/`, `.agents/skills/<name>/`), a rule in `.claude/rules/` and a command in
-  `.claude/commands/`, the only such directories an agent has: send other agents to a rule from
-  `AGENTS.md`. They are managed
+  `.claude/commands/`, the only such directories an agent has. Rules are written once, also where Codex
+  is the only agent, and when an agent that reads no rules of its own is installed, FORJEN's block in
+  `AGENTS.md` sends it to `.claude/rules/` (one whose front matter names `paths` applies to those paths).
+  They are managed
   like every other file of the harness: shown in the plan before they are written, owned by hash,
   brought up to date by `forjen update` (in every working tree with `--worktrees`), removed when the
   pack no longer holds them and by `forjen uninstall`, and kept as yours once you edit them. A skill

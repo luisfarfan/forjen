@@ -31,7 +31,7 @@ engine ledger ─────────────────────┼
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (or `$CODEX_HOME`) | the same |
 | A log of skill uses | `--skill-log FILE`, one JSON object per line: `ts`, `skill`, `session`, `repo`, `via`, `version` | each use, added to the session it happened in |
 | The engine | the machine's ledger, read only | every run that ended: queue and run time, state, class of failure, evidence key |
-| The skills available | where a session worked (`.claude/skills`, `.agents/skills` of its repository) and the user's (`~/.claude/skills`, `~/.codex/skills`), when the session is read | each skill's name, the digest of its `SKILL.md` (its version), the pack FORJEN wrote it from, and whether the repository or the user gave it; never its text |
+| The skills available | where a session worked (`.claude/skills`, `.agents/skills` of its repository) and the user's (`~/.claude/skills`, `~/.codex/skills`): recorded **when the session starts** by FORJEN's session-start hook (`$FORJEN_HOME/lab/inventory/`, only where the lab is in use), else looked at when the session is read | each skill's name, the digest of its `SKILL.md`, the pack FORJEN wrote it from and that pack's version (from the repository's lock), and whether the repository or the user gave it; never its text |
 
 **Never kept:** prompts, answers, file contents, the output of a command, file paths, the values in a
 command, branch names. A command is kept as its **shape**: the program and the subcommand words a table
@@ -55,12 +55,20 @@ line a proposal brings (the `secrets` check: a credential fails it, and a doubt 
 secret's name beside a variable, a placeholder, a path or a word of prose is said, and passes). Each
 session is redacted once, where it enters; what is kept is not redacted again.
 
-**Use is not usefulness.** The report counts, per skill and version, the sessions that invoked it, its
-invocations, and the sessions where it was available. A skill available and never invoked is shown as
-such, never as useless: a skill can be read without an invocation, or be needed rarely (a release, an
-incident). Retiring one is only proposed over 30 sessions and 60 days that *had it available* (looked at
-within two days of each session's end), never for a skill the pack marks `critical`, and always for a
-person to decide.
+**Observed or inferred.** A session's `availability` says how what it had is known: `observed`, recorded
+as it started (the hook installed by `forjen init` does it; a hook of your own can call `forjen lab
+snapshot`, which reads the hook's JSON on stdin), or `inferred`, looked at when the session was read. An
+inference is kept only when it was made within two days of the session's end; a record is kept whatever
+its age, because it was taken then. Inventories older than `--keep-days` are let go with the sessions.
+
+**Use is not usefulness.** The report counts, per skill, version and pack, the sessions that invoked it,
+its invocations, the sessions where it was available and, of those, where that was observed
+(`available_observed`). A skill available and never invoked is shown as such, never as useless: a skill
+can be read without an invocation, or be needed rarely (a release, an incident). Retiring one is only
+proposed over 30 sessions and 60 days that were **observed** to have it **from its own pack** (a skill
+of the same name from the user or another pack is another skill), when **no session read** invoked it
+(observed or not), never for a skill the pack marks `critical`, and always for a person to decide. An
+inference is never evidence for a retirement.
 
 ## Performance
 
@@ -72,12 +80,20 @@ pipeline, no check).
   requester as `namespace` or `workflow`, else the prefix of the label: `rein:verify` is `rein`) and
   `check`: runs, failures, out of memory, timed out, reused evidence, queue and run time (median and 95th
   percentile), CPU seconds, peak memory, the least memory the machine had left and the seconds some task
-  waited for memory. A measure no run reported is absent, never zero. CI's runs are the ones `forjen runs
-  observe` recorded.
+  waited for memory; the least free disk; what the resources they registered took on disk and in tmpfs
+  (the larger of what each was registered to need and what was measured), their temporary directories,
+  what is left to clean (runs whose cleanup is pending, resources not released) and the time reuse saved
+  (for each reused run, the time of the run whose proof it reused). A measure no run reported is absent,
+  never zero. CI's runs are the ones `forjen runs observe` recorded.
 - **Sessions** by `machine`, `repo`, `worktree` and the `namespace` of the skills they invoked:
   sessions, hours, tokens, verifications, rebases and their time, commands that ran out of memory.
 - **Critical paths**: for a run with children, the chain that decided its length (the child that ended
   last, and so on), with the time spent queued along it.
+- **By repository and branch** (the branch as a digest, as sessions keep it): the sessions of agents
+  and the worktrees they and the runs used, hours and rebases, the runs FORJEN supervised and those CI
+  reported with their failures, REIN's runs (namespace `rein`) and the sessions that invoked its skills,
+  and what reuse saved. This is where a branch that rebases often, fails in CI and not locally, or runs
+  REIN's verification twice shows as one line.
 
 Several machines: runs travel with `forjen runs export` / `forjen runs import` (the engine's own), and
 sessions with `forjen lab export` / `forjen lab import` (a session already here is kept; one that does not
@@ -106,9 +122,17 @@ from = 1796000000
 overlap) with the rank-sum test, and pins the result to the digest of the file. With fewer runs than
 `min_runs` on a side it says *insufficient evidence* and exits 126; otherwise *no difference* (p ≥ 0.05),
 *lower* or *higher*, by which way the test itself says the candidate lies (two sides with the same median
-can still differ). It is an observation of runs that happened, not a controlled trial: what else changed
-between the sides is not known to it. No pipeline is changed on the strength of it; that is a person's
-decision, with enough days of real use behind it.
+can still differ).
+
+Failures are read too: each side's failed runs (failed, interrupted, out of memory, timed out) against
+its passed ones, with Fisher's exact test (`failure_verdict`, `failure_p`). A candidate that is faster
+when it passes and fails more often is not an improvement, and the result says both.
+
+It is an observation of runs that happened, not a controlled trial. What it can see that differs between
+the sides besides the change is listed as `confounders`: the machines (counted, never named), FORJEN's
+versions, the repositories, the requesters, and sides that ran one after the other (whatever else changed
+in between is not ruled out). A result with confounders is to be read with them. No pipeline is changed
+on the strength of it; that is a person's decision, with enough days of real use behind it.
 
 ## Findings
 
@@ -213,7 +237,15 @@ pass, `1` fail, `126` unable.
 the markers agents set), when the reviewer is the author, when the evaluation did not pass (for an
 approval), when the candidate, the pack, the suites, the answers or FORJEN changed since the evaluation,
 and when the evaluation kept is not what judging its inputs again gives. The review pins the
-evaluation's digest; `forjen lab proposals ID` shows it for a review without a terminal.
+evaluation's digest, and the proposal pins the digest of the review as it was written;
+`forjen lab proposals ID` shows it for a review without a terminal.
+
+**Publication checks the approval again, not only that there is one.** Before anything is written,
+`publish` reads the review back and requires: the digest the proposal recorded (a review edited or
+written by hand afterwards is refused), the same proposal, a reviewer who is not the author and was known
+by a terminal or the evaluation's fingerprint, and an evaluation that, judged again now, has the digest,
+candidate, verdict (`pass`) and level the review approved, at least the level the kind of change needs.
+A forged `review.json` over a failed evaluation is refused with "did not pass".
 
 `forjen lab publish ID --to DIR` writes an approved proposal into the source directory of its pack and
 counts its version up (the patch for a change, the minor for a skill created, merged or retired). It is
@@ -221,7 +253,18 @@ refused when anything pinned changed, when the evaluation judged again differs f
 agent drives it, when `DIR` is under `$FORJEN_HOME` (what is installed), when `DIR` is another pack, when
 a removal lies outside the proposal's skills, and when the proposal's skills changed in `DIR` since it was
 drafted. The result must
-still be a valid pack. Nothing installed changes; the command says what to run next.
+still be a valid pack, with no value in the shape of a credential. Nothing installed changes; the command
+says what to run next.
+
+**One publication at a time, whole or resumed.** `publish` takes a lock for the machine
+(`$FORJEN_HOME/lab/.publish.lock`), reads the candidate once and checks it is the one evaluated, and
+writes a journal (`publication.json`, beside the proposal) with every file's state before and after
+before it touches the source. Each file is replaced atomically; afterwards every path is checked to hold
+what was approved and the pack is read and validated again. Interrupted (a crash, a full disk, a
+permission), the next `publish` of the proposal finds the journal and completes it, provided every path
+still holds either its state before or after; if anything else changed it in between, it refuses and
+says which file, and leaves it to a person. Two publications of one proposal at once: one completes, the
+other finds it published.
 
 ## Extensions
 

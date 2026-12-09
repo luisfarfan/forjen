@@ -6,7 +6,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [0.4.0] - Unreleased
 
-Not released: it waits for the adoption in progress (phase 4) to close. The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say
+The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say
 which repositories and agents get each skill, rule and command, keeps its versions, and is checked and
 distributed across a fleet. `forjen lab` reads what agents did from their own transcripts and the
 engine's runs, says where work loses time or fails (measured, or only an association), and proposes
@@ -54,8 +54,29 @@ keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile 
   import`**: runs and sessions by machine, repository, worktree, requester, namespace and check, critical
   paths, and experiments read with the rank-sum test that say *insufficient evidence* below their runs.
 - **`forjen lab extend --resume DIR`**: goes on with a SkillOpt-Sleep run that waits for answers.
-- Schemas `pack-lint`, `fleet`, `fleet-report`, `lab-session`, `lab-report`, `lab-proposal`,
-  `lab-evaluation`, `lab-review`, `perf-report`, `perf-experiment`, `perf-experiment-result`.
+- **Images and scripts in a skill.** Images (PNG, JPEG, GIF, WebP, by their bytes and a matching
+  extension) under `skills/<name>/assets/`, written byte for byte, and scripts the pack declares in
+  `pack.toml` `executables` (text starting with `#!`, written 0755). Everything else that is not text, or
+  executable and undeclared, is still refused.
+- **What a session had, recorded when it started.** FORJEN's session-start hook (and `forjen lab
+  snapshot`, for a hook of one's own) records the skills an agent can use, by pack, name, pack version and
+  digest, where the lab is in use. Sessions say whether their availability was `observed` or `inferred`;
+  usage per skill reports its pack and `available_observed`.
+- **Performance**: a run's samples keep the machine's free disk; groups of runs report the least free
+  disk, the storage their resources took (disk and tmpfs), temporary directories, what is left to clean
+  and the time reuse saved; `correlated` puts sessions, worktrees, rebases, local runs, CI's runs and
+  REIN's side by side per repository and branch. Experiments count failures on each side and test them
+  (Fisher's exact test, `failure_verdict`), and list `confounders` (machines, FORJEN versions,
+  repositories, requesters, time).
+- **`forjen schema --json`**: the `schema-index` (each document's version and schema digest, and which
+  command prints which), for programs such as a desktop application. A test fails the build when a
+  command's `--json` or `--report` is not in it.
+- **Frozen baselines**: `schemas/baseline/0.3.0/` holds what 0.3.0 published, and a test fails when a
+  released field is removed, retyped or newly required, or a closed set loses a value.
+- Schemas `pack-lint`, `fleet`, `fleet-report`, `lab-session`, `lab-inventory`, `lab-report`,
+  `lab-opportunities`, `lab-proposal`, `lab-proposal-list`, `lab-evaluation`, `lab-review`,
+  `perf-report`, `perf-experiment`, `perf-experiment-result`, `run-log-record`, `resource-list`,
+  `schema-index`.
 
 ### Changed
 
@@ -65,11 +86,34 @@ keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile 
   `pack add`, `save` and `rollback` take turns across processes.
 - A pack is read strictly: a file that cannot be read (a link, a special file, an unknown path, over
   2 MiB, not UTF-8 text, executable) is refused by name instead of left out.
-- `forjen pack lint`, calibrated on a real engineering pack: a value in the shape of a credential is an
-  error, a secret's name beside a path or a word a warning; a pointer to `scripts/x` is the skill's own
-  only when the skill has that directory.
-- Retirement is proposed only over sessions that had the skill available, never for a `critical` skill,
-  and says that not invoked is not useless.
+- **No credential crosses a pack, whether or not anyone lints it.** `pack add`, `update` (and so
+  `fleet apply`) and `lab publish` refuse a value in the shape of a credential, by file and line, never
+  showing it. A doubt is a credential. In code files an unquoted value is an expression; a quoted string
+  joined with `+` and a CSS custom property are not values. `pack lint` reports the same errors and no
+  longer warns about names.
+- A pointer is a skill's own only where the skill keeps the directory it is in (`scripts/x`,
+  `assets/client/x.jpg`).
+- A joiner inside an emoji sequence is not hidden text; a finding about a hidden character names its
+  remedy (a longer fence instead of a zero-width space, `\uFEFF` instead of a literal mark).
+- Rules are written to `.claude/rules/` once, also when Codex is the only agent, and FORJEN's block in
+  `AGENTS.md` sends an agent that reads no rules of its own to them.
+- Retirement is proposed only over sessions **observed** at their start to have the skill **from its own
+  pack**, when no session read invoked it, never for a `critical` skill, and says that not invoked is not
+  useless. An inferred availability is never evidence for it.
+- `lab opportunities --json` and `lab proposals --json` print versioned documents, not bare arrays.
+
+### Security
+
+- **A publication publishes only what was approved.** `lab publish` checks the review against the
+  digest the proposal recorded when it was written, its proposal, its reviewer (not the author, known by a
+  terminal or the evaluation's fingerprint), and an evaluation judged again now whose digest, candidate,
+  verdict (`pass`) and level are the ones approved and enough for the change. A review forged or edited
+  by hand, over a failed evaluation or any other, is refused. The limit under one operating-system
+  identity is in [limitations.md](docs/limitations.md#improvement-lab).
+- **A publication is whole.** One at a time per machine (a lock), the candidate read once and checked
+  against the evaluation, a journal of every file's state before and after, each file replaced
+  atomically and the result checked and validated again. An interrupted publication is completed by the
+  next `publish` if nothing else touched its files, and refused, naming the file, if something did.
 
 ### Fixed
 

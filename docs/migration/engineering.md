@@ -15,8 +15,9 @@ keeps what is its own.
 | --- | --- | --- |
 | `policy/capabilities.json`, kinds `skill`, `rules`, `command` (`capabilities.py`) | A pack's source directory: `pack.toml` entries `[skills.<name>]`, `[rules.<name>]`, `[commands.<name>]` | `consumers` → `consumers`; `requires_tags` → `requires`; `excludes_tags` → `excludes`; `status` (`active`, `under-review`, `retired`) the same; `owner`, `decision` the same. A contradiction is an error in both. |
 | `budgets` (`rules_bytes_per_session`, `skill_description_chars_per_session`) | `[budgets] rules_bytes`, `description_chars` | Judged per repository by `forjen pack lint --repo R --tags …` and by `lab evaluate`. |
-| `skills/<tag>/<name>/` | `skills/<name>/` with the files beside `SKILL.md` | Skill names are unique across the tag folders today; the tag moves into the entry's `consumers`. |
-| `rules/<tag>/<file>.md` | `rules/<tag>-<file>.md` (`rules/all-10-branching.md` for `_all`) with `[rules.<tag>-<file>] consumers = ["<tag>"]` | The tag folder's `excludes_tags` goes on each of its rules. |
+| `skills/<tag>/<name>/` | `skills/<name>/` with the files beside `SKILL.md` | Skill names are unique across the tag folders today; the tag moves into the entry's `consumers`. Images go under the skill's `assets/`; a script the skill runs is listed in `pack.toml` `executables`. |
+| `distribution.mode = "link"` (a symbolic link into Engineering's checkout) | A copy, at the pack's version | The same files reach the agent. An edit in Engineering reaches repositories with the next pack version (`pack add`, `fleet apply`) instead of at once, and is scanned and versioned on the way. |
+| `rules/<tag>/<file>.md` | `rules/<file>.md` with `[rules.<file>] consumers = ["<tag>"]` (`_all` for every repository), so each rule keeps the file name it has in a repository; two folders holding one name become `rules/<file>-<tag>.md` (today only `56-errors`, of `api` and `admin`) | The tag folder's `excludes_tags` goes on each of its rules. |
 | `commands/<name>.md` | `commands/<name>.md` | Written to `.claude/commands/`. |
 | `catalog.txt` (`repo:tags`) | `fleet.toml` (`[[repo]] path, tags, packs`) and each repository's `[harness] tags` | The profile decides in its repository; the fleet reports where a profile disagrees. |
 | `harness-sync.py` with `harness_lock.py`, `harness_projection.py`, `harness-fingerprint.sh`, `sync-skills.sh`, `sync-rules.sh` | `forjen init` / `update [--worktrees]` (plan, ownership by hash, `forjen.lock`, journal, `forjen rollback`), `forjen fleet status` (`--check` of every repository) and `fleet apply` | A file a person edited is kept and reported, as harness-sync does. |
@@ -49,39 +50,76 @@ keeps what is its own.
 
 ## Checked against Engineering's registry
 
-The table above was checked by converting Engineering's registry, read only, at commit `db1ed340`, with
-a throwaway converter that applies it, and running FORJEN on the result. Nothing in Engineering was
-changed. What was found:
+The table above was checked by converting Engineering's registry, read only, at commit `2c3ea9df`, with
+a converter that applies it ([`engineering/convert.py`](engineering/convert.py)), and running FORJEN on
+the result. Nothing in Engineering was changed; its Python ran with `-I` and without writing bytecode.
 
 - **146 capabilities.** 92 skill entries become 90 skills (two retired entries share a name with
   another, and one name is both retired and active: the active one is kept), 16 rule folders become 25
   rule files, and 1 command. 34 entries are adapters and stay with Engineering: 15 hooks, 9 MCP servers,
   7 tools, 2 plugins, 1 workflow.
-- **`forjen pack add` refuses the pack and names every file it refuses**, which is what a pack is
-  for: it carries data, read and shown to an agent, and nothing hidden or run.
-  - `design-taste-frontend`: 151 images (`jpg`, `png`, `webp`). A pack carries text.
-  - `impeccable`: one executable file. A pack never runs anything.
-  - `break-ui`: a zero-width joiner inside an emoji (`CATALOG.md`, line 26).
-  - `improve-animations`: four zero-width spaces before code fences (`PLAN-TEMPLATE.md`).
-  These four stay with Engineering's installer, or a person removes what FORJEN refuses (for the last
-  two the characters carry no meaning). Relaxing the check for invisible characters is not offered: it
-  is the protection against instructions a reviewer cannot see. That decision is a person's, recorded in
-  `DECISIONS.md`.
-- **Without those four, the pack is added: 181 files.** `forjen pack lint` passes for each of the 21
-  repositories of `catalog.txt` with their tags. The budgets hold: the most rules a repository receives is
-  19,998 of 20,000 bytes (`proxima-admin`, at the limit), the most descriptions 13,525 of 15,000
-  characters.
-- **The lint was calibrated on it.** Two checks reported what was not wrong: a pointer to `scripts/x`
-  in a skill that has no `scripts/` of its own is the repository's, not a missing file of the skill
-  (more than 40 per repository before); and prose that names a secret (`token: lib/tokens.css`,
-  `Authorization: Bearer $TOKEN`) is now a warning. After the independent review a doubt became a
-  credential (only a value that plainly refers to something else is prose); rechecked on the same
-  registry, no line is an error, and twelve warnings per repository remain, each a reference or a sentence.
+- **Every skill is carried, the four the first check refused included**, with nothing relaxed:
+  - `design-taste-frontend`: its 151 images are images under `assets/` (checked by their bytes);
+  - `impeccable`: its script is declared in `executables` and written 0755;
+  - `break-ui`: the joiner inside an emoji (`CATALOG.md`, line 26) joins an emoji and is not hidden text;
+    a joiner anywhere else is still refused;
+  - `improve-animations`: the four zero-width spaces before code fences (`PLAN-TEMPLATE.md`) hid nested
+    fences from the renderer. The converter writes the outer fence longer (```` instead of ```) and drops
+    them: the same rendering, nothing hidden.
+  - `design-taste-frontend/scripts/start.mjs` held a literal byte-order mark inside a regular
+    expression (line 214). The converter writes it as `\uFEFF`: the same expression, nothing invisible.
+  The pack is added whole: **1882 files** (36 MiB).
+- **`forjen pack lint --strict` passes for each of the 20 repositories `harness-sync.py` distributes to,
+  with no finding at any level.** The budgets hold: the most rules a repository receives is 19,998 of
+  20,000 bytes (`proxima-admin`, at the limit), the most descriptions 13,525 of 15,000 characters.
+- **The lint was calibrated on it, without weakening it.** In code files an unquoted value is an
+  expression (`token = await getToken()`), a quoted string joined with `+` is a seam, a CSS custom
+  property (`--t-h1`) is a name: 31 errors in `design-taste-frontend` and `impeccable` were these. A
+  pointer is a skill's own only where the skill keeps the directory it is in: `assets/client/key-art.jpg`
+  in prose about the client's files is not a missing file of the skill.
 
-What the converter must do, as checked: skip retired items' files (a retired entry has none), keep the
-active entry when names repeat, expand each rule folder into `rules/<tag>-<file>.md` with the folder's
-`consumers` and `excludes` on each rule, carry `origin`, `used_by` and `critical`, and leave every kind
-but `skill`, `rules` and `command` in the registry.
+### Distribution: the same files, byte for byte
+
+For each of the 20 repositories, [`engineering/equivalence.py`](engineering/equivalence.py) takes what
+`harness-sync.py` would write for skills and rules (its own planner, in memory, as `--plan` does; a linked
+skill read through its link) and what `forjen init` writes with the pack and the repository's tags, in two
+empty scratch repositories, and compares paths, bytes and the executable bit under `.claude/skills`,
+`.agents/skills`, `.claude/rules` and `.claude/commands`.
+
+| Repository | Files | Normalized | Renamed | Linked by Engineering |
+| --- | ---: | ---: | ---: | ---: |
+| `proxima-admin` | 299 | 2 | 1 | 20 |
+| `proxima-api` | 148 | 0 | 1 | 5 |
+| `proxima-app` | 250 | 2 | 0 | 16 |
+| `proxima-auth` | 259 | 2 | 0 | 20 |
+| `proxima-brain` | 56 | 0 | 0 | 5 |
+| `proxima-builder-v2` | 259 | 2 | 0 | 20 |
+| `proxima-catalog` | 105 | 0 | 0 | 5 |
+| `proxima-control` | 85 | 0 | 0 | 5 |
+| `proxima-desktop` | 235 | 2 | 0 | 20 |
+| `proxima-engineering` | 3557 | 4 | 0 | 21 |
+| `proxima-growth` | 56 | 0 | 0 | 5 |
+| `proxima-hub` | 261 | 2 | 0 | 20 |
+| `proxima-infra` | 87 | 0 | 0 | 5 |
+| `proxima-intelligence-v2` | 127 | 0 | 0 | 5 |
+| `proxima-pos` | 263 | 2 | 0 | 20 |
+| `proxima-rag-api` | 114 | 0 | 0 | 5 |
+| `proxima-runtime` | 88 | 0 | 0 | 5 |
+| `proxima-storefront-v2` | 3526 | 4 | 0 | 21 |
+| `proxima-studio` | 148 | 0 | 0 | 5 |
+| `proxima-website` | 3518 | 4 | 0 | 21 |
+
+13,441 files in all. **No file is missing on either side, no other file differs in a byte, no
+executable bit differs.** The differences, all expected:
+
+- *Normalized*: `improve-animations/PLAN-TEMPLATE.md` and `design-taste-frontend/scripts/start.mjs`
+  (one copy for each agent), as above.
+- *Renamed*: `.claude/rules/56-errors.md` is `56-errors-api.md` or `56-errors-admin.md`, same bytes.
+- *Linked*: where Engineering writes a symbolic link into its checkout, FORJEN writes the files; what the
+  agent reads is the same.
+
+Codex reads rules in both: Engineering's block in `AGENTS.md` sends it to `.claude/rules/`, and so does
+FORJEN's when the profile installs Codex.
 
 ## Steps
 
@@ -92,8 +130,12 @@ Each step names how it is checked and how it is undone.
 - Phase 4 closed. FORJEN 0.4.0 (the release that contains this change), installed on the machines and
   **pinned in CI first**. FORJEN 0.3.0 refuses a profile with `[harness] tags` and a pack with entries it
   does not know: raising the pin before any profile gains tags is what keeps CI from failing.
-- A person decides, in `DECISIONS.md`, what happens to the four skills FORJEN refuses (above).
-- Undo: lower the pin. Nothing else has changed yet.
+- Three one-line changes in Engineering's sources, so that the converter normalizes nothing: the outer
+  fence of `improve-animations/PLAN-TEMPLATE.md` written ```` (and its zero-width spaces dropped),
+  `\uFEFF` instead of the literal mark in `design-taste-frontend/scripts/start.mjs`, and the script of
+  `impeccable` listed among the pack's `executables` by the converter. Each is checked by rerunning
+  `equivalence.py`: the *normalized* column goes to zero.
+- Undo: lower the pin, revert the three lines. Nothing else has changed yet.
 
 ### 1. The pack, in shadow
 
@@ -101,10 +143,10 @@ Each step names how it is checked and how it is undone.
   Engineering, applying the table above; run once, then the pack is maintained by hand). Retired entries
   stay as `status = "retired"` without files; `under-review` ones keep their files and are not
   distributed.
-- Check: `forjen pack lint packs/engineering --repo <r> --tags <tags> --strict` for every line of
-  `catalog.txt`, and for each repository the files `forjen pack lint --json` selects (`selected`) are the
-  files `harness-sync.py` projects for it. No difference is accepted; each one is a mistake in the converter or
-  in the registry.
+- Check: `forjen pack lint packs/engineering --repo <r> --tags <tags> --strict` for every repository
+  `harness-sync.py` distributes to, and `equivalence.py` over all of them: the same paths, bytes and
+  modes. No difference is accepted besides the rename of `56-errors` and linked skills becoming copies;
+  any other is a mistake in the converter or in the registry.
 - Undo: delete the branch.
 
 ### 2. The lab, observing
@@ -168,8 +210,10 @@ from the profiles (the fleet manifest names every repository that has them), put
 
 ## Pending, on Engineering's side
 
-- The converter from `capabilities.json` and the tag folders to `packs/engineering/` (step 1), following
-  the rules checked above.
-- The decision on the four skills FORJEN refuses.
+- The converter from `capabilities.json` and the tag folders to `packs/engineering/` (step 1), owned by
+  Engineering; [`engineering/convert.py`](engineering/convert.py) is the one used for the check above.
+- The three one-line source changes of step 0.
+- Whether skills under active development keep a link: FORJEN copies; a team that wants an edit to reach
+  repositories at once publishes a pack version for it.
 - Suites written from `bench-capabilities.py`'s cases, reviewed by a person (step 2).
 - Removing the scripts (step 6), and the decision record for each step in `DECISIONS.md`.

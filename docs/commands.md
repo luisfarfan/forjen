@@ -339,17 +339,23 @@ See [harness.md](harness.md#packs). `lint` exits `1` on an error (with `--strict
 
 See [harness.md](harness.md#versions-and-fleets). `status --json` prints the `fleet-report` document.
 
-## `forjen lab ingest|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen lab ingest|snapshot|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
-See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`
-and `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`); the
-store keeps `lab-session`, `lab-proposal`, `lab-evaluation` and `lab-review` documents. `evaluate` exits
+See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,
+`experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
+`opportunities --json` the `lab-opportunities` and `proposals --json` the `lab-proposal-list`; the store
+keeps `lab-session`, `lab-inventory`, `lab-proposal`, `lab-evaluation` and `lab-review` documents.
+`snapshot [--agent claude|codex]` records what a session can use from the JSON a session-start hook
+gets on stdin (FORJEN's own hook already does it); it never fails and does nothing where the lab is not
+in use. `evaluate` exits
 `0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs, and
 `extend` when the program waits for answers (`--resume DIR` goes on).
 
-## `forjen schema [NAME]`
+## `forjen schema [NAME] [--json]`
 
-Prints a JSON Schema. Without a name, the list. See [contracts.md](contracts.md).
+Prints a JSON Schema. Without a name, the list; with `--json`, the `schema-index`: FORJEN's version, each
+document with its version and the digest of its schema, and which command prints which. See
+[contracts.md](contracts.md).
 
 ## Machine configuration
 
