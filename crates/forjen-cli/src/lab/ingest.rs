@@ -104,7 +104,17 @@ struct Tally {
 
 fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
     let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
-    let repo_of = |cwd: &str| cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone();
+    // With an organization active, a session of a repository whose profile does not name it is not kept.
+    let foreign: RefCell<std::collections::BTreeSet<String>> = RefCell::default();
+    let repo_of = |cwd: &str| {
+        if let Some(active) = crate::context::organization() {
+            let named = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
+            if named.as_deref() != Some(active) {
+                foreign.borrow_mut().insert(collect::digest(cwd));
+            }
+        }
+        cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone()
+    };
     let homes = super::available::Homes { claude: args.claude_dir.clone(), codex: args.codex_dir.clone() };
     let looked: RefCell<BTreeMap<(String, String), Option<collect::Available>>> = RefCell::default();
     // What a session had when it started, when that was recorded; otherwise what is there now, inferred.
@@ -141,6 +151,7 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
             s.machine.clone_from(&machine);
             s
         });
+        let session = session.filter(|s| !foreign.borrow().contains(&s.worktree));
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;

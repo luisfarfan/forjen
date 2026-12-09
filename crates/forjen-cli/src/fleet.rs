@@ -78,6 +78,11 @@ fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoR
         Ok(None) => return unable(&expected.path, name, "no profile: FORJEN is not installed there".into()),
         Err(why) => return unable(&expected.path, name, why),
     };
+    if let (Some(active), Some(theirs)) = (crate::context::organization(), &profile.harness.org)
+        && active != theirs
+    {
+        return unable(&expected.path, name, format!("its profile names the organization {theirs}, not {active}: left alone"));
+    }
     let (plan, packs) = match (harness::drift(&ctx), packs(&ctx, &profile.harness.packs)) {
         (Ok(plan), Ok(packs)) => (plan, packs),
         (Err(why), _) | (_, Err(why)) => return unable(&expected.path, name, why),

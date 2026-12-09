@@ -722,6 +722,7 @@ fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
     let ctx = context::Ctx::locate(dir)?;
+    context::activate(&ctx)?;
     match cli.command {
         Command::Check { fresh, head, coverage, json } => {
             commands::check(&ctx, json, fresh, &commands::Reading { head: head.as_deref(), coverage: coverage.as_deref() })

@@ -168,8 +168,53 @@ pub fn queue() -> Result<forjen_engine::authority::Authority, String> {
     forjen_engine::authority::resolve()
 }
 
-/// State of this user alone: trust decisions and local packs.
-pub fn home() -> PathBuf {
+static ORGANIZATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// The organization this command works for, once `activate` has run: none, or one name.
+pub fn organization() -> Option<&'static str> {
+    ORGANIZATION.get().and_then(|org| org.as_deref())
+}
+
+/// The organization a repository's profile names, if any. A profile that cannot be read names none.
+pub fn profile_org(ctx: &Ctx) -> Option<String> {
+    ctx.profile().ok().flatten().and_then(|p| p.harness.org)
+}
+
+/// Where the active organization comes from (D3): `FORJEN_ORG`, the current repository's profile
+/// `[harness] org`, the harness root's `harness.toml`. Two that disagree are `Err`: nothing is judged.
+pub fn resolve_organization(ctx: &Ctx) -> Result<Option<String>, String> {
+    let mut named: Vec<(&str, String)> = Vec::new();
+    if let Some(value) = std::env::var_os("FORJEN_ORG") {
+        let value = value.to_string_lossy().into_owned();
+        forjen_contract::harness::check_org("FORJEN_ORG", &value)?;
+        named.push(("FORJEN_ORG", value));
+    }
+    if let Some(org) = profile_org(ctx) {
+        named.push((PROFILE_FILE, org));
+    }
+    if let Some(text) = forjen_static::safe::read_text(&ctx.root, "harness.toml", forjen_static::safe::MAX_FILE_BYTES) {
+        let manifest = forjen_contract::harness::HarnessManifest::from_toml(&text).map_err(|e| format!("harness.toml: {e}"))?;
+        named.push(("harness.toml", manifest.org));
+    }
+    if let Some((first_source, first)) = named.first()
+        && let Some((source, other)) = named.iter().find(|(_, org)| org != first)
+    {
+        return Err(format!(
+            "{first_source} names the organization {first} and {source} names {other}: one command works for one organization. Nothing was read or written"
+        ));
+    }
+    Ok(named.into_iter().next().map(|(_, org)| org))
+}
+
+/// Resolves and fixes the active organization for the rest of the process.
+pub fn activate(ctx: &Ctx) -> Result<(), String> {
+    let org = resolve_organization(ctx)?;
+    let _ = ORGANIZATION.set(org);
+    Ok(())
+}
+
+/// State of this user alone, before any organization.
+pub fn machine_home() -> PathBuf {
     if let Some(dir) = std::env::var_os("FORJEN_HOME") {
         return PathBuf::from(dir);
     }
@@ -178,6 +223,15 @@ pub fn home() -> PathBuf {
     }
     let user = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     user.join(".local").join("state").join("forjen")
+}
+
+/// State of this user alone: trust decisions, local packs, pack history and the lab. With an organization
+/// active it is that organization's namespace, `orgs/<org>/`: nothing is read from or copied to another.
+pub fn home() -> PathBuf {
+    match organization() {
+        Some(org) => machine_home().join("orgs").join(org),
+        None => machine_home(),
+    }
 }
 
 fn epoch() -> u64 {
