@@ -102,6 +102,12 @@ struct Tally {
     unreadable: usize,
 }
 
+/// With an organization active, a session of another organization's repository, or one that recorded no
+/// repository at all, is not this organization's: left out, and not counted as unreadable.
+fn not_this_organizations(session: Option<&Session>, foreign: &std::collections::BTreeSet<String>) -> bool {
+    crate::context::organization().is_some() && session.is_some_and(|s| s.worktree.is_empty() || foreign.contains(&s.worktree))
+}
+
 fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
     let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
     // With an organization active, a session of a repository whose profile does not name it is not kept.
@@ -151,11 +157,7 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
             s.machine.clone_from(&machine);
             s
         });
-        // With an organization active, a session of another organization's repository, or one that
-        // recorded no repository at all, is not this organization's: left out, and not unreadable.
-        if crate::context::organization().is_some()
-            && session.as_ref().is_some_and(|s| s.worktree.is_empty() || foreign.borrow().contains(&s.worktree))
-        {
+        if not_this_organizations(session.as_ref(), &foreign.borrow()) {
             continue;
         }
         match session.and_then(|s| super::clean(s, &mut redactor)) {
