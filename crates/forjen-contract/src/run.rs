@@ -213,6 +213,9 @@ pub struct Usage {
     /// How long the machine was under critical memory pressure while it ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure_seconds: Option<f64>,
+    /// The least free disk the machine had while it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_host_disk_free_mb: Option<u64>,
     /// What could not be measured on this platform, said once.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmeasured: Vec<String>,
@@ -318,6 +321,9 @@ pub struct Sample {
     /// Share of the last seconds some task waited for memory (Linux), or the pressure level (macOS).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<f64>,
+    /// Free space on the disk FORJEN keeps its data on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_disk_free_mb: Option<u64>,
 }
 
 /// What a resource occupies now, by what it occupies it in. The three are different things and are never
@@ -665,4 +671,14 @@ mod tests {
         assert_eq!(FailureClass::parse("oom-confirmed"), Some(FailureClass::OomConfirmed));
         assert_eq!(RunState::parse("done"), None);
     }
+}
+
+/// One line of `forjen runs logs --json`: what a run wrote, as it was kept.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+pub struct LogRecord {
+    /// Milliseconds since the run started.
+    pub ms: u64,
+    /// `stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.
+    pub stream: String,
+    pub text: String,
 }

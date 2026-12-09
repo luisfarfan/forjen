@@ -1,0 +1,57 @@
+{
+  "$defs": {
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "license": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "source"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`pack.toml`.",
+  "properties": {
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "license": {
+      "description": "SPDX identifier of the pack's contents.",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "provenance": {
+      "default": [],
+      "description": "Where the knowledge comes from: nothing enters a pack without provenance.",
+      "items": {
+        "$ref": "#/$defs/Provenance"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "license"
+  ],
+  "title": "PackManifest",
+  "type": "object"
+}

@@ -87,6 +87,157 @@ impl Redactor {
     }
 }
 
+/// What a line that would be masked holds, for text people wrote (a pack, a guide) rather than output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Anything that may be a credential: a known token format, a key block, a password in a URL, a value
+    /// the environment holds as a secret, or any value beside a secret's name that is not plainly a
+    /// reference to one.
+    Credential,
+    /// A secret's name beside what is plainly not a secret: a variable, a placeholder, a path or a file
+    /// name, a type.
+    Named,
+}
+
+impl Redactor {
+    /// What the line holds that `line` would mask, if anything. Prose names secrets often; a value is
+    /// taken for prose only when it plainly refers to something else, so a doubt is a credential.
+    pub fn shape(&mut self, stream: usize, line: &str) -> Option<Shape> {
+        self.shape_in(stream, line, false)
+    }
+
+    /// `shape` of a line of source code (`code`): there a credential is written between quotes, so a value
+    /// without them is an expression (`token = tokens[0]`, `TOKEN = window.TOKEN`), never one.
+    pub fn shape_in(&mut self, stream: usize, line: &str, code: bool) -> Option<Shape> {
+        if self.line(stream, line) == line {
+            return None;
+        }
+        let named = &self.keep_name[..KEEP_NAME.len() - 1];
+        let credential = line.contains(KEY_OPENS.0)
+            || self.literals.iter().any(|literal| line.contains(literal.as_str()))
+            || self.whole.iter().any(|pattern| pattern.is_match(line))
+            || self.keep_name[KEEP_NAME.len() - 1].is_match(line)
+            || named.iter().any(|pattern| {
+                pattern.captures_iter(line).any(|found| {
+                    let whole = found.get(0).expect("a match");
+                    let value = whole.as_str().strip_prefix(&found[1]).unwrap_or(whole.as_str()).trim();
+                    // An expression is code, not the inside of a string: `"host=db password=…"` holds a value.
+                    let at = whole.start() + found[1].len();
+                    let expression = code && !value.starts_with(['"', '\'']) && !in_string(&line[..at]);
+                    !expression
+                        && !seam(&line[..at], value)
+                        && !reference(whole.as_str(), &found[1])
+                        && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
+                })
+            });
+        Some(if credential { Shape::Credential } else { Shape::Named })
+    }
+}
+
+/// A lowercase word that a sentence goes on after (`secrets: deliver its path`): prose, in any language.
+/// A word with a digit, a capital or a sign is not taken for prose.
+fn sentence(matched: &str, name: &str, rest: &str) -> bool {
+    let value = matched.strip_prefix(name).unwrap_or(matched).trim();
+    let next = rest.split_whitespace().next().unwrap_or("");
+    rest.starts_with(char::is_whitespace)
+        && !value.is_empty()
+        && value.chars().all(|c| c.is_alphabetic() && c.is_lowercase())
+        && next.chars().next().is_some_and(char::is_alphabetic)
+}
+
+/// Words that stand for a value's type or for no value at all.
+const NOT_VALUES: &[&str] = &[
+    "string",
+    "str",
+    "int",
+    "integer",
+    "number",
+    "bool",
+    "boolean",
+    "null",
+    "none",
+    "nil",
+    "true",
+    "false",
+    "required",
+    "optional",
+    "redacted",
+    "[redacted]",
+    "secret",
+    "token",
+    "password",
+];
+
+/// A value that plainly refers to a secret instead of being one: a variable (`$TOKEN`, `${{ secrets.X }}`),
+/// a placeholder (`<token>`, `{{ token }}`, `...`, `***`), code in backticks, a path (`lib/tokens.css`,
+/// `./key.pem`, `~/.netrc`), a file name (`token.txt`), or a type (`string`).
+fn reference(matched: &str, name: &str) -> bool {
+    let raw = matched.strip_prefix(name).unwrap_or(matched).trim();
+    let value = raw.trim_matches(|c| c == '"' || c == '\'');
+    value.chars().count() < 4 || templated(value) || masked(value) || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str()) || file_like(value)
+}
+
+/// Whether what comes next on a line of code is inside a string literal: an odd number of one kind of
+/// quote before it, none of them escaped.
+fn in_string(before: &str) -> bool {
+    let mut open: Option<char> = None;
+    let mut escaped = false;
+    for c in before.chars() {
+        match (open, c) {
+            (_, '\\') if !escaped => {
+                escaped = true;
+                continue;
+            }
+            (Some(q), c) if c == q && !escaped => open = None,
+            (None, '"' | '\'' | '`') => open = Some(c),
+            _ => {}
+        }
+        escaped = false;
+    }
+    open.is_some()
+}
+
+/// The seam of a string built in code: `'?token=' + TOKEN + '&'`. What looks like a quoted value begins
+/// with the quote that closes a string opened before it, and goes on with `+`: code, not a value. A value
+/// that merely starts with `+` (`"+Q9…"`) opens its own string, and is a value.
+fn seam(before: &str, value: &str) -> bool {
+    value.starts_with(['"', '\'']) && in_string(before) && value[1..].trim_start().starts_with('+')
+}
+
+/// Code, a variable, a placeholder, a template or a CSS custom property (`--t-h1`) stands where the
+/// value would be.
+fn templated(value: &str) -> bool {
+    const MARKS: &[&str] = &["`", "${", "{{"];
+    // `--t-h1`, `--color-primary`: lowercase segments joined by dashes, as CSS names its properties.
+    let first = value.split_whitespace().next().unwrap_or("");
+    let custom_property = first.strip_prefix("--").is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_lowercase())
+            && rest.contains('-')
+            && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    });
+    value.starts_with('$') || value.starts_with('<') || custom_property || MARKS.iter().any(|m| value.contains(m))
+}
+
+/// A value already hidden: dots, stars, `x`s and dashes.
+fn masked(value: &str) -> bool {
+    value.chars().all(|c| matches!(c, '.' | '*' | 'x' | 'X' | '-' | '_'))
+}
+
+/// A path, or a file's name with one extension (`token.txt`).
+fn file_like(value: &str) -> bool {
+    let extension = |text: &str| {
+        text.rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    if ["/", "./", "~/"].iter().any(|start| value.starts_with(start)) {
+        return true;
+    }
+    if value.contains('/') {
+        return extension(value);
+    }
+    extension(value) && value.matches('.').count() == 1
+}
+
 /// Keeps the first group (what names the secret) and a closing `@` when the pattern captured one.
 fn mask_after_name(found: &regex::Captures<'_>) -> String {
     let closing = found.get(2).map(|m| m.as_str()).filter(|text| *text == "@").unwrap_or("");
@@ -96,6 +247,69 @@ fn mask_after_name(found: &regex::Captures<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prose_that_names_a_secret_is_told_from_a_credential() {
+        let mut r = Redactor::new(&[], std::iter::empty());
+        // Values are built here so that no line of this file is itself in the shape of a credential.
+        let random = "9f8e7d6c".repeat(3);
+        assert_eq!(r.shape(0, "plain text"), None);
+        for prose in [
+            "the tokens live in token: `lib/tokens.css`",
+            "send Authorization: Bearer $TOKEN",
+            "password: <your password>",
+            "secret_file: ./keys/deploy.pem",
+            "token: token.txt",
+            "password: string",
+            "tokens: ninguno de color se escribe a mano",
+        ] {
+            assert_eq!(r.shape(0, prose), Some(Shape::Named), "{prose}");
+        }
+        let slashed = format!("{}/{}/{}", "wJalrXUtnFEMI", "K7MDENG", "bPxRfiCYEXAMPLEKEY");
+        for held in [
+            format!("{} = {random}", "api_key"),
+            format!("Authorization: Bearer {random}"),
+            format!("Authorization: Bearer {}.{}", "ya29", "a0AfH6SMB"),
+            format!("{} = {slashed}", "aws_secret_access_key"),
+            format!("{} = {}", "password", "S3cr3tPassw0rd!"),
+            format!("{}: {}", "password", "correct-horse"),
+            format!("{}: {}", "password", "hunter"),
+            format!("postgres://app:{}@db:5432/app", "pw"),
+            format!("key {}{}", "gh", "p_".to_string() + &"a".repeat(24)),
+        ] {
+            assert_eq!(r.shape(0, &held), Some(Shape::Credential), "a doubt is a credential");
+        }
+        // In source code a credential is written between quotes: a value without them is an expression.
+        // The seam of a string built in code, a CSS custom property and a value too short to be one are
+        // not credentials anywhere.
+        for code in ["const TOKEN = window.__APP_TOKEN__;", "const token = tokens[0];", "out.tokens = [...new Set(found)];"] {
+            assert_eq!(r.shape_in(0, code, true), Some(Shape::Named), "{code}");
+            assert_eq!(r.shape_in(0, code, false), Some(Shape::Credential), "outside code the same line is a doubt: {code}");
+        }
+        for anywhere in [
+            "fetch('/status?token=' + TOKEN + '&path=' + file)",
+            "fetch('http://localhost:' + PORT + '/status?token=' + TOKEN, { cache: 'no-store' })",
+            "\"token\": \"--t-h1 (place: 48 / 32)\",",
+            "const token = '{' + entry.expr + '}';",
+        ] {
+            assert_eq!(r.shape(0, anywhere), Some(Shape::Named), "{anywhere}");
+        }
+        assert_eq!(r.shape_in(0, &format!("const {} = '{random}';", "apiKey"), true), Some(Shape::Credential), "quoted in code, still one");
+        assert_eq!(r.shape_in(0, &format!("{} = {random}", "API_KEY"), false), Some(Shape::Credential), "an env file is not code");
+        // Inside a string a value is a value, in code too: a connection string, a URL, a header.
+        for inside in [
+            format!("conn = \"host=db {}={random}\"", "password"),
+            format!("url = \"https://x.test/?{}={random}\"", "token"),
+            format!("headers = [\"{}: Bearer {random}\"]", "Authorization"),
+        ] {
+            assert_eq!(r.shape_in(0, &inside, true), Some(Shape::Credential), "{inside}");
+        }
+        assert_eq!(r.shape_in(0, "const headers = {\"token\": getToken()};", true), Some(Shape::Named), "a key in quotes, an expression after");
+        // Only the seam of a joined string is exempt, and only a CSS name in segments.
+        for value in [format!("+{random}"), format!("{random}+"), "--hunter2x".to_string()] {
+            assert_eq!(r.shape(0, &format!("{} = \"{value}\"", "api_key")), Some(Shape::Credential), "{value}");
+        }
+    }
 
     fn redactor() -> Redactor {
         let env = vec![

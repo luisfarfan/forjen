@@ -5,18 +5,27 @@
 //! types, and external consumers read the JSON they serialize to.
 
 pub mod analysis;
+pub mod compat;
 pub mod evidence;
 pub mod exec;
 pub mod finding;
+pub mod fleet;
+pub mod index;
+pub mod lab;
 pub mod lock;
 pub mod mutation;
 pub mod pack;
+pub mod perf;
 pub mod profile;
 pub mod report;
 pub mod run;
 
 /// Version of the on-disk and JSON contracts. A reader refuses a newer schema instead of guessing.
 pub const SCHEMA: u32 = 1;
+
+pub(crate) fn schema_version() -> u32 {
+    SCHEMA
+}
 
 /// Process exit codes shared by every command that judges something.
 pub mod exit {
@@ -67,6 +76,23 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("engine-reservations", text::<run::Reservations>()),
         ("engine-operation", text::<run::Operation>()),
         ("external-run", text::<run::ExternalRun>()),
+        ("run-log-record", text::<run::LogRecord>()),
+        ("resource-list", text::<Vec<run::ResourceView>>()),
+        ("pack-lint", text::<pack::LintReport>()),
+        ("fleet", text::<fleet::Fleet>()),
+        ("fleet-report", text::<fleet::FleetReport>()),
+        ("lab-session", text::<lab::Session>()),
+        ("lab-report", text::<lab::LabReport>()),
+        ("lab-proposal", text::<lab::Proposal>()),
+        ("lab-evaluation", text::<lab::Evaluation>()),
+        ("lab-review", text::<lab::Review>()),
+        ("lab-inventory", text::<lab::Inventory>()),
+        ("lab-opportunities", text::<lab::OpportunityList>()),
+        ("lab-proposal-list", text::<lab::ProposalList>()),
+        ("perf-report", text::<perf::PerfReport>()),
+        ("perf-experiment", text::<perf::Experiment>()),
+        ("perf-experiment-result", text::<perf::ExperimentResult>()),
+        ("schema-index", text::<index::SchemaIndex>()),
     ]
 }
 
@@ -90,5 +116,31 @@ mod schema_tests {
                 file.display()
             );
         }
+    }
+
+    /// Every released version's schemas, frozen in `schemas/baseline/<version>/`, are still read the same
+    /// way: what changed since only added. A document no version published yet is not held to anything.
+    #[test]
+    fn released_contracts_stayed_additive() {
+        let current: std::collections::BTreeMap<&str, String> = super::schemas().into_iter().collect();
+        let baselines = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/baseline");
+        let mut read = 0;
+        let mut broken = Vec::new();
+        for version in std::fs::read_dir(&baselines).unwrap().flatten() {
+            for file in std::fs::read_dir(version.path()).unwrap().flatten() {
+                let name = file.file_name().to_string_lossy().trim_end_matches(&format!(".v{}.json", super::SCHEMA)).to_string();
+                let old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file.path()).unwrap()).unwrap();
+                let Some(now) = current.get(name.as_str()) else {
+                    broken.push(format!("{}: {name} is gone", version.file_name().to_string_lossy()));
+                    continue;
+                };
+                let new: serde_json::Value = serde_json::from_str(now).unwrap();
+                let release = version.file_name().to_string_lossy().into_owned();
+                broken.extend(super::compat::breaks(&old, &new).into_iter().map(|b| format!("{release} {name}: {b}")));
+                read += 1;
+            }
+        }
+        assert!(read >= 19, "the baselines were not found");
+        assert!(broken.is_empty(), "a released contract changed in a way that breaks its readers:\n{}", broken.join("\n"));
     }
 }

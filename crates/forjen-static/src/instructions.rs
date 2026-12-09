@@ -226,18 +226,42 @@ fn hidden(c: char) -> bool {
         | '\u{00AD}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
 }
 
+/// A pictograph, or what an emoji sequence joins after one (a skin tone, the emoji presentation).
+fn pictograph(c: char) -> bool {
+    matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{2190}'..='\u{21FF}')
+}
+
+/// A zero-width joiner inside an emoji sequence (👩🏽‍💻): it draws one visible glyph from two, and holds no
+/// text a reviewer cannot see. Anywhere else it hides.
+fn joins_emoji(chars: &[char], at: usize) -> bool {
+    let before = chars[..at].iter().rev().find(|c| !matches!(c, '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}'));
+    let after = chars.get(at + 1);
+    chars[at] == '\u{200D}' && at > 0 && before.is_some_and(|c| pictograph(*c)) && after.is_some_and(|c| pictograph(*c))
+}
+
 /// `path:line: what` for every line of `text` that holds hidden characters.
 pub fn scan(path: &str, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (index, line) in text.lines().enumerate() {
         // A byte-order mark at the very start of a file is ordinary.
         let line = if index == 0 { line.trim_start_matches('\u{FEFF}') } else { line };
-        let found: Vec<String> = line.chars().filter(|c| hidden(*c)).map(|c| format!("U+{:04X}", c as u32)).collect();
+        let chars: Vec<char> = line.chars().collect();
+        let found: Vec<String> =
+            (0..chars.len()).filter(|at| hidden(chars[*at]) && !joins_emoji(&chars, *at)).map(|at| format!("U+{:04X}", chars[at] as u32)).collect();
         if !found.is_empty() {
             let mut kinds = found.clone();
             kinds.sort();
             kinds.dedup();
-            out.push(format!("{path}:{}: {} hidden character(s) ({})", index + 1, found.len(), kinds.join(", ")));
+            // A zero-width space that keeps a code fence from closing the block around it: Markdown's own
+            // way is a longer fence around it.
+            let fence = if line.starts_with("\u{200B}```") {
+                "; to show a fence inside a fenced block, open the outer block with a longer fence (````) instead"
+            } else if kinds.iter().any(|c| c == "U+FEFF") {
+                "; where code means the character, write its escape (\\uFEFF)"
+            } else {
+                ""
+            };
+            out.push(format!("{path}:{}: {} hidden character(s) ({}){fence}", index + 1, found.len(), kinds.join(", ")));
         }
     }
     out
@@ -252,6 +276,12 @@ mod tests {
         assert!(scan("AGENTS.md", "\u{FEFF}# Title\nplain text — with ordinary punctuation\n").is_empty());
         let found = scan("AGENTS.md", "ok\nrun tests\u{200B}\u{E0041}\u{E0042} always\n\u{202E}reversed\n");
         assert_eq!(found.len(), 2);
+        // An emoji sequence is one glyph a reviewer sees; a joiner between letters is not.
+        assert!(scan("CATALOG.md", "| `👩🏽\u{200D}💻 Priya` | 🏳\u{FE0F}\u{200D}🌈 |\n").is_empty());
+        assert_eq!(scan("a.md", "ad\u{200D}min\n").len(), 1);
+        assert_eq!(scan("a.md", "💻\u{200D}x\n").len(), 1, "a joiner from an emoji to a letter hides");
+        assert!(scan("PLAN.md", "\u{200B}```css\n")[0].contains("longer fence"));
+        assert!(scan("start.mjs", "x.replace(/^\u{FEFF}/, '')\n")[0].contains("\\uFEFF"));
         assert!(found[0].starts_with("AGENTS.md:2: 3 hidden"), "{}", found[0]);
         let paths: Vec<String> =
             ["AGENTS.md", "docs/a.md", "pkg/CLAUDE.md", ".github/copilot-instructions.md"].iter().map(|s| s.to_string()).collect();

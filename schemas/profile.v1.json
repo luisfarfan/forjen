@@ -411,6 +411,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "tags": {
+          "description": "What this repository is (`backend`, `angular`): the skills and rules of the packs are chosen by it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

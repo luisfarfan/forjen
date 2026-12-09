@@ -312,11 +312,13 @@ impl Supervisor {
             host_swap_mb: host.as_ref().and_then(|h| h.swap_used_mb),
             host_load: host.as_ref().and_then(|h| h.load1),
             pressure: host.as_ref().and_then(|h| h.pressure),
+            host_disk_free_mb: host.as_ref().and_then(|h| h.disk_free_mb),
         };
         self.note_pressure(live, host.as_ref());
         let usage = &mut live.meter.usage;
         usage.min_host_available_mb = [usage.min_host_available_mb, sample.host_available_mb].into_iter().flatten().min();
         usage.max_host_swap_mb = [usage.max_host_swap_mb, sample.host_swap_mb].into_iter().flatten().max();
+        usage.min_host_disk_free_mb = [usage.min_host_disk_free_mb, sample.host_disk_free_mb].into_iter().flatten().min();
         let _ = store::add_sample(conn, self.id(), &sample);
         let members = serde_json::to_string(&live.meter.known).unwrap_or_default();
         let _ = self.set("ended IS NULL", &[("usage", &serde_json::to_string(&live.meter.usage).unwrap_or_default()), ("members", &members)]);

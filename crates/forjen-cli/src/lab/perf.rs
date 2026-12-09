@@ -1,0 +1,241 @@
+//! `forjen lab perf`, `forjen lab experiment`, `forjen lab export` and `forjen lab import`: how the work
+//! uses the machines, read from the runs of the engine's ledger (this machine's and those `forjen runs
+//! import` brought from others, CI's observed runs included) and the sessions the lab keeps (this
+//! machine's and those imported here). It observes; it changes no limit and no pipeline.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::Path;
+
+use forjen_contract::exit;
+use forjen_contract::lab::Session;
+use forjen_contract::perf::{Experiment, ExperimentVerdict, Group, PerfReport};
+use forjen_lab::perf;
+
+use crate::context::VERSION;
+
+fn print_groups(title: &str, groups: &[Group]) {
+    println!("{title}:");
+    for g in groups.iter().take(8) {
+        let key = if g.key.is_empty() { "(none)" } else { &g.key };
+        let mut line = format!(
+            "  {key}: {} run(s), {} failed, queue p50 {:.0}s p95 {:.0}s, run p50 {:.0}s p95 {:.0}s",
+            g.runs, g.failed, g.queue_p50, g.queue_p95, g.run_p50, g.run_p95
+        );
+        if g.oom > 0 {
+            line.push_str(&format!(", {} out of memory", g.oom));
+        }
+        if g.reused > 0 {
+            line.push_str(&format!(", {} reused", g.reused));
+        }
+        if let Some(mb) = g.peak_rss_mb {
+            line.push_str(&format!(", peak {mb} MB"));
+        }
+        if let Some(cpu) = g.cpu_seconds {
+            line.push_str(&format!(", {cpu:.0} cpu-s"));
+        }
+        line.push_str(&storage(g));
+        println!("{line}");
+    }
+}
+
+/// Disk, temporary resources, what was left behind and what reuse saved, where there is any.
+fn storage(g: &Group) -> String {
+    let mut line = String::new();
+    if let Some(mb) = g.min_host_disk_free_mb {
+        line.push_str(&format!(", disk free down to {mb} MB"));
+    }
+    if let Some(mb) = g.resource_disk_mb.filter(|mb| *mb > 0) {
+        line.push_str(&format!(", resources {mb} MB on disk"));
+    }
+    if let Some(mb) = g.resource_tmpfs_mb.filter(|mb| *mb > 0) {
+        line.push_str(&format!(", {mb} MB in tmpfs"));
+    }
+    if g.temp_dirs > 0 {
+        line.push_str(&format!(", {} temporary dir(s)", g.temp_dirs));
+    }
+    if g.cleanup_pending + g.resources_pending > 0 {
+        line.push_str(&format!(", {} left to clean ({} resource(s) not released)", g.cleanup_pending, g.resources_pending));
+    }
+    if g.reused_seconds_saved > 0.0 {
+        line.push_str(&format!(", reuse saved {:.0}s", g.reused_seconds_saved));
+    }
+    line
+}
+
+fn print_correlated(report: &PerfReport) {
+    println!("By repository and branch (branch by digest):");
+    for c in report.correlated.iter().take(10) {
+        println!(
+            "  {} {}: {} session(s) in {} worktree(s) ({:.1}h, {} rebase(s)), {} run(s) ({} failed), {} from CI ({} failed), REIN {} run(s) {} session(s), {} reused ({:.0}s saved)",
+            c.repo,
+            if c.branch.is_empty() { "(none)" } else { &c.branch },
+            c.sessions,
+            c.worktrees,
+            c.session_seconds / 3600.0,
+            c.rebases,
+            c.runs,
+            c.failed,
+            c.ci_runs,
+            c.ci_failed,
+            c.rein_runs,
+            c.rein_sessions,
+            c.reused,
+            c.reused_seconds_saved
+        );
+    }
+}
+
+fn print(report: &PerfReport) {
+    println!(
+        "{} machine(s), from {} to {}. Observed only: nothing here changes a limit or a pipeline.",
+        report.machines.len(),
+        crate::context::stamp(report.from),
+        crate::context::stamp(report.to)
+    );
+    for dimension in perf::RUN_DIMENSIONS {
+        print_groups(&format!("Runs by {dimension}"), &report.runs[*dimension]);
+    }
+    for dimension in perf::SESSION_DIMENSIONS {
+        println!("Sessions by {dimension}:");
+        for g in report.sessions[*dimension].iter().take(8) {
+            let key = if g.key.is_empty() { "(none)" } else { &g.key };
+            println!(
+                "  {key}: {} session(s), {:.1}h, {} verification(s), {} rebase(s) ({:.0}s), {} out of memory",
+                g.sessions,
+                g.seconds / 3600.0,
+                g.verifications,
+                g.rebases,
+                g.rebase_seconds,
+                g.oom
+            );
+        }
+    }
+    print_correlated(report);
+    println!("Critical paths:");
+    for path in &report.critical {
+        let chain: Vec<&str> = path.steps.iter().map(|s| s.label.as_str()).collect();
+        println!("  {} {:.0}s ({:.0}s queued): {}", path.root, path.seconds, path.queued, chain.join(" → "));
+    }
+}
+
+pub fn report(since_days: f64, json: bool) -> Result<i32, String> {
+    let from = forjen_engine::sys::now() - since_days * 86_400.0;
+    let (runs, resources) = (crate::runs::since(from)?, crate::runs::resources_since(from)?);
+    let sessions = super::recent(since_days);
+    let report = perf::report(&runs, &resources, &sessions, VERSION);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    } else {
+        print(&report);
+    }
+    Ok(exit::PASS)
+}
+
+/// Reads an experiment written down before. Too few runs is said, and is no result: exit 126.
+pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let experiment: Experiment = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
+    let result = perf::experiment(&experiment, &runs, VERSION, &forjen_lab::proposal::sha256(&text))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
+    } else {
+        let median = |m: Option<f64>| m.map_or("-".to_string(), |v| format!("{v:.1}"));
+        println!(
+            "{}: {} baseline run(s) (median {}), {} candidate run(s) (median {}), {}: {}",
+            experiment.name,
+            result.baseline_runs,
+            median(result.baseline_median),
+            result.candidate_runs,
+            median(result.candidate_median),
+            experiment.metric,
+            match result.verdict {
+                ExperimentVerdict::InsufficientEvidence =>
+                    format!("insufficient evidence: each side needs {} run(s) that passed", experiment.min_runs),
+                ExperimentVerdict::NoDifference => format!("no difference the runs tell from chance (p = {:.3})", result.p.unwrap_or(1.0)),
+                ExperimentVerdict::Lower => format!("lower with the candidate (p = {:.3})", result.p.unwrap_or(1.0)),
+                ExperimentVerdict::Higher => format!("higher with the candidate (p = {:.3})", result.p.unwrap_or(1.0)),
+            }
+        );
+        let rate = |failed: u32, passed: u32| format!("{failed} of {}", failed + passed);
+        println!(
+            "  failures: baseline {}, candidate {}: {}",
+            rate(result.baseline_failed, result.baseline_runs),
+            rate(result.candidate_failed, result.candidate_runs),
+            match (result.failure_verdict, result.failure_p) {
+                (ExperimentVerdict::InsufficientEvidence, _) | (_, None) => "too few runs to tell".to_string(),
+                (verdict, Some(p)) => format!("{} (p = {p:.3}, Fisher)", verdict_text(verdict)),
+            }
+        );
+        for confounder in &result.confounders {
+            println!("  confounded by {confounder}");
+        }
+    }
+    Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
+}
+
+/// The sessions kept here, one JSON document a line, as they are kept: redacted, numbers and shapes.
+pub fn export(since_days: f64, out: Option<&Path>) -> Result<i32, String> {
+    let mut sessions = super::recent(since_days);
+    // A session kept without its machine (read before machines were recorded, or from the skill log)
+    // was read here.
+    let here = perf::machine(&forjen_engine::sys::hostname());
+    for session in sessions.iter_mut().filter(|s| s.machine.is_empty()) {
+        session.machine.clone_from(&here);
+    }
+    let mut text = String::new();
+    for session in &sessions {
+        text.push_str(&serde_json::to_string(session).map_err(|e| e.to_string())?);
+        text.push('\n');
+    }
+    match out {
+        Some(path) => crate::materialize::write_atomic(path, text.as_bytes())?,
+        None => std::io::stdout().lock().write_all(text.as_bytes()).map_err(|e| e.to_string())?,
+    }
+    eprintln!("forjen: exported {} session(s)", sessions.len());
+    Ok(exit::PASS)
+}
+
+/// Another machine's sessions merged into these. A session already here is kept as it is: importing
+/// twice adds nothing. A session that does not say its machine is refused: it could not be told apart.
+pub fn import(file: &Path) -> Result<i32, String> {
+    let reader = std::io::BufReader::new(std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?);
+    let _turn = super::turn()?;
+    let mut all: BTreeMap<String, Session> = super::sessions();
+    let mut redactor = super::redactor();
+    let (mut added, mut skipped, mut dropped) = (0, 0, 0);
+    for (index, line) in reader.lines().enumerate() {
+        let line = line.map_err(|e| format!("{}: {e}", file.display()))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let session: Session = serde_json::from_str(&line).map_err(|e| format!("{}:{}: {e}", file.display(), index + 1))?;
+        if session.machine.is_empty() {
+            return Err(format!("{}:{}: a session that does not say its machine: refused", file.display(), index + 1));
+        }
+        if all.contains_key(&session.id) {
+            skipped += 1;
+            continue;
+        }
+        // Another machine's data enters through the lab's redaction, as a transcript would.
+        let Some(session) = super::clean(session, &mut redactor) else {
+            dropped += 1;
+            continue;
+        };
+        all.insert(session.id.clone(), session);
+        added += 1;
+    }
+    super::save_sessions(&all)?;
+    println!("imported {added} session(s); {skipped} were already here; {dropped} left out by redaction");
+    Ok(exit::PASS)
+}
+
+fn verdict_text(verdict: ExperimentVerdict) -> &'static str {
+    match verdict {
+        ExperimentVerdict::InsufficientEvidence => "insufficient evidence",
+        ExperimentVerdict::NoDifference => "no difference the runs tell from chance",
+        ExperimentVerdict::Lower => "lower with the candidate",
+        ExperimentVerdict::Higher => "higher with the candidate",
+    }
+}

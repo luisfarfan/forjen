@@ -677,6 +677,15 @@
             "null"
           ]
         },
+        "min_host_disk_free_mb": {
+          "description": "The least free disk the machine had while it ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "peak_processes": {
           "format": "uint32",
           "minimum": 0,

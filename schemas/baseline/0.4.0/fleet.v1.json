@@ -1,0 +1,59 @@
+{
+  "$defs": {
+    "FleetRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "packs": {
+          "description": "The packs its profile should list. Absent: not checked.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The repository's directory, relative to the manifest.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "The tags its profile should declare. Absent: not checked.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`fleet.toml`.",
+  "properties": {
+    "repo": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FleetRepo"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "title": "Fleet",
+  "type": "object"
+}

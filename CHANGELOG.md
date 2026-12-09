@@ -4,7 +4,136 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-09
+
+The improvement lab, and packs that carry what an engineering repository distributes. A pack can now say
+which repositories and agents get each skill, rule and command, keeps its versions, and is checked and
+distributed across a fleet. `forjen lab` reads what agents did from their own transcripts and the
+engine's runs, says where work loses time or fails (measured, or only an association), and proposes
+changes to skills that a person reviews before they are published into a pack's source. Every document
+keeps `schema = 1`; new fields are optional, but FORJEN 0.3.0 refuses a profile or a pack that uses them
+(see "Upgrading").
+
+### Added
+
+- **Packs**: files beside a skill's `SKILL.md` (references, templates, scripts run by hand), commands
+  (`commands/<name>.md`, written to `.claude/commands/`), and per item `[skills.<name>]`,
+  `[rules.<name>]`, `[commands.<name>]` entries: `consumers` (repository names or tags), `requires`,
+  `excludes`, `agents`, `status` (`active`, `under-review`, `retired`), `owner`, `decision`. A pack has an
+  `owner` and `[budgets]` for a session. A contradiction between an entry and a repository's tags is an
+  error, not a silent skip. A profile declares its repository's tags in `[harness] tags`.
+- **`forjen pack lint DIR|NAME [--repo R] [--tags a,b] [--strict] [--json]`**: form of each skill,
+  pointers into a skill's own files that the pack lacks, secrets, budgets for a repository, near
+  duplicates, and the files that repository would receive.
+- **`forjen pack history NAME`** and **`forjen pack rollback NAME [--to VERSION]`**: the versions a
+  machine held, and going back to one.
+- **`forjen fleet status|apply`** over a `fleet.toml`: where each repository stands (pending changes,
+  pack versions, edited files, a profile that disagrees with the fleet) and updating those that lag.
+- **`forjen lab`** (new crate `forjen-lab`): `ingest` (Claude Code and Codex transcripts, and a log of
+  skill uses, read once each within a budget of files and bytes, kept as numbers and command shapes),
+  `analyze` (models, skills, tokens; queue waits, kills for memory, repeated verifications, evidence that
+  could have been reused, rebases, long commands, fixed waits, failing tools, skills associated with
+  trouble), `opportunities`, `propose`, `evaluate` (suites kept outside every pack, replayed answers
+  compared with bootstrap and sign test), `review` (a person, not an agent, not the author), `publish`
+  (into a pack's source, under a new version, never into what is installed), `suite`, and `extend`
+  (SkillOpt-Sleep or SkillLens as optional extensions, run under `forjen run` on copies with only the
+  environment they are given).
+- **The life of a skill, governed.** `forjen lab propose` creates (`--consumers` required, never every
+  repository by default), modifies, consolidates or retires skills, also in a pack's source directory
+  that is not installed (`--source DIR`; `lab suite --new` for a skill no suite covers yet). The proposal carries the
+  entries of `pack.toml` it will write; `publish` writes them in place, comments kept, and the version
+  moves (patch for a change, minor otherwise). Entries gain `origin`, `used_by` and `critical`.
+- **Evaluations that say how much they show.** Levels `structural`, `no-regression` and `improvement`,
+  and the level each kind of change needs; an evaluation pins the digests of the candidate, the whole
+  pack, the suites and the answers it judged (kept beside the proposal). A `secrets` check on every
+  proposal. A review records the level it approved and how the reviewer was known (a terminal, or the
+  fingerprint of the evaluation they read); the author never reviews.
+- **Analytics of skills**: which skills each session had available (name, digest, pack, repository or
+  user), invocations and availability per skill and version, retention (`lab ingest --keep-days`, 180).
+- **`forjen lab perf`**, **`forjen lab experiment FILE`**, **`forjen lab export`** and **`forjen lab
+  import`**: runs and sessions by machine, repository, worktree, requester, namespace and check, critical
+  paths, and experiments read with the rank-sum test that say *insufficient evidence* below their runs.
+- **`forjen lab extend --resume DIR`**: goes on with a SkillOpt-Sleep run that waits for answers.
+- **Images and scripts in a skill.** Images (PNG, JPEG, GIF, WebP, by their bytes and a matching
+  extension) under `skills/<name>/assets/`, written byte for byte, and scripts the pack declares in
+  `pack.toml` `executables` (text starting with `#!`, written 0755). Everything else that is not text, or
+  executable and undeclared, is still refused.
+- **What a session had, recorded when it started.** FORJEN's session-start hook (and `forjen lab
+  snapshot`, for a hook of one's own) records the skills an agent can use, by pack, name, pack version and
+  digest, where the lab is in use. Sessions say whether their availability was `observed` or `inferred`;
+  usage per skill reports its pack and `available_observed`.
+- **Performance**: a run's samples keep the machine's free disk; groups of runs report the least free
+  disk, the storage their resources took (disk and tmpfs), temporary directories, what is left to clean
+  and the time reuse saved; `correlated` puts sessions, worktrees, rebases, local runs, CI's runs and
+  REIN's side by side per repository and branch. Experiments count failures on each side and test them
+  (Fisher's exact test, `failure_verdict`), and list `confounders` (machines, FORJEN versions,
+  repositories, requesters, time).
+- **`forjen schema --json`**: the `schema-index` (each document's version and schema digest, and which
+  command prints which), for programs such as a desktop application. A test fails the build when a
+  command's `--json` or `--report` is not in it.
+- **Frozen baselines**: `schemas/baseline/0.3.0/` and `schemas/baseline/0.4.0/` hold what each release
+  published, and a test fails when a released field is removed, retyped, newly required or changes
+  whether it takes null, a closed set loses a value, or a variant of a choice goes away.
+- Schemas `pack-lint`, `fleet`, `fleet-report`, `lab-session`, `lab-inventory`, `lab-report`,
+  `lab-opportunities`, `lab-proposal`, `lab-proposal-list`, `lab-evaluation`, `lab-review`,
+  `perf-report`, `perf-experiment`, `perf-experiment-result`, `run-log-record`, `resource-list`,
+  `schema-index`.
+
+### Changed
+
+- `forjen pack add` refuses a pack whose contents changed under the same version; `forjen pack save`
+  counts the version up when the commands changed. The replaced version is kept, read-only and checked
+  before it is reused; a version number is never given to other contents; a pack is replaced whole, and
+  `pack add`, `save` and `rollback` take turns across processes.
+- A pack is read strictly: a file that cannot be read (a link, a special file, an unknown path, over
+  2 MiB, not UTF-8 text, executable) is refused by name instead of left out.
+- **No credential crosses a pack, whether or not anyone lints it.** `pack add`, `update` (and so
+  `fleet apply`) and `lab publish` refuse a value in the shape of a credential, by file and line, never
+  showing it. A doubt is a credential. In code files an unquoted value is an expression; a quoted string
+  joined with `+` and a CSS custom property are not values. `pack lint` reports the same errors and no
+  longer warns about names.
+- A pointer is a skill's own only where the skill keeps the directory it is in (`scripts/x`,
+  `assets/client/x.jpg`).
+- A joiner inside an emoji sequence is not hidden text; a finding about a hidden character names its
+  remedy (a longer fence instead of a zero-width space, `\uFEFF` instead of a literal mark).
+- Rules are written to `.claude/rules/` once, also when Codex is the only agent, and FORJEN's block in
+  `AGENTS.md` sends an agent that reads no rules of its own to them.
+- Retirement is proposed only over sessions **observed** at their start to have the skill **from its own
+  pack**, when no session read invoked it, never for a `critical` skill, and says that not invoked is not
+  useless. An inferred availability is never evidence for it.
+- `lab opportunities --json` and `lab proposals --json` print versioned documents, not bare arrays.
+
+### Security
+
+- **A publication publishes only what was approved.** `lab publish` checks the review against the
+  digest the proposal recorded when it was written, its proposal, its reviewer (not the author, known by a
+  terminal or the evaluation's fingerprint), and an evaluation judged again now whose digest, candidate,
+  verdict (`pass`) and level are the ones approved and enough for the change. A review forged or edited
+  by hand, over a failed evaluation or any other, is refused. The limit under one operating-system
+  identity is in [limitations.md](docs/limitations.md#improvement-lab).
+- **A publication is whole.** One at a time per machine (a lock), the candidate read once and checked
+  against the evaluation, a journal of every file's state before and after, each file replaced
+  atomically and the result checked and validated again. An interrupted publication is completed by the
+  next `publish` if nothing else touched its files, and refused, naming the file, if something did. The
+  journal is bound to its proposal by digest: one written or edited by hand is never resumed.
+
+### Fixed
+
+- `forjen doctor` failed for as long as an observed run (CI's, recorded with `forjen runs observe`) was
+  open: it was counted as an unsupervised run of the queue. Observed runs are counted apart and take no
+  place in the queue.
+- Extensions: SkillOpt-Sleep reads `--tasks-file` (the documented command said `--tasks`), and its
+  configuration from `~/.skillopt-sleep/`: an extension now runs with a home of its run, so FORJEN's
+  configuration (no memory edits, no adoption, no-regression gate) is the one it reads and nothing lands in
+  the person's home. It reads a budget of 0 as no cap: with `max_tokens = 0` only backends that call no
+  model are accepted. Its `handoff` stop is reported as a wait, not a rejection. SkillLens's
+  `skill_set.json` is found where it writes it. Two runs of an extension in one second no longer share a
+  directory.
+
+### Upgrading
+
+- Pin this version wherever FORJEN runs (CI included) before a profile uses `[harness] tags` or a pack
+  uses distribution entries: 0.3.0 refuses both. To go back, remove them first.
 
 ## [0.3.0] - 2026-12-08
 

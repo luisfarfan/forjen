@@ -1,0 +1,20 @@
+[package]
+name = "forjen-lab"
+description = "Continuous improvement lab of FORJEN: normalized agent sessions, deterministic analytics and the life of a skill change"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forjen-contract = { version = "0.4.0", path = "../forjen-contract" }
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+toml = "1.2.3"

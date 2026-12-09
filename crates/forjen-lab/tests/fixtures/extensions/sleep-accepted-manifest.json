@@ -1,0 +1,24 @@
+{
+  "schema": "skillopt-sleep-staging",
+  "schema_version": 2,
+  "project_root": "/work/project",
+  "live_skill_path": "/work/project/.claude/skills/api/SKILL.md",
+  "live_memory_path": "/work/project/CLAUDE.md",
+  "has_skill": false,
+  "has_memory": false,
+  "has_managed_skill": true,
+  "has_managed_memory": false,
+  "accepted": true,
+  "skill_roots": [
+    "/work/project/.claude/skills"
+  ],
+  "legacy": {
+    "skill": {
+      "proposed_file": "proposed_SKILL.md",
+      "live_path": "/work/project/.claude/skills/api/SKILL.md",
+      "sha256": "05e60bc6bc6f49bc3263f6f7277fa9c52133e5df4a54711c4445bebdbc41935d",
+      "live_sha256": "5863de217e571597f06735f343b51aac0a21222a9f06bf16a64146eeae82693e",
+      "live_realpath": "/work/project/.claude/skills/api/SKILL.md"
+    }
+  }
+}

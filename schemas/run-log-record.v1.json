@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One line of `forjen runs logs --json`: what a run wrote, as it was kept.",
+  "properties": {
+    "ms": {
+      "description": "Milliseconds since the run started.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stream": {
+      "description": "`stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.",
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "ms",
+    "stream",
+    "text"
+  ],
+  "title": "LogRecord",
+  "type": "object"
+}

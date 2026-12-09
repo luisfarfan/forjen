@@ -1,4 +1,4 @@
-# Limitations and known gaps (0.3.0)
+# Limitations and known gaps (0.4.0)
 
 Stated plainly, so that nobody has to discover them.
 
@@ -111,6 +111,85 @@ Stated plainly, so that nobody has to discover them.
   December 2026 and will drift; `forjen update` is how fixes arrive.
 - In local mode the agent files are per working tree: each new worktree needs `forjen init --yes`.
 - Hooks are help, not enforcement. See [threat-model.md](threat-model.md).
+
+## Packs and fleets
+
+- A pack distributes data: skills and the files beside them, rules, commands. Hooks, MCP servers,
+  plugins and tools run code and stay with the installers of the team that owns them.
+- Rules and commands live where Claude Code reads them. Codex reads rules because `AGENTS.md` sends it
+  to them: it decides by itself which apply (a rule's `paths` is a convention it is told, not a scope it
+  enforces). Commands reach Claude Code only.
+- `forjen fleet` reads repositories on this machine. It does not clone, and it updates only what the
+  local packs give.
+- A profile with `[harness] tags`, or a pack with distribution entries, is refused by FORJEN 0.3.0 and
+  earlier: pin the new version in CI before using them.
+- A pack carries text, images under a skill's `assets/` and the scripts it declares; other binaries and
+  undeclared executables are refused (with their names), and so are files with characters a reviewer
+  cannot see. A declared script is reviewed as text like any other file: FORJEN does not judge what it
+  does, only that it is the one declared and holds no credential.
+- The credential check tells a credential from prose that names a secret, and a doubt is a credential:
+  only a value that plainly refers to something else (a variable, a placeholder, a template, a path or
+  file name, a type such as `string`, a lowercase word the sentence goes on after, a CSS custom property,
+  the seam of a string joined with `+`, or, in code, an unquoted expression outside a string; a script
+  run by a shell is read like an environment file) passes. A real password written as a
+  lowercase word followed by more prose, or assigned in code from an expression that computes it, would
+  pass. It reads shapes, not entropy, and is no substitute for a secret scanner in CI.
+- Reading a large pack costs time: the Engineering pack converted whole (1882 files, 36 MiB, most of
+  them images of one skill) is added in about 3 s and linted in about 2 s by a release build on an Apple
+  M-series machine; a debug build takes about ten times longer.
+
+## Improvement lab
+
+- Collectors read the transcript formats of Claude Code and Codex as of December 2026. A format that
+  changes shows up as fewer sessions read; the fixtures in `crates/forjen-lab/tests/fixtures` are what
+  each collector is held to.
+- A call is timed from the call to its result: a wait for a person's approval is part of it. Findings on
+  durations use medians for that reason, and still cannot tell the two apart.
+- Commands are kept as shapes: the lab cannot say what a command was about, nor replay a session.
+- Replayed cases need answers given from outside (`--answers`): the lab does not run an agent.
+- A review needs a person: an author never reviews their own proposal (by account name, `USER`), an agent
+  that sets its markers is refused, and without a terminal the reviewer pins the fingerprint of the
+  evaluation they read (`forjen lab proposals ID` shows it; a refusal does not hand it out). The
+  fingerprint is the digest of a file the person's account can read, so any process running as that
+  person can compute it: a pinned review records who decided and how, it is not proof against an agent
+  that hides its markers and acts as the person.
+- Review and publication take no file's word: both judge the evaluation again from its inputs and refuse
+  one that differs, and publication checks the review against the digest the proposal recorded, its
+  proposal, its reviewer and the verdict and level of the evaluation judged again. A review forged or
+  edited by hand is refused, and so is any approval of a failed evaluation.
+- **The limit under one operating-system identity.** Everything above stops an agent that announces
+  itself and a mistake; none of it stops a process that runs as the same OS user, hides an agent's
+  markers and acts in the person's place: it can read what the person reads, compute the fingerprint,
+  run `forjen lab review` as them, and write the files FORJEN would write. What it cannot do is publish a
+  candidate that fails the suites as they stand: publication judges the evaluation again from the files
+  themselves. But the suites are files of that user too, and a process that can rewrite them can weaken
+  them first; the suites' digest pinned in the evaluation only shows it afterwards. A separation stronger
+  than that
+  needs another identity: the review given on another account or machine, or the source of the pack
+  protected by its repository's own reviews (a pull request a person approves). The publication's lock
+  and journal live under `$FORJEN_HOME` and are only as safe as that directory.
+- "Improvement" is shown by cases gained or by replayed answers given from outside; the lab does not
+  produce the answers, so it can only be as honest as the answers it is given (they are kept, digested
+  and pinned in the evaluation).
+- What a session had available is recorded only when it started on a machine with the lab in use and
+  FORJEN's session-start hook installed (or a hook of one's own calling `forjen lab snapshot`). Sessions
+  before that, on other machines, or of agents whose hook did not run have an availability inferred when
+  they were read (kept only within two days of their end), which never counts toward a retirement. An
+  agent that does not pass a session id to its hook cannot be recorded. A skill added or removed during a
+  session is seen as it was when the session started.
+- Extensions were checked at SkillOpt 0.2.0 and SkillLens 0.1.0 (see [lab.md](lab.md#extensions)).
+  SkillLens's extraction needs a model and was not run; it keeps no token budget for a run, and reads
+  credentials from a `.env` beside its own code, which FORJEN cannot withhold.
+- The performance lab observes runs that happened. An experiment compares two sets of runs and names the
+  differences it can see between them (machines, versions, repositories, requesters, time); it cannot see
+  the others (load from outside FORJEN, a dependency that changed, the size of the change under test).
+- Free disk is that of the volume FORJEN keeps its data on, not necessarily the one a run writes to.
+  Resources count what their adapters registered and measured; temporary files a command makes without
+  registering them are not seen. Correlation by branch needs runs that report their repository and
+  branch (CI's through `forjen runs observe`).
+- The thresholds of findings and opportunities are starting points, not calibrated values.
+- Transcripts are read whole into memory, one at a time: a very large transcript costs as much memory
+  as its size (a pilot over 1 GiB of transcripts peaked under 500 MiB).
 
 ## Execution engine
 

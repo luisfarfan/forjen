@@ -1,0 +1,29 @@
+{
+  "skills": [
+    {
+      "name": "release-notes",
+      "description": "Write release notes from merged changes.\nUse when a release is cut.",
+      "body": "# Release notes\n\n1. List the merged changes.",
+      "references": [
+        {
+          "filename": "TEMPLATE.md",
+          "content": "## Changes\n"
+        }
+      ],
+      "scripts": [
+        {
+          "filename": "collect.sh",
+          "content": "git log --oneline\n"
+        }
+      ],
+      "source_trajectories": [
+        "t1"
+      ]
+    }
+  ],
+  "extractor_model": "none",
+  "extraction_method": "parallel",
+  "extraction_config": {},
+  "created_at": "2026-12-08T00:00:00+00:00",
+  "metadata": {}
+}

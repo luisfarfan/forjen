@@ -300,7 +300,8 @@ fn print_records(home: &Path, id: &str, skip: usize, as_json: bool) -> Result<us
     let mut out = std::io::stdout().lock();
     for record in &records {
         let written = if as_json {
-            writeln!(out, "{}", serde_json::json!({ "ms": record.ms, "stream": record.stream, "text": record.text }))
+            let line = forjen_contract::run::LogRecord { ms: record.ms, stream: record.stream.clone(), text: record.text.clone() };
+            writeln!(out, "{}", serde_json::to_string(&line).unwrap_or_default())
         } else if record.stream == "gap" {
             writeln!(out, "[forjen: {}]", record.text)
         } else {
@@ -379,6 +380,20 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
     };
     eprintln!("forjen: exported {written} run(s)");
     Ok(exit::PASS)
+}
+
+/// The runs of this machine's ledger since a moment, as `runs export` writes them. A machine with no
+/// ledger has none.
+pub fn since(at: f64) -> Result<Vec<RunView>, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else { return Ok(Vec::new()) };
+    ledger::finished_since(store.conn(), at)
+}
+
+/// The resources the runs of `since` registered, released or not.
+pub fn resources_since(at: f64) -> Result<Vec<forjen_contract::run::ResourceView>, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else { return Ok(Vec::new()) };
+    let rows = store::resources(store.conn(), "run IN (SELECT id FROM runs WHERE ended IS NOT NULL AND requested >= ?1)", &[&at])?;
+    Ok(rows.into_iter().map(|(view, _)| view).collect())
 }
 
 pub fn import(path: &str) -> Result<i32, String> {

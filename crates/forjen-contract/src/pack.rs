@@ -20,6 +20,150 @@ pub struct PackManifest {
     /// Where the knowledge comes from: nothing enters a pack without provenance.
     #[serde(default)]
     pub provenance: Vec<Provenance>,
+    /// Who answers for the pack's contents: a team or a person.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// What the pack may make an agent read in every session of one repository.
+    #[serde(default, skip_serializing_if = "Budgets::is_empty")]
+    pub budgets: Budgets,
+    /// Which repositories get each skill (`[skills.<name>]`), rule (`[rules.<name>]`) and command
+    /// (`[commands.<name>]`), and whether it is still active. Without an entry: active, for every one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, Distribution>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rules: BTreeMap<String, Distribution>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, Distribution>,
+    /// The scripts of the pack's skills that are written with their execute bits, by path
+    /// (`skills/<name>/scripts/tool`). Each is text that starts with `#!`; any other executable is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executables: Vec<String>,
+}
+
+/// Limits on what a pack makes an agent carry. Every agent session pays for them.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Budgets {
+    /// Bytes of the rules one repository receives (rules are read in every session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules_bytes: Option<u64>,
+    /// Characters of the descriptions of the skills one repository receives (listed in every session).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_chars: Option<u64>,
+}
+
+impl Budgets {
+    pub fn is_empty(&self) -> bool {
+        self.rules_bytes.is_none() && self.description_chars.is_none()
+    }
+}
+
+/// Where in its life an item of a pack is. Only an active one is written into repositories.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    #[default]
+    Active,
+    /// Being judged: kept in the pack, not distributed.
+    UnderReview,
+    /// No longer distributed; a copy FORJEN wrote is removed by the next `update`.
+    Retired,
+}
+
+/// How one item of a pack is distributed.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Distribution {
+    #[serde(default)]
+    pub status: Status,
+    /// Repository names or tags that receive it; `_all` for every repository.
+    #[serde(default = "everyone")]
+    pub consumers: Vec<String>,
+    /// Tags a receiving repository must have. A repository that receives it without them is an error,
+    /// never a silent skip: the tags or the entry are wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// Tags a receiving repository must not have, with the same rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excludes: Vec<String>,
+    /// The agents it is written for (`claude`, `codex`). Empty: every agent of the profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<String>,
+    /// Who answers for it, when not the pack's owner.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// The decision that placed or retired it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decision: String,
+    /// Where it comes from: `engineering` (written here), `vendored` or `third-party` (changed upstream,
+    /// so the lab proposes no change to it), `repo`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+    /// Other items of the pack, of the same kind, that rely on it: it cannot be retired while one of
+    /// them is active.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+    /// A capability the team cannot go without: never retired by a proposal, whatever its use says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub critical: bool,
+}
+
+impl Distribution {
+    /// Changed upstream: a local change would be lost or would fork it.
+    pub fn foreign(&self) -> bool {
+        matches!(self.origin.as_str(), "vendored" | "third-party")
+    }
+}
+
+impl Default for Distribution {
+    fn default() -> Self {
+        Distribution {
+            status: Status::Active,
+            consumers: everyone(),
+            requires: Vec::new(),
+            excludes: Vec::new(),
+            agents: Vec::new(),
+            owner: String::new(),
+            decision: String::new(),
+            origin: String::new(),
+            used_by: Vec::new(),
+            critical: false,
+        }
+    }
+}
+
+fn everyone() -> Vec<String> {
+    vec!["_all".into()]
+}
+
+/// The repository an item is chosen for: its name, its tags and the agent it is written for.
+pub struct Receiver<'a> {
+    pub repo: &'a str,
+    pub tags: &'a [String],
+    pub agent: &'a str,
+}
+
+impl Distribution {
+    /// Whether `receiver` gets the item. Chosen for a repository whose tags contradict `requires` or
+    /// `excludes`: an error naming both.
+    pub fn selects(&self, name: &str, receiver: &Receiver) -> Result<bool, String> {
+        if self.status != Status::Active || !(self.agents.is_empty() || self.agents.iter().any(|a| a == receiver.agent)) {
+            return Ok(false);
+        }
+        let chosen = self.consumers.iter().any(|c| c == "_all" || c == receiver.repo || receiver.tags.contains(c));
+        if !chosen {
+            return Ok(false);
+        }
+        let missing: Vec<&String> = self.requires.iter().filter(|t| !receiver.tags.contains(t)).collect();
+        let forbidden: Vec<&String> = self.excludes.iter().filter(|t| receiver.tags.contains(t)).collect();
+        if !missing.is_empty() || !forbidden.is_empty() {
+            return Err(format!(
+                "{name} is chosen for {} but it requires the tags {missing:?} and excludes {forbidden:?}: fix the repository's tags or the entry",
+                receiver.repo
+            ));
+        }
+        Ok(true)
+    }
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -738,5 +882,97 @@ pub struct CanaryTemplate {
     pub expect: String,
 }
 
+/// How much a finding of `forjen pack lint` weighs.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    /// Something a reader should know: nothing to fix.
+    Info,
+    /// Worth fixing; fails the lint with `--strict`.
+    Warning,
+    /// The pack cannot be distributed as it is.
+    Error,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LintFinding {
+    pub level: Level,
+    /// The file of the pack, or `pack.toml`.
+    pub path: String,
+    pub message: String,
+}
+
+/// `forjen pack lint --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LintReport {
+    pub schema: u32,
+    pub pack: String,
+    pub version: String,
+    /// The repository the selection and the budgets were judged for: its name and tags.
+    pub repo: String,
+    pub tags: Vec<String>,
+    /// What that repository would carry in every session: bytes of rules, characters of descriptions.
+    pub rules_bytes: u64,
+    pub description_chars: u64,
+    /// The files of the pack that repository would receive (for Claude Code, which reads every kind),
+    /// by their path in the pack.
+    #[serde(default)]
+    pub selected: Vec<String>,
+    pub findings: Vec<LintFinding>,
+}
+
 /// `remediation.toml`: `rule → what to do about it`, shown with each finding.
 pub type Remediation = BTreeMap<String, String>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receiver<'a>(repo: &'a str, tags: &'a [String], agent: &'a str) -> Receiver<'a> {
+        Receiver { repo, tags, agent }
+    }
+
+    #[test]
+    fn an_item_without_an_entry_goes_everywhere() {
+        let tags = vec![];
+        assert_eq!(Distribution::default().selects("x", &receiver("app", &tags, "codex")), Ok(true));
+    }
+
+    #[test]
+    fn consumers_choose_by_name_or_tag_and_constraints_are_errors() {
+        let entry = Distribution { consumers: vec!["angular".into(), "admin".into()], requires: vec!["frontend".into()], ..Distribution::default() };
+        let angular_front = vec!["angular".to_string(), "frontend".to_string()];
+        let backend = vec!["python".to_string()];
+        let angular_only = vec!["angular".to_string()];
+        assert_eq!(entry.selects("x", &receiver("web", &angular_front, "claude")), Ok(true));
+        assert_eq!(entry.selects("x", &receiver("api", &backend, "claude")), Ok(false));
+        assert!(entry.selects("x", &receiver("admin", &[], "claude")).unwrap_err().contains("requires"));
+        assert!(entry.selects("x", &receiver("web", &angular_only, "claude")).is_err());
+        let excluded = Distribution { excludes: vec!["qa".into()], ..Distribution::default() };
+        assert!(excluded.selects("x", &receiver("qa-repo", &["qa".to_string()], "claude")).is_err());
+    }
+
+    #[test]
+    fn retired_items_and_other_agents_get_nothing() {
+        let tags = vec![];
+        let retired = Distribution { status: Status::Retired, ..Distribution::default() };
+        assert_eq!(retired.selects("x", &receiver("app", &tags, "claude")), Ok(false));
+        let claude_only = Distribution { agents: vec!["claude".into()], ..Distribution::default() };
+        assert_eq!(claude_only.selects("x", &receiver("app", &tags, "codex")), Ok(false));
+    }
+
+    #[test]
+    fn a_manifest_of_before_still_parses() {
+        let old = "name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\n";
+        let manifest: PackManifest = toml::from_str(old).unwrap();
+        assert!(manifest.skills.is_empty() && manifest.budgets.is_empty() && manifest.owner.is_empty());
+        let new = format!(
+            "{old}owner = \"platform\"\n[budgets]\nrules_bytes = 20000\n[skills.release]\nconsumers = [\"backend\"]\nstatus = \"under-review\"\n"
+        );
+        let manifest: PackManifest = toml::from_str(&new).unwrap();
+        assert_eq!(manifest.skills["release"].status, Status::UnderReview);
+        assert_eq!(manifest.budgets.rules_bytes, Some(20000));
+    }
+}

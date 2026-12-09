@@ -273,8 +273,17 @@ struct Line {
 }
 
 /// Writes every final run requested since `since`, one JSON document per line. Returns how many.
+/// The runs that ended, asked for since a moment, oldest first.
+pub fn finished_since(conn: &Connection, since: f64) -> Result<Vec<RunView>, String> {
+    Ok(finished(conn, since)?.into_iter().map(|row| row.view).collect())
+}
+
+fn finished(conn: &Connection, since: f64) -> Result<Vec<store::RunRow>, String> {
+    store::select(conn, "ended IS NOT NULL AND requested >= ?1 ORDER BY requested, id", &[&since])
+}
+
 pub fn export(conn: &Connection, since: Option<f64>, out: &mut dyn Write) -> Result<u32, String> {
-    let rows = store::select(conn, "ended IS NOT NULL AND requested >= ?1 ORDER BY requested, id", &[&since.unwrap_or(0.0)])?;
+    let rows = finished(conn, since.unwrap_or(0.0))?;
     let mut written = 0;
     for row in rows {
         let detail = show(conn, &row.view.id)?;
