@@ -6,6 +6,7 @@ use forjen_desktop_core::audit::{Audit, Entry, epoch_now};
 use forjen_desktop_core::gateway::OperationAnswer;
 use forjen_desktop_core::ops::Plan;
 use forjen_desktop_core::request::Request;
+use forjen_desktop_core::source::Problem;
 use gpui_kit::Context;
 
 use super::reader::Reader;
@@ -25,26 +26,33 @@ pub enum ActivityState {
     Sending,
     Answered(OperationAnswer),
     Failed(String),
-    Note(String),
 }
 
 pub struct Operations {
     pub audit: Arc<Audit>,
     /// This session's operations, oldest first.
     pub activity: Vec<Activity>,
+    /// Confirmed operations never answered, as of the last change to the record.
+    unanswered: Vec<Entry>,
 }
 
 impl Operations {
     pub fn new(audit: Audit) -> Self {
-        Operations { audit: Arc::new(audit), activity: Vec::new() }
+        let unanswered = audit.unanswered();
+        Operations { audit: Arc::new(audit), activity: Vec::new(), unanswered }
     }
 
     /// Carries out a plan the person confirmed. The record is written first: if it cannot be, nothing
-    /// is sent.
+    /// is sent. Without a `forjen` to send it to, nothing is recorded either: nothing was sent.
     pub fn execute(&mut self, plan: Plan, reader: &mut Reader, cx: &mut Context<Hub>) {
         let mut entry = Activity { title: plan.title.clone(), command: plan.command_line(), at: epoch_now(), state: ActivityState::Sending };
-        if let Err(e) = self.audit.confirmed(&plan) {
-            entry.state = ActivityState::Failed(format!("not sent: the record could not be written ({e})"));
+        let refused = if reader.client().is_none() {
+            Some("not sent: the forjen binary was not found".to_owned())
+        } else {
+            self.audit.confirmed(&plan).err().map(|e| format!("not sent: the record could not be written ({e})"))
+        };
+        if let Some(why) = refused {
+            entry.state = ActivityState::Failed(why);
             self.activity.push(entry);
             cx.notify();
             return;
@@ -67,6 +75,11 @@ impl Operations {
                         let _ = audit.answered(&plan, &answer.state, &answer.message);
                         ActivityState::Answered(answer)
                     }
+                    // FORJEN answered "no": an answer, not a lost one.
+                    Err(p @ Problem::Refused { .. }) => {
+                        let _ = audit.answered(&plan, "refused", &p.message());
+                        ActivityState::Failed(p.message())
+                    }
                     Err(p) => {
                         let _ = audit.failed(&plan, &p.message());
                         ActivityState::Failed(p.message())
@@ -75,43 +88,16 @@ impl Operations {
                 if let Some(a) = hub.ops.activity.get_mut(index) {
                     a.state = state;
                 }
+                hub.ops.unanswered = audit.unanswered();
                 hub.after_change(target);
             },
         );
+        self.unanswered = self.audit.unanswered();
     }
 
-    /// Operations recorded as confirmed with no answer: sent, perhaps, when the desktop stopped.
-    pub fn unanswered(&self) -> Vec<Entry> {
-        self.audit.unanswered()
-    }
-
-    /// Sends an unanswered operation again, with its own id: FORJEN recognises the echo.
-    pub fn resend(&mut self, entry: &Entry, reader: &mut Reader, cx: &mut Context<Hub>) {
-        let Some(request) = entry.resend() else { return };
-        let audit = self.audit.clone();
-        let id = entry.id.clone();
-        reader.fetch(
-            format!("op:{id}"),
-            cx,
-            move |c, k| c.operate(&request, k),
-            move |hub, r| {
-                let note = match &r {
-                    Ok(a) => format!("sent again: {}", a.state),
-                    Err(p) => format!("sent again, no answer: {}", p.message()),
-                };
-                if let Some(mut answered) = audit.entries().into_iter().find(|e| e.id == id && e.phase == "confirmed") {
-                    answered.phase = if r.is_ok() { "answered".into() } else { "failed".into() };
-                    answered.message = note.clone();
-                    answered.at = epoch_now();
-                    let _ = audit.record(&answered);
-                }
-                hub.ops.activity.push(Activity {
-                    title: format!("Resend {id}"),
-                    command: String::new(),
-                    at: epoch_now(),
-                    state: ActivityState::Note(note),
-                });
-            },
-        );
+    /// Operations recorded as confirmed with no answer: sent, perhaps, when the desktop stopped. Each is
+    /// sent again only through a new confirmation (`ops::plan_resend`).
+    pub fn unanswered(&self) -> &[Entry] {
+        &self.unanswered
     }
 }

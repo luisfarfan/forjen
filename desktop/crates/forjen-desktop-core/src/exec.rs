@@ -10,21 +10,30 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Shared flag that asks a running command to stop. Cloning shares it.
+/// Shared flag that asks a running command to stop. Cloning shares it; a child is also stopped by its
+/// parent (the app's shutdown stops every follow it started).
 #[derive(Clone, Debug, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken {
+    flag: Arc<AtomicBool>,
+    parent: Option<Arc<AtomicBool>>,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A token cancelled by itself or by this one.
+    pub fn child(&self) -> Self {
+        CancelToken { flag: Arc::default(), parent: Some(self.flag.clone()) }
+    }
+
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.flag.store(true, Ordering::SeqCst);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.flag.load(Ordering::SeqCst) || self.parent.as_ref().is_some_and(|p| p.load(Ordering::SeqCst))
     }
 }
 
@@ -74,6 +83,9 @@ impl std::fmt::Display for ExecError {
 const STDERR_CAP: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(15);
 const GRACE: Duration = Duration::from_millis(500);
+/// How long the output may stay open after the command ended: something it started and left behind
+/// can hold it open for ever, and the desktop does not wait for that.
+const DRAIN: Duration = Duration::from_secs(2);
 
 fn spawn(spec: &Spec) -> Result<Child, ExecError> {
     let mut command = Command::new(&spec.program);
@@ -148,6 +160,22 @@ fn wait(child: &mut Child, spec: &Spec, cancel: &CancelToken, started: Instant) 
     }
 }
 
+/// Reads a pipe on a thread of its own; the result arrives on the returned channel.
+fn reading(read: impl FnOnce() -> (Vec<u8>, bool) + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(read());
+    });
+    receiver
+}
+
+/// What a pipe held, if it closed by `deadline`. A reader still blocked is left to end with the pipe.
+fn drained(receiver: &mpsc::Receiver<(Vec<u8>, bool)>, deadline: Instant) -> Result<(Vec<u8>, bool), ExecError> {
+    receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| ExecError::Io("the command ended but something it started kept its output open".into()))
+}
+
 /// Runs to the end and returns what it printed.
 pub fn run(spec: &Spec, cancel: &CancelToken) -> Result<Captured, ExecError> {
     let started = Instant::now();
@@ -155,12 +183,12 @@ pub fn run(spec: &Spec, cancel: &CancelToken) -> Result<Captured, ExecError> {
     let stdout = child.stdout.take().ok_or_else(|| ExecError::Io("no stdout".into()))?;
     let stderr = child.stderr.take().ok_or_else(|| ExecError::Io("no stderr".into()))?;
     let cap = spec.max_output;
-    let out = thread::spawn(move || read_capped(stdout, cap));
-    let err = thread::spawn(move || read_capped(stderr, STDERR_CAP));
-    let code = wait(&mut child, spec, cancel, started);
-    let (stdout, over) = out.join().unwrap_or_default();
-    let (stderr, _) = err.join().unwrap_or_default();
-    let code = code?;
+    let out = reading(move || read_capped(stdout, cap));
+    let err = reading(move || read_capped(stderr, STDERR_CAP));
+    let code = wait(&mut child, spec, cancel, started)?;
+    let deadline = Instant::now() + DRAIN;
+    let (stdout, over) = drained(&out, deadline)?;
+    let (stderr, _) = drained(&err, deadline).unwrap_or_default();
     if over {
         return Err(ExecError::TooLarge(cap));
     }
@@ -179,9 +207,14 @@ pub enum Flow {
 pub fn stream(spec: &Spec, cancel: &CancelToken, mut on_line: impl FnMut(&str) -> Flow) -> Result<Option<i32>, ExecError> {
     let mut child = spawn(spec)?;
     let stdout = child.stdout.take().ok_or_else(|| ExecError::Io("no stdout".into()))?;
+    // Nobody reads a follow's warnings, but they are drained so that a full pipe never stalls it.
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
+    }
     let (sender, lines) = mpsc::channel::<String>();
     let cap = spec.max_output;
-    let reader = thread::spawn(move || {
+    // Not joined: it ends when the pipe closes, which a process left behind may delay.
+    thread::spawn(move || {
         for line in BufReader::new(stdout).split(b'\n').map_while(Result::ok) {
             let text = String::from_utf8_lossy(&line[..line.len().min(cap)]).into_owned();
             if sender.send(text).is_err() {
@@ -191,7 +224,6 @@ pub fn stream(spec: &Spec, cancel: &CancelToken, mut on_line: impl FnMut(&str) -
     });
     let outcome = pump(&mut child, cancel, &lines, &mut on_line);
     drop(lines);
-    let _ = reader.join();
     outcome
 }
 
@@ -237,6 +269,17 @@ mod tests {
     }
 
     #[test]
+    fn a_child_token_stops_with_its_parent_not_the_other_way() {
+        let parent = CancelToken::new();
+        let child = parent.child();
+        child.cancel();
+        assert!(!parent.is_cancelled());
+        let other = parent.child();
+        parent.cancel();
+        assert!(other.is_cancelled());
+    }
+
+    #[test]
     fn captures_output_and_code() {
         let out = run(&sh("printf hello; printf oops >&2; exit 3", 5000, 1024), &CancelToken::new()).unwrap();
         assert_eq!(out.code, Some(3));
@@ -257,6 +300,14 @@ mod tests {
         let result = run(&sh("sleep 30 & sleep 30; wait", 200, 1024), &CancelToken::new());
         assert_eq!(result, Err(ExecError::TimedOut(Duration::from_millis(200))));
         assert!(started.elapsed() < Duration::from_secs(5), "the grandchild kept the pipe open");
+    }
+
+    #[test]
+    fn a_process_left_behind_does_not_hold_the_answer() {
+        let started = Instant::now();
+        let result = run(&sh("sleep 30 & exit 0", 60_000, 1024), &CancelToken::new());
+        assert!(matches!(result, Err(ExecError::Io(_))), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(5), "waited for what the command left behind");
     }
 
     #[test]

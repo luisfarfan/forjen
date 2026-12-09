@@ -193,9 +193,10 @@ pub enum Request {
     Certified {
         repo: PathBuf,
     },
-    /// What `init` would write, without writing it.
+    /// What `init` would write in `mode`, without writing it.
     InitPlan {
         repo: PathBuf,
+        mode: AdoptionMode,
     },
     /// Writes the profile and the agents' files (`--yes`: the person confirmed the plan in the desktop).
     Init {
@@ -304,7 +305,7 @@ impl Request {
             Request::VerifyStatic { repo } => (repo, vec!["verify", "--static", "--json"]),
             Request::TrustState { repo } => (repo, vec!["trust", "--json"]),
             Request::Certified { repo } => (repo, vec!["certified", "--json"]),
-            Request::InitPlan { repo } => (repo, vec!["init", "--dry-run"]),
+            Request::InitPlan { repo, mode } => (repo, vec!["init", "--dry-run", "--mode", mode.as_str()]),
             Request::Init { repo, mode } => (repo, vec!["init", "--yes", "--mode", mode.as_str()]),
             Request::Rollback { repo } => (repo, vec!["rollback"]),
             Request::Verify { repo } => (repo, vec!["verify", "--json"]),
@@ -468,8 +469,9 @@ mod tests {
     #[test]
     fn reads_never_write() {
         assert!(!Request::Snapshot(Machine::Local).writes());
-        assert!(!Request::InitPlan { repo: "/r".into() }.writes());
-        assert_eq!(Request::InitPlan { repo: "/r".into() }.argv().unwrap(), ["-C", "/r", "init", "--dry-run"]);
+        let plan = Request::InitPlan { repo: "/r".into(), mode: AdoptionMode::Versioned };
+        assert!(!plan.writes());
+        assert_eq!(plan.argv().unwrap(), ["-C", "/r", "init", "--dry-run", "--mode", "versioned"]);
         assert!(!Request::Verify { repo: "/r".into() }.writes());
         let init = Request::Init { repo: "/r".into(), mode: AdoptionMode::Local };
         assert!(init.writes());

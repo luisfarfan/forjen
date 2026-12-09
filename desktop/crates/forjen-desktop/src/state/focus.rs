@@ -56,10 +56,13 @@ impl Focus {
             cx,
             move |c, k| c.run_detail(&m, &i, k),
             move |hub, r| {
+                let token = hub.reader.token();
                 if let Some(f) = focused(hub, &m2, &i2) {
                     let open = r.as_ref().is_ok_and(|d| d.run.is_open());
                     f.detail.settle(r, SystemTime::now());
-                    f.mark_live(open);
+                    if open {
+                        f.mark_live(token);
+                    }
                 }
             },
         );
@@ -98,9 +101,10 @@ impl Focus {
     }
 
     /// An open run's log should be followed; the shell starts it (it needs the entity handle).
-    fn mark_live(&mut self, open: bool) {
-        if open && self.following.is_none() {
-            self.following = Some(CancelToken::new());
+    /// Once a follow ended (the run closed, FORJEN refused it), it is not started again for this focus.
+    fn mark_live(&mut self, token: CancelToken) {
+        if self.following.is_none() {
+            self.following = Some(token);
         }
     }
 
@@ -114,8 +118,11 @@ impl Focus {
         format!("follow:{}", self.id)
     }
 
+    /// It starts once the tail was read (or could not be), so that what it appends comes after the tail.
     pub fn wants_follow(&self, reader: &Reader) -> bool {
-        self.following.as_ref().is_some_and(|c| !c.is_cancelled()) && !reader.busy(&self.follow_key())
+        self.following.as_ref().is_some_and(|c| !c.is_cancelled())
+            && !matches!(self.log_state, Source::Idle | Source::Loading)
+            && !reader.busy(&self.follow_key())
     }
 
     fn append(&mut self, batch: Vec<LogRecord>) {
@@ -146,10 +153,11 @@ impl Focus {
                     focused(hub, &machine, &id).map(|f| f.append(batch)).is_some()
                 });
                 if !matches!(kept, Ok(true)) {
-                    cancel.cancel();
                     break;
                 }
             }
+            // However it ended, it is not restarted: the token says so.
+            cancel.cancel();
             this.update(cx, |hub, cx| {
                 hub.reader.release(&key);
                 cx.notify();

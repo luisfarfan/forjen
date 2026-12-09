@@ -16,7 +16,7 @@ use forjen_desktop_core::projects::{self, Project};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::settings::{Settings, data_dir};
 use forjen_desktop_core::source::Source;
-use gpui_kit::{AsyncApp, Context, Task, WeakEntity};
+use gpui_kit::{AsyncApp, Context, Subscription, Task, WeakEntity};
 
 use crate::actions::Module;
 pub use crate::state::focus::Focus;
@@ -52,6 +52,7 @@ pub struct Hub {
     pub revision: u64,
     /// Projects discovered, kept until a history or the list added by hand changes.
     projects_memo: std::cell::RefCell<Option<ProjectsMemo>>,
+    _quit: Subscription,
 }
 
 impl Hub {
@@ -86,6 +87,11 @@ impl Hub {
             poll: None,
             revision: 0,
             projects_memo: Default::default(),
+            // Every command started (a gate, a follow) is stopped when the app quits, and given a moment.
+            _quit: cx.on_app_quit(|hub: &mut Hub, cx| {
+                let wait = if hub.reader.shutdown() { Duration::from_millis(700) } else { Duration::ZERO };
+                cx.background_executor().timer(wait)
+            }),
         };
         hub.connect(cx);
         hub

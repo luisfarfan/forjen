@@ -8,6 +8,7 @@ use forjen_contract::mutation::MutationReport;
 use forjen_desktop_core::exec::CancelToken;
 use forjen_desktop_core::gateway::Shared;
 use forjen_desktop_core::model::{ApprovalState, CheckReport, VerifyReport};
+use forjen_desktop_core::request::AdoptionMode;
 use forjen_desktop_core::source::{Problem, Source};
 use gpui_kit::Context;
 
@@ -19,29 +20,35 @@ pub struct Repo {
     pub check: Source<CheckReport>,
     pub lint: Source<VerifyReport>,
     pub approval: Source<ApprovalState>,
-    pub plan: Source<String>,
+    /// What `init` would write, and in which mode it was asked.
+    pub plan: Source<(AdoptionMode, String)>,
     pub verdict: Source<VerifyReport>,
     pub mutation: Source<MutationReport>,
 }
 
 #[derive(Default)]
-pub struct Repos(HashMap<PathBuf, Repo>);
+pub struct Repos {
+    known: HashMap<PathBuf, Repo>,
+    /// Bumped when everything is forgotten: an answer to a read started before is dropped.
+    generation: u64,
+}
 
 /// Where one document lives in a `Repo`.
 type Slot<T> = fn(&mut Repo) -> &mut Source<T>;
 
 impl Repos {
     pub fn get(&self, path: &Path) -> Option<&Repo> {
-        self.0.get(path)
+        self.known.get(path)
     }
 
     fn entry(&mut self, path: PathBuf) -> &mut Repo {
-        self.0.entry(path).or_default()
+        self.known.entry(path).or_default()
     }
 
     /// Forgets everything read: after a change, each screen reads again what it shows.
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.known.clear();
+        self.generation += 1;
     }
 
     fn read<T, J>(&mut self, path: &Path, what: &str, reader: &mut Reader, cx: &mut Context<Hub>, slot: Slot<T>, job: J)
@@ -50,12 +57,16 @@ impl Repos {
         J: FnOnce(&Shared, &Path, &CancelToken) -> Result<T, Problem> + Send + 'static,
     {
         slot(self.entry(path.to_path_buf())).begin();
-        let (p, q) = (path.to_path_buf(), path.to_path_buf());
+        let (p, q, generation) = (path.to_path_buf(), path.to_path_buf(), self.generation);
         reader.fetch(
-            format!("{what}:{}", path.display()),
+            format!("{what}:{generation}:{}", path.display()),
             cx,
             move |c, k| job(c, &p, k),
-            move |hub, r| slot(hub.repos.entry(q)).settle(r, SystemTime::now()),
+            move |hub, r| {
+                if hub.repos.generation == generation {
+                    slot(hub.repos.entry(q)).settle(r, SystemTime::now());
+                }
+            },
         );
     }
 
@@ -67,8 +78,8 @@ impl Repos {
     }
 
     /// What `forjen init` would write, without writing it.
-    pub fn refresh_plan(&mut self, path: &Path, reader: &mut Reader, cx: &mut Context<Hub>) {
-        self.read(path, "plan", reader, cx, |r| &mut r.plan, |c, p, k| c.init_plan(p, k));
+    pub fn refresh_plan(&mut self, path: &Path, mode: AdoptionMode, reader: &mut Reader, cx: &mut Context<Hub>) {
+        self.read(path, "plan", reader, cx, |r| &mut r.plan, move |c, p, k| c.init_plan(p, mode, k).map(|text| (mode, text)));
     }
 
     /// The full quality gate: the repository's approved commands, through the engine. Long.

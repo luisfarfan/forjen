@@ -15,6 +15,7 @@ FORJEN to decide on after 0.4.0; none is needed for the desktop to work.
 | 6 | the fingerprint a `lab review` must quote | review is handed to the terminal | show what the reviewer approves |
 | 7 | tokens per run in the run document | tokens come only from the lab's report | cost per run and per agent session |
 | 8 | coverage in the `verify` document | the coverage trend card is pending | coverage over time |
+| 9 | `runs logs --follow --after OFFSET` (or offsets in log records) | the follow starts after the tail | no line lost between the two |
 
 Already in 0.4.0 and not yet read by the desktop: `lab-opportunities` (`lab opportunities --json`),
 the new fields of `perf-report` (`correlated`, `temp_dirs`, `resources_pending`, `cleaned`,

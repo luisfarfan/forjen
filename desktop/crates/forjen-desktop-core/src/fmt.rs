@@ -60,13 +60,28 @@ pub fn ago(at: f64, now: f64) -> String {
     }
 }
 
+/// A word as a POSIX shell reads it back unchanged: as is when it is plain, else in single quotes.
+pub fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@+%".contains(&b));
+    if plain { word.to_owned() } else { format!("'{}'", word.replace('\'', "'\\''")) }
+}
+
 pub fn short_id(id: &str) -> &str {
-    &id[..id.len().min(8)]
+    id.char_indices().nth(8).map_or(id, |(end, _)| &id[..end])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_shown_as_a_command_reads_back_as_itself() {
+        assert_eq!(shell_word("/work/repo"), "/work/repo");
+        assert_eq!(shell_word("/my repo; rm -rf ~"), "'/my repo; rm -rf ~'");
+        assert_eq!(shell_word("it's"), "'it'\\''s'");
+        assert_eq!(shell_word(""), "''");
+        assert_eq!(short_id("ñandú-ñandú-ñandú"), "ñandú-ña");
+    }
 
     #[test]
     fn people_read_units() {

@@ -218,9 +218,17 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         (None, _) => "Unknown until the project is read",
         (Some(false), _) => "Not adopted: FORJEN has written nothing here",
         (Some(true), Some(a)) if a.approved => "Adopted: profile and agents' files installed, commands approved",
-        (Some(true), _) => "Adopted: commands not approved yet (a person runs forjen trust)",
+        (Some(true), Some(_)) => "Adopted: commands not approved yet (a person runs forjen trust)",
+        (Some(true), None) => "Adopted: whether its commands are approved is not known yet",
     };
-    let (h_plan, p_plan) = (entity.clone(), path.to_path_buf());
+    let show = |id: &'static str, label: &'static str, mode: AdoptionMode| {
+        let (hub, path) = (entity.clone(), path.to_path_buf());
+        Button::new(id)
+            .small()
+            .outline()
+            .label(label)
+            .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.repos.refresh_plan(&path, mode, &mut hub.reader, cx)))
+    };
     let (h_back, p_back) = (entity.clone(), path.to_path_buf());
     let plan_text = repo.plan.value().cloned();
     ui::card(cx)
@@ -233,13 +241,8 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         .child(
             h_flex()
                 .gap_2()
-                .child(
-                    Button::new("plan")
-                        .small()
-                        .outline()
-                        .label("Show what init would write")
-                        .on_click(move |_, _, cx| h_plan.update(cx, |hub, cx| hub.repos.refresh_plan(&p_plan, &mut hub.reader, cx))),
-                )
+                .child(show("plan-local", "What shadow mode would write", AdoptionMode::Local))
+                .child(show("plan-versioned", "What versioned mode would write", AdoptionMode::Versioned))
                 .when(installed == Some(true), |this| {
                     this.child(
                         Button::new("rollback")
@@ -252,22 +255,25 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
                 }),
         )
         .when(!matches!(repo.plan, forjen_desktop_core::source::Source::Idle), |this| {
-            this.child(ui::source(&repo.plan, cx, |text| ui::mono(text.clone(), cx).into_any_element()))
+            this.child(ui::source(&repo.plan, cx, |(_, text)| ui::mono(text.clone(), cx).into_any_element()))
         })
-        .when_some(plan_text, |this, text| {
-            let (h_local, p_local, t_local) = (entity.clone(), path.to_path_buf(), text.clone());
-            let (h_ver, p_ver) = (entity.clone(), path.to_path_buf());
+        // The adoption offered is the one whose plan is shown: the confirmation previews exactly that.
+        .when_some(plan_text, |this, (mode, text)| {
+            let (hub, path) = (entity.clone(), path.to_path_buf());
+            let label = match mode {
+                AdoptionMode::Local => "Adopt in shadow mode (local)…",
+                AdoptionMode::Versioned => "Adopt versioned…",
+            };
             this.child(
-                h_flex()
-                    .gap_2()
-                    .child(Button::new("adopt-local").small().primary().label("Adopt in shadow mode (local)").on_click(move |_, window, cx| {
-                        crate::confirm::ask(&h_local, plan_adoption(&p_local, AdoptionMode::Local, &t_local), window, cx)
-                    }))
-                    .child(Button::new("adopt-versioned").small().outline().label("Adopt versioned").on_click(move |_, window, cx| {
-                        crate::confirm::ask(&h_ver, plan_adoption(&p_ver, AdoptionMode::Versioned, &text), window, cx)
-                    })),
+                h_flex().child(
+                    Button::new("adopt")
+                        .small()
+                        .primary()
+                        .label(label)
+                        .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan_adoption(&path, mode, &text), window, cx)),
+                ),
             )
         })
         .child(ui::muted("Approving the repository's commands is a person's decision, at a terminal of their own:", cx))
-        .child(ui::terminal_command(format!("cd {} && forjen trust", path.display()), cx))
+        .child(ui::terminal_command(format!("cd {} && forjen trust", fmt::shell_word(&path.display().to_string())), cx))
 }

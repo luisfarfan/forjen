@@ -77,7 +77,6 @@ impl Shell {
                 }
                 ActivityState::Answered(a) => Notification::warning(format!("{}: refused ({}) {}", activity.title, a.code, a.message)),
                 ActivityState::Failed(e) => Notification::error(format!("{}: {e}", activity.title)),
-                ActivityState::Note(n) => Notification::info(n.clone()),
                 ActivityState::Sending => continue,
             };
             window.push_notification(note, cx);

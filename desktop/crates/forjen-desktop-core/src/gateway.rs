@@ -13,7 +13,7 @@ use crate::model::lab::{FleetReport, LabReport, PackLint, PerfReport, Proposal};
 use crate::model::run::{Explanation, LogRecord, RunDetail, RunList};
 use crate::model::snapshot::Snapshot;
 use crate::model::{ApprovalState, CheckReport, VerifyReport};
-use crate::request::{Machine, Request, RunFilter};
+use crate::request::{AdoptionMode, Machine, Request, RunFilter};
 use crate::source::Problem;
 
 /// What `forjen` answered: its exit code and what it printed.
@@ -60,6 +60,8 @@ pub type Shared = Client<std::sync::Arc<dyn Gateway>>;
 #[derive(Default)]
 pub struct Recording {
     answers: std::collections::HashMap<String, Answer>,
+    /// How many times each request was made, by its arguments.
+    asked: std::sync::Mutex<std::collections::HashMap<String, usize>>,
 }
 
 impl Recording {
@@ -69,8 +71,16 @@ impl Recording {
         self
     }
 
+    /// How many times the request with these arguments was made.
+    pub fn asked(&self, args: &str) -> usize {
+        self.asked.lock().map_or(0, |asked| asked.get(args).copied().unwrap_or(0))
+    }
+
     fn find(&self, request: &Request) -> Result<Answer, Problem> {
         let args = request.argv().map_err(Problem::Unreadable)?.join(" ");
+        if let Ok(mut asked) = self.asked.lock() {
+            *asked.entry(args.clone()).or_default() += 1;
+        }
         Ok(self.answers.get(&args).cloned().unwrap_or_else(|| Answer {
             code: Some(2),
             stdout: Vec::new(),
@@ -102,7 +112,7 @@ pub fn locate_binary(configured: Option<&Path>) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let path_dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     let mut candidates: Vec<PathBuf> = from_env.into_iter().chain(configured.map(Path::to_path_buf)).collect();
-    candidates.extend(home.map(|h| h.join(".local/bin/forjen")));
+    candidates.extend(home.iter().flat_map(|h| [h.join(".local/bin").join(binary_name()), h.join(".cargo/bin").join(binary_name())]));
     candidates.extend(path_dirs.into_iter().map(|d| d.join(binary_name())));
     candidates.extend(["/opt/homebrew/bin/forjen", "/usr/local/bin/forjen", "/usr/bin/forjen"].map(PathBuf::from));
     candidates.into_iter().find(|c| c.is_absolute() && c.is_file())
@@ -198,6 +208,9 @@ impl<G: Gateway> Client<G> {
         }
         let version = String::from_utf8_lossy(&version.stdout).trim().trim_start_matches("forjen ").to_owned();
         let schemas = self.gateway.ask(&Request::Schemas, cancel)?;
+        if schemas.code != Some(0) {
+            return Err(Problem::Refused { code: schemas.code, message: schemas.message() });
+        }
         let schemas = String::from_utf8_lossy(&schemas.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
         Ok(Capabilities { version, schemas })
     }
@@ -237,7 +250,7 @@ impl<G: Gateway> Client<G> {
         on_record: &mut dyn FnMut(LogRecord) -> Flow,
     ) -> Result<Option<i32>, Problem> {
         let request = Request::RunLogs { machine: machine.clone(), run: run.into(), tail: 0, follow: true };
-        self.gateway.follow(&request, cancel, &mut |line| parse_log_line(line).map_or(Flow::Continue, &mut *on_record))
+        self.gateway.follow(&request, cancel, &mut |line| if line.trim().is_empty() { Flow::Continue } else { on_record(log_record(line)) })
     }
 
     pub fn check(&self, repo: &Path, fresh: bool, cancel: &CancelToken) -> Result<CheckReport, Problem> {
@@ -253,9 +266,9 @@ impl<G: Gateway> Client<G> {
         self.get(Request::TrustState { repo: repo.into() }, &[0, 1], "approval", cancel)
     }
 
-    /// What `forjen init` would write here: its plan, as it prints it for a person.
-    pub fn init_plan(&self, repo: &Path, cancel: &CancelToken) -> Result<String, Problem> {
-        let answer = self.gateway.ask(&Request::InitPlan { repo: repo.into() }, cancel)?;
+    /// What `forjen init` would write here in `mode`: its plan, as it prints it for a person.
+    pub fn init_plan(&self, repo: &Path, mode: AdoptionMode, cancel: &CancelToken) -> Result<String, Problem> {
+        let answer = self.gateway.ask(&Request::InitPlan { repo: repo.into(), mode }, cancel)?;
         match answer.code {
             Some(0) => Ok(format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr))),
             code => Err(Problem::Refused { code, message: answer.message() }),
@@ -342,12 +355,14 @@ fn parse_log_line(line: &str) -> Option<LogRecord> {
     serde_json::from_str(line.trim()).ok()
 }
 
+/// One line of a log: the record it holds, or the line itself, shown as it is.
+fn log_record(line: &str) -> LogRecord {
+    parse_log_line(line).unwrap_or_else(|| LogRecord { ms: 0, stream: "raw".into(), text: line.to_owned() })
+}
+
 /// Records, one JSON object per line; a line that is not one is shown as it is, never dropped.
 pub fn parse_log_lines(text: &str) -> Vec<LogRecord> {
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| parse_log_line(l).unwrap_or_else(|| LogRecord { ms: 0, stream: "raw".into(), text: l.to_owned() }))
-        .collect()
+    text.lines().filter(|l| !l.trim().is_empty()).map(log_record).collect()
 }
 
 /// `engine-operation`: what the queue did with an operation.

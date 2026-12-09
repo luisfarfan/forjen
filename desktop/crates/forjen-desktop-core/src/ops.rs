@@ -57,7 +57,8 @@ impl Plan {
     /// The exact command the desktop will run, for the preview.
     pub fn command_line(&self) -> String {
         let args = self.request().argv().unwrap_or_default();
-        format!("forjen {}", args.join(" "))
+        let words: Vec<String> = args.iter().map(|a| crate::fmt::shell_word(a)).collect();
+        format!("forjen {}", words.join(" "))
     }
 }
 
@@ -74,7 +75,7 @@ pub fn actions_for(run: &Run) -> Vec<Action> {
 }
 
 fn run_name(run: &Run) -> String {
-    let short = &run.id[..run.id.len().min(8)];
+    let short = crate::fmt::short_id(&run.id);
     if run.label.is_empty() { short.to_owned() } else { format!("{} ({short})", run.label) }
 }
 
@@ -160,6 +161,28 @@ pub fn plan_for_queue(machine: &Machine, action: Action, minutes: Option<u32>) -
     let id = OperationId::generate();
     let request = Request::Operate { machine: machine.clone(), action, run: None, id: id.clone(), params };
     Ok(Plan { id, request, title, effect, undo, reversibility: Reversibility::Reversible, preview: None })
+}
+
+/// Plans sending again, under its own identifier, an operation whose answer was lost. The queue applies
+/// an identifier at most once, so if the first one arrived this one changes nothing.
+pub fn plan_resend(entry: &crate::audit::Entry) -> Option<Plan> {
+    let request = entry.resend()?;
+    let Request::Operate { action, id, .. } = &request else { return None };
+    let reversibility = if matches!(action, Action::Cancel | Action::Withdraw) { Reversibility::Final } else { Reversibility::Reversible };
+    let title = if entry.title.is_empty() { format!("{} {}", entry.action, entry.machine) } else { entry.title.clone() };
+    Some(Plan {
+        id: id.clone(),
+        effect: format!("Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one."),
+        undo: if reversibility == Reversibility::Final {
+            "Cannot be undone, as the first one.".to_owned()
+        } else {
+            "As for the first one.".to_owned()
+        },
+        title: format!("Send again: {title}"),
+        reversibility,
+        preview: None,
+        request,
+    })
 }
 
 /// Plans adopting FORJEN in a repository, from the plan `forjen init --dry-run` printed for it.

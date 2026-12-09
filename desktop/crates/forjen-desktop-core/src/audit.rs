@@ -108,7 +108,7 @@ impl Audit {
         fs::read_to_string(&self.path).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
     }
 
-    /// Operations confirmed whose answer never arrived: sending them again with the same identifier is safe.
+    /// Operations confirmed whose answer never arrived (an answer that was "no" is an answer): sending them again with the same identifier is safe.
     pub fn unanswered(&self) -> Vec<Entry> {
         let entries = self.entries();
         entries

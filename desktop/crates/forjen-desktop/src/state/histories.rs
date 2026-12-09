@@ -46,13 +46,17 @@ impl Histories {
         }
         hist.load.begin();
         let filter = RunFilter { limit: hist.limit, ..Default::default() };
-        let (m, m2) = (machine.clone(), machine.clone());
+        let (m, m2, asked) = (machine.clone(), machine.clone(), hist.limit);
+        // Keyed by the limit too: asking for more while a smaller read is going is not lost.
         reader.fetch(
-            format!("history:{}", machine.name()),
+            format!("history:{}:{asked}", machine.name()),
             cx,
             move |c, k| c.runs(&m, &filter, k),
             move |hub, r| {
                 let hist = hub.histories.0.entry(m2).or_default();
+                if asked < hist.limit {
+                    return; // a larger read was asked since: it is the one that counts
+                }
                 let at = SystemTime::now();
                 match r {
                     Ok(list) => {

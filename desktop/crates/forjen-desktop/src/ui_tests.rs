@@ -32,7 +32,7 @@ fn recorded() -> Recording {
         .answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/show.json"))
         .answer(&args(&Request::RunExplain(Machine::Local, RUN.into())), 0, include_str!("../tests/fixtures/explain.json"))
         .answer(
-            &args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 400, follow: false }),
+            &args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 256 * 1024, follow: false }),
             0,
             include_str!("../tests/fixtures/logs.json"),
         )
@@ -45,15 +45,27 @@ struct Opened {
 }
 
 fn open(cx: &mut TestAppContext, gateway: Recording) -> Opened {
+    open_with(cx, gateway, |_| {})
+}
+
+/// Opens the window over a data folder that `seed` prepared first.
+fn open_with(cx: &mut TestAppContext, gateway: Recording, seed: impl FnOnce(&std::path::Path)) -> Opened {
+    open_shared(cx, Arc::new(gateway), seed)
+}
+
+/// Opens the window; the test keeps `gateway` to count what was asked of it.
+fn open_shared(cx: &mut TestAppContext, gateway: Arc<Recording>, seed: impl FnOnce(&std::path::Path)) -> Opened {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
     });
     let dir = tempfile::tempdir().unwrap();
+    seed(dir.path());
     let path = dir.path().to_path_buf();
-    let gateway: Arc<dyn Gateway> = Arc::new(gateway);
+    let gateway: Arc<dyn Gateway> = gateway;
     let mut hub = None;
-    let window = cx.add_window(|window: &mut Window, cx: &mut Context<Root>| {
+    // Tall enough that every card of a screen is on it: what a person reaches by scrolling.
+    let window = cx.open_window(gpui_kit::size(gpui_kit::px(1320.), gpui_kit::px(2600.)), |window: &mut Window, cx: &mut Context<Root>| {
         let h = cx.new(|cx| Hub::open(path, Some(gateway), cx));
         hub = Some(h.clone());
         let shell = cx.new(|cx| Shell::with_hub(h, Instant::now(), window, cx));
@@ -153,4 +165,59 @@ fn nothing_is_sent_until_the_person_confirms(cx: &mut TestAppContext) {
     // The recording does not know this operation id, so FORJEN's refusal comes back: recorded too.
     assert_eq!(phases.first().map(String::as_str), Some("confirmed"), "the record is written before the request is sent");
     assert_eq!(phases.len(), 2, "and what FORJEN answered after it: {phases:?}");
+}
+
+#[gpui_kit::test]
+fn an_operation_left_without_an_answer_is_sent_again_only_once_confirmed(cx: &mut TestAppContext) {
+    use forjen_desktop_core::audit::Audit;
+    use forjen_desktop_core::ops::plan_for_queue;
+    use forjen_desktop_core::request::Action;
+
+    let plan = plan_for_queue(&Machine::Local, Action::Pause, Some(30)).unwrap();
+    let id = plan.id.as_str().to_owned();
+    let o = open_with(cx, recorded(), |dir| Audit::new(dir).confirmed(&plan).unwrap());
+    navigate(cx, &o, Module::Settings);
+    let phases =
+        |cx: &mut TestAppContext| -> Vec<String> { o.hub.read_with(cx, |hub, _| hub.ops.audit.entries().into_iter().map(|e| e.phase).collect()) };
+    assert_eq!(o.hub.read_with(cx, |hub, _| hub.ops.unanswered().len()), 1);
+
+    let button: &'static str = Box::leak(format!("resend-{id}").into_boxed_str());
+    click(cx, &o, button);
+    assert!(dialog_open(cx, &o), "sending again is confirmed like any operation");
+    assert_eq!(phases(cx), ["confirmed"], "nothing is sent or recorded before the confirmation");
+
+    click(cx, &o, "confirm");
+    let after = phases(cx);
+    assert_eq!(after[..2], ["confirmed", "confirmed"], "recorded again before it is sent: {after:?}");
+    assert_eq!(after.len(), 3, "and FORJEN's answer after it: {after:?}");
+    o.hub.read_with(cx, |hub, _| {
+        let entries = hub.ops.audit.entries();
+        assert!(entries.iter().all(|e| e.id == id), "under the same id, so the queue applies it at most once");
+        assert!(hub.ops.unanswered().is_empty(), "a refusal is an answer: not offered again");
+    });
+}
+
+#[gpui_kit::test]
+fn a_live_log_is_followed_once_and_not_restarted_when_it_ends(cx: &mut TestAppContext) {
+    let follow = args(&Request::RunLogs { machine: Machine::Local, run: RUN.into(), tail: 0, follow: true });
+    let running = include_str!("../tests/fixtures/show.json").replacen("\"state\": \"failed\"", "\"state\": \"running\"", 1);
+    let gateway = Arc::new(recorded().answer(&args(&Request::RunShow(Machine::Local, RUN.into())), 0, &running).answer(
+        &follow,
+        0,
+        "{\"ms\":1,\"stream\":\"stdout\",\"text\":\"line 1\"}\nnot json\n",
+    ));
+    let o = open_shared(cx, gateway.clone(), |_| {});
+    navigate(cx, &o, Module::Executions);
+    o.hub.update(cx, |hub, cx| hub.select_run(Machine::Local, RUN.into(), cx));
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.update_window(o.window.into(), |_, window, cx| window.render_frame(cx)).unwrap();
+    }
+    assert_eq!(gateway.asked(&follow), 1, "followed once; when the follow ended it was not started again");
+    o.hub.read_with(cx, |hub, _| {
+        let focus = hub.focus.as_ref().expect("open");
+        let texts: Vec<&str> = focus.log.iter().map(|r| r.text.as_str()).collect();
+        assert!(texts.ends_with(&["line 1", "not json"]), "after the tail, and a line that is not a record is kept: {texts:?}");
+        assert!(!focus.wants_follow(&hub.reader));
+    });
 }

@@ -66,6 +66,17 @@ impl Reader {
         self.in_flight.contains(key)
     }
 
+    /// A token for work that must stop when the app does.
+    pub fn token(&self) -> CancelToken {
+        self.shutdown.child()
+    }
+
+    /// Stops everything started; true when something was running (its commands need a moment to end).
+    pub fn shutdown(&mut self) -> bool {
+        self.shutdown.cancel();
+        !self.in_flight.is_empty()
+    }
+
     /// Runs `job` on the background executor and hands its result to `apply` on the main thread. A key
     /// already in flight is not asked again.
     pub fn fetch<T, J, A>(&mut self, key: String, cx: &mut Context<Hub>, job: J, apply: A)

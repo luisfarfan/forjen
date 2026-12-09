@@ -189,7 +189,7 @@ fn proposals(list: &[Proposal], cx: &App) -> impl IntoElement {
             .child(ui::kv("Author", format!("{} {}", p.author.kind, p.author.name), cx))
             .child(ui::kv("Files · removes", format!("{} · {}", p.files.len(), p.removes.len()), cx))
             .child(ui::terminal_command(
-                format!("forjen lab evaluate {id}   ·   forjen lab review {id}   ·   forjen lab publish {id}", id = p.id),
+                format!("forjen lab evaluate {id}   ·   forjen lab review {id}   ·   forjen lab publish {id}", id = fmt::shell_word(&p.id)),
                 cx,
             ))
     }))

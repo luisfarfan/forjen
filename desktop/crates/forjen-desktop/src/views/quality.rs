@@ -127,7 +127,7 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
                 .child(ui::muted(format!("{} changed files · head {}", r.quality.changed_files, fmt::short_id(&r.head)), cx)),
         )
         .children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx)))
-        .when(r.quality.findings.is_empty(), |this| this.child(ui::muted("No finding: nothing got worse.", cx)))
+        .when(r.quality.findings.is_empty() && r.verdict == Verdict::Pass, |this| this.child(ui::muted("No finding: nothing got worse.", cx)))
         .children(r.quality.findings.iter().take(40).map(|f| {
             let figure = match (f.value, f.limit) {
                 (Some(v), Some(l)) => format!("{v:.0} (limit {l:.0})"),

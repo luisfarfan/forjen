@@ -116,7 +116,7 @@ fn a_repository_reads_as_check_and_static_verify_reports() {
     let check = f.client.check(repo.path(), false, &cancel).unwrap();
     assert!(check.git);
     assert_eq!(check.files.get("python"), Some(&1), "{:?}", check.files);
-    let plan = f.client.init_plan(repo.path(), &cancel).unwrap();
+    let plan = f.client.init_plan(repo.path(), forjen_desktop_core::request::AdoptionMode::Local, &cancel).unwrap();
     assert!(plan.contains("forjen.toml"), "{plan}");
     let verdict = f.client.verify_static(repo.path(), &cancel).unwrap();
     assert!(matches!(verdict.verdict, forjen_contract::report::Verdict::Pass | forjen_contract::report::Verdict::Unable), "{verdict:?}");

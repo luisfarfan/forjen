@@ -239,7 +239,6 @@ fn session_operations(hub: &Hub, cx: &App) -> Div {
                 crate::hub::ActivityState::Sending => ("sending".to_owned(), Tone::Info),
                 crate::hub::ActivityState::Answered(x) => (x.state.clone(), if x.done() { Tone::Good } else { Tone::Warn }),
                 crate::hub::ActivityState::Failed(_) => ("no answer".to_owned(), Tone::Bad),
-                crate::hub::ActivityState::Note(_) => ("note".to_owned(), Tone::Muted),
             };
             v_flex()
                 .gap_0p5()
@@ -254,22 +253,24 @@ fn session_operations(hub: &Hub, cx: &App) -> Div {
         }))
 }
 
-/// Operations confirmed and sent that FORJEN never answered: they can be sent again with the same id.
+/// Operations confirmed and sent that FORJEN never answered: each can be sent again, under the same id, after a new confirmation.
 fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let unanswered = hub.ops.unanswered();
     ui::card(cx)
     .child(ui::card_title("Operations without an answer", cx))
     .child(ui::muted("Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). Sending again uses the same operation id: FORJEN applies it at most once.", cx))
     .when(unanswered.is_empty(), |this| this.child(ui::muted("None.", cx)))
-    .children(unanswered.into_iter().take(20).map(|e| {
+    .children(unanswered.iter().rev().take(20).map(|e| {
+        let plan = forjen_desktop_core::ops::plan_resend(e);
         let hub = hub_entity.clone();
-        let resendable = e.resend().is_some();
-        let entry = e.clone();
         h_flex()
             .gap_2()
             .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
             .child(ui::muted(fmt::ago(e.at, now()), cx))
-            .when(resendable, |this| this.child(Button::new(SharedString::from(format!("resend-{}", e.id))).xsmall().outline().label("Send again").on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.ops.resend(&entry, &mut hub.reader, cx)))))
+            .when_some(plan, |this, plan| {
+                // Shown and confirmed again like any operation; recorded before it is sent.
+                this.child(Button::new(SharedString::from(format!("resend-{}", e.id))).xsmall().outline().label("Send again…").on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)))
+            })
     }))
 }
 
