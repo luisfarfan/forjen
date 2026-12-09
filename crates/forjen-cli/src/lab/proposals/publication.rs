@@ -29,7 +29,9 @@ pub struct Publication {
     pub before: BTreeMap<String, Option<String>>,
 }
 
-/// One publication at a time on this machine.
+/// One publication at a time for this FORJEN home (another user's, or another `FORJEN_HOME`, takes its
+/// own turn: the pack's digest, checked before anything is written, still refuses a source changed under
+/// a publication).
 pub fn turn() -> Result<std::fs::File, String> {
     let dir = crate::lab::dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -59,6 +61,18 @@ impl Publication {
         }
         let before = writes.keys().chain(&removes).map(|path| (path.clone(), source.get(path).cloned())).collect();
         Ok(Publication { to: to.display().to_string(), version, candidate, writes, removes, before })
+    }
+
+    /// Its paths are the ones it plans, every one inside the pack, the removals in its skills, and what each
+    /// held before is recorded: a record that says otherwise was not written by `begin`.
+    fn holds(&self) -> Result<(), String> {
+        let planned: std::collections::BTreeSet<&String> = self.writes.keys().chain(&self.removes).collect();
+        let recorded: std::collections::BTreeSet<&String> = self.before.keys().collect();
+        let outside = planned.iter().copied().find(|p| !inside(p)).or_else(|| self.removes.iter().find(|p| !p.starts_with("skills/")));
+        if planned != recorded || outside.is_some() || !self.writes.contains_key("pack.toml") {
+            return Err(format!("the record of the publication does not hold together ({}): refused", outside.map_or("its paths", |p| p.as_str())));
+        }
+        Ok(())
     }
 
     /// What a path holds once the publication is written.
@@ -118,8 +132,14 @@ impl Publication {
     }
 }
 
-pub fn begin(id: &str, plan: &Publication) -> Result<(), String> {
-    crate::lab::write_json(&place(id).join(RECORD), plan)
+/// Records the publication before anything is written, and binds the record to the proposal: the proposal
+/// keeps its digest first, so a record that is not this one (written by hand, or by anything but `begin`)
+/// is never resumed.
+pub fn begin(p: &mut Proposal, plan: &Publication, save: &dyn Fn(&Proposal) -> Result<(), String>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(plan).map_err(|e| e.to_string())? + "\n";
+    p.publication = proposal::sha256(&text);
+    save(p)?;
+    crate::materialize::write_atomic(&place(&p.id).join(RECORD), text.as_bytes())
 }
 
 pub fn end(id: &str) -> Result<(), String> {
@@ -136,7 +156,12 @@ pub fn interrupted(p: &Proposal) -> Result<Option<Publication>, String> {
     if !path.exists() {
         return Ok(None);
     }
-    let plan: Publication = crate::lab::read_json(&path)?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if p.publication.is_empty() || proposal::sha256(&text) != p.publication {
+        return Err(format!("{} is not the record of a publication this proposal began: remove it and publish again", path.display()));
+    }
+    let plan: Publication = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    plan.holds()?;
     let mut files = plan.writes.clone();
     files.remove("pack.toml");
     if plan.candidate != p.candidate || proposal::candidate(&files, &plan.removes, &p.entries) != plan.candidate {

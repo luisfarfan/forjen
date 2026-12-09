@@ -96,11 +96,8 @@ pub fn read(full: &Path, path: &str) -> Result<String, String> {
 /// Writes a file whole, with its execute bits when it is a script.
 pub fn write(full: &Path, content: &str) -> Result<(), String> {
     let (bytes, run) = to_disk(content);
-    crate::materialize::write_atomic(full, &bytes)?;
-    if run {
-        set_executable(full)?;
-    }
-    Ok(())
+    // A script is executable before it takes its path: never seen there as plain text.
+    if run { crate::materialize::write_atomic_then(full, &bytes, &set_executable) } else { crate::materialize::write_atomic(full, &bytes) }
 }
 
 #[cfg(unix)]

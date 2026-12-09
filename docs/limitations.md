@@ -130,7 +130,8 @@ Stated plainly, so that nobody has to discover them.
 - The credential check tells a credential from prose that names a secret, and a doubt is a credential:
   only a value that plainly refers to something else (a variable, a placeholder, a template, a path or
   file name, a type such as `string`, a lowercase word the sentence goes on after, a CSS custom property,
-  a string joined with `+`, or, in code, an unquoted expression) passes. A real password written as a
+  the seam of a string joined with `+`, or, in code, an unquoted expression outside a string; a script
+  run by a shell is read like an environment file) passes. A real password written as a
   lowercase word followed by more prose, or assigned in code from an expression that computes it, would
   pass. It reads shapes, not entropy, and is no substitute for a secret scanner in CI.
 - Reading a large pack costs time: the Engineering pack converted whole (1882 files, 36 MiB, most of

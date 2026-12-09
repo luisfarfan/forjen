@@ -59,7 +59,14 @@ engine through `engine snapshot` and `engine operate`.
 
 `schemas/baseline/<version>/` holds the schemas each release published, as it published them. A test
 reads every one against the current code and fails when a field was removed or retyped, a field became
-required, or a value was taken from a closed set (a state, a class, a verdict). 0.4.0 is additive over
+required, a value stopped (or started) taking null, a value was taken from a closed set (a state, a
+class, a verdict), or a variant of a choice (a step of a session, an allowance of a finding) went away
+or changed in any of those ways.
+
+`additionalProperties: false` in a schema says what that version writes, not what a later version of the
+same `schema` may add: a program validates a document with the schema the index names for the FORJEN
+that wrote it, or ignores properties it does not know. Adding a property, a value or a variant is the
+change this contract allows. 0.4.0 is additive over
 0.3.0 by that test; 0.4.0's own schemas are frozen when it is released.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a

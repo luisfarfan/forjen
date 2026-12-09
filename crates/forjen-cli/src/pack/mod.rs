@@ -165,6 +165,14 @@ pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_c
 }
 
 /// The files whose lines are source code, where a credential is written between quotes.
+/// A declared script run by an interpreter of code (node, python…), read as code. One run by a shell is
+/// not: a shell writes a value without quotes (`export TOKEN=…`), as an environment file does.
+fn interpreted(text: &str) -> bool {
+    const INTERPRETERS: &[&str] = &["node", "deno", "bun", "python", "python3", "ruby", "ts-node", "tsx"];
+    let shebang = content::readable(text).and_then(|t| t.lines().next()).unwrap_or("");
+    content::is_script(text) && shebang.split([' ', '/']).any(|word| INTERPRETERS.contains(&word))
+}
+
 const CODE: &[&str] = &["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "rb", "go", "rs", "java", "kt", "swift", "php", "cs", "scala"];
 
 /// `path:line` of every line a redaction takes for a credential. A doubt is a credential; a secret's
@@ -174,7 +182,7 @@ pub(crate) fn credentials(files: &BTreeMap<String, String>, redactor: &dyn Fn() 
     let mut held = Vec::new();
     for (path, text) in files.iter().filter_map(|(path, text)| Some((path, content::readable(text)?))) {
         let mut redactor = redactor();
-        let code = path.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext)) || content::is_script(&files[path]);
+        let code = path.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext)) || interpreted(&files[path]);
         for (index, line) in text.lines().enumerate() {
             if redactor.shape_in(0, line, code) == Some(forjen_engine::redact::Shape::Credential) {
                 held.push(format!("{path}:{}", index + 1));

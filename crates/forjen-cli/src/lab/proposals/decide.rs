@@ -129,8 +129,13 @@ pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
     // it was before the other wrote.
     let _turn = publication::turn()?;
     let mut p = load(id)?;
+    if p.state == ProposalState::Published {
+        // A record left by a publication that ended after the proposal was saved is let go.
+        publication::end(id)?;
+        return Err(format!("proposal {id} is published already"));
+    }
     if let Some(interrupted) = publication::interrupted(&p)? {
-        return finish(&mut p, &interrupted, true);
+        return resume(&mut p, &interrupted, to);
     }
     let evaluation = approved(&p)?;
     // What is published is read once, and is the candidate approved, byte for byte.
@@ -171,8 +176,25 @@ pub fn publish(id: &str, to: Option<&Path>) -> Result<i32, String> {
     let mut writes = files.clone();
     writes.insert("pack.toml".into(), manifest);
     let plan = Publication::new(&to, version, digest, writes, p.removes.clone(), &source)?;
-    publication::begin(id, &plan)?;
+    publication::begin(&mut p, &plan, &save)?;
     finish(&mut p, &plan, false)
+}
+
+/// Completes a publication that began and did not end. Its record is the one this proposal began (bound
+/// by digest), and what it writes was approved then; still, the proposal must be approved now, and the
+/// directory must still be a source, not what is installed, read without links.
+fn resume(p: &mut Proposal, plan: &Publication, to: Option<&Path>) -> Result<i32, String> {
+    if p.state != ProposalState::Approved {
+        return Err(format!("proposal {} is not approved: its interrupted publication is not completed", p.id));
+    }
+    let into = refuse_installed(Path::new(&plan.to))?;
+    if let Some(given) = to
+        && refuse_installed(given)? != into
+    {
+        return Err(format!("proposal {} was being published into {}: complete that first", p.id, into.display()));
+    }
+    crate::pack::source::read(&into)?;
+    finish(p, plan, true)
 }
 
 /// Writes a publication begun (or begun and interrupted) and checks that the source now holds exactly
@@ -181,6 +203,7 @@ fn finish(p: &mut Proposal, plan: &Publication, resumed: bool) -> Result<i32, St
     plan.apply()?;
     plan.check()?;
     p.state = ProposalState::Published;
+    p.publication.clear();
     save(p)?;
     publication::end(&p.id)?;
     let to = Path::new(&plan.to);

@@ -156,6 +156,7 @@ pub(crate) fn create(new: New) -> Result<String, String> {
         source: new.source,
         entries,
         review: String::new(),
+        publication: String::new(),
     };
     save(&p)?;
     Ok(id)

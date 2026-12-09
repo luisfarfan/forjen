@@ -212,6 +212,10 @@
           "description": "The pack whose skills change.",
           "type": "string"
         },
+        "publication": {
+          "description": "While a publication is under way: the digest of its record as it was written, so that only that\nrecord can be resumed.",
+          "type": "string"
+        },
         "removes": {
           "default": [],
           "items": {

@@ -194,6 +194,12 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
     lab.put("home/lab/.in-use", "");
     snapshot(&lab);
     assert_eq!(fs::read_dir(lab.home().join("lab/inventory")).unwrap().count(), 1);
+    let first = fs::read_dir(lab.home().join("lab/inventory")).unwrap().next().unwrap().unwrap().path();
+    let recorded = fs::read_to_string(&first).unwrap();
+    lab.put("claude/skills/later/SKILL.md", "---\nname: later\ndescription: Added mid-session.\n---\n");
+    snapshot(&lab);
+    assert_eq!(fs::read_to_string(&first).unwrap(), recorded, "resumed or compacted, a session keeps what it began with");
+    fs::remove_dir_all(lab.path("claude/skills/later")).unwrap();
     assert!(ingest(&lab).contains("Read 7 transcript(s)"));
     assert!(ingest(&lab).contains("Read 0 transcript(s)") && ingest(&lab).contains("7 unchanged"), "a transcript is read once");
     let kept = lab.read("home/lab/sessions.jsonl");
@@ -373,6 +379,23 @@ fn a_change_to_a_skill_is_judged_reviewed_by_a_person_and_published_into_the_sou
             fs::set_permissions(&skill, fs::Permissions::from_mode(0o755)).unwrap();
             assert!(stopped.code != 0 && lab.read("source/pack.toml").contains("1.0.1"), "stopped after pack.toml: {}", stopped.err);
             assert!(lab.read(&format!("home/lab/proposals/{id}/proposal.json")).contains("\"approved\""), "not published half way");
+            // The record of the interrupted publication is bound to the proposal: one rewritten (into what
+            // is installed, with nothing recorded before, a manifest of its own) is never resumed.
+            let record = format!("home/lab/proposals/{id}/publication.json");
+            let began = lab.read(&record);
+            let mut forged: serde_json::Value = serde_json::from_str(&began).unwrap();
+            forged["to"] = serde_json::json!(installed);
+            forged["before"] = serde_json::json!({});
+            forged["writes"]["pack.toml"] = serde_json::json!("name = \"house\"\nversion = \"9.0.0\"\nlicense = \"x\"\n");
+            lab.put(&record, &serde_json::to_string_pretty(&forged).unwrap());
+            let refused = lab.forjen(&["lab", "publish", &id, "--to", &to], &[]);
+            assert!(refused.code != 0 && refused.err.contains("not the record of a publication this proposal began"), "{}", refused.err);
+            assert!(!lab.read("home/packs/house/pack.toml").contains("9.0.0") && !lab.read("source/pack.toml").contains("9.0.0"));
+            lab.put(&record, &began);
+            let elsewhere = lab.path("elsewhere");
+            fs::create_dir_all(&elsewhere).unwrap();
+            let moved = lab.forjen(&["lab", "publish", &id, "--to", &elsewhere.to_string_lossy()], &[]);
+            assert!(moved.code != 0 && moved.err.contains("was being published into"), "{}", moved.err);
             // Two at once: they take turns; one completes it, the other finds it published.
             let runs: Vec<Ran> = std::thread::scope(|s| {
                 let both: Vec<_> = (0..2).map(|_| s.spawn(|| lab.forjen(&["lab", "publish", &id, "--to", &to], &[]))).collect();

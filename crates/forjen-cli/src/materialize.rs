@@ -76,11 +76,21 @@ impl Plan {
 
 /// Writes a file through a temporary sibling and a rename: readers see the old content or the new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic_then(path, bytes, &|_| Ok(()))
+}
+
+/// Writes a file whole, as `write_atomic`, after `prepare` has run on it (its mode, say) under a temporary
+/// name: what takes the path's place is already finished.
+pub fn write_atomic_then(path: &Path, bytes: &[u8], prepare: &dyn Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let dir = path.parent().ok_or_else(|| format!("{}: no parent directory", path.display()))?;
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = dir.join(format!(".{name}.forjen-{}", std::process::id()));
     fs::write(&temp, bytes).map_err(|e| format!("{}: {e}", temp.display()))?;
+    if let Err(e) = prepare(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
     fs::rename(&temp, path).map_err(|e| {
         let _ = fs::remove_file(&temp);
         format!("{}: {e}", path.display())

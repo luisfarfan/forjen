@@ -256,10 +256,13 @@ drafted. The result must
 still be a valid pack, with no value in the shape of a credential. Nothing installed changes; the command
 says what to run next.
 
-**One publication at a time, whole or resumed.** `publish` takes a lock for the machine
-(`$FORJEN_HOME/lab/.publish.lock`), reads the candidate once and checks it is the one evaluated, and
-writes a journal (`publication.json`, beside the proposal) with every file's state before and after
-before it touches the source. Each file is replaced atomically; afterwards every path is checked to hold
+**One publication at a time, whole or resumed.** `publish` takes a lock for this FORJEN home
+(`$FORJEN_HOME/lab/.publish.lock`; another user or home takes its own, and the pack's digest checked
+before writing still refuses a source changed under it), reads the candidate once and checks it is the one
+evaluated, and writes a journal (`publication.json`, beside the proposal) with every file's state before
+and after before it touches the source. The proposal records the journal's digest first: only that
+journal is ever resumed, for a proposal still approved, into the directory it names (which must still be a
+source, not what is installed, and hold no links); a journal written or edited by hand is refused. Each file is replaced atomically (a script is executable before it takes its place); afterwards every path is checked to hold
 what was approved and the pack is read and validated again. Interrupted (a crash, a full disk, a
 permission), the next `publish` of the proposal finds the journal and completes it, provided every path
 still holds either its state before or after; if anything else changed it in between, it refuses and

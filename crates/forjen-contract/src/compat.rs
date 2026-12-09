@@ -44,6 +44,32 @@ fn values(schema: &Value) -> BTreeSet<String> {
     out
 }
 
+/// The variants of a choice (`oneOf`, `anyOf`), without the bare `null` of an optional value.
+fn variants(schema: &Value) -> Vec<&Value> {
+    ["oneOf", "anyOf"]
+        .iter()
+        .filter_map(|k| schema.get(*k)?.as_array())
+        .flatten()
+        .filter(|v| v.get("type").and_then(Value::as_str) != Some("null"))
+        .collect()
+}
+
+/// Whether a value may be null: in its type, or as a variant of its choice.
+fn nullable(schema: &Value) -> bool {
+    let null_variant = ["oneOf", "anyOf"].iter().filter_map(|k| schema.get(*k)?.as_array()).flatten().any(|v| types(v).contains("null"));
+    types(schema).contains("null") || null_variant
+}
+
+/// What tells a variant apart: the constant of its tag (`kind = "edit"`), the one property an externally
+/// tagged variant has, its `const`, or the definition it refers to.
+fn tag(root: &Value, variant: &Value) -> Option<String> {
+    let (variant, name) = resolve(root, variant);
+    let properties = variant.get("properties").and_then(Value::as_object);
+    let by_const = properties.and_then(|p| p.iter().find_map(|(k, v)| v.get("const").map(|c| format!("{k}={c}"))));
+    let single = properties.filter(|p| p.len() == 1).and_then(|p| p.keys().next().cloned());
+    by_const.or(single).or_else(|| variant.get("const").map(Value::to_string)).or((!name.is_empty()).then_some(name))
+}
+
 fn names(schema: &Value, key: &str) -> BTreeSet<String> {
     match key {
         "required" => schema.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -65,6 +91,10 @@ impl Pair<'_> {
         if let Some(gone) = values(old).difference(&values(new)).next() {
             self.broken.push(format!("{at}: the value {gone} is gone"));
         }
+        if nullable(old) != nullable(new) {
+            self.broken.push(format!("{at}: {} null", if nullable(old) { "no longer takes" } else { "now takes" }));
+        }
+        self.choices(old, new, at);
         let old_required = names(old, "required");
         for newly in names(new, "required").difference(&old_required) {
             self.broken.push(format!("{at}.{newly}: required now, and documents written before may lack it"));
@@ -81,10 +111,28 @@ impl Pair<'_> {
                 self.check(o, n, &format!("{at}[]"));
             }
         }
-        // An optional value (`anyOf` of a reference and null) is followed through its reference.
-        let first_ref = |s: &Value| s.get("anyOf").and_then(Value::as_array).and_then(|l| l.iter().find(|v| v.get("$ref").is_some())).cloned();
-        if let (Some(o), Some(n)) = (first_ref(old), first_ref(new)) {
-            self.check(&o, &n, at);
+    }
+
+    /// Each variant of a choice is still there, found by its tag, and still reads the same. An optional
+    /// value (a reference or null) is a choice of one, followed as the value itself.
+    fn choices(&mut self, old: &Value, new: &Value, at: &str) {
+        let (old_variants, new_variants) = (variants(old), variants(new));
+        if old_variants.len() <= 1 && new_variants.len() <= 1 {
+            if !old_variants.is_empty() || !new_variants.is_empty() {
+                self.check(old_variants.first().copied().unwrap_or(old), new_variants.first().copied().unwrap_or(new), at);
+            }
+            return;
+        }
+        for (i, variant) in old_variants.iter().enumerate() {
+            let wanted = tag(self.old_root, variant);
+            let found = match &wanted {
+                Some(t) => new_variants.iter().find(|v| tag(self.new_root, v).as_ref() == Some(t)),
+                None => new_variants.get(i),
+            };
+            match found {
+                Some(n) => self.check(variant, n, &format!("{at}<{}>", wanted.as_deref().unwrap_or("variant"))),
+                None => self.broken.push(format!("{at}: the variant {} is gone", wanted.unwrap_or_else(|| i.to_string()))),
+            }
         }
     }
 }
@@ -117,5 +165,36 @@ mod tests {
         for expected in ["$.a: was", "$.b: removed", "$.c: required now", "$.s: the value \"failed\" is gone"] {
             assert!(said.contains(expected), "{expected} in {said}");
         }
+    }
+
+    #[test]
+    fn a_variant_of_a_choice_and_an_optional_value_are_held_too() {
+        // A released choice, as 0.3.0 published it: `Allowed` of the verify report.
+        let released: Value = serde_json::from_str(include_str!("../../../schemas/baseline/0.3.0/verify-report.v1.json")).unwrap();
+        assert!(breaks(&released, &released).is_empty());
+        let change = |f: &dyn Fn(&mut Value)| {
+            let mut new = released.clone();
+            f(&mut new["$defs"]["Allowed"]["oneOf"]);
+            breaks(&released, &new).join(" | ")
+        };
+        let gone = change(&|variants| {
+            variants.as_array_mut().unwrap().remove(1);
+        });
+        assert!(gone.contains("the variant kind=\"exception\" is gone"), "{gone}");
+        let retyped = change(&|variants| variants[1]["properties"]["expires"] = json!({"type": "integer"}));
+        assert!(retyped.contains("<kind=\"exception\">.expires: was"), "{retyped}");
+        let required = change(&|variants| variants[0]["required"] = json!(["kind", "reason", "owner"]));
+        assert!(required.contains(".owner: required now"), "{required}");
+        let added = change(&|variants| variants.as_array_mut().unwrap().push(json!({"type": "object", "properties": {"kind": {"const": "waived"}}})));
+        assert!(added.is_empty(), "a new variant is additive: {added}");
+
+        let optional = json!({"type": "object", "properties": {"x": {"anyOf": [{"$ref": "#/$defs/X"}, {"type": "null"}]}},
+            "$defs": {"X": {"type": "object", "properties": {"n": {"type": "integer"}}}}});
+        let mut not_null = optional.clone();
+        not_null["properties"]["x"] = json!({"$ref": "#/$defs/X"});
+        assert!(breaks(&optional, &not_null).join(" | ").contains("$.x: no longer takes null"));
+        let mut inner = optional.clone();
+        inner["$defs"]["X"]["properties"]["n"] = json!({"type": "string"});
+        assert!(breaks(&optional, &inner).join(" | ").contains("$.x.n: was"), "{:?}", breaks(&optional, &inner));
     }
 }

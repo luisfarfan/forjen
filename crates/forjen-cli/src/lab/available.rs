@@ -96,9 +96,14 @@ pub fn record(agent: &str, payload: &serde_json::Value, homes: &Homes) -> Option
     let id = session_id(payload)?;
     let cwd =
         payload.get("cwd").and_then(|v| v.as_str()).map(str::to_string).or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()))?;
-    let (available, at, _) = skills(&cwd, source, homes)?;
     let session = format!("{source}:{id}");
     let file = inventory_file(&session);
+    // The hook fires again on a resumed, cleared or compacted session, with the same id: what the session
+    // had is what it had when it began, recorded once.
+    if file.exists() {
+        return None;
+    }
+    let (available, at, _) = skills(&cwd, source, homes)?;
     super::write_json(&file, &Inventory { schema: forjen_contract::SCHEMA, session, at, available }).ok()?;
     Some(file)
 }

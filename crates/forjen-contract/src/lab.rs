@@ -437,6 +437,10 @@ pub struct Proposal {
     /// Digest of the review as it was written: a review changed afterwards is not the one recorded.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub review: String,
+    /// While a publication is under way: the digest of its record as it was written, so that only that
+    /// record can be resumed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub publication: String,
 }
 
 /// The verdict of an evaluation or of one of its checks: a failure outranks "unable", which outranks a pass.

@@ -121,8 +121,13 @@ impl Redactor {
                 pattern.captures_iter(line).any(|found| {
                     let whole = found.get(0).expect("a match");
                     let value = whole.as_str().strip_prefix(&found[1]).unwrap_or(whole.as_str()).trim();
-                    let expression = code && !value.starts_with(['"', '\'']);
-                    !expression && !reference(whole.as_str(), &found[1]) && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
+                    // An expression is code, not the inside of a string: `"host=db password=…"` holds a value.
+                    let at = whole.start() + found[1].len();
+                    let expression = code && !value.starts_with(['"', '\'']) && !in_string(&line[..at]);
+                    !expression
+                        && !seam(&line[..at], value)
+                        && !reference(whole.as_str(), &found[1])
+                        && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
                 })
             });
         Some(if credential { Shape::Credential } else { Shape::Named })
@@ -169,26 +174,47 @@ const NOT_VALUES: &[&str] = &[
 fn reference(matched: &str, name: &str) -> bool {
     let raw = matched.strip_prefix(name).unwrap_or(matched).trim();
     let value = raw.trim_matches(|c| c == '"' || c == '\'');
-    value.chars().count() < 4
-        || joined(raw)
-        || templated(value)
-        || masked(value)
-        || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str())
-        || file_like(value)
+    value.chars().count() < 4 || templated(value) || masked(value) || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str()) || file_like(value)
 }
 
-/// Between quotes, the seam of a string built in code: `'?token=' + TOKEN + '&'` holds no value.
-fn joined(raw: &str) -> bool {
-    let inner = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");
-    let quoted = raw.len() >= 2 && raw.starts_with(['"', '\'']) && raw.ends_with(['"', '\'']);
-    quoted && (inner.trim_start().starts_with('+') || inner.trim_end().ends_with('+'))
+/// Whether what comes next on a line of code is inside a string literal: an odd number of one kind of
+/// quote before it, none of them escaped.
+fn in_string(before: &str) -> bool {
+    let mut open: Option<char> = None;
+    let mut escaped = false;
+    for c in before.chars() {
+        match (open, c) {
+            (_, '\\') if !escaped => {
+                escaped = true;
+                continue;
+            }
+            (Some(q), c) if c == q && !escaped => open = None,
+            (None, '"' | '\'' | '`') => open = Some(c),
+            _ => {}
+        }
+        escaped = false;
+    }
+    open.is_some()
+}
+
+/// The seam of a string built in code: `'?token=' + TOKEN + '&'`. What looks like a quoted value begins
+/// with the quote that closes a string opened before it, and goes on with `+`: code, not a value. A value
+/// that merely starts with `+` (`"+Q9…"`) opens its own string, and is a value.
+fn seam(before: &str, value: &str) -> bool {
+    value.starts_with(['"', '\'']) && in_string(before) && value[1..].trim_start().starts_with('+')
 }
 
 /// Code, a variable, a placeholder, a template or a CSS custom property (`--t-h1`) stands where the
 /// value would be.
 fn templated(value: &str) -> bool {
     const MARKS: &[&str] = &["`", "${", "{{"];
-    let custom_property = value.strip_prefix("--").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()));
+    // `--t-h1`, `--color-primary`: lowercase segments joined by dashes, as CSS names its properties.
+    let first = value.split_whitespace().next().unwrap_or("");
+    let custom_property = first.strip_prefix("--").is_some_and(|rest| {
+        rest.starts_with(|c: char| c.is_ascii_lowercase())
+            && rest.contains('-')
+            && rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    });
     value.starts_with('$') || value.starts_with('<') || custom_property || MARKS.iter().any(|m| value.contains(m))
 }
 
@@ -260,13 +286,29 @@ mod tests {
             assert_eq!(r.shape_in(0, code, true), Some(Shape::Named), "{code}");
             assert_eq!(r.shape_in(0, code, false), Some(Shape::Credential), "outside code the same line is a doubt: {code}");
         }
-        for anywhere in
-            ["fetch('/status?token=' + TOKEN + '&path=' + file)", "\"token\": \"--t-h1 (place: 48 / 32)\",", "const token = '{' + entry.expr + '}';"]
-        {
+        for anywhere in [
+            "fetch('/status?token=' + TOKEN + '&path=' + file)",
+            "fetch('http://localhost:' + PORT + '/status?token=' + TOKEN, { cache: 'no-store' })",
+            "\"token\": \"--t-h1 (place: 48 / 32)\",",
+            "const token = '{' + entry.expr + '}';",
+        ] {
             assert_eq!(r.shape(0, anywhere), Some(Shape::Named), "{anywhere}");
         }
         assert_eq!(r.shape_in(0, &format!("const {} = '{random}';", "apiKey"), true), Some(Shape::Credential), "quoted in code, still one");
         assert_eq!(r.shape_in(0, &format!("{} = {random}", "API_KEY"), false), Some(Shape::Credential), "an env file is not code");
+        // Inside a string a value is a value, in code too: a connection string, a URL, a header.
+        for inside in [
+            format!("conn = \"host=db {}={random}\"", "password"),
+            format!("url = \"https://x.test/?{}={random}\"", "token"),
+            format!("headers = [\"{}: Bearer {random}\"]", "Authorization"),
+        ] {
+            assert_eq!(r.shape_in(0, &inside, true), Some(Shape::Credential), "{inside}");
+        }
+        assert_eq!(r.shape_in(0, "const headers = {\"token\": getToken()};", true), Some(Shape::Named), "a key in quotes, an expression after");
+        // Only the seam of a joined string is exempt, and only a CSS name in segments.
+        for value in [format!("+{random}"), format!("{random}+"), "--hunter2x".to_string()] {
+            assert_eq!(r.shape(0, &format!("{} = \"{value}\"", "api_key")), Some(Shape::Credential), "{value}");
+        }
     }
 
     fn redactor() -> Redactor {
