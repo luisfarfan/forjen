@@ -119,6 +119,15 @@
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
+    },
+    "template": {
+      "description": "Version of the embedded templates that wrote the files of an organization's harness root\n(`harness.lock`). Absent in a repository's lock.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
     }
   },
   "required": [

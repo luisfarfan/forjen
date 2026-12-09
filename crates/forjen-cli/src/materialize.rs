@@ -416,7 +416,7 @@ impl Planner<'_> {
 }
 
 mod journal;
-pub use journal::{apply, rollback};
+pub use journal::{apply, apply_as, rollback};
 
 /// Keeps the given paths out of version control without touching any tracked file, through the
 /// repository's own exclude list. An empty list removes FORJEN's entries.

@@ -291,6 +291,24 @@ enum Command {
 
 #[derive(Subcommand)]
 enum HarnessCommand {
+    /// Write the files of an organization's harness in DIR: harness.toml, fleet.toml, the organization's
+    /// pack source, a README and harness.lock. A file that is already there is kept, never overwritten.
+    Init {
+        #[arg(value_name = "DIR")]
+        target: PathBuf,
+        /// The organization: 1 to 40 characters of a-z, 0-9 and `-`. Needed when DIR has no harness.toml.
+        #[arg(long)]
+        org: Option<String>,
+        /// Opt-in files to write as well: github, gitlab, claude, codex, rein.
+        #[arg(long, value_delimiter = ',', value_name = "INTEGRATION")]
+        with: Vec<String>,
+        /// Show the plan and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
     /// The repositories under ROOT, each with its identity, technologies and agent files, and what
     /// clashes. Reads only: nothing found is run and no link is followed. Exit 0 when all were read and
     /// nothing clashes, 1 for an unresolved conflict, 126 when a repository could not be judged.
@@ -763,6 +781,9 @@ fn fleet_command(ctx: &context::Ctx, command: FleetCommand) -> Result<i32, Strin
 /// An organization's harness: what is found in a workspace, and what the organization decided.
 fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Result<i32, String> {
     match command {
+        HarnessCommand::Init { target, org, with, dry_run, yes } => {
+            organization::scaffold::init(&organization::scaffold::Args { dir: &dir.join(target), org: org.as_deref(), with: &with, dry_run, yes })
+        }
         HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
     }
 }

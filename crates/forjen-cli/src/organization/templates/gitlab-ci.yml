@@ -1,0 +1,15 @@
+# Validates the organization's harness on every change. It only reads: no secret is used.
+# Pin FORJEN_VERSION to a FORJEN release you have reviewed.
+forjen-harness:
+  image: ubuntu:24.04
+  variables:
+    FORJEN_VERSION: v{version}
+  script:
+    - apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+    - curl -fsSL "https://raw.githubusercontent.com/luisfarfan/forjen/${FORJEN_VERSION}/scripts/install.sh" -o /tmp/install.sh
+    - sh /tmp/install.sh "$FORJEN_VERSION"
+    - export PATH="$HOME/.local/bin:$PATH"
+    - forjen harness validate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

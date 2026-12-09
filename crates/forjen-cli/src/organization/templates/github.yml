@@ -1,0 +1,23 @@
+# Validates the organization's harness on every change. It only reads: the job changes nothing and
+# uses no secret. Pin the FORJEN release below to one you have reviewed.
+name: forjen harness
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  FORJEN_VERSION: v{version}
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FORJEN
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/luisfarfan/forjen/${FORJEN_VERSION}/scripts/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" "$FORJEN_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Validate the harness
+        run: forjen harness validate

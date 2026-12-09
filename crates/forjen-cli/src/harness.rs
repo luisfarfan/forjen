@@ -19,7 +19,7 @@ use crate::pack::{AgentFile, PackFile};
 /// The guides an agent gets a skill for: the three ways into a piece of work.
 pub const GUIDES: [&str; 3] = ["start", "improve", "maintain"];
 /// The guides by topic, read on demand with `forjen guide <topic>`.
-pub const TOPICS: [&str; 6] = ["architecture", "design", "testing", "security", "observability", "regressions"];
+pub const TOPICS: [&str; 7] = ["architecture", "design", "testing", "security", "observability", "regressions", "harness"];
 pub const AGENTS: [&str; 2] = ["claude", "codex"];
 
 fn hook(path: &str, agent: &str, event: &str, name: &str, timeout: u64) -> Item {
@@ -160,7 +160,7 @@ pub fn print_plan(plan: &Plan, extra: &[(String, String)]) {
     }
 }
 
-fn confirm(question: &str, yes: bool) -> Result<bool, String> {
+pub fn confirm(question: &str, yes: bool) -> Result<bool, String> {
     if yes {
         return Ok(true);
     }

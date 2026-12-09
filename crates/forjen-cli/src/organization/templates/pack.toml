@@ -1,0 +1,9 @@
+name = "{org}"
+version = "0.1.0"
+description = "The engineering knowledge of {org}: skills, rules and commands for its agents."
+license = "LicenseRef-Internal"
+owner = "{org}"
+
+# Add what the agents of {org} should know under skills/<name>/SKILL.md, rules/<name>.md or
+# commands/<name>.md, and say which repositories get each one in [skills.<name>], [rules.<name>] or
+# [commands.<name>].
