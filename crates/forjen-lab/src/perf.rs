@@ -8,10 +8,46 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::lab::{CommandKind, Session, Step};
 use forjen_contract::perf::{CriticalPath, Experiment, ExperimentResult, ExperimentVerdict, Group, PathStep, PerfReport, Selector, SessionGroup};
-use forjen_contract::run::{FailureClass, RunState, RunView};
+use forjen_contract::run::{Cleanup, FailureClass, ResourceView, RunState, RunView};
 
 use crate::collect::digest;
-use crate::stats::{quantile, rank_sum};
+use crate::stats::{fisher, quantile, rank_sum};
+
+mod correlate;
+pub use correlate::{confounders, correlate};
+
+/// The runs read, by id, and the resources each registered: what a group of runs is measured against.
+pub struct Ledger<'a> {
+    by_id: BTreeMap<&'a str, &'a RunView>,
+    resources: BTreeMap<&'a str, Vec<&'a ResourceView>>,
+}
+
+impl<'a> Ledger<'a> {
+    pub fn new(runs: &'a [RunView], resources: &'a [ResourceView]) -> Ledger<'a> {
+        let mut by_run: BTreeMap<&str, Vec<&ResourceView>> = BTreeMap::new();
+        for resource in resources {
+            by_run.entry(resource.run.as_str()).or_default().push(resource);
+        }
+        Ledger { by_id: runs.iter().map(|r| (r.id.as_str(), r)).collect(), resources: by_run }
+    }
+
+    /// What a reused run did not spend: the time of the run whose proof it reused, when that one was read.
+    pub fn saved(&self, run: &RunView) -> f64 {
+        if run.state != RunState::Reused {
+            return 0.0;
+        }
+        run.reused_from.as_deref().and_then(|id| self.by_id.get(id)).map_or(0.0, |from| from.run_seconds)
+    }
+
+    fn resources_of(&self, run: &RunView) -> &[&'a ResourceView] {
+        self.resources.get(run.id.as_str()).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Whether a run ended without passing: failed or interrupted (out of memory and timeouts are failures).
+pub fn failed(run: &RunView) -> bool {
+    matches!(run.state, RunState::Failed | RunState::Interrupted)
+}
 
 /// Below this p an experiment says which way the candidate went.
 pub const EXPERIMENT_P: f64 = 0.05;
@@ -68,7 +104,13 @@ fn sorted(values: impl Iterator<Item = f64>) -> Vec<f64> {
     list
 }
 
-fn group(key: &str, runs: &[&RunView]) -> Group {
+/// Storage the resources of some runs took in one dimension: the larger of what each was registered to need
+/// and what was measured. Absent when they registered none.
+fn storage(resources: &[&ResourceView], dimension: fn(&ResourceView) -> u64) -> Option<u64> {
+    (!resources.is_empty()).then(|| resources.iter().map(|r| dimension(r)).sum())
+}
+
+fn group(key: &str, runs: &[&RunView], ledger: &Ledger) -> Group {
     let ran: Vec<&&RunView> = runs.iter().filter(|r| r.started.is_some()).collect();
     let queue = sorted(ran.iter().map(|r| r.queue_seconds));
     let time = sorted(ran.iter().map(|r| r.run_seconds));
@@ -76,10 +118,11 @@ fn group(key: &str, runs: &[&RunView]) -> Group {
     let cpu = some(&|r| r.usage.cpu_seconds);
     let pressure = some(&|r| r.usage.pressure_seconds);
     let count = |f: &dyn Fn(&RunView) -> bool| runs.iter().filter(|r| f(r)).count() as u32;
+    let resources: Vec<&ResourceView> = runs.iter().flat_map(|r| ledger.resources_of(r).iter().copied()).collect();
     Group {
         key: key.to_string(),
         runs: runs.len() as u32,
-        failed: count(&|r| matches!(r.state, RunState::Failed | RunState::Interrupted)),
+        failed: count(&|r| failed(r)),
         oom: count(&|r| r.class == Some(FailureClass::OomConfirmed)),
         timed_out: count(&|r| r.class == Some(FailureClass::Timeout)),
         reused: count(&|r| r.state == RunState::Reused),
@@ -91,22 +134,30 @@ fn group(key: &str, runs: &[&RunView]) -> Group {
         peak_rss_mb: runs.iter().filter_map(|r| r.usage.peak_rss_mb).max(),
         min_host_available_mb: runs.iter().filter_map(|r| r.usage.min_host_available_mb).min(),
         pressure_seconds: (!pressure.is_empty()).then(|| pressure.iter().sum()),
+        min_host_disk_free_mb: runs.iter().filter_map(|r| r.usage.min_host_disk_free_mb).min(),
+        resource_disk_mb: storage(&resources, |r| r.disk_mb.max(r.used.disk_mb.unwrap_or(0))),
+        resource_tmpfs_mb: storage(&resources, |r| r.tmpfs_mb.max(r.used.tmpfs_mb.unwrap_or(0))),
+        temp_dirs: resources.iter().filter(|r| r.kind == "tempdir").count() as u32,
+        resources_pending: resources.iter().filter(|r| r.state == "pending").count() as u32,
+        cleaned: count(&|r| r.cleanup == Cleanup::Cleaned),
+        cleanup_pending: count(&|r| r.cleanup == Cleanup::Pending),
+        reused_seconds_saved: runs.iter().map(|r| ledger.saved(r)).sum(),
     }
 }
 
-fn by(name: &str, runs: &[RunView]) -> Vec<Group> {
+fn by(name: &str, runs: &[RunView], ledger: &Ledger) -> Vec<Group> {
     let mut groups: BTreeMap<String, Vec<&RunView>> = BTreeMap::new();
     for run in runs {
         groups.entry(dimension(name, run)).or_default().push(run);
     }
-    let mut out: Vec<Group> = groups.iter().map(|(key, list)| group(key, list)).collect();
+    let mut out: Vec<Group> = groups.iter().map(|(key, list)| group(key, list, ledger)).collect();
     out.sort_by(|a, b| b.runs.cmp(&a.runs).then_with(|| a.key.cmp(&b.key)));
     out
 }
 
 /// The namespaces of the skills a session invoked (`rein:ship` is `rein`); a session that invoked none
 /// is in the empty one.
-fn session_namespaces(session: &Session) -> BTreeSet<String> {
+pub(crate) fn session_namespaces(session: &Session) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = session.skills().iter().filter_map(|(name, _)| name.split_once(':').map(|(ns, _)| ns.to_string())).collect();
     if out.is_empty() {
         out.insert(String::new());
@@ -204,7 +255,9 @@ impl OptCmp for Option<f64> {
 pub const RUN_DIMENSIONS: &[&str] = &["machine", "repo", "worktree", "requester", "namespace", "check"];
 pub const SESSION_DIMENSIONS: &[&str] = &["machine", "repo", "worktree", "namespace"];
 
-pub fn report(runs: &[RunView], sessions: &[Session], forjen: &str) -> PerfReport {
+/// The report over the runs read (and the resources they registered) and the sessions read.
+pub fn report(runs: &[RunView], resources: &[ResourceView], sessions: &[Session], forjen: &str) -> PerfReport {
+    let ledger = Ledger::new(runs, resources);
     let times = runs.iter().map(|r| r.requested).chain(sessions.iter().map(|s| s.started));
     let (from, to) = times.fold((f64::MAX, 0.0_f64), |(lo, hi), t| (lo.min(t), hi.max(t)));
     let machines: BTreeSet<String> =
@@ -215,9 +268,10 @@ pub fn report(runs: &[RunView], sessions: &[Session], forjen: &str) -> PerfRepor
         from: if from == f64::MAX { 0.0 } else { from },
         to,
         machines: machines.into_iter().collect(),
-        runs: RUN_DIMENSIONS.iter().map(|d| (d.to_string(), by(d, runs))).collect(),
+        runs: RUN_DIMENSIONS.iter().map(|d| (d.to_string(), by(d, runs, &ledger))).collect(),
         sessions: SESSION_DIMENSIONS.iter().map(|d| (d.to_string(), sessions_by(d, sessions))).collect(),
         critical: critical(runs),
+        correlated: correlate(runs, sessions, &ledger),
     }
 }
 
@@ -253,10 +307,13 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
     if !METRICS.contains(&e.metric.as_str()) {
         return Err(format!("metric {:?}: one of {}", e.metric, METRICS.join(", ")));
     }
-    let passed: Vec<&RunView> = runs.iter().filter(|r| r.state == RunState::Passed).collect();
-    if let Some(both) = passed.iter().find(|r| selects(&e.baseline, r) && selects(&e.candidate, r)) {
+    let read: Vec<&RunView> = runs.iter().filter(|r| r.state == RunState::Passed || failed(r)).collect();
+    if let Some(both) = read.iter().find(|r| selects(&e.baseline, r) && selects(&e.candidate, r)) {
         return Err(format!("run {} is in both sides: the selectors overlap", both.id));
     }
+    let passed: Vec<&RunView> = read.iter().copied().filter(|r| r.state == RunState::Passed).collect();
+    let selected = |s: &Selector| -> Vec<&RunView> { read.iter().copied().filter(|r| selects(s, r)).collect() };
+    let (all_base, all_cand) = (selected(&e.baseline), selected(&e.candidate));
     let side = |s: &Selector| -> Vec<(&RunView, f64)> {
         let mut list: Vec<(&RunView, f64)> = passed.iter().filter(|r| selects(s, r)).filter_map(|r| Some((*r, metric(&e.metric, r)?))).collect();
         list.sort_by(|a, b| a.0.requested.total_cmp(&b.0.requested).then_with(|| a.0.id.cmp(&b.0.id)));
@@ -276,6 +333,16 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         Some(_) => ExperimentVerdict::Higher,
     };
     let evidence = base.iter().take(10).chain(cand.iter().take(10)).map(|(r, _)| r.id.clone()).collect();
+    let failures = |list: &[&RunView]| list.iter().filter(|r| failed(r)).count() as u64;
+    let (fb, fc) = (failures(&all_base), failures(&all_cand));
+    let (nb, nc) = (all_base.len() as u64, all_cand.len() as u64);
+    let failure_p = (nb >= u64::from(e.min_runs.max(1)) && nc >= u64::from(e.min_runs.max(1))).then(|| fisher(nb - fb, fb, nc - fc, fc));
+    let failure_verdict = match failure_p {
+        None => ExperimentVerdict::InsufficientEvidence,
+        Some(p) if p >= EXPERIMENT_P || fb * nc == fc * nb => ExperimentVerdict::NoDifference,
+        Some(_) if fc * nb < fb * nc => ExperimentVerdict::Lower,
+        Some(_) => ExperimentVerdict::Higher,
+    };
     Ok(ExperimentResult {
         schema: forjen_contract::SCHEMA,
         forjen: forjen.into(),
@@ -287,6 +354,11 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         candidate_median: (!cv.is_empty()).then_some(median_c),
         p,
         verdict,
+        baseline_failed: fb as u32,
+        candidate_failed: fc as u32,
+        failure_p,
+        failure_verdict,
+        confounders: confounders(&all_base, &all_cand),
         evidence,
     })
 }

@@ -106,6 +106,26 @@ pub fn sign_test(better: u64, worse: u64) -> f64 {
     (2.0 * tail).min(1.0)
 }
 
+/// The natural logarithm of `n choose k`, for exact tests on counts too large for `choose`.
+fn ln_choose(n: u64, k: u64) -> f64 {
+    (0..k.min(n - k)).map(|i| ((n - i) as f64 / (i + 1) as f64).ln()).sum()
+}
+
+/// Fisher's exact test, two-sided, on a two-by-two table: `a` and `b` are one side's two outcomes, `c`
+/// and `d` the other's. The p is the probability, with the margins fixed, of a table as unlikely as this
+/// one or less.
+pub fn fisher(a: u64, b: u64, c: u64, d: u64) -> f64 {
+    let (row, col, n) = (a + b, a + c, a + b + c + d);
+    if row == 0 || row == n || col == 0 || col == n {
+        return 1.0;
+    }
+    let ln_p = |x: u64| ln_choose(row, x) + ln_choose(n - row, col - x) - ln_choose(n, col);
+    let seen = ln_p(a);
+    let low = col.saturating_sub(n - row);
+    let p: f64 = (low..=row.min(col)).map(ln_p).filter(|l| *l <= seen + 1e-7).map(f64::exp).sum();
+    p.min(1.0)
+}
+
 /// McNemar's exact test on paired pass/fail: `b` passed only with the baseline, `c` only with the candidate.
 pub fn mcnemar(b: u64, c: u64) -> f64 {
     sign_test(c, b)
@@ -144,6 +164,16 @@ pub fn paired(baseline: &[f64], candidate: &[f64]) -> Paired {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fishers_test_gives_the_known_values() {
+        // The lady tasting tea: 3 and 1 against 1 and 3, p = 0.4857.
+        assert!((fisher(3, 1, 1, 3) - 0.485_714).abs() < 1e-5, "{}", fisher(3, 1, 1, 3));
+        // 1 and 9 against 11 and 3: p = 0.002759 (R's fisher.test).
+        assert!((fisher(1, 9, 11, 3) - 0.002_759).abs() < 1e-5, "{}", fisher(1, 9, 11, 3));
+        assert_eq!(fisher(10, 0, 10, 0), 1.0, "nobody failed: nothing to tell");
+        assert!(fisher(900, 100, 900, 100) > 0.99 && fisher(990, 10, 900, 100) < 1e-10, "large counts stay finite");
+    }
 
     #[test]
     fn the_rank_sum_test_tells_a_shift_from_chance() {

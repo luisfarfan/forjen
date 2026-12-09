@@ -213,6 +213,9 @@ pub struct Usage {
     /// How long the machine was under critical memory pressure while it ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure_seconds: Option<f64>,
+    /// The least free disk the machine had while it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_host_disk_free_mb: Option<u64>,
     /// What could not be measured on this platform, said once.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmeasured: Vec<String>,
@@ -318,6 +321,9 @@ pub struct Sample {
     /// Share of the last seconds some task waited for memory (Linux), or the pressure level (macOS).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<f64>,
+    /// Free space on the disk FORJEN keeps its data on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_disk_free_mb: Option<u64>,
 }
 
 /// What a resource occupies now, by what it occupies it in. The three are different things and are never

@@ -34,7 +34,55 @@ fn print_groups(title: &str, groups: &[Group]) {
         if let Some(cpu) = g.cpu_seconds {
             line.push_str(&format!(", {cpu:.0} cpu-s"));
         }
+        line.push_str(&storage(g));
         println!("{line}");
+    }
+}
+
+/// Disk, temporary resources, what was left behind and what reuse saved, where there is any.
+fn storage(g: &Group) -> String {
+    let mut line = String::new();
+    if let Some(mb) = g.min_host_disk_free_mb {
+        line.push_str(&format!(", disk free down to {mb} MB"));
+    }
+    if let Some(mb) = g.resource_disk_mb.filter(|mb| *mb > 0) {
+        line.push_str(&format!(", resources {mb} MB on disk"));
+    }
+    if let Some(mb) = g.resource_tmpfs_mb.filter(|mb| *mb > 0) {
+        line.push_str(&format!(", {mb} MB in tmpfs"));
+    }
+    if g.temp_dirs > 0 {
+        line.push_str(&format!(", {} temporary dir(s)", g.temp_dirs));
+    }
+    if g.cleanup_pending + g.resources_pending > 0 {
+        line.push_str(&format!(", {} left to clean ({} resource(s) not released)", g.cleanup_pending, g.resources_pending));
+    }
+    if g.reused_seconds_saved > 0.0 {
+        line.push_str(&format!(", reuse saved {:.0}s", g.reused_seconds_saved));
+    }
+    line
+}
+
+fn print_correlated(report: &PerfReport) {
+    println!("By repository and branch (branch by digest):");
+    for c in report.correlated.iter().take(10) {
+        println!(
+            "  {} {}: {} session(s) in {} worktree(s) ({:.1}h, {} rebase(s)), {} run(s) ({} failed), {} from CI ({} failed), REIN {} run(s) {} session(s), {} reused ({:.0}s saved)",
+            c.repo,
+            if c.branch.is_empty() { "(none)" } else { &c.branch },
+            c.sessions,
+            c.worktrees,
+            c.session_seconds / 3600.0,
+            c.rebases,
+            c.runs,
+            c.failed,
+            c.ci_runs,
+            c.ci_failed,
+            c.rein_runs,
+            c.rein_sessions,
+            c.reused,
+            c.reused_seconds_saved
+        );
     }
 }
 
@@ -63,6 +111,7 @@ fn print(report: &PerfReport) {
             );
         }
     }
+    print_correlated(report);
     println!("Critical paths:");
     for path in &report.critical {
         let chain: Vec<&str> = path.steps.iter().map(|s| s.label.as_str()).collect();
@@ -71,9 +120,10 @@ fn print(report: &PerfReport) {
 }
 
 pub fn report(since_days: f64, json: bool) -> Result<i32, String> {
-    let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
+    let from = forjen_engine::sys::now() - since_days * 86_400.0;
+    let (runs, resources) = (crate::runs::since(from)?, crate::runs::resources_since(from)?);
     let sessions = super::recent(since_days);
-    let report = perf::report(&runs, &sessions, VERSION);
+    let report = perf::report(&runs, &resources, &sessions, VERSION);
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
@@ -108,6 +158,19 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
                 ExperimentVerdict::Higher => format!("higher with the candidate (p = {:.3})", result.p.unwrap_or(1.0)),
             }
         );
+        let rate = |failed: u32, passed: u32| format!("{failed} of {}", failed + passed);
+        println!(
+            "  failures: baseline {}, candidate {}: {}",
+            rate(result.baseline_failed, result.baseline_runs),
+            rate(result.candidate_failed, result.candidate_runs),
+            match (result.failure_verdict, result.failure_p) {
+                (ExperimentVerdict::InsufficientEvidence, _) | (_, None) => "too few runs to tell".to_string(),
+                (verdict, Some(p)) => format!("{} (p = {p:.3}, Fisher)", verdict_text(verdict)),
+            }
+        );
+        for confounder in &result.confounders {
+            println!("  confounded by {confounder}");
+        }
     }
     Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
 }
@@ -166,4 +229,13 @@ pub fn import(file: &Path) -> Result<i32, String> {
     super::save_sessions(&all)?;
     println!("imported {added} session(s); {skipped} were already here; {dropped} left out by redaction");
     Ok(exit::PASS)
+}
+
+fn verdict_text(verdict: ExperimentVerdict) -> &'static str {
+    match verdict {
+        ExperimentVerdict::InsufficientEvidence => "insufficient evidence",
+        ExperimentVerdict::NoDifference => "no difference the runs tell from chance",
+        ExperimentVerdict::Lower => "lower with the candidate",
+        ExperimentVerdict::Higher => "higher with the candidate",
+    }
 }

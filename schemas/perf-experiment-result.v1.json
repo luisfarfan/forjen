@@ -112,6 +112,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "baseline_failed": {
+      "default": 0,
+      "description": "Runs each side selected that failed (failed, interrupted, out of memory, timed out): a candidate\nthat is faster when it passes and fails more often is not better.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
     "baseline_median": {
       "format": "double",
       "type": [
@@ -120,6 +127,12 @@
       ]
     },
     "baseline_runs": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "candidate_failed": {
+      "default": 0,
       "format": "uint32",
       "minimum": 0,
       "type": "integer"
@@ -136,6 +149,14 @@
       "minimum": 0,
       "type": "integer"
     },
+    "confounders": {
+      "default": [],
+      "description": "What else differs between the sides and could explain a difference: machines, FORJEN versions,\nrepositories, requesters, when they ran. A result with any is to be read with them.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "digest": {
       "description": "Digest of the experiment as written: the result is about that one.",
       "type": "string"
@@ -149,6 +170,19 @@
     },
     "experiment": {
       "$ref": "#/$defs/Experiment"
+    },
+    "failure_p": {
+      "description": "Two-sided, by Fisher's exact test on passed against failed; absent with too few runs.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "failure_verdict": {
+      "$ref": "#/$defs/ExperimentVerdict",
+      "default": "insufficient-evidence",
+      "description": "How the failure rate went with the candidate, read the same way as `verdict`."
     },
     "forjen": {
       "type": "string"

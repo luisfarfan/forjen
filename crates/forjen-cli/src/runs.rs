@@ -388,6 +388,13 @@ pub fn since(at: f64) -> Result<Vec<RunView>, String> {
     ledger::finished_since(store.conn(), at)
 }
 
+/// The resources the runs of `since` registered, released or not.
+pub fn resources_since(at: f64) -> Result<Vec<forjen_contract::run::ResourceView>, String> {
+    let Some(store) = Store::read_only(&context::queue()?.dir)? else { return Ok(Vec::new()) };
+    let rows = store::resources(store.conn(), "run IN (SELECT id FROM runs WHERE ended IS NOT NULL AND requested >= ?1)", &[&at])?;
+    Ok(rows.into_iter().map(|(view, _)| view).collect())
+}
+
 pub fn import(path: &str) -> Result<i32, String> {
     let mut store = Store::open(&context::queue()?.dir)?;
     let done = ledger::import(&mut store, &mut input(path)?, None)?;

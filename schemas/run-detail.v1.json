@@ -581,6 +581,15 @@
             "null"
           ]
         },
+        "host_disk_free_mb": {
+          "description": "Free space on the disk FORJEN keeps its data on.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "host_load": {
           "format": "double",
           "type": [
@@ -643,6 +652,15 @@
         },
         "min_host_available_mb": {
           "description": "The least memory the machine had available while it ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_host_disk_free_mb": {
+          "description": "The least free disk the machine had while it ran.",
           "format": "uint64",
           "minimum": 0,
           "type": [

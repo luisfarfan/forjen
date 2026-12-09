@@ -1,5 +1,100 @@
 {
   "$defs": {
+    "Correlation": {
+      "additionalProperties": false,
+      "description": "One repository and branch, across what touched it: the sessions of agents (and the worktrees they\nworked in), the runs on this machine and those CI reported, and those of REIN. The branch is a\ndigest, as sessions keep it.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "ci_failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ci_runs": {
+          "description": "Runs another system reported (CI), and of them failed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rebase_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "rebases": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rein_runs": {
+          "description": "Runs whose namespace is REIN's, and sessions that invoked one of its skills.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rein_sessions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "reused": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reused_seconds_saved": {
+          "format": "double",
+          "type": "number"
+        },
+        "runs": {
+          "description": "Runs FORJEN supervised, and of them failed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "sessions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "worktrees": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "worktrees",
+        "sessions",
+        "session_seconds",
+        "rebases",
+        "rebase_seconds",
+        "runs",
+        "failed",
+        "ci_runs",
+        "ci_failed",
+        "rein_runs",
+        "rein_sessions",
+        "reused",
+        "reused_seconds_saved"
+      ],
+      "type": "object"
+    },
     "CriticalPath": {
       "additionalProperties": false,
       "description": "The chain of runs that decided how long a run with children took: from it, the child that ended\nlast, and so on.",
@@ -40,6 +135,19 @@
       "additionalProperties": false,
       "description": "The runs of one group, measured. A measure no run of the group reported is absent, never zero.",
       "properties": {
+        "cleaned": {
+          "default": 0,
+          "description": "What they left behind: cleaned up, or still pending.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cleanup_pending": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "cpu_seconds": {
           "format": "double",
           "type": [
@@ -57,6 +165,15 @@
         },
         "min_host_available_mb": {
           "description": "The least memory the machine had left while one of them ran.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_host_disk_free_mb": {
+          "description": "The least free disk the machine had while one of them ran.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -94,11 +211,40 @@
           "format": "double",
           "type": "number"
         },
+        "resource_disk_mb": {
+          "description": "Storage the resources they registered (containers, databases, temporary directories) took on disk\nand in tmpfs: the larger of what each was registered to need and what was measured. Absent when\nthey registered none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resource_tmpfs_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resources_pending": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "reused": {
           "description": "Not run: the evidence of an earlier pass of the same code was reused.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "reused_seconds_saved": {
+          "default": 0.0,
+          "description": "What the reused ones did not spend: the time of the runs whose proof they reused, where that run is\namong those read.",
+          "format": "double",
+          "type": "number"
         },
         "run_p50": {
           "format": "double",
@@ -109,6 +255,13 @@
           "type": "number"
         },
         "runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "temp_dirs": {
+          "default": 0,
+          "description": "Temporary directories they registered, and of all they registered, how many are still not\nreleased (the release failed, or whose they are could not be proven).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -220,6 +373,14 @@
   "additionalProperties": false,
   "description": "`forjen lab perf --json`.",
   "properties": {
+    "correlated": {
+      "default": [],
+      "description": "Repositories and branches, most touched first, at most twenty.",
+      "items": {
+        "$ref": "#/$defs/Correlation"
+      },
+      "type": "array"
+    },
     "critical": {
       "items": {
         "$ref": "#/$defs/CriticalPath"
