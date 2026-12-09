@@ -452,3 +452,163 @@ fn a_packs_directory_that_is_a_link_is_not_followed_by_update() {
     assert!(ran.out.contains("symbolic link"), "{}", ran.out);
     assert!(!w.home().join("orgs/acme/packs/acme").exists(), "nothing was installed through the link");
 }
+
+// --- packs built elsewhere and installed with `pack add` ----------------------------------------------------
+
+impl World {
+    /// A pack source of organization `acme` with one skill, in a directory of its own.
+    fn built_pack(&self, dir: &str, version: &str, skill: &str) -> PathBuf {
+        let root = self.dir.path().join(dir);
+        let _ = fs::remove_dir_all(&root);
+        put(
+            &root,
+            "pack.toml",
+            &format!(
+                "name = \"acme\"\nversion = \"{version}\"\nlicense = \"LicenseRef-Internal\"\nowner = \"acme\"\n\n[skills.billing]\nconsumers = [\"_all\"]\n"
+            ),
+        );
+        put(&root, "skills/billing/SKILL.md", &format!("---\nname: billing\ndescription: Billing rules.\n---\n{skill}\n"));
+        root
+    }
+
+    fn as_acme(&self, cwd: &Path, args: &[&str]) -> Ran {
+        let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+            .current_dir(cwd)
+            .args(args)
+            .env("FORJEN_HOME", self.home())
+            .env("FORJEN_ISOLATED_ENGINE", self.home())
+            .env("FORJEN_CACHE_DIR", self.home().join("cache"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("FORJEN_ORG", "acme")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        Ran {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into(),
+            err: String::from_utf8_lossy(&out.stderr).into(),
+        }
+    }
+
+    fn add_pack(&self, source: &Path) {
+        let ran = self.as_acme(&self.dir.path().join("work"), &["pack", "add", &source.to_string_lossy()]);
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    }
+
+    /// A harness root `init` never ran in: `harness.toml` and `fleet.toml`, no `packs/`, no `harness.lock`.
+    fn bare_root(&self, repo: &str) {
+        fs::create_dir_all(self.harness()).unwrap();
+        put(&self.harness(), "harness.toml", "schema = 1\norg = \"acme\"\n");
+        self.fleet(&format!("\n[[repo]]\npath = \"../ws/{repo}\"\n"));
+    }
+
+    /// A repository using the installed `acme` pack, its files out of version control.
+    fn use_acme(&self, name: &str) {
+        self.repo(name);
+        let ran = self.as_acme(&self.ws().join(name), &["init", "--yes", "--mode", "local", "--pack", "acme"]);
+        assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+        let profile = self.ws().join(name).join(".git/forjen/forjen.toml");
+        let text = fs::read_to_string(&profile).unwrap();
+        fs::write(&profile, text.replace("[harness]\n", "[harness]\norg = \"acme\"\n")).unwrap();
+    }
+
+    fn installed_skill(&self) -> String {
+        fs::read_to_string(self.home().join("orgs/acme/packs/acme/skills/billing/SKILL.md")).unwrap()
+    }
+
+    fn installed_version(&self) -> String {
+        let text = fs::read_to_string(self.home().join("orgs/acme/packs/acme/pack.toml")).unwrap();
+        text.lines().find(|l| l.starts_with("version")).unwrap().to_string()
+    }
+}
+
+/// A bare root, the pack 1.0.0 installed, one repository using it.
+fn built_elsewhere() -> World {
+    let w = World::new();
+    w.add_pack(&w.built_pack("built", "1.0.0", "Invoice within a day."));
+    w.use_acme("web");
+    w.bare_root("web");
+    w
+}
+
+#[test]
+fn a_root_init_never_ran_in_is_not_given_a_scaffold_and_its_installed_pack_survives_two_updates() {
+    let w = built_elsewhere();
+    let repo = w.ws().join("web");
+    let kept = (tree(&w.home().join("orgs")), tree(&repo));
+    for run in 0..2 {
+        let ran = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
+        assert_eq!(ran.code, 0, "run {run}: {}{}", ran.out, ran.err);
+        assert!(!ran.out.contains("pack       install") && !ran.out.contains("template   create"), "run {run}: {}", ran.out);
+        assert!(!w.harness().join("packs").exists(), "run {run}: no packs/ was created");
+        assert!(!w.harness().join("harness.lock").exists(), "run {run}: init writes the lock, update does not start it");
+        assert!(kept == (tree(&w.home().join("orgs")), tree(&repo)), "run {run}: something changed");
+    }
+    assert!(w.installed_skill().contains("Invoice within a day."));
+    assert_eq!(w.at_harness(&["harness", "plan"]).code, 0);
+}
+
+#[test]
+fn a_source_older_than_the_installed_pack_is_not_installed_and_is_reported() {
+    let w = built_elsewhere();
+    put(&w.harness(), "packs/acme/pack.toml", "name = \"acme\"\nversion = \"0.1.0\"\nlicense = \"LicenseRef-Internal\"\nowner = \"acme\"\n");
+    let repo = w.ws().join("web");
+    let kept = (tree(&w.home().join("orgs")), tree(&repo));
+    // `plan` judges the repositories against what is installed, which stays as it was.
+    let plan = w.at_harness(&["harness", "plan"]);
+    assert!(plan.code == 0 && !plan.out.contains("install") && !plan.out.contains("remove"), "{}{}", plan.out, plan.err);
+    {
+        let command = vec!["harness", "update", "--worktrees", "--yes"];
+        let ran = w.at_harness(&command);
+        let all = format!("{}{}", ran.out, ran.err);
+        assert_eq!(ran.code, 1, "{command:?}: {all}");
+        assert!(all.contains("is 0.1.0, the installed acme is 1.0.0"), "{all}");
+        assert!(all.contains("forjen pack rollback acme"), "{all}");
+        assert!(!all.contains("install acme 0.1.0"), "{all}");
+        assert!(kept == (tree(&w.home().join("orgs")), tree(&repo)), "{command:?} changed something");
+    }
+    assert_eq!(w.installed_version(), "version = \"1.0.0\"");
+}
+
+#[test]
+fn a_source_with_the_installed_version_and_other_contents_is_not_installed_and_is_reported() {
+    let w = built_elsewhere();
+    let other = w.built_pack("other", "1.0.0", "Invoice within a week.");
+    fs::create_dir_all(w.harness().join("packs")).unwrap();
+    fs::rename(&other, w.harness().join("packs/acme")).unwrap();
+    let plan = w.at_harness(&["harness", "plan"]);
+    assert!(plan.code == 0 && !plan.out.contains("install"), "{}{}", plan.out, plan.err);
+    {
+        let command = vec!["harness", "update", "--yes"];
+        let ran = w.at_harness(&command);
+        let all = format!("{}{}", ran.out, ran.err);
+        assert_eq!(ran.code, 1, "{command:?}: {all}");
+        assert!(all.contains("with other contents") && !all.contains("install acme 1.0.0"), "{all}");
+    }
+    assert!(w.installed_skill().contains("within a day"), "the installed pack is untouched");
+}
+
+#[test]
+fn a_higher_version_still_installs_and_reaches_the_repositories() {
+    let w = built_elsewhere();
+    fs::create_dir_all(w.harness().join("packs")).unwrap();
+    fs::rename(w.built_pack("next", "1.1.0", "Invoice within an hour."), w.harness().join("packs/acme")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("install acme 1.1.0"), "{}", ran.out);
+    assert_eq!(w.installed_version(), "version = \"1.1.0\"");
+    let files = tree(&w.ws().join("web"));
+    assert!(files.values().any(|b| String::from_utf8_lossy(b).contains("within an hour")), "the repository follows");
+    assert!(w.at_harness(&["harness", "update", "--yes"]).out.contains("Nothing to do."));
+}
+
+#[test]
+fn a_root_made_by_init_keeps_refreshing_its_templates_and_its_pack() {
+    let Scene { w, .. } = scene();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(w.harness().join("README.md").is_file(), "the owned template is recreated");
+    assert!(w.harness().join("harness.lock").is_file());
+    assert!(w.home().join("orgs/acme/packs/acme/pack.toml").is_file(), "its own scaffold pack installs on a machine without it");
+}
