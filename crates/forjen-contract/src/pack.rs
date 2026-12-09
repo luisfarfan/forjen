@@ -34,6 +34,10 @@ pub struct PackManifest {
     pub rules: BTreeMap<String, Distribution>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub commands: BTreeMap<String, Distribution>,
+    /// The scripts of the pack's skills that are written with their execute bits, by path
+    /// (`skills/<name>/scripts/tool`). Each is text that starts with `#!`; any other executable is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub executables: Vec<String>,
 }
 
 /// Limits on what a pack makes an agent carry. Every agent session pays for them.

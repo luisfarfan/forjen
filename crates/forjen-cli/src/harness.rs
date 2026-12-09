@@ -38,6 +38,20 @@ fn file(path: String, pack: &Pack, source: &str) -> Result<Item, String> {
     Ok(Item { path, kind: ManagedKind::File, content: content.clone(), source: format!("{}/{source}", pack.name), key: String::new() })
 }
 
+/// Where a repository's rules are kept: Claude Code reads them there; other agents are sent there from
+/// AGENTS.md.
+const RULES: &str = ".claude/rules";
+
+/// What AGENTS.md adds for agents that read no rules of their own, when the repository has rules.
+const RULES_POINTER: &str = "\nThis repository's rules are in `.claude/rules/`. Before you act, read each that applies: one whose front \
+matter names `paths` applies when you touch those paths; any other, always.\n";
+
+/// The agent the rules are written for: Claude Code, which reads them, or else the first one installed.
+fn rules_agent(profile: &Profile) -> &str {
+    let agents = &profile.harness.agents;
+    if agents.iter().any(|a| a == "claude") { "claude" } else { agents.first().map_or("claude", String::as_str) }
+}
+
 /// The files of the local packs this agent gets in this repository, where it reads each kind.
 fn from_packs(ctx: &Ctx, profile: &Profile, given: &[PackFile], agent: &str, skills: &str) -> Result<Vec<Item>, String> {
     let repo = ctx.repo_name();
@@ -47,11 +61,11 @@ fn from_packs(ctx: &Ctx, profile: &Profile, given: &[PackFile], agent: &str, ski
         if !file.for_receiver(&receiver)? {
             continue;
         }
-        // Only Claude Code has directories of rules and of commands. Other agents are sent to a rule
-        // from AGENTS.md.
+        // Only Claude Code has directories of rules and of commands. The rules are written once, and other
+        // agents are sent to them from AGENTS.md.
         let path = match file.kind {
             AgentFile::Skill | AgentFile::SkillFile => format!("{skills}/{}/{}", file.name, file.rel),
-            AgentFile::Rule if agent == "claude" => format!(".claude/rules/{}", file.rel),
+            AgentFile::Rule if agent == rules_agent(profile) => format!("{RULES}/{}", file.rel),
             AgentFile::Command if agent == "claude" => format!(".claude/commands/{}", file.rel),
             AgentFile::Rule | AgentFile::Command => continue,
         };
@@ -103,6 +117,10 @@ pub fn desired(ctx: &Ctx, profile: &Profile, pack: &Pack) -> Result<Vec<Item>, S
             items.push(hook(hooks, agent, "SessionStart", "session-start", 10));
             items.push(hook(hooks, agent, "Stop", "stop", 120));
         }
+    }
+    let has_rules = items.iter().any(|i| i.path.starts_with(&format!("{RULES}/")));
+    if has_rules && profile.harness.agents.iter().any(|a| a != "claude") {
+        items[0].content.push_str(RULES_POINTER);
     }
     Ok(items)
 }

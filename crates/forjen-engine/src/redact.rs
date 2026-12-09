@@ -103,6 +103,12 @@ impl Redactor {
     /// What the line holds that `line` would mask, if anything. Prose names secrets often; a value is
     /// taken for prose only when it plainly refers to something else, so a doubt is a credential.
     pub fn shape(&mut self, stream: usize, line: &str) -> Option<Shape> {
+        self.shape_in(stream, line, false)
+    }
+
+    /// `shape` of a line of source code (`code`): there a credential is written between quotes, so a value
+    /// without them is an expression (`token = tokens[0]`, `TOKEN = window.TOKEN`), never one.
+    pub fn shape_in(&mut self, stream: usize, line: &str, code: bool) -> Option<Shape> {
         if self.line(stream, line) == line {
             return None;
         }
@@ -114,7 +120,9 @@ impl Redactor {
             || named.iter().any(|pattern| {
                 pattern.captures_iter(line).any(|found| {
                     let whole = found.get(0).expect("a match");
-                    !reference(whole.as_str(), &found[1]) && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
+                    let value = whole.as_str().strip_prefix(&found[1]).unwrap_or(whole.as_str()).trim();
+                    let expression = code && !value.starts_with(['"', '\'']);
+                    !expression && !reference(whole.as_str(), &found[1]) && !sentence(whole.as_str(), &found[1], &line[whole.end()..])
                 })
             });
         Some(if credential { Shape::Credential } else { Shape::Named })
@@ -159,14 +167,29 @@ const NOT_VALUES: &[&str] = &[
 /// a placeholder (`<token>`, `{{ token }}`, `...`, `***`), code in backticks, a path (`lib/tokens.css`,
 /// `./key.pem`, `~/.netrc`), a file name (`token.txt`), or a type (`string`).
 fn reference(matched: &str, name: &str) -> bool {
-    let value = matched.strip_prefix(name).unwrap_or(matched).trim().trim_matches(|c| c == '"' || c == '\'');
-    value.is_empty() || templated(value) || masked(value) || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str()) || file_like(value)
+    let raw = matched.strip_prefix(name).unwrap_or(matched).trim();
+    let value = raw.trim_matches(|c| c == '"' || c == '\'');
+    value.chars().count() < 4
+        || joined(raw)
+        || templated(value)
+        || masked(value)
+        || NOT_VALUES.contains(&value.to_ascii_lowercase().as_str())
+        || file_like(value)
 }
 
-/// Code, a variable, a placeholder or a template stands where the value would be.
+/// Between quotes, the seam of a string built in code: `'?token=' + TOKEN + '&'` holds no value.
+fn joined(raw: &str) -> bool {
+    let inner = raw.get(1..raw.len().saturating_sub(1)).unwrap_or("");
+    let quoted = raw.len() >= 2 && raw.starts_with(['"', '\'']) && raw.ends_with(['"', '\'']);
+    quoted && (inner.trim_start().starts_with('+') || inner.trim_end().ends_with('+'))
+}
+
+/// Code, a variable, a placeholder, a template or a CSS custom property (`--t-h1`) stands where the
+/// value would be.
 fn templated(value: &str) -> bool {
     const MARKS: &[&str] = &["`", "${", "{{"];
-    value.starts_with('$') || value.starts_with('<') || MARKS.iter().any(|m| value.contains(m))
+    let custom_property = value.strip_prefix("--").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()));
+    value.starts_with('$') || value.starts_with('<') || custom_property || MARKS.iter().any(|m| value.contains(m))
 }
 
 /// A value already hidden: dots, stars, `x`s and dashes.
@@ -230,6 +253,20 @@ mod tests {
         ] {
             assert_eq!(r.shape(0, &held), Some(Shape::Credential), "a doubt is a credential");
         }
+        // In source code a credential is written between quotes: a value without them is an expression.
+        // The seam of a string built in code, a CSS custom property and a value too short to be one are
+        // not credentials anywhere.
+        for code in ["const TOKEN = window.__APP_TOKEN__;", "const token = tokens[0];", "out.tokens = [...new Set(found)];"] {
+            assert_eq!(r.shape_in(0, code, true), Some(Shape::Named), "{code}");
+            assert_eq!(r.shape_in(0, code, false), Some(Shape::Credential), "outside code the same line is a doubt: {code}");
+        }
+        for anywhere in
+            ["fetch('/status?token=' + TOKEN + '&path=' + file)", "\"token\": \"--t-h1 (place: 48 / 32)\",", "const token = '{' + entry.expr + '}';"]
+        {
+            assert_eq!(r.shape(0, anywhere), Some(Shape::Named), "{anywhere}");
+        }
+        assert_eq!(r.shape_in(0, &format!("const {} = '{random}';", "apiKey"), true), Some(Shape::Credential), "quoted in code, still one");
+        assert_eq!(r.shape_in(0, &format!("{} = {random}", "API_KEY"), false), Some(Shape::Credential), "an env file is not code");
     }
 
     fn redactor() -> Redactor {

@@ -827,6 +827,15 @@ fn a_pack_gives_the_agents_of_a_repository_its_skills_and_rules() {
     assert_eq!(read(".agents/skills/release/SKILL.md").as_deref(), Some(skill), "Codex reads the same skill");
     assert_eq!(read(".claude/rules/10-commits.md").as_deref(), Some("# Commits\n\nOne change, one commit.\n"));
     assert!(read(".claude/skills/forjen-start/SKILL.md").is_some(), "the tool's own skills are still there");
+    assert!(read("AGENTS.md").unwrap().contains("rules are in `.claude/rules/`"), "Codex reads no rules of its own: it is sent to them");
+
+    // With Codex alone the rules are still written, once, and AGENTS.md sends it to them.
+    let codex = Sandbox::project(&format!("{PROFILE}\n[harness]\npacks = [\"core\", \"house\"]\nagents = [\"codex\"]\n"));
+    assert_eq!(codex.forjen(&["pack", "add", pack.to_str().unwrap()]).code, 0);
+    let (init, home) = (codex.forjen(&["init", "--yes"]), codex.repo());
+    assert_eq!(init.code, 0, "{}{}", init.out, init.err);
+    assert!(home.join(".claude/rules/10-commits.md").is_file() && !home.join(".claude/skills").exists());
+    assert!(fs::read_to_string(home.join("AGENTS.md")).unwrap().contains("rules are in `.claude/rules/`"));
 
     // A new version of the pack reaches the repository with `update`; what a person edited is kept.
     s.write(".claude/rules/10-commits.md", "# Commits\n\nOurs now.\n");
@@ -1231,4 +1240,53 @@ fn backtest_says_what_the_gate_would_have_said_about_each_commit_without_touchin
     let text = s.forjen(&["backtest", "--last", "2"]);
     assert_eq!(text.code, 0);
     assert!(text.out.contains("2 commit(s): 1 would pass, 1 would be stopped, 0 could not be judged"), "{}", text.out);
+}
+
+#[test]
+fn a_skill_carries_its_images_and_the_scripts_its_pack_declares_and_nothing_else_binary_or_run() {
+    let s = Sandbox::project(&format!("{PROFILE}\n[harness]\npacks = [\"core\", \"house\"]\n"));
+    let pack = s.dir.path().join("pack");
+    let put = |path: &str, bytes: &[u8]| {
+        fs::create_dir_all(pack.join(path).parent().unwrap()).unwrap();
+        fs::write(pack.join(path), bytes).unwrap();
+    };
+    let add = || s.forjen(&["pack", "add", pack.to_str().unwrap()]);
+    let manifest = |extra: &str| format!("name = \"house\"\nversion = \"1.0.0\"\nlicense = \"private\"\n{extra}");
+    put("pack.toml", manifest("").as_bytes());
+    put("skills/design/SKILL.md", b"---\nname: design\ndescription: Design pages. Use when asked for a page.\n---\n\nRun `scripts/tool`.\n");
+    let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0, 0, 0, 13, 0xff, 0x00, 0x7f]].concat();
+    put("skills/design/assets/photos/hero.png", &png);
+    put("skills/design/scripts/tool", b"#!/bin/sh\necho tool\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(pack.join("skills/design/scripts/tool"), fs::Permissions::from_mode(0o755)).unwrap();
+        let undeclared = add();
+        assert!(undeclared.code != 0 && undeclared.err.contains("scripts/tool") && undeclared.err.contains("not declared"), "{}", undeclared.err);
+    }
+    put("pack.toml", manifest("executables = [\"skills/design/scripts/tool\"]\n").as_bytes());
+    // An image anywhere but a skill's assets, or a binary named as an image, is refused by name.
+    put("skills/design/hero.png", &png);
+    assert!(add().err.contains("skills/design/hero.png"));
+    fs::remove_file(pack.join("skills/design/hero.png")).unwrap();
+    put("skills/design/assets/tool.png", b"\x7fELF\x02\x01\x01\x00\x00");
+    assert!(add().err.contains("assets/tool.png"));
+    fs::remove_file(pack.join("skills/design/assets/tool.png")).unwrap();
+    assert_eq!(add().code, 0, "{}", add().err);
+
+    let init = s.forjen(&["init", "--yes"]);
+    assert_eq!(init.code, 0, "{}{}", init.out, init.err);
+    for agent in [".claude", ".agents"] {
+        assert_eq!(fs::read(s.repo().join(format!("{agent}/skills/design/assets/photos/hero.png"))).unwrap(), png, "the image, byte for byte");
+        let tool = s.repo().join(format!("{agent}/skills/design/scripts/tool"));
+        assert_eq!(fs::read_to_string(&tool).unwrap(), "#!/bin/sh\necho tool\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&tool).unwrap().permissions().mode() & 0o111, 0o111, "the declared script runs");
+        }
+    }
+    let again = s.forjen(&["update", "--yes"]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    assert!(!again.out.contains("design/"), "nothing to change the second time: {}", again.out);
 }

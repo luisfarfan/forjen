@@ -67,7 +67,7 @@ impl Publication {
     }
 
     fn now(&self, path: &str) -> Option<String> {
-        std::fs::read_to_string(Path::new(&self.to).join(path)).ok()
+        crate::pack::content::read(&Path::new(&self.to).join(path), path).ok()
     }
 
     /// The removals, then the writes, each file whole. Doing it twice does what doing it once did.
@@ -84,7 +84,7 @@ impl Publication {
             }
         }
         for (path, text) in &self.writes {
-            crate::materialize::write_atomic(&to.join(path), text.as_bytes())?;
+            crate::pack::content::write(&to.join(path), text)?;
         }
         Ok(())
     }

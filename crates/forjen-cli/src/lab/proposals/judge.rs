@@ -60,7 +60,7 @@ fn evidence(id: &str, given: Option<&Path>) -> Result<(Option<Answers>, String),
 /// The lab's one redaction, asked of every line a proposal brings, whoever wrote it (a person, an
 /// extension): a credential fails, a secret's name beside a value that is not one is said.
 fn secrets(files: &BTreeMap<String, String>) -> EvalCheck {
-    let held = crate::pack::credentials(files, &mut crate::lab::redactor());
+    let held = crate::pack::credentials(files, &crate::lab::redactor);
     let (verdict, detail) = if held.is_empty() {
         (EvalVerdict::Pass, String::new())
     } else {

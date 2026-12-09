@@ -73,7 +73,7 @@ fn keep(name: &str, files: &BTreeMap<String, String>, event: &str) -> Result<(),
         let _ = std::fs::remove_dir_all(&staging);
         for (path, text) in files {
             let file = staging.join(path);
-            crate::materialize::write_atomic(&file, text.as_bytes())?;
+            super::content::write(&file, text)?;
             read_only(&file)?;
         }
         std::fs::rename(&staging, &place).map_err(|e| format!("{}: {e}", place.display()))?;

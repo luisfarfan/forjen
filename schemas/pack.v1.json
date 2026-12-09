@@ -149,6 +149,13 @@
       "default": "",
       "type": "string"
     },
+    "executables": {
+      "description": "The scripts of the pack's skills that are written with their execute bits, by path\n(`skills/<name>/scripts/tool`). Each is text that starts with `#!`; any other executable is refused.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "license": {
       "description": "SPDX identifier of the pack's contents.",
       "type": "string"

@@ -7,6 +7,8 @@ use std::path::Path;
 
 use forjen_static::safe;
 
+use super::content;
+
 /// Names passed over wherever they appear.
 pub const PASSED_OVER: &[&str] = &[".git", ".DS_Store"];
 
@@ -33,9 +35,11 @@ impl Refusal {
                                 and the files beside it, rules/<name>.md, commands/<name>.md)"
                 .into(),
             Refusal::TooLarge => format!("larger than {} MiB", safe::MAX_FILE_BYTES / (1024 * 1024)),
-            Refusal::NotText => "not UTF-8 text (images, archives, compiled files): a pack carries text".into(),
-            Refusal::Executable => "executable: a pack is data and nothing in it is run (call a script through its interpreter, \
-                                   or keep it with the installer of the team that owns it)"
+            Refusal::NotText => "not UTF-8 text: a pack carries text, and images (PNG, JPEG, GIF, WebP) only among a skill's \
+                                assets (skills/<name>/assets/…) with the extension of what they are"
+                .into(),
+            Refusal::Executable => "executable and not declared: a pack names each script it runs in pack.toml (`executables`), \
+                                   and a script is text that starts with `#!`"
                 .into(),
         }
     }
@@ -46,6 +50,8 @@ impl Refusal {
 struct Found {
     files: BTreeMap<String, String>,
     refused: BTreeMap<Refusal, Vec<String>>,
+    /// The scripts `pack.toml` declares.
+    declared: Vec<String>,
 }
 
 impl Found {
@@ -55,7 +61,8 @@ impl Found {
 
     /// Takes or refuses one file.
     fn file(&mut self, dir: &Path, path: String, meta: &std::fs::Metadata) {
-        match judge(dir, &path, meta) {
+        let declared = self.declared.contains(&path);
+        match judge(dir, &path, meta, declared) {
             Ok(text) => {
                 self.files.insert(path, text);
             }
@@ -105,7 +112,7 @@ fn directory(dir: &Path, rel: &str, found: &mut Found) -> Result<Vec<String>, St
 
 /// Every file of the pack in `dir`, by its path in the pack, or every reason it is not one.
 pub fn read(dir: &Path) -> Result<BTreeMap<String, String>, String> {
-    let mut found = Found::default();
+    let mut found = Found { declared: declared(dir), ..Found::default() };
     let mut pending = vec![String::new()];
     while let Some(rel) = pending.pop() {
         pending.extend(directory(dir, &rel, &mut found)?);
@@ -113,7 +120,16 @@ pub fn read(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     if found.refused.is_empty() { Ok(found.files) } else { Err(found.refusal(dir)) }
 }
 
-fn judge(dir: &Path, path: &str, meta: &std::fs::Metadata) -> Result<String, Refusal> {
+/// The scripts a pack declares: what `pack.toml` lists under `executables`, as far as it can be read here
+/// (the manifest is judged whole later).
+fn declared(dir: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(dir.join("pack.toml")) else { return Vec::new() };
+    let Ok(value) = toml::from_str::<toml::Value>(&text) else { return Vec::new() };
+    let listed = value.get("executables").and_then(toml::Value::as_array).cloned().unwrap_or_default();
+    listed.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+}
+
+fn judge(dir: &Path, path: &str, meta: &std::fs::Metadata, declared: bool) -> Result<String, Refusal> {
     if meta.file_type().is_symlink() {
         return Err(Refusal::Link);
     }
@@ -126,14 +142,17 @@ fn judge(dir: &Path, path: &str, meta: &std::fs::Metadata) -> Result<String, Ref
     if meta.len() > safe::MAX_FILE_BYTES {
         return Err(Refusal::TooLarge);
     }
-    if executable(meta) {
-        return Err(Refusal::Executable);
-    }
     let bytes = std::fs::read(dir.join(path)).map_err(|_| Refusal::Special)?;
-    if bytes.contains(&0) {
-        return Err(Refusal::NotText);
+    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+        // An image of a skill's assets, never run.
+        return if !executable(meta) && content::image_allowed(path, &bytes) { Ok(content::asset(&bytes)) } else { Err(Refusal::NotText) };
     }
-    String::from_utf8(bytes).map_err(|_| Refusal::NotText)
+    let text = String::from_utf8(bytes).map_err(|_| Refusal::NotText)?;
+    match (declared, executable(meta)) {
+        (true, _) if text.starts_with("#!") => Ok(content::script(&text)),
+        (true, _) | (false, true) => Err(Refusal::Executable),
+        (false, false) => Ok(text),
+    }
 }
 
 #[cfg(unix)]

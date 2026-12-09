@@ -136,7 +136,7 @@ pub(crate) fn create(new: New) -> Result<String, String> {
         return Err(format!("proposal {id} already exists"));
     }
     for (path, text) in &new.files {
-        crate::materialize::write_atomic(&dir.join("files").join(path), text.as_bytes())?;
+        crate::pack::content::write(&dir.join("files").join(path), text)?;
     }
     let p = Proposal {
         schema: forjen_contract::SCHEMA,

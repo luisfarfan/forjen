@@ -65,10 +65,12 @@ fn pointers(all: &BTreeMap<String, String>, files: &[PackFile], out: &mut Vec<Li
         let path = format!("skills/{}/{}", file.name, file.rel);
         let base = format!("skills/{}/", file.name);
         for (line, raw) in forjen_static::instructions::dead(&path, &file.text, &|p| all.contains_key(p) || all.contains_key(&format!("{base}{p}"))) {
-            let first = raw.trim_start_matches("./").split('/').next().unwrap_or("");
-            // `scripts/x.py` may be the repository's: it is the skill's own only when the skill keeps a
-            // directory of that name, or says `./`.
-            let own = OWN_DIRS.contains(&first) && all.keys().any(|p| p.starts_with(&format!("{base}{first}/")));
+            let relative = raw.trim_start_matches("./");
+            let first = relative.split('/').next().unwrap_or("");
+            let parent = relative.rsplit_once('/').map_or("", |(dir, _)| dir);
+            // `scripts/x.py` or `assets/client/key-art.jpg` may be the repository's: a path is the skill's own
+            // only when the skill keeps the directory it is in, or says `./`.
+            let own = OWN_DIRS.contains(&first) && !parent.is_empty() && all.keys().any(|p| p.starts_with(&format!("{base}{parent}/")));
             if own || raw.starts_with("./") {
                 out.push(finding(Level::Error, &format!("{path}:{line}"), format!("points to {raw}, which the pack does not hold")));
             }
@@ -79,7 +81,7 @@ fn pointers(all: &BTreeMap<String, String>, files: &[PackFile], out: &mut Vec<Li
 /// Lines taken for a credential, each named: the same check `pack add`, `forjen update` and a publication
 /// refuse a pack by. A secret's name beside a reference is not one.
 fn secrets(all: &BTreeMap<String, String>, out: &mut Vec<LintFinding>) {
-    for at in super::credentials(all, &mut Redactor::new(&[], std::iter::empty())) {
+    for at in super::credentials(all, &|| Redactor::new(&[], std::iter::empty())) {
         out.push(finding(Level::Error, &at, "holds a credential (the value is not shown): keep it out of the pack"));
     }
 }
@@ -165,4 +167,33 @@ pub fn lint(args: &Args) -> Result<i32, String> {
         );
     }
     Ok(if failed { exit::FAIL } else { exit::PASS })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pointer_is_the_skills_own_only_where_the_skill_keeps_its_directory() {
+        let png = super::super::content::asset(&[b"\x89PNG\r\n\x1a\n".as_slice(), &[1, 2, 3]].concat());
+        let all: BTreeMap<String, String> = [
+            ("pack.toml", "name = \"p\"\nversion = \"1.0.0\"\nlicense = \"x\"\n".to_string()),
+            (
+                "skills/design/SKILL.md",
+                "---\nname: design\ndescription: Design. Use when asked.\n---\n\nSee `assets/photos/hero.png`, `assets/photos/gone.png`,\n\
+                 the client's `assets/client/key-art.jpg`, the repository's `scripts/release.py` and `./notes.md`.\n"
+                    .to_string(),
+            ),
+            ("skills/design/assets/photos/hero.png", png),
+        ]
+        .into_iter()
+        .map(|(p, t)| (p.to_string(), t))
+        .collect();
+        let manifest = super::super::validate_form(&all).unwrap();
+        let files = items::files_of("p", &manifest, &all);
+        let mut out = Vec::new();
+        pointers(&all, &files, &mut out);
+        let said: Vec<&str> = out.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(said, ["points to assets/photos/gone.png, which the pack does not hold", "points to ./notes.md, which the pack does not hold"]);
+    }
 }

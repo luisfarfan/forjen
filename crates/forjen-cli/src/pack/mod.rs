@@ -12,6 +12,7 @@ use forjen_static::{packs, safe};
 use crate::commands::diagnose;
 use crate::context::{self, Ctx};
 
+pub mod content;
 pub mod history;
 pub mod items;
 pub mod lint;
@@ -154,7 +155,7 @@ pub fn agent_files(names: &[String]) -> Result<Vec<PackFile>, String> {
 /// way a pack reaches this machine or a repository passes here; nobody has to remember to run the lint.
 pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
     let manifest = validate_form(files)?;
-    let held = credentials(files, &mut forjen_engine::redact::Redactor::new(&[], std::iter::empty()));
+    let held = credentials(files, &|| forjen_engine::redact::Redactor::new(&[], std::iter::empty()));
     if !held.is_empty() {
         let shown: Vec<&str> = held.iter().take(12).map(String::as_str).collect();
         let more = if held.len() > shown.len() { format!(" and {} more", held.len() - shown.len()) } else { String::new() };
@@ -163,13 +164,19 @@ pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_c
     Ok(manifest)
 }
 
+/// The files whose lines are source code, where a credential is written between quotes.
+const CODE: &[&str] = &["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "py", "rb", "go", "rs", "java", "kt", "swift", "php", "cs", "scala"];
+
 /// `path:line` of every line a redaction takes for a credential. A doubt is a credential; a secret's
-/// name beside a reference (a variable, a placeholder, a path) is not.
-pub(crate) fn credentials(files: &BTreeMap<String, String>, redactor: &mut forjen_engine::redact::Redactor) -> Vec<String> {
+/// name beside a reference (a variable, a placeholder, a path, an expression in code) is not. Each file
+/// is read on its own: what one leaves open (a key block) is not carried into the next.
+pub(crate) fn credentials(files: &BTreeMap<String, String>, redactor: &dyn Fn() -> forjen_engine::redact::Redactor) -> Vec<String> {
     let mut held = Vec::new();
-    for (path, text) in files {
+    for (path, text) in files.iter().filter_map(|(path, text)| Some((path, content::readable(text)?))) {
+        let mut redactor = redactor();
+        let code = path.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext)) || content::is_script(&files[path]);
         for (index, line) in text.lines().enumerate() {
-            if redactor.shape(0, line) == Some(forjen_engine::redact::Shape::Credential) {
+            if redactor.shape_in(0, line, code) == Some(forjen_engine::redact::Shape::Credential) {
                 held.push(format!("{path}:{}", index + 1));
             }
         }
@@ -185,6 +192,7 @@ pub(crate) fn validate_form(files: &BTreeMap<String, String>) -> Result<forjen_c
     for (path, text) in files {
         pack_file(path, text)?;
     }
+    scripts(&manifest, files)?;
     items::validate(&manifest, files)?;
     Ok(manifest)
 }
@@ -204,8 +212,28 @@ fn identity(manifest: &forjen_contract::pack::PackManifest) -> Result<(), String
     Ok(())
 }
 
+/// The scripts a pack runs are the ones it declares, each a script of one of its skills; every other file
+/// is text or an image of a skill's assets.
+fn scripts(manifest: &forjen_contract::pack::PackManifest, files: &BTreeMap<String, String>) -> Result<(), String> {
+    for path in &manifest.executables {
+        let under_a_skill = path.starts_with("skills/") && path.matches('/').count() >= 2 && !path.ends_with("/SKILL.md");
+        if !under_a_skill || !files.get(path).is_some_and(|text| content::is_script(text)) {
+            return Err(format!("pack.toml: {path} is declared executable and is not a script (text starting with `#!`) of a skill of the pack"));
+        }
+    }
+    if let Some((path, _)) = files.iter().find(|(path, text)| content::is_script(text) && !manifest.executables.contains(path)) {
+        return Err(format!("{path}: executable and not declared in pack.toml (`executables`)"));
+    }
+    Ok(())
+}
+
 /// One file of a pack: allowed where it is, and readable as what its place says it is.
 fn pack_file(path: &str, text: &str) -> Result<(), String> {
+    if content::is_image(text) {
+        let (bytes, _) = content::to_disk(text);
+        return if content::image_allowed(path, &bytes) { Ok(()) } else { Err(format!("{path}: an image is carried only among a skill's assets")) };
+    }
+    let text = content::readable(text).unwrap_or_default();
     if !pack_file_allowed(path) {
         return Err(format!(
             "{path}: a local pack holds pack.toml, remediation.toml, stacks/*.toml, guides/*.md, skills/<name>/SKILL.md with the files beside it, rules/<name>.md and commands/<name>.md"
@@ -252,7 +280,7 @@ pub(crate) fn replace(name: &str, files: &BTreeMap<String, String>) -> Result<()
         }
     }
     for (path, text) in files {
-        crate::materialize::write_atomic(&staging.join(path), text.as_bytes())?;
+        content::write(&staging.join(path), text)?;
     }
     if dir.exists() {
         std::fs::rename(&dir, &old).map_err(|e| format!("{}: {e}", dir.display()))?;
