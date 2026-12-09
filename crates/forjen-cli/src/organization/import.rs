@@ -80,7 +80,14 @@ struct Reading {
     notes: Vec<String>,
 }
 
+/// The repository's name: its git directory's folder (the same from each worktree), else the folder.
 fn name_of(path: &str, dir: &Path) -> String {
+    if let Some(common) = super::identity::checkout(dir).map(|c| c.common().to_path_buf()) {
+        let home = if common.file_name().is_some_and(|n| n == ".git") { common.parent().map(Path::to_path_buf) } else { Some(common) };
+        if let Some(name) = home.and_then(|h| h.file_name().map(|n| n.to_string_lossy().trim_end_matches(".git").to_string())) {
+            return name;
+        }
+    }
     let last = if path == "." { dir.file_name().map(|n| n.to_string_lossy().into_owned()) } else { path.rsplit('/').next().map(String::from) };
     last.unwrap_or_default()
 }
@@ -113,7 +120,11 @@ fn read(found: &HarnessDiscovery, root: &Path, manifest: &HarnessManifest, harne
         let conflict = format!("identity:{id}");
         let between: Vec<String> = group.iter().map(|r| r.path.clone()).collect();
         match decision(manifest, &conflict) {
-            None => reading.pending.push(Pending { id: conflict, between, why: "one project cloned twice".into() }),
+            None => reading.pending.push(Pending {
+                id: conflict,
+                between,
+                why: "one project in two places: clones, forks or copies share a history".into(),
+            }),
             Some(Choice::Skip) => reading.skipped.push(conflict),
             Some(Choice::Take(who)) => match group.iter().position(|r| r.is(&who)) {
                 Some(at) => reading.repos.push(group.swap_remove(at)),
@@ -244,14 +255,14 @@ struct Entry {
     group: Group,
     name: String,
     files: Files,
-    /// The folder names of the repositories that hold it.
+    /// The identities of the repositories that hold it: they follow a repository when its folder is renamed.
     consumers: BTreeSet<String>,
     source: String,
 }
 
 impl Entry {
     fn from(group: Group, name: &str, variant: &Variant, repos: &[Repo]) -> Entry {
-        let consumers = repos.iter().filter(|r| variant.holders.contains(&r.path)).map(|r| r.name.clone()).collect();
+        let consumers = repos.iter().filter(|r| variant.holders.contains(&r.path)).map(|r| r.id.clone()).collect();
         let source = format!("import/{}", variant.holders.iter().next().map_or("", String::as_str));
         Entry { group, name: name.into(), files: variant.files.clone(), consumers, source }
     }
@@ -558,7 +569,11 @@ fn report_left(repos: &[Repo], pending: &[Pending], skipped: &[String], notes: &
     }
     for conflict in pending {
         println!("Conflict {} ({}): {}", conflict.id, conflict.why, conflict.between.join(", "));
-        println!("  decide it with: forjen harness resolve {} take=<repo>|skip|rename=<name>", conflict.id);
+        if conflict.id.starts_with("identity:") {
+            println!("  {}", super::discover::identity_hint(&conflict.id));
+        } else {
+            println!("  decide it with: forjen harness resolve {} take=<repo>|skip|rename=<name>", conflict.id);
+        }
     }
 }
 

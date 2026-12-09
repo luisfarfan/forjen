@@ -293,3 +293,89 @@ fn technologies_come_from_the_stacks_of_the_core_pack_and_the_organizations_pack
     let after = ws.discover().json();
     assert_eq!(repo_of(&after, "api")["technologies"], serde_json::json!(["node", "rust", "zig"]));
 }
+
+fn class_of<'a>(repo: &'a Value, path: &str) -> &'a str {
+    repo["files"].as_array().unwrap().iter().find(|f| f["path"] == path).unwrap_or_else(|| panic!("no file {path}"))["class"].as_str().unwrap()
+}
+
+#[test]
+fn worktrees_of_a_repository_outside_the_root_are_one_repository_not_a_conflict() {
+    let ws = Workspace::new();
+    let main = ws.dir.path().join("elsewhere/service");
+    fs::create_dir_all(&main).unwrap();
+    git_in(&main, &["init", "-q"]);
+    fs::write(main.join("README.md"), "service\n").unwrap();
+    git_in(&main, &["add", "-A"]);
+    git_in(&main, &["commit", "-q", "-m", "first"]);
+    fs::create_dir_all(ws.root()).unwrap();
+    for (name, branch) in [("wt1", "one"), ("wt2", "two")] {
+        git_in(&main, &["worktree", "add", "-q", ws.path(name).to_str().unwrap(), "-b", branch]);
+    }
+    let ran = ws.discover();
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let doc = ran.json();
+    assert_eq!(doc["repos"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(doc["repos"][0]["path"], "wt1");
+    assert_eq!(doc["repos"][0]["worktrees"], serde_json::json!(["wt2"]));
+    assert!(doc["conflicts"].as_array().unwrap().is_empty(), "{doc}");
+}
+
+#[test]
+fn a_root_that_is_a_repository_is_reported_and_the_repositories_nested_in_it_too() {
+    let ws = Workspace::new();
+    let root = ws.root();
+    fs::create_dir_all(&root).unwrap();
+    git_in(&root, &["init", "-q"]);
+    fs::write(root.join("README.md"), "the workspace\n").unwrap();
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "first"]);
+    ws.repo("app", &[("README.md", "app\n")]);
+    ws.repo("teams/core/lib", &[("README.md", "lib\n")]);
+    let ran = ws.discover();
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(paths(&ran.json()), [".", "app", "teams/core/lib"]);
+}
+
+#[test]
+fn an_empty_or_broken_git_directory_does_not_borrow_the_enclosing_repository() {
+    let ws = Workspace::new();
+    let outer = ws.dir.path();
+    fs::write(outer.join("README.md"), "outer\n").unwrap();
+    git_in(outer, &["init", "-q"]);
+    git_in(outer, &["add", "README.md"]);
+    git_in(outer, &["commit", "-q", "-m", "first"]);
+    fs::create_dir_all(ws.path("broken/.git")).unwrap();
+    let ran = ws.discover();
+    let doc = ran.json();
+    assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
+    let broken = repo_of(&doc, "broken");
+    assert_eq!(broken["state"], "unable", "{doc}");
+    assert!(broken.get("identity").is_none(), "{doc}");
+}
+
+#[test]
+fn only_what_forjen_wrote_is_forjen_owned_a_teams_own_forjen_name_is_theirs() {
+    let ws = Workspace::new();
+    ws.repo(
+        "app",
+        &[
+            (".claude/skills/forjen-deploy/SKILL.md", "---\nname: forjen-deploy\ndescription: Ship our way.\n---\nDeploy.\n"),
+            (".claude/skills/forjen-start/SKILL.md", "---\nname: forjen-start\n---\nbody\n"),
+            ("README.md", "app\n"),
+        ],
+    );
+    let doc = ws.discover().json();
+    let repo = repo_of(&doc, "app");
+    assert_eq!(class_of(repo, ".claude/skills/forjen-deploy/SKILL.md"), "portable");
+    assert_eq!(class_of(repo, ".claude/skills/forjen-start/SKILL.md"), "forjen-owned");
+}
+
+#[test]
+fn a_fork_conflict_names_both_paths_and_says_how_to_settle_it() {
+    let ws = Workspace::new();
+    let origin = ws.repo("origin", &[("README.md", "one project\n")]);
+    git_in(ws.dir.path(), &["clone", "-q", origin.to_str().unwrap(), ws.path("fork").to_str().unwrap()]);
+    let ran = ws.forjen(&["harness", "discover", ws.root().to_str().unwrap()]);
+    assert_eq!(ran.code, 1);
+    assert!(ran.out.contains("fork, origin") && ran.out.contains("harness resolve identity:git:") && ran.out.contains("take=<path"), "{}", ran.out);
+}

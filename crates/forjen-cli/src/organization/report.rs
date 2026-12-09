@@ -308,11 +308,15 @@ fn selections(
         entry.packs.clone().or_else(|| profile.map(|p| p.harness.packs.clone())).unwrap_or_else(|| vec![loaded.manifest.org.clone()]);
     let agents: Vec<String> = profile.map(|p| p.harness.agents.clone()).unwrap_or_else(|| vec!["claude".into(), "codex".into()]);
     let name = ctx.repo_name();
+    let id = match identity::of(&ctx.root) {
+        Identity::Known(id) => id,
+        Identity::Unable(_) => String::new(),
+    };
     let mut seen = BTreeSet::new();
     for source in sources.iter().filter(|s| packs.contains(&s.dir) || packs.contains(&s.manifest.name)) {
         for file in items::files_of(&source.manifest.name, &source.manifest, &source.files) {
             for agent in &agents {
-                if let Err(why) = file.for_receiver(&Receiver { repo: &name, tags: &tags, agent })
+                if let Err(why) = file.for_receiver(&Receiver { repo: &name, id: &id, tags: &tags, agent })
                     && seen.insert(why.clone())
                 {
                     out.push(why);
@@ -396,7 +400,12 @@ fn repo_lines(repo: &HarnessRepo) -> String {
 
 fn conflict_line(conflict: &Conflict) -> String {
     let state = if conflict.resolved { "resolved" } else { "unresolved" };
-    format!("conflict {} ({state}): {}\n", conflict.id, conflict.between.join(", "))
+    let hint = if !conflict.resolved && conflict.id.starts_with("identity:") {
+        format!("  {}\n", super::discover::identity_hint(&conflict.id))
+    } else {
+        String::new()
+    };
+    format!("conflict {} ({state}): {}\n{hint}", conflict.id, conflict.between.join(", "))
 }
 
 /// `forjen harness plan`: each repository of the fleet, where it stands and what an update would change.

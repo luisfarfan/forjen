@@ -346,3 +346,30 @@ fn it_runs_only_in_a_harness_root() {
     assert_eq!(ran.code, 126, "{}{}", ran.out, ran.err);
     assert!(ran.err.contains("harness.toml"), "{}", ran.err);
 }
+
+#[test]
+fn renaming_a_folder_after_a_local_adoption_leaves_a_committed_file_where_it_is() {
+    let w = World::new();
+    let svc = w.repo("svc");
+    let skill = ".claude/skills/rev/SKILL.md";
+    put(&svc, skill, "---\nname: rev\ndescription: Review.\n---\nRead the diff.\n");
+    git_in(&svc, &["add", "-A"]);
+    git_in(&svc, &["commit", "-q", "-m", "the team's skill"]);
+    w.init();
+    let imported = w.at_harness(&["harness", "import", "../ws", "--yes"]);
+    assert_eq!(imported.code, 0, "{}{}", imported.out, imported.err);
+    let pack = fs::read_to_string(w.harness().join("packs/acme/pack.toml")).unwrap();
+    assert!(pack.contains(&id_of(&svc)) && !pack.contains("\"svc\""), "consumers are identities, not folder names: {pack}");
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    w.fleet(&fleet.replacen("schema = 1\n", "", 1).replace("path = \"../ws/svc\"\n", "path = \"../ws/svc\"\nadopt = \"local\"\n"));
+    let first = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(first.code, 0, "{}{}", first.out, first.err);
+    assert!(svc.join(skill).is_file() && clean(&svc), "{}", first.out);
+
+    fs::rename(&svc, w.ws().join("svc-renamed")).unwrap();
+    let renamed = w.ws().join("svc-renamed");
+    let second = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(second.code, 0, "{}{}", second.out, second.err);
+    assert!(renamed.join(skill).is_file(), "the committed file is still there: {}", second.out);
+    assert!(clean(&renamed), "git status is clean: {}", git_in(&renamed, &["status", "--porcelain"]));
+}

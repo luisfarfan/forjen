@@ -1017,8 +1017,14 @@ fn pack_command(ctx: &context::Ctx, command: PackCommand) -> Result<i32, String>
         PackCommand::Add { dir } => pack::add(&dir),
         PackCommand::Lint { target, repo, tags, strict, json } => {
             let profile_tags = || ctx.profile().ok().flatten().map(|p| p.harness.tags).unwrap_or_default();
+            // The identity is this repository's own, so it only goes with its own name.
+            let own = repo.is_none().then(|| organization::identity::of(&ctx.root));
+            let id = match own {
+                Some(organization::identity::Identity::Known(id)) => id,
+                _ => String::new(),
+            };
             let args =
-                pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), tags: tags.unwrap_or_else(profile_tags), strict, json };
+                pack::lint::Args { target, repo: repo.unwrap_or_else(|| ctx.repo_name()), id, tags: tags.unwrap_or_else(profile_tags), strict, json };
             pack::lint::lint(&args)
         }
         PackCommand::History { name, json } => pack::history::list(&name, json),

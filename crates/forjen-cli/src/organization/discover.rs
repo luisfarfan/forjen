@@ -42,17 +42,20 @@ pub fn run(root: &Path, shown: &str) -> Result<HarnessDiscovery, String> {
     find(root, ".", 0, &mut budget, &mut found);
     found.sort_by(|a, b| a.rel.cmp(&b.rel));
 
-    // A linked worktree belongs to the repository whose git directory it shares, when that is here.
-    let mains: BTreeSet<&Path> = found.iter().filter(|f| matches!(f.checkout, Checkout::Main(_))).map(|f| f.checkout.common()).collect();
-    let mut worktrees: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
-    let mut repos = Vec::new();
+    // Checkouts that share a git directory are one repository, whether or not its main checkout is under
+    // the root: the main checkout speaks for it, else the first worktree by path.
+    let mut by_common: BTreeMap<PathBuf, Vec<&Found>> = BTreeMap::new();
     for item in &found {
-        match &item.checkout {
-            Checkout::Linked(common) if mains.contains(common.as_path()) => worktrees.entry(common.clone()).or_default().push(item.rel.clone()),
-            _ => repos.push(item),
-        }
+        by_common.entry(item.checkout.common().to_path_buf()).or_default().push(item);
     }
-    let mut out: Vec<DiscoveredRepo> = repos.iter().map(|item| repo(item, &stacks, worktrees.remove(item.checkout.common()))).collect();
+    let mut out: Vec<DiscoveredRepo> = by_common
+        .into_values()
+        .map(|mut group| {
+            let at = group.iter().position(|f| matches!(f.checkout, Checkout::Main(_))).unwrap_or(0);
+            let main = group.remove(at);
+            repo(main, &stacks, group.iter().map(|f| f.rel.clone()).collect())
+        })
+        .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     let conflicts = conflicts(&out, manifest.as_ref());
     Ok(HarnessDiscovery { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), root: shown.into(), repos: out, conflicts })
@@ -76,11 +79,14 @@ fn manifest(root: &Path) -> Result<Option<HarnessManifest>, String> {
     }
 }
 
-/// Repositories under `dir`: a directory with `.git` is one and is not entered. Links are not followed.
+/// Repositories under `dir`: a directory with `.git` is one and is not entered, except the root itself,
+/// which is reported and then searched for repositories nested in it. Links are not followed.
 fn find(dir: &Path, rel: &str, depth: usize, budget: &mut usize, out: &mut Vec<Found>) {
     if let Some(checkout) = identity::checkout(dir) {
         out.push(Found { dir: dir.to_path_buf(), rel: rel.into(), checkout });
-        return;
+        if depth > 0 {
+            return;
+        }
     }
     if depth >= MAX_DEPTH || *budget == 0 {
         return;
@@ -102,12 +108,11 @@ fn find(dir: &Path, rel: &str, depth: usize, budget: &mut usize, out: &mut Vec<F
     }
 }
 
-fn repo(item: &Found, stacks: &[StackDef], worktrees: Option<Vec<String>>) -> DiscoveredRepo {
+fn repo(item: &Found, stacks: &[StackDef], mut worktrees: Vec<String>) -> DiscoveredRepo {
     let (identity, state, problems) = match identity::of(&item.dir) {
         Identity::Known(id) => (Some(id), DiscoveryState::Found, Vec::new()),
         Identity::Unable(why) => (None, DiscoveryState::Unable, vec![why]),
     };
-    let mut worktrees = worktrees.unwrap_or_default();
     worktrees.sort();
     DiscoveredRepo {
         path: item.rel.clone(),
@@ -120,15 +125,15 @@ fn repo(item: &Found, stacks: &[StackDef], worktrees: Option<Vec<String>>) -> Di
     }
 }
 
-/// The files FORJEN's lock says it wrote whole here.
-fn owned(dir: &Path) -> BTreeSet<String> {
+/// The files FORJEN's lock says it wrote whole here, with the hash it wrote.
+fn owned(dir: &Path) -> BTreeMap<String, String> {
     let Some(text) = forjen_static::safe::read_text(dir, LOCK_FILE, forjen_static::safe::MAX_FILE_BYTES) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     let Ok(lock) = forjen_contract::lock::Lock::from_json(&text) else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
-    lock.files.into_iter().filter(|f| f.kind == ManagedKind::File).map(|f| f.path).collect()
+    lock.files.into_iter().filter(|f| f.kind == ManagedKind::File).map(|f| (f.path, f.sha256)).collect()
 }
 
 /// The names of the stacks whose marker files are in the repository, to a bounded depth.
@@ -173,6 +178,15 @@ fn conflicts(repos: &[DiscoveredRepo], manifest: Option<&HarnessManifest>) -> Ve
         .collect()
 }
 
+/// What to do about two places with one identity: they share their first commit, so they are clones,
+/// worktrees of nothing in common, forks or copies of one project.
+pub fn identity_hint(id: &str) -> String {
+    format!(
+        "these share one history (clones, forks or copies of one project); keep one: forjen harness resolve {id} take=<path of the one to keep> \
+         (the others are left out), or skip to leave all of them out"
+    )
+}
+
 /// The document as it is printed: the same bytes for the same tree.
 pub fn to_json(discovery: &HarnessDiscovery) -> String {
     let mut text = serde_json::to_string_pretty(discovery).expect("a discovery always serializes");
@@ -202,6 +216,9 @@ pub fn to_text(discovery: &HarnessDiscovery) -> String {
     for conflict in &discovery.conflicts {
         let state = if conflict.resolved { "resolved" } else { "unresolved" };
         out.push_str(&format!("\nconflict {} ({state}): {}\n", conflict.id, conflict.between.join(", ")));
+        if !conflict.resolved && conflict.id.starts_with("identity:") {
+            out.push_str(&format!("  {}\n", identity_hint(&conflict.id)));
+        }
     }
     out
 }

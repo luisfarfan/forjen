@@ -228,6 +228,8 @@ pub struct Planner<'a> {
     pub pending: std::cell::RefCell<BTreeMap<String, Option<String>>>,
 }
 
+const TRACKED: &str = "tracked file: local mode does not change files under version control";
+
 impl Planner<'_> {
     fn owned(&self, item: &Item) -> Option<&Managed> {
         self.lock.and_then(|l| l.files.iter().find(|m| m.path == item.path && m.kind == item.kind && m.key == item.key))
@@ -289,8 +291,10 @@ impl Planner<'_> {
         };
         let now = sha256_hex(current.as_bytes());
         match owned {
+            // A tracked file is never taken over in local mode: a later removal could delete a person's file.
+            _ if now == wanted && owned.is_none() && local_tracked => self.keep(item, TRACKED, None),
             _ if now == wanted => self.step(item, if owned.is_some() { Action::Unchanged } else { Action::Adopt }, None, Some(wanted)),
-            Some(_) if local_tracked => self.keep(item, "tracked file: local mode does not change files under version control", None),
+            Some(_) if local_tracked => self.keep(item, TRACKED, None),
             Some(managed) if managed.sha256 == now => self.step(item, Action::Update, Some(item.content.clone()), Some(wanted)),
             Some(managed) => self.keep(item, "edited since FORJEN wrote it", Some(managed.sha256.clone())),
             None => self.keep(item, "exists and is not managed by FORJEN", None),
@@ -301,10 +305,13 @@ impl Planner<'_> {
     /// one that local mode does not change.
     fn settled(&self, item: &Item, owned: Option<&Managed>, now: Option<&String>, wanted: &str, local_tracked: bool) -> Option<Step> {
         if now.map(String::as_str) == Some(wanted) {
+            if owned.is_none() && local_tracked {
+                return Some(self.keep(item, TRACKED, None));
+            }
             let action = if owned.is_some() { Action::Unchanged } else { Action::Adopt };
             return Some(self.step(item, action, None, Some(wanted.to_string())));
         }
-        local_tracked.then(|| self.keep(item, "tracked file: local mode does not change files under version control", None))
+        local_tracked.then(|| self.keep(item, TRACKED, None))
     }
 
     fn want_block(&self, item: &Item, current: Option<String>, local_tracked: bool) -> Step {
@@ -380,6 +387,10 @@ impl Planner<'_> {
             Ok(None) => return gone(self.step(&item, Action::Unchanged, None, None)),
             Err(why) => return self.keep(&item, why, Some(managed.sha256.clone())),
         };
+        // Whatever the lock says, local mode never removes from a file under version control.
+        if self.mode == Mode::Local && (self.tracked)(&managed.path) {
+            return gone(self.keep(&item, TRACKED, None));
+        }
         let edited = |what: &str| self.keep(&item, format!("{what} since FORJEN wrote it"), None);
         match managed.kind {
             ManagedKind::File if sha256_hex(current.as_bytes()) == managed.sha256 => self.step(&item, Action::Remove, None, None),

@@ -21,9 +21,9 @@ const ADAPTER_NAMES: &[&str] = &["settings.json", "settings.local.json", ".mcp.j
 const ADAPTER_DIRS: &[&str] = &["hooks", "scripts", "bin"];
 const SCRIPT_EXTENSIONS: &[&str] = &["sh", "bash", "zsh", "fish", "py", "js", "mjs", "cjs", "ts", "rb", "pl", "ps1", "bat", "cmd"];
 
-/// The agent files of the working tree at `root`, sorted by path. `locked` are the paths FORJEN's lock
-/// says it owns here.
-pub fn agent_files(root: &Path, locked: &BTreeSet<String>) -> Vec<AgentFile> {
+/// The agent files of the working tree at `root`, sorted by path. `locked` is what FORJEN's lock says it
+/// wrote here: path to hash. A locked file whose content changed since is a person's.
+pub fn agent_files(root: &Path, locked: &BTreeMap<String, String>) -> Vec<AgentFile> {
     let mut paths: BTreeSet<String> = FILES.iter().map(|p| (*p).to_string()).collect();
     for dir in DIRS {
         list(root, dir, 0, &mut paths);
@@ -86,12 +86,13 @@ fn is_executable(_: &fs::Metadata) -> bool {
     false
 }
 
-fn classify_file(root: &Path, path: &str, locked: &BTreeSet<String>) -> Option<AgentFile> {
+fn classify_file(root: &Path, path: &str, locked: &BTreeMap<String, String>) -> Option<AgentFile> {
     let read = read(root, path)?;
     if let Some(line) = read.text.as_deref().and_then(|text| credential_line(path, text)) {
         return Some(AgentFile { path: path.into(), class: KnowledgeClass::SecretBearing, sha256: None, line: Some(line) });
     }
-    let class = classify(path, read.text.as_deref(), read.executable, locked);
+    let owned = read.sha256.as_ref().is_some_and(|sha| locked.get(path) == Some(sha));
+    let class = classify(path, read.text.as_deref(), read.executable, owned);
     Some(AgentFile { path: path.into(), class, sha256: read.sha256, line: None })
 }
 
@@ -103,10 +104,11 @@ fn credential_line(path: &str, text: &str) -> Option<u32> {
 }
 
 /// The one class of a file that holds no credential.
-fn classify(path: &str, text: Option<&str>, executable: bool, locked: &BTreeSet<String>) -> KnowledgeClass {
+fn classify(path: &str, text: Option<&str>, executable: bool, owned: bool) -> KnowledgeClass {
     let segments: Vec<&str> = path.split('/').collect();
     let name = segments.last().copied().unwrap_or_default();
-    if locked.contains(path) || segments.iter().any(|s| s.starts_with("forjen-")) {
+    let core = item_path(path).and_then(|rest| rest.strip_prefix("skills/").map(|r| r.split('/').next().unwrap_or_default().to_string()));
+    if owned || core.is_some_and(|n| items::CORE_SKILLS.contains(&n.as_str())) {
         return KnowledgeClass::ForjenOwned;
     }
     let script = name.rsplit_once('.').is_some_and(|(_, ext)| SCRIPT_EXTENSIONS.contains(&ext)) || text.is_none_or(|t| t.starts_with("#!"));
@@ -142,7 +144,7 @@ mod tests {
     use super::*;
 
     fn class(path: &str, text: &str) -> KnowledgeClass {
-        classify(path, Some(text), false, &BTreeSet::new())
+        classify(path, Some(text), false, false)
     }
 
     #[test]
@@ -157,9 +159,10 @@ mod tests {
         assert_eq!(class(".claude/skills/review/scripts/run.sh", "echo"), KnowledgeClass::Adapter);
         assert_eq!(class(".claude/hooks/pre.md", "x"), KnowledgeClass::Adapter);
         assert_eq!(class(".claude/skills/forjen-start/SKILL.md", "x"), KnowledgeClass::ForjenOwned);
-        assert_eq!(classify(".claude/commands/x.md", None, false, &BTreeSet::new()), KnowledgeClass::Adapter, "binary or too large");
-        assert_eq!(classify(".claude/commands/x.md", Some("x"), true, &BTreeSet::new()), KnowledgeClass::Adapter, "executable");
-        let locked = BTreeSet::from(["AGENTS.md".to_string()]);
-        assert_eq!(classify("AGENTS.md", Some("x"), false, &locked), KnowledgeClass::ForjenOwned);
+        assert_eq!(classify(".claude/commands/x.md", None, false, false), KnowledgeClass::Adapter, "binary or too large");
+        assert_eq!(classify(".claude/commands/x.md", Some("x"), true, false), KnowledgeClass::Adapter, "executable");
+        assert_eq!(classify("AGENTS.md", Some("x"), false, true), KnowledgeClass::ForjenOwned);
+        assert_eq!(class(".claude/skills/forjen-deploy/SKILL.md", "Deploy our way."), KnowledgeClass::Portable, "a team's own forjen- name");
+        assert_eq!(class(".claude/skills/forjen-harness/SKILL.md", "x"), KnowledgeClass::ForjenOwned);
     }
 }

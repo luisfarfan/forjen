@@ -22,6 +22,13 @@ pub fn of(dir: &Path) -> Identity {
         Ok(None) => return Identity::Unable("git cannot read this repository".into()),
         Err(why) => return Identity::Unable(why),
     };
+    // git walks up: an empty or broken `.git` here would answer with the enclosing repository.
+    if repo.root().canonicalize().ok() != dir.canonicalize().ok() {
+        return Identity::Unable(format!(
+            "git reads {} here, not a repository of its own: this folder's .git is empty or broken",
+            repo.root().display()
+        ));
+    }
     if repo.head().is_none() {
         return Identity::Unable("no commits: a repository without history has no identity".into());
     }

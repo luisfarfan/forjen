@@ -31,6 +31,12 @@ fn git_in(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
+/// The identity import writes as a consumer: `git:` and the root commit.
+fn id_of(dir: &Path) -> String {
+    let out = Command::new("git").current_dir(dir).args(["rev-list", "--max-parents=0", "HEAD"]).output().unwrap();
+    format!("git:{}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap())
+}
+
 impl World {
     fn new() -> World {
         let world = World { dir: tempfile::tempdir().unwrap() };
@@ -206,11 +212,11 @@ fn portable_items_are_copied_once_with_the_repositories_that_held_them() {
     assert_eq!(text(&pack, "rules/style.md"), STYLE);
     let manifest: toml::Table = toml::from_str(&text(&pack, "pack.toml")).unwrap();
     for (group, name) in [("skills", "review"), ("commands", "ship"), ("rules", "style")] {
-        assert_eq!(
-            manifest[group][name]["consumers"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect::<Vec<_>>(),
-            ["a", "b"],
-            "{group}.{name}"
-        );
+        let mut held: Vec<&str> = manifest[group][name]["consumers"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+        held.sort();
+        let mut want = [id_of(&w.ws().join("a")), id_of(&w.ws().join("b"))];
+        want.sort();
+        assert_eq!(held, want, "{group}.{name}");
     }
     let lint = w.run_in(&w.harness(), &["pack", "lint", "packs/acme"]);
     assert_eq!(lint.code, 0, "the organization pack is not a valid pack: {}{}", lint.out, lint.err);
@@ -267,7 +273,8 @@ fn a_name_held_with_different_content_is_a_conflict_left_out_until_it_is_resolve
     let done = w.import(&["--yes"]);
     assert_eq!(done.code, 0, "{}{}", done.out, done.err);
     assert_eq!(text(&w.harness(), "packs/acme/skills/review/SKILL.md"), REVIEW, "take=a is a's version");
-    assert!(text(&w.harness(), "packs/acme/pack.toml").contains("consumers = [\"a\", \"b\"]"));
+    let pack_toml = text(&w.harness(), "packs/acme/pack.toml");
+    assert!(pack_toml.contains(&id_of(&w.ws().join("a"))) && pack_toml.contains(&id_of(&w.ws().join("b"))), "{pack_toml}");
     let again = w.import(&["--yes"]);
     assert!(again.out.contains("Nothing to change"), "{}", again.out);
 }
@@ -294,7 +301,7 @@ fn skip_leaves_the_name_out_and_rename_keeps_both_versions() {
     assert!(second.contains("name: review-b") && second.contains("Start from the tests."), "{second}");
     let manifest: toml::Table = toml::from_str(&text(&pack, "pack.toml")).unwrap();
     assert_eq!(manifest["skills"]["review"]["consumers"].as_array().unwrap().len(), 1);
-    assert_eq!(manifest["skills"]["review-b"]["consumers"][0].as_str(), Some("b"));
+    assert_eq!(manifest["skills"]["review-b"]["consumers"][0].as_str(), Some(id_of(&renamed.ws().join("b")).as_str()));
     assert_eq!(renamed.run_in(&renamed.harness(), &["pack", "lint", "packs/acme"]).code, 0);
 }
 

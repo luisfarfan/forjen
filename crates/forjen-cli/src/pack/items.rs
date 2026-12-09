@@ -34,6 +34,9 @@ fn plain_part(part: &str) -> bool {
 /// How deep the files beside a skill's `SKILL.md` may go (`references/a/b/c/d/e.md` is six).
 pub const MAX_SKILL_DEPTH: usize = 6;
 
+/// The skills FORJEN itself writes: a pack may not carry these names. Any other `forjen-` name is a team's.
+pub const CORE_SKILLS: &[&str] = &["forjen-start", "forjen-improve", "forjen-maintain", "forjen-harness"];
+
 pub fn agent_file(path: &str) -> Option<(AgentFile, &str, &str)> {
     let parts: Vec<&str> = path.split('/').collect();
     let (kind, name, rel) = match parts.as_slice() {
@@ -45,7 +48,7 @@ pub fn agent_file(path: &str) -> Option<(AgentFile, &str, &str)> {
         ["commands", file] => (AgentFile::Command, file.strip_suffix(".md")?, *file),
         _ => return None,
     };
-    (plain(name) && !name.starts_with("forjen-")).then_some((kind, name, rel))
+    (plain(name) && !CORE_SKILLS.contains(&name)).then_some((kind, name, rel))
 }
 
 /// One file of an item of a pack, with how its item is distributed.
@@ -183,6 +186,7 @@ mod tests {
         assert_eq!(agent_file("commands/ship.md"), Some((AgentFile::Command, "ship", "ship.md")));
         // As deep as the files of Engineering's skills go (scripts/data/fonts/…), and no deeper.
         assert_eq!(agent_file("skills/a/b/c/d/e/f/g.md").map(|(k, ..)| k), Some(AgentFile::SkillFile));
+        assert_eq!(agent_file("skills/forjen-deploy/SKILL.md").map(|(k, ..)| k), Some(AgentFile::Skill), "a team's own forjen- name");
         for refused in [
             "skills/forjen-start/SKILL.md",
             "skills/Release/SKILL.md",
