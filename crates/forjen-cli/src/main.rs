@@ -17,6 +17,7 @@ mod harness;
 mod lab;
 mod materialize;
 mod mutate;
+mod organization;
 mod pack;
 mod remote;
 mod render;
@@ -252,6 +253,11 @@ enum Command {
         #[command(subcommand)]
         command: FleetCommand,
     },
+    /// An organization's harness: finding its repositories, and what each holds.
+    Harness {
+        #[command(subcommand)]
+        command: HarnessCommand,
+    },
     /// The JSON Schema of a document FORJEN reads or writes (profile, lock, verify-report…). Without a
     /// name: the list; with `--json`, the index: each document's version and digest, and which command
     /// prints which.
@@ -280,6 +286,18 @@ enum Command {
     Payload {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum HarnessCommand {
+    /// The repositories under ROOT, each with its identity, technologies and agent files, and what
+    /// clashes. Reads only: nothing found is run and no link is followed. Exit 0 when all were read and
+    /// nothing clashes, 1 for an unresolved conflict, 126 when a repository could not be judged.
+    Discover {
+        root: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -728,11 +746,23 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Doctor { json } => commands::doctor(&ctx, json),
         Command::Pack { command } => pack_command(&ctx, command),
         Command::Lab { command } => lab::command(command),
-        Command::Fleet { command } => match command {
-            FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
-            FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),
-        },
+        Command::Harness { command } => organization_command(dir, command),
+        Command::Fleet { command } => fleet_command(&ctx, command),
         machine => machine_command(&ctx, machine),
+    }
+}
+
+fn fleet_command(ctx: &context::Ctx, command: FleetCommand) -> Result<i32, String> {
+    match command {
+        FleetCommand::Status { manifest, json } => fleet::status(&ctx.root.join(manifest), json),
+        FleetCommand::Apply { manifest, worktrees, dry_run, yes } => fleet::apply(&ctx.root.join(manifest), worktrees, dry_run, yes),
+    }
+}
+
+/// An organization's harness: what is found in a workspace, and what the organization decided.
+fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Result<i32, String> {
+    match command {
+        HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
     }
 }
 

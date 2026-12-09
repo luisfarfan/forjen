@@ -44,7 +44,7 @@ fn command(root: &Path) -> Command {
         cmd.arg("-c").arg(setting);
     }
     cmd.arg("--no-pager");
-    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+    cmd.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
     cmd.stdin(Stdio::null());
     cmd
 }
@@ -111,6 +111,14 @@ impl Repo {
 
     pub fn is_shallow(&self) -> bool {
         self.line(&["rev-parse", "--is-shallow-repository"]).as_deref() == Some("true")
+    }
+
+    /// The commits reachable from HEAD that have no parent, sorted. Empty when there are no commits.
+    pub fn root_commits(&self) -> Vec<String> {
+        let out = self.run(&["rev-list", "--max-parents=0", "HEAD"]).unwrap_or_default();
+        let mut roots: Vec<String> = String::from_utf8_lossy(&out).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        roots.sort();
+        roots
     }
 
     /// Uncommitted changes or untracked files.

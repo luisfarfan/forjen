@@ -1,0 +1,224 @@
+//! `forjen harness discover ROOT`: the repositories of a workspace, what each is, what its agents were
+//! given and what clashes. It reads and never runs: no script, hook, build or network; no symbolic link
+//! is followed; everything is sorted, so one tree gives one document.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use forjen_contract::harness::{Conflict, DiscoveredRepo, DiscoveryState, HarnessDiscovery, HarnessManifest};
+use forjen_contract::lock::ManagedKind;
+use forjen_contract::pack::StackDef;
+use forjen_static::packs::Pack;
+
+use super::classify;
+use super::identity::{self, Checkout, Identity};
+use crate::context::{LOCK_FILE, VERSION};
+
+/// How deep under ROOT a repository may be, and how many directories are read.
+const MAX_DEPTH: usize = 6;
+const MAX_DIRS: usize = 50_000;
+/// How deep under a repository a project of a monorepo may be (as in `forjen check`).
+const STACK_DEPTH: usize = 3;
+/// Directories that hold dependencies or build output, never a project of their own.
+const NOT_PROJECTS: &[&str] = &["node_modules", "target", "vendor", ".git", "dist", "build", "__pycache__", ".venv"];
+
+/// A directory with a `.git`, found under the root.
+struct Found {
+    dir: PathBuf,
+    rel: String,
+    checkout: Checkout,
+}
+
+pub fn run(root: &Path, shown: &str) -> Result<HarnessDiscovery, String> {
+    let meta = fs::metadata(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{}: not a directory", root.display()));
+    }
+    let stacks = stacks()?;
+    let manifest = manifest(root)?;
+    let mut found = Vec::new();
+    let mut budget = MAX_DIRS;
+    find(root, ".", 0, &mut budget, &mut found);
+    found.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+    // A linked worktree belongs to the repository whose git directory it shares, when that is here.
+    let mains: BTreeSet<&Path> = found.iter().filter(|f| matches!(f.checkout, Checkout::Main(_))).map(|f| f.checkout.common()).collect();
+    let mut worktrees: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    let mut repos = Vec::new();
+    for item in &found {
+        match &item.checkout {
+            Checkout::Linked(common) if mains.contains(common.as_path()) => worktrees.entry(common.clone()).or_default().push(item.rel.clone()),
+            _ => repos.push(item),
+        }
+    }
+    let mut out: Vec<DiscoveredRepo> = repos.iter().map(|item| repo(item, &stacks, worktrees.remove(item.checkout.common()))).collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    let conflicts = conflicts(&out, manifest.as_ref());
+    Ok(HarnessDiscovery { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), root: shown.into(), repos: out, conflicts })
+}
+
+/// The stacks of the core pack and of the packs of this machine: what technologies are named by.
+fn stacks() -> Result<Vec<StackDef>, String> {
+    let mut stacks = forjen_static::packs::core().stacks()?;
+    for name in crate::pack::list_names() {
+        let files = crate::pack::local_pack(&name)?;
+        stacks.extend(Pack { name: name.clone(), origin: "local".into(), files }.stacks()?);
+    }
+    Ok(stacks)
+}
+
+/// The root's `harness.toml`, when it has one: its resolutions decide conflicts.
+fn manifest(root: &Path) -> Result<Option<HarnessManifest>, String> {
+    match forjen_static::safe::read_text(root, "harness.toml", forjen_static::safe::MAX_FILE_BYTES) {
+        Some(text) => HarnessManifest::from_toml(&text).map(Some).map_err(|e| format!("harness.toml: {e}")),
+        None => Ok(None),
+    }
+}
+
+/// Repositories under `dir`: a directory with `.git` is one and is not entered. Links are not followed.
+fn find(dir: &Path, rel: &str, depth: usize, budget: &mut usize, out: &mut Vec<Found>) {
+    if let Some(checkout) = identity::checkout(dir) {
+        out.push(Found { dir: dir.to_path_buf(), rel: rel.into(), checkout });
+        return;
+    }
+    if depth >= MAX_DEPTH || *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut names: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path())))
+        .filter(|(name, _)| !NOT_PROJECTS.contains(&name.as_str()))
+        .collect();
+    names.sort();
+    for (name, path) in names {
+        let child = if rel == "." { name } else { format!("{rel}/{name}") };
+        find(&path, &child, depth + 1, budget, out);
+    }
+}
+
+fn repo(item: &Found, stacks: &[StackDef], worktrees: Option<Vec<String>>) -> DiscoveredRepo {
+    let (identity, state, problems) = match identity::of(&item.dir) {
+        Identity::Known(id) => (Some(id), DiscoveryState::Found, Vec::new()),
+        Identity::Unable(why) => (None, DiscoveryState::Unable, vec![why]),
+    };
+    let mut worktrees = worktrees.unwrap_or_default();
+    worktrees.sort();
+    DiscoveredRepo {
+        path: item.rel.clone(),
+        identity,
+        state,
+        worktrees,
+        technologies: technologies(&item.dir, stacks),
+        files: classify::agent_files(&item.dir, &owned(&item.dir)),
+        problems,
+    }
+}
+
+/// The files FORJEN's lock says it wrote whole here.
+fn owned(dir: &Path) -> BTreeSet<String> {
+    let Some(text) = forjen_static::safe::read_text(dir, LOCK_FILE, forjen_static::safe::MAX_FILE_BYTES) else {
+        return BTreeSet::new();
+    };
+    let Ok(lock) = forjen_contract::lock::Lock::from_json(&text) else {
+        return BTreeSet::new();
+    };
+    lock.files.into_iter().filter(|f| f.kind == ManagedKind::File).map(|f| f.path).collect()
+}
+
+/// The names of the stacks whose marker files are in the repository, to a bounded depth.
+fn technologies(dir: &Path, stacks: &[StackDef]) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    let mut pending = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((current, depth)) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let (Some(name), Ok(kind)) = (entry.file_name().to_str().map(str::to_string), entry.file_type()) else {
+                continue;
+            };
+            if kind.is_file() {
+                names.extend(stacks.iter().filter(|s| s.markers.contains(&name)).map(|s| s.name.clone()));
+            } else if kind.is_dir() && depth < STACK_DEPTH && !NOT_PROJECTS.contains(&name.as_str()) && !name.starts_with('.') {
+                pending.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Two repositories with one identity are one project twice.
+fn conflicts(repos: &[DiscoveredRepo], manifest: Option<&HarnessManifest>) -> Vec<Conflict> {
+    let mut by_identity: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for repo in repos {
+        if let Some(id) = &repo.identity {
+            by_identity.entry(id).or_default().push(repo.path.clone());
+        }
+    }
+    let decided = |id: &str| manifest.is_some_and(|m| m.resolutions.iter().any(|r| r.conflict == id));
+    by_identity
+        .into_iter()
+        .filter(|(_, between)| between.len() > 1)
+        .map(|(id, mut between)| {
+            between.sort();
+            let id = format!("identity:{id}");
+            Conflict { resolved: decided(&id), id, between }
+        })
+        .collect()
+}
+
+/// The document as it is printed: the same bytes for the same tree.
+pub fn to_json(discovery: &HarnessDiscovery) -> String {
+    let mut text = serde_json::to_string_pretty(discovery).expect("a discovery always serializes");
+    text.push('\n');
+    text
+}
+
+pub fn to_text(discovery: &HarnessDiscovery) -> String {
+    let mut out = format!("{} repositories under {}\n", discovery.repos.len(), discovery.root);
+    for repo in &discovery.repos {
+        let id = repo.identity.as_deref().unwrap_or("unable");
+        out.push_str(&format!("\n{}  {id}\n", repo.path));
+        if !repo.technologies.is_empty() {
+            out.push_str(&format!("  technologies: {}\n", repo.technologies.join(", ")));
+        }
+        for tree in &repo.worktrees {
+            out.push_str(&format!("  worktree: {tree}\n"));
+        }
+        for file in &repo.files {
+            let at = file.line.map(|l| format!(":{l}")).unwrap_or_default();
+            out.push_str(&format!("  {}{at}  {}\n", class_name(file.class), file.path));
+        }
+        for problem in &repo.problems {
+            out.push_str(&format!("  problem: {problem}\n"));
+        }
+    }
+    for conflict in &discovery.conflicts {
+        let state = if conflict.resolved { "resolved" } else { "unresolved" };
+        out.push_str(&format!("\nconflict {} ({state}): {}\n", conflict.id, conflict.between.join(", ")));
+    }
+    out
+}
+
+/// 0 when every repository was read and nothing clashes; 1 for an unresolved conflict; 126 when one
+/// could not be judged.
+pub fn exit_code(discovery: &HarnessDiscovery) -> i32 {
+    use forjen_contract::exit;
+    if discovery.repos.iter().any(|r| r.state == DiscoveryState::Unable) {
+        exit::UNABLE
+    } else if discovery.conflicts.iter().any(|c| !c.resolved) {
+        exit::FAIL
+    } else {
+        exit::PASS
+    }
+}
+
+fn class_name(class: forjen_contract::harness::KnowledgeClass) -> String {
+    serde_json::to_value(class).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}

@@ -78,6 +78,7 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("engine reservations", "engine-reservations"),
     ("pack lint --json", "pack-lint"),
     ("fleet status --json", "fleet-report"),
+    ("harness discover --json", "harness-discovery"),
     ("pack list --json", "pack-catalog"),
     ("pack history --json", "pack-history"),
     ("doctor --json", "doctor-report"),
