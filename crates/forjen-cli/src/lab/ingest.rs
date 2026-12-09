@@ -171,8 +171,26 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
     tally
 }
 
+/// What folding a log did: the uses added, and the uses left out because they are not this organization's.
+struct Folded {
+    added: usize,
+    left_out: usize,
+}
+
+/// With an organization active, an event may only join a session this lab already keeps: a log line holds
+/// a repository's name, not its working directory, so whether that repository is the organization's cannot
+/// be decided from it, and an event that would start a session of its own is left out.
+fn only_this_organizations(events: &mut Vec<collect::events::Event>, sessions: &[Session]) -> usize {
+    if crate::context::organization().is_none() {
+        return 0;
+    }
+    let before = events.len();
+    events.retain(|event| collect::events::names_a_session(sessions, event));
+    before - events.len()
+}
+
 /// The uses of skills a log records, added to the sessions they happened in.
-fn fold_log(path: &Path, all: &mut BTreeMap<String, Session>) -> Result<usize, String> {
+fn fold_log(path: &Path, all: &mut BTreeMap<String, Session>) -> Result<Folded, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let known: Vec<String> = crate::pack::list_names()
         .into_iter()
@@ -188,9 +206,10 @@ fn fold_log(path: &Path, all: &mut BTreeMap<String, Session>) -> Result<usize, S
         }
     }
     let mut list: Vec<Session> = std::mem::take(all).into_values().collect();
+    let left_out = only_this_organizations(&mut events, &list);
     collect::events::fold(&mut list, &events);
     *all = list.into_iter().map(|s| (s.id.clone(), s)).collect();
-    Ok(events.len())
+    Ok(Folded { added: events.len(), left_out })
 }
 
 pub fn run(args: &Args) -> Result<i32, String> {
@@ -199,9 +218,9 @@ pub fn run(args: &Args) -> Result<i32, String> {
     let mut seen: Seen = super::read_json(&index).unwrap_or_default();
     let mut all = super::sessions();
     let tally = read_all(args, &mut seen, &mut all);
-    let events = match &args.skill_log {
+    let folded = match &args.skill_log {
         Some(path) => fold_log(path, &mut all)?,
-        None => 0,
+        None => Folded { added: 0, left_out: 0 },
     };
     // Retention: what ended before the window is let go, and so is the memory of the files it came from.
     let horizon = forjen_engine::sys::now() - args.keep_days * 86_400.0;
@@ -212,7 +231,10 @@ pub fn run(args: &Args) -> Result<i32, String> {
     super::available::forget_before(horizon);
     super::save_sessions(&all)?;
     super::write_json(&index, &seen)?;
-    let mut log = if events > 0 { format!(" {events} use(s) of skills came from the log.") } else { String::new() };
+    let mut log = if folded.added > 0 { format!(" {} use(s) of skills came from the log.", folded.added) } else { String::new() };
+    if folded.left_out > 0 {
+        log.push_str(&format!(" {} use(s) of skills from the log left out: not this organization's.", folded.left_out));
+    }
     if expired > 0 {
         log.push_str(&format!(" {expired} session(s) older than {} day(s) were let go.", args.keep_days));
     }

@@ -251,6 +251,64 @@ fn without_an_organization_lab_ingest_keeps_no_session_of_a_repository_that_name
     assert!(kept.contains("claude-code:SN") && !kept.contains("claude-code:SA"), "{kept}");
 }
 
+/// A log with a use of a skill in each of two repositories' sessions, in a session nobody read, and in none.
+const SKILL_LOG: &str = r#"{"ts": "2026-12-08T10:00:00Z", "repo": "mine", "skill": "triage", "via": "model", "session": "SA"}
+{"ts": "2026-12-08T10:01:00Z", "repo": "theirs", "skill": "triage", "via": "model", "session": "SB"}
+{"ts": "2026-12-08T10:02:00Z", "repo": "plain", "skill": "triage", "via": "model", "session": "SX"}
+{"ts": "2026-12-08T10:03:00Z", "repo": "plain", "skill": "triage", "via": "model"}
+"#;
+
+fn ingest_with_the_log(w: &World, org: Option<&str>) -> Ran {
+    let (mine, theirs) = (w.repo("work/mine", Some("a")), w.repo("work/theirs", Some("b")));
+    for (id, repo) in [("SA", &mine), ("SB", &theirs)] {
+        let cwd = repo.canonicalize().unwrap();
+        let text = CLAUDE.replace("\"S1\"", &format!("\"{id}\"")).replace("/work/api/src", cwd.to_str().unwrap());
+        w.put(&format!("claude/projects/-p-{id}/{id}.jsonl"), &text);
+    }
+    w.put("codex/sessions/.keep", "");
+    w.put("skill-usage.jsonl", SKILL_LOG);
+    let (claude, codex, log) = (w.path("claude"), w.path("codex"), w.path("skill-usage.jsonl"));
+    let args = [
+        "lab",
+        "ingest",
+        "--since-days",
+        "100000",
+        "--keep-days",
+        "100000",
+        "--claude-dir",
+        claude.to_str().unwrap(),
+        "--codex-dir",
+        codex.to_str().unwrap(),
+        "--skill-log",
+        log.to_str().unwrap(),
+    ];
+    w.forjen(org, &args)
+}
+
+#[test]
+fn the_skill_log_creates_no_session_in_an_organizations_lab() {
+    let w = World::new();
+    let ran = ingest_with_the_log(&w, Some("a"));
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("1 use(s) of skills came from the log."), "{}", ran.out);
+    assert!(ran.out.contains("3 use(s) of skills from the log left out: not this organization's."), "{}", ran.out);
+    let kept = fs::read_to_string(w.home().join("orgs/a/lab/sessions.jsonl")).unwrap();
+    assert_eq!(kept.lines().count(), 1, "only the session of the organization: {kept}");
+    assert!(kept.contains("claude-code:SA") && kept.contains("triage"), "its use enriched the kept session: {kept}");
+    assert!(!kept.contains("skill-events") && !kept.contains("SB") && !kept.contains("SX"), "{kept}");
+    assert!(!w.home().join("lab").exists(), "the lab of the machine is untouched");
+}
+
+#[test]
+fn without_an_organization_the_skill_log_folds_every_event() {
+    let w = World::new();
+    let ran = ingest_with_the_log(&w, None);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("4 use(s) of skills came from the log.") && !ran.out.contains("left out"), "{}", ran.out);
+    let kept = fs::read_to_string(w.home().join("lab/sessions.jsonl")).unwrap();
+    assert!(kept.contains("skill-events:SX") && kept.contains("skill-events:SB"), "{kept}");
+}
+
 #[test]
 fn a_harness_toml_that_is_forjens_and_wrong_names_the_file_and_turns_nothing_off() {
     let w = World::new();
