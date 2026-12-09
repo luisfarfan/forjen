@@ -51,121 +51,120 @@ fn machine(entity: &Entity<Hub>, hub: &Hub, m: &Machine, cx: &App) -> Div {
 }
 
 fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
-    let h = &s.host;
-    let c = &s.capacity;
-    let paused = s.is_paused(now());
-    let (hub_pause, hub_resume, mp, mr) = (entity.clone(), entity.clone(), m.clone(), m.clone());
-    let pause =
-        Button::new(SharedString::from(format!("pause-{}", m.name()))).small().outline().icon(IconName::Pause).label("Pause 30 min").on_click(
-            move |_, window, cx| {
-                if let Ok(plan) = plan_for_queue(&mp, Action::Pause, Some(30)) {
-                    crate::confirm::ask(&hub_pause, plan, window, cx);
-                }
-            },
-        );
-    let resume = Button::new(SharedString::from(format!("resume-{}", m.name()))).small().primary().icon(IconName::Play).label("Resume").on_click(
-        move |_, window, cx| {
-            if let Ok(plan) = plan_for_queue(&mr, Action::Resume, None) {
-                crate::confirm::ask(&hub_resume, plan, window, cx);
-            }
-        },
-    );
     v_flex()
         .gap_4()
         .when(!s.ledger, |this| this.child(ui::muted("FORJEN has never run work here: there is no history yet. Nothing is wrong.", cx)))
-        .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat(
-                    "Cores · load",
-                    format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
-                    h.platform.clone(),
-                    Tone::Muted,
-                    cx,
-                ))
-                .child(ui::stat(
-                    "Memory available",
-                    fmt::opt_megabytes(h.available_mb),
-                    format!("of {}", fmt::opt_megabytes(h.total_mb)),
-                    Tone::Muted,
-                    cx,
-                ))
-                .child(ui::stat(
-                    "Swap used",
-                    fmt::opt_megabytes(h.swap_used_mb),
-                    if h.pressure.is_some_and(|p| p > 0.0) { "under pressure" } else { "no critical pressure" },
-                    if h.pressure.is_some_and(|p| p > 0.0) { Tone::Bad } else { Tone::Muted },
-                    cx,
-                ))
-                .child(ui::stat(
-                    "Disk free",
-                    fmt::opt_megabytes(h.disk_free_mb),
-                    format!("{} promised to runs", fmt::megabytes(c.disk_promised_mb)),
-                    Tone::Muted,
-                    cx,
-                )),
-        )
-        .child(ui::meter(h.memory_used_share(), cx))
-        .child(
-            h_flex()
-                .gap_4()
-                .items_start()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .gap_1()
-                        .child(ui::section("Capacity", cx))
-                        .child(ui::kv("Heavy slots", format!("{}/{}", c.slots_used, c.slots_total), cx))
-                        .child(ui::kv("Interactive", format!("{}/{}", c.interactive_used, c.interactive_total), cx))
-                        .child(ui::kv("Reserved memory", fmt::megabytes(c.reserved_mb), cx))
-                        .child(ui::kv("Held by resources", fmt::megabytes(c.resources_mb), cx))
-                        .child(ui::kv("Another engine holds", fmt::megabytes(c.peers_mb), cx))
-                        .child(ui::kv("Queue", format!("{} ({})", s.queue.scope, s.role), cx)),
-                )
-                .child(v_flex().flex_1().gap_1().child(ui::section("What each profile gets now", cx)).children(c.admits.iter().map(
-                    |(profile, a)| {
-                        ui::kv(
-                            profile.clone(),
-                            {
-                                let workers = if a.workers == 1 { "1 worker".to_owned() } else { format!("{} workers", a.workers) };
-                                if a.reason.is_empty() { workers } else { format!("{workers} · {}", a.reason) }
-                            },
-                            cx,
-                        )
-                    },
-                ))),
-        )
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(ui::section("Queue", cx))
-                .child(div().flex_1())
-                .when(paused, |this| this.child(ui::pill("paused", Tone::Warn, cx)).child(resume))
-                .when(!paused, |this| this.child(pause)),
-        )
+        .child(host_stats(s, cx))
+        .child(ui::meter(s.host.memory_used_share(), cx))
+        .child(capacity(s, cx))
+        .child(queue_controls(entity, m, s, cx))
         .child(active(m, s, cx))
-        .when(!s.resources.is_empty(), |this| {
-            this.child(ui::section("Resources held", cx)).children(s.resources.iter().map(|r| {
-                let used = r.used.memory_mb.map(|u| format!(" · using {}", fmt::megabytes(u))).unwrap_or_default();
-                ui::kv(
-                    format!("{} {}", r.kind, r.name),
-                    format!("{} mem · {} disk{used}", fmt::megabytes(r.memory_mb), fmt::megabytes(r.disk_mb)),
-                    cx,
-                )
-            }))
-        })
+        .children(resources(s, cx))
         .when(!s.queue.foreign.is_empty(), |this| {
             this.child(ui::pill(format!("{} run(s) of another FORJEN queue here", s.queue.foreign.len()), Tone::Warn, cx))
         })
-        .when(!s.operations.is_empty(), |this| {
-            this.child(ui::section("Last operations", cx)).children(s.operations.iter().rev().take(5).map(|o| {
-                let who = if o.actor.is_empty() { String::new() } else { format!(" by {}", o.actor) };
-                ui::kv(format!("{} {}{who}", o.action, fmt::short_id(&o.target)), format!("{} {}", o.state, o.code), cx)
-            }))
-        })
-        .children(ui::unknowns(&h.unknown, cx))
+        .children(last_operations(s, cx))
+        .children(ui::unknowns(&s.host.unknown, cx))
+}
+
+/// Cores and load, memory, swap and pressure, disk.
+fn host_stats(s: &Snapshot, cx: &App) -> Div {
+    let (h, c) = (&s.host, &s.capacity);
+    h_flex()
+        .gap_3()
+        .flex_wrap()
+        .child(ui::stat(
+            "Cores · load",
+            format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
+            h.platform.clone(),
+            Tone::Muted,
+            cx,
+        ))
+        .child(ui::stat("Memory available", fmt::opt_megabytes(h.available_mb), format!("of {}", fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
+        .child(ui::stat(
+            "Swap used",
+            fmt::opt_megabytes(h.swap_used_mb),
+            if h.pressure.is_some_and(|p| p > 0.0) { "under pressure" } else { "no critical pressure" },
+            if h.pressure.is_some_and(|p| p > 0.0) { Tone::Bad } else { Tone::Muted },
+            cx,
+        ))
+        .child(ui::stat(
+            "Disk free",
+            fmt::opt_megabytes(h.disk_free_mb),
+            format!("{} promised to runs", fmt::megabytes(c.disk_promised_mb)),
+            Tone::Muted,
+            cx,
+        ))
+}
+
+/// What is taken, and what each profile would get if it asked now.
+fn capacity(s: &Snapshot, cx: &App) -> Div {
+    let c = &s.capacity;
+    h_flex()
+        .gap_4()
+        .items_start()
+        .child(
+            v_flex()
+                .flex_1()
+                .gap_1()
+                .child(ui::section("Capacity", cx))
+                .child(ui::kv("Heavy slots", format!("{}/{}", c.slots_used, c.slots_total), cx))
+                .child(ui::kv("Interactive", format!("{}/{}", c.interactive_used, c.interactive_total), cx))
+                .child(ui::kv("Reserved memory", fmt::megabytes(c.reserved_mb), cx))
+                .child(ui::kv("Held by resources", fmt::megabytes(c.resources_mb), cx))
+                .child(ui::kv("Another engine holds", fmt::megabytes(c.peers_mb), cx))
+                .child(ui::kv("Queue", format!("{} ({})", s.queue.scope, s.role), cx)),
+        )
+        .child(v_flex().flex_1().gap_1().child(ui::section("What each profile gets now", cx)).children(c.admits.iter().map(|(profile, a)| {
+            ui::kv(
+                profile.clone(),
+                {
+                    let workers = if a.workers == 1 { "1 worker".to_owned() } else { format!("{} workers", a.workers) };
+                    if a.reason.is_empty() { workers } else { format!("{workers} · {}", a.reason) }
+                },
+                cx,
+            )
+        })))
+}
+
+/// The queue's state, with the operation that changes it (confirmed first).
+fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
+    let paused = s.is_paused(now());
+    let (action, minutes, label, icon) =
+        if paused { (Action::Resume, None, "Resume", IconName::Play) } else { (Action::Pause, Some(30), "Pause 30 min", IconName::Pause) };
+    let (hub, machine) = (entity.clone(), m.clone());
+    let id = format!("{}-{}", if paused { "resume" } else { "pause" }, m.name());
+    let button = Button::new(SharedString::from(id)).small().icon(icon).label(label).on_click(move |_, window, cx| {
+        if let Ok(plan) = plan_for_queue(&machine, action, minutes) {
+            crate::confirm::ask(&hub, plan, window, cx);
+        }
+    });
+    let button = if paused { button.primary() } else { button.outline() };
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(ui::section("Queue", cx))
+        .child(div().flex_1())
+        .when(paused, |this| this.child(ui::pill("paused", Tone::Warn, cx)))
+        .child(button)
+}
+
+fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
+    (!s.resources.is_empty()).then(|| {
+        v_flex().gap_1().child(ui::section("Resources held", cx)).children(s.resources.iter().map(|r| {
+            let used = r.used.memory_mb.map(|u| format!(" · using {}", fmt::megabytes(u))).unwrap_or_default();
+            ui::kv(format!("{} {}", r.kind, r.name), format!("{} mem · {} disk{used}", fmt::megabytes(r.memory_mb), fmt::megabytes(r.disk_mb)), cx)
+        }))
+    })
+}
+
+fn last_operations(s: &Snapshot, cx: &App) -> Option<Div> {
+    (!s.operations.is_empty()).then(|| {
+        v_flex().gap_1().child(ui::section("Last operations", cx)).children(s.operations.iter().rev().take(5).map(|o| {
+            let who = if o.actor.is_empty() { String::new() } else { format!(" by {}", o.actor) };
+            ui::kv(format!("{} {}{who}", o.action, fmt::short_id(&o.target)), format!("{} {}", o.state, o.code), cx)
+        }))
+    })
 }
 
 fn active(m: &Machine, s: &Snapshot, cx: &App) -> AnyElement {

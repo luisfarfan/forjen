@@ -24,74 +24,15 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header =
         ui::header("Code Quality", "Debt over the limits, hotspots, the static verdict of the working tree, the gate and mutation testing.", cx);
     let Some(path) = hub.selected_project.clone() else {
-        let projects = hub.projects();
-        let choices = projects.into_iter().filter_map(|p| p.root().cloned()).take(12).map(|root| {
-            let action = OpenProject(root.display().to_string());
-            Button::new(SharedString::from(format!("q-{}", root.display())))
-                .small()
-                .outline()
-                .label(root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
-                .on_click(move |_, window, cx| {
-                    window.dispatch_action(Box::new(action.clone()), cx);
-                    window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Quality)), cx);
-                })
-        });
-        return v_flex()
-            .gap_5()
-            .p_6()
-            .child(header)
-            .child(ui::empty(
-                IconName::ChartPie,
-                "Choose a project",
-                "Quality is read per project. Pick one discovered from the history, or add one in Projects.",
-                cx,
-            ))
-            .child(h_flex().gap_2().flex_wrap().children(choices));
+        return choose_project(hub, header, cx);
     };
     let empty = Repo::default();
     let repo = hub.repos.get(&path).unwrap_or(&empty);
-    let (h1, p1, h2, p2, h3, p3) = (entity.clone(), path.clone(), entity.clone(), path.clone(), entity.clone(), path.clone());
-    let gate_busy = repo.verdict.is_loading();
-    let mutation_busy = repo.mutation.is_loading();
     v_flex()
         .gap_5()
         .p_6()
         .child(header)
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    v_flex()
-                        .child(div().text_lg().font_semibold().child(hub.project_name(&path)))
-                        .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
-                )
-                .child(div().flex_1())
-                .child(
-                    Button::new("q-read")
-                        .small()
-                        .ghost()
-                        .icon(IconName::RefreshCw)
-                        .label("Read again")
-                        .on_click(move |_, _, cx| h1.update(cx, |hub, cx| hub.repos.refresh(&p1, &mut hub.reader, cx))),
-                )
-                .child(
-                    Button::new("q-gate")
-                        .small()
-                        .primary()
-                        .loading(gate_busy)
-                        .label("Run the quality gate")
-                        .on_click(move |_, _, cx| h2.update(cx, |hub, cx| hub.repos.run_gate(&p2, &mut hub.reader, cx))),
-                )
-                .child(
-                    Button::new("q-mutate")
-                        .small()
-                        .outline()
-                        .loading(mutation_busy)
-                        .label("Mutation testing")
-                        .on_click(move |_, _, cx| h3.update(cx, |hub, cx| hub.repos.run_mutation(&p3, &mut hub.reader, cx))),
-                ),
-        )
+        .child(project_bar(entity, hub, &path, repo, cx))
         .child(ui::muted(
             "The gate and mutation testing run the repository's approved commands through the engine queue; they change no file and no rule.",
             cx,
@@ -117,6 +58,55 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(ui::source(&repo.check, cx, |c| debt(c, cx).into_any_element()))
         .child(ui::section("Verifications in the history", cx))
         .child(trend(hub, &path, cx))
+}
+
+/// Quality is read per project: the projects to choose from when none is.
+fn choose_project(hub: &Hub, header: impl IntoElement, cx: &App) -> Div {
+    let projects = hub.projects();
+    let choices = projects.into_iter().filter_map(|p| p.root().cloned()).take(12).map(|root| {
+        let action = OpenProject(root.display().to_string());
+        Button::new(SharedString::from(format!("q-{}", root.display())))
+            .small()
+            .outline()
+            .label(root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            .on_click(move |_, window, cx| {
+                window.dispatch_action(Box::new(action.clone()), cx);
+                window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Quality)), cx);
+            })
+    });
+    v_flex()
+        .gap_5()
+        .p_6()
+        .child(header)
+        .child(ui::empty(
+            IconName::ChartPie,
+            "Choose a project",
+            "Quality is read per project. Pick one discovered from the history, or add one in Projects.",
+            cx,
+        ))
+        .child(h_flex().gap_2().flex_wrap().children(choices))
+}
+
+/// The project's name and path, and what can be run on it.
+fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &Repo, cx: &App) -> Div {
+    let run = |id: &'static str,
+               label: &'static str,
+               job: fn(&mut crate::hub::Repos, &std::path::Path, &mut crate::state::reader::Reader, &mut Context<Hub>)| {
+        let (hub, path) = (entity.clone(), path.to_path_buf());
+        Button::new(id).small().label(label).on_click(move |_, _, cx| hub.update(cx, |hub, cx| job(&mut hub.repos, &path, &mut hub.reader, cx)))
+    };
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(
+            v_flex()
+                .child(div().text_lg().font_semibold().child(hub.project_name(path)))
+                .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
+        )
+        .child(div().flex_1())
+        .child(run("q-read", "Read again", crate::hub::Repos::refresh).ghost().icon(IconName::RefreshCw))
+        .child(run("q-gate", "Run the quality gate", crate::hub::Repos::run_gate).primary().loading(repo.verdict.is_loading()))
+        .child(run("q-mutate", "Mutation testing", crate::hub::Repos::run_mutation).outline().loading(repo.mutation.is_loading()))
 }
 
 fn verdict_tone(v: Verdict) -> (Tone, &'static str) {

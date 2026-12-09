@@ -140,70 +140,137 @@ impl Render for SettingsView {
                 .label(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_cadence(c, cx)))
         });
-        let unanswered = hub.ops.unanswered();
-        let doctor = hub.doctor.clone();
-        let h_doc = hub_entity.clone();
         v_flex()
             .gap_5()
             .p_6()
             .max_w(px(980.))
             .child(ui::header("Settings", format!("Kept in {}. FORJEN's own configuration is not changed from here.", hub.dir.display()), cx))
             .when_some(hub.settings_problem.clone(), |this, p| this.child(ui::pill(p, Tone::Bad, cx)))
-            .child(ui::card(cx).child(ui::card_title("Appearance and refresh", cx)).child(h_flex().gap_2().child(ui::muted("Theme", cx).w(px(90.))).children(themes)).child(h_flex().gap_2().child(ui::muted("Refresh", cx).w(px(90.))).children(cadences)).child(ui::muted("Nothing is read for a screen that is not shown, and far less often while the window is in the background.", cx)))
+            .child(
+                ui::card(cx)
+                    .child(ui::card_title("Appearance and refresh", cx))
+                    .child(h_flex().gap_2().child(ui::muted("Theme", cx).w(px(90.))).children(themes))
+                    .child(h_flex().gap_2().child(ui::muted("Refresh", cx).w(px(90.))).children(cadences))
+                    .child(ui::muted(
+                        "Nothing is read for a screen that is not shown, and far less often while the window is in the background.",
+                        cx,
+                    )),
+            )
             .child(
                 ui::card(cx)
                     .child(ui::card_title("Connection", cx))
-                    .child(field("forjen binary", "Leave empty to find it. The desktop only runs this program; it never opens FORJEN's database.", &self.binary, cx))
-                    .child(field("Remote machines", "Names declared under [engine.remotes.NAME] in FORJEN's configuration, comma separated. Each is read with --remote NAME.", &self.remotes, cx))
+                    .child(field(
+                        "forjen binary",
+                        "Leave empty to find it. The desktop only runs this program; it never opens FORJEN's database.",
+                        &self.binary,
+                        cx,
+                    ))
+                    .child(field(
+                        "Remote machines",
+                        "Names declared under [engine.remotes.NAME] in FORJEN's configuration, comma separated. Each is read with --remote NAME.",
+                        &self.remotes,
+                        cx,
+                    ))
                     .child(field("Fleet manifest", "For Governance: `forjen fleet status --manifest FILE` (FORJEN 0.4.0).", &self.manifest, cx))
-                    .child(field("Governance repository", "Whose approvals and rule changes Governance shows; empty means the project chosen.", &self.governance, cx))
+                    .child(field(
+                        "Governance repository",
+                        "Whose approvals and rule changes Governance shows; empty means the project chosen.",
+                        &self.governance,
+                        cx,
+                    ))
                     .child(field("Lab period (days)", "How far back the lab reads (Agents, Skills, Performance).", &self.days, cx))
-                    .child(h_flex().child(Button::new("save-settings").small().primary().label("Save and reconnect").on_click(cx.listener(|this, _, window, cx| this.save(window, cx))))),
+                    .child(
+                        h_flex().child(
+                            Button::new("save-settings")
+                                .small()
+                                .primary()
+                                .label("Save and reconnect")
+                                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                        ),
+                    ),
             )
-            .child(
-                ui::card(cx)
-                    .child(h_flex().justify_between().child(ui::card_title("Diagnostics", cx)).child(Button::new("doctor").small().ghost().icon(IconName::RefreshCw).label("forjen doctor").on_click(move |_, _, cx| h_doc.update(cx, |hub, cx| hub.refresh_doctor(cx)))))
-                    .child(ui::kv("Binary", hub.reader.binary.as_ref().map_or("not found".to_owned(), |b| b.display().to_string()), cx))
-                    .child(ui::source(&hub.caps, cx, |c| {
-                        v_flex().gap_1().child(ui::kv("Version", c.version.clone(), cx)).child(ui::kv("Improvement lab (0.4.0)", if c.lab() { "available" } else { "not offered" }, cx)).child(ui::kv("Schemas", c.schemas.len().to_string(), cx)).into_any_element()
-                    }))
-                    .child(ui::kv("Operations log", hub.ops.audit.path().display().to_string(), cx))
-                    .child(ui::source(&doctor, cx, |(ok, text)| v_flex().gap_1().child(ui::pill(if *ok { "doctor: healthy" } else { "doctor: problems" }, if *ok { Tone::Good } else { Tone::Bad }, cx)).child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx))).into_any_element())),
-            )
-            .child(
-                ui::card(cx)
-                    .child(ui::card_title("This session's operations", cx))
-                    .when(hub.ops.activity.is_empty(), |this| this.child(ui::muted("None yet.", cx)))
-                    .children(hub.ops.activity.iter().rev().take(20).map(|a| {
-                        let (word, tone) = match &a.state {
-                            crate::hub::ActivityState::Sending => ("sending".to_owned(), Tone::Info),
-                            crate::hub::ActivityState::Answered(x) => (x.state.clone(), if x.done() { Tone::Good } else { Tone::Warn }),
-                            crate::hub::ActivityState::Failed(_) => ("no answer".to_owned(), Tone::Bad),
-                            crate::hub::ActivityState::Note(_) => ("note".to_owned(), Tone::Muted),
-                        };
-                        v_flex()
-                            .gap_0p5()
-                            .child(h_flex().gap_2().child(ui::pill(word, tone, cx)).child(div().text_sm().flex_1().child(a.title.clone())).child(ui::muted(fmt::ago(a.at, now()), cx)))
-                            .when(!a.command.is_empty(), |this| this.child(ui::mono(a.command.clone(), cx).text_color(cx.theme().muted_foreground)))
-                    })),
-            )
-            .child(
-                ui::card(cx)
-                    .child(ui::card_title("Operations without an answer", cx))
-                    .child(ui::muted("Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). Sending again uses the same operation id: FORJEN applies it at most once.", cx))
-                    .when(unanswered.is_empty(), |this| this.child(ui::muted("None.", cx)))
-                    .children(unanswered.into_iter().take(20).map(|e| {
-                        let hub = hub_entity.clone();
-                        let resendable = e.resend().is_some();
-                        let entry = e.clone();
-                        h_flex()
-                            .gap_2()
-                            .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
-                            .child(ui::muted(fmt::ago(e.at, now()), cx))
-                            .when(resendable, |this| this.child(Button::new(SharedString::from(format!("resend-{}", e.id))).xsmall().outline().label("Send again").on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.ops.resend(&entry, &mut hub.reader, cx)))))
-                    })),
-            )
+            .child(diagnostics(&hub_entity, hub, cx))
+            .child(session_operations(hub, cx))
+            .child(unanswered(&hub_entity, hub, cx))
     }
+}
+
+/// The binary, what it offers, where operations are recorded, and `forjen doctor`.
+fn diagnostics(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
+    let h_doc = hub_entity.clone();
+    let doctor = &hub.doctor;
+    ui::card(cx)
+        .child(
+            h_flex().justify_between().child(ui::card_title("Diagnostics", cx)).child(
+                Button::new("doctor")
+                    .small()
+                    .ghost()
+                    .icon(IconName::RefreshCw)
+                    .label("forjen doctor")
+                    .on_click(move |_, _, cx| h_doc.update(cx, |hub, cx| hub.refresh_doctor(cx))),
+            ),
+        )
+        .child(ui::kv("Binary", hub.reader.binary.as_ref().map_or("not found".to_owned(), |b| b.display().to_string()), cx))
+        .child(ui::source(&hub.caps, cx, |c| {
+            v_flex()
+                .gap_1()
+                .child(ui::kv("Version", c.version.clone(), cx))
+                .child(ui::kv("Improvement lab (0.4.0)", if c.lab() { "available" } else { "not offered" }, cx))
+                .child(ui::kv("Schemas", c.schemas.len().to_string(), cx))
+                .into_any_element()
+        }))
+        .child(ui::kv("Operations log", hub.ops.audit.path().display().to_string(), cx))
+        .child(ui::source(doctor, cx, |(ok, text)| {
+            v_flex()
+                .gap_1()
+                .child(ui::pill(if *ok { "doctor: healthy" } else { "doctor: problems" }, if *ok { Tone::Good } else { Tone::Bad }, cx))
+                .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx)))
+                .into_any_element()
+        }))
+}
+
+/// What the person confirmed in this session, and how each went.
+fn session_operations(hub: &Hub, cx: &App) -> Div {
+    ui::card(cx)
+        .child(ui::card_title("This session's operations", cx))
+        .when(hub.ops.activity.is_empty(), |this| this.child(ui::muted("None yet.", cx)))
+        .children(hub.ops.activity.iter().rev().take(20).map(|a| {
+            let (word, tone) = match &a.state {
+                crate::hub::ActivityState::Sending => ("sending".to_owned(), Tone::Info),
+                crate::hub::ActivityState::Answered(x) => (x.state.clone(), if x.done() { Tone::Good } else { Tone::Warn }),
+                crate::hub::ActivityState::Failed(_) => ("no answer".to_owned(), Tone::Bad),
+                crate::hub::ActivityState::Note(_) => ("note".to_owned(), Tone::Muted),
+            };
+            v_flex()
+                .gap_0p5()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(ui::pill(word, tone, cx))
+                        .child(div().text_sm().flex_1().child(a.title.clone()))
+                        .child(ui::muted(fmt::ago(a.at, now()), cx)),
+                )
+                .when(!a.command.is_empty(), |this| this.child(ui::mono(a.command.clone(), cx).text_color(cx.theme().muted_foreground)))
+        }))
+}
+
+/// Operations confirmed and sent that FORJEN never answered: they can be sent again with the same id.
+fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
+    let unanswered = hub.ops.unanswered();
+    ui::card(cx)
+    .child(ui::card_title("Operations without an answer", cx))
+    .child(ui::muted("Confirmed and sent, but the desktop never heard back (it closed, the machine did not answer). Sending again uses the same operation id: FORJEN applies it at most once.", cx))
+    .when(unanswered.is_empty(), |this| this.child(ui::muted("None.", cx)))
+    .children(unanswered.into_iter().take(20).map(|e| {
+        let hub = hub_entity.clone();
+        let resendable = e.resend().is_some();
+        let entry = e.clone();
+        h_flex()
+            .gap_2()
+            .child(div().text_sm().flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
+            .child(ui::muted(fmt::ago(e.at, now()), cx))
+            .when(resendable, |this| this.child(Button::new(SharedString::from(format!("resend-{}", e.id))).xsmall().outline().label("Send again").on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.ops.resend(&entry, &mut hub.reader, cx)))))
+    }))
 }
 
 fn now() -> f64 {
