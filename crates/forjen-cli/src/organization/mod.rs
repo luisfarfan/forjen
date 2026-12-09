@@ -9,6 +9,8 @@ pub mod classify;
 pub mod discover;
 pub mod identity;
 pub mod import;
+pub mod policy;
+pub mod report;
 pub mod resolve;
 pub mod scaffold;
 

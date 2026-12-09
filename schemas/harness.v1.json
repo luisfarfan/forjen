@@ -27,6 +27,55 @@
       },
       "type": "object"
     },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "versioned",
+          "description": "Managed files are committed: they travel with clones, worktrees and CI.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "Managed files are kept out of version control (`.git/info/exclude`), for adopters whose team does\nnot use FORJEN and for organizations that change their harness often.",
+          "type": "string"
+        }
+      ]
+    },
+    "Policy": {
+      "additionalProperties": false,
+      "description": "What the organization requires of the profile of each repository of its fleet (`[policy]`). A profile\nthat says otherwise is a `policy:<repo>:<what>` conflict: the profile stays the repository's, and a\nperson decides.",
+      "properties": {
+        "agents": {
+          "description": "The only agents a profile may list. Absent: any.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The only mode a profile may use. Absent: any."
+        },
+        "packs": {
+          "description": "Packs every profile must list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Resolution": {
       "additionalProperties": false,
       "description": "A decision about one conflict (`[[resolution]]`).",
@@ -62,6 +111,10 @@
     "org": {
       "description": "The organization: `[a-z0-9-]{1,40}`.",
       "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/Policy",
+      "description": "What every repository's profile must agree with (`[policy]`)."
     },
     "resolution": {
       "description": "How each conflict was decided, by a person.",

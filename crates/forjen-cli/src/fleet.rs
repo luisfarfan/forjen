@@ -12,7 +12,7 @@ use crate::context::{Ctx, VERSION};
 use crate::harness;
 use crate::materialize::Action;
 
-fn manifest(path: &Path) -> Result<(Fleet, PathBuf), String> {
+pub(crate) fn manifest(path: &Path) -> Result<(Fleet, PathBuf), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let fleet = Fleet::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -82,8 +82,13 @@ fn other_organization(profile: &forjen_contract::profile::Profile) -> Option<Str
 }
 
 fn status_of(base: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {
-    let dir = base.join(&expected.path);
-    let ctx = match Ctx::locate(&dir) {
+    status_at(&base.join(&expected.path), expected)
+}
+
+/// Where one repository of the fleet stands, read in `dir`: the computation `fleet status` and
+/// `harness plan` share. `dir` is where the repository is, which is not always where the fleet lists it.
+pub(crate) fn status_at(dir: &Path, expected: &forjen_contract::fleet::FleetRepo) -> RepoReport {
+    let ctx = match Ctx::locate(dir) {
         Ok(ctx) => ctx,
         Err(why) => return unable(&expected.path, String::new(), why),
     };

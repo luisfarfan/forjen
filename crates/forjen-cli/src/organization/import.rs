@@ -144,7 +144,7 @@ fn quoted(text: &str) -> String {
 }
 
 /// `to` as seen from the directory `from`: both absolute.
-fn relative(from: &Path, to: &Path) -> String {
+pub(super) fn relative(from: &Path, to: &Path) -> String {
     let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let parts: Vec<String> = std::iter::repeat_n("..".to_string(), a.len() - common)

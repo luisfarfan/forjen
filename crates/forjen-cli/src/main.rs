@@ -348,6 +348,30 @@ enum HarnessCommand {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Run in the harness root: each repository of fleet.toml, where it stands and what `update` would
+    /// change there, from the computation `forjen fleet status` uses. A repository that is not at its
+    /// fleet path is looked for by its `id` and reported `moved`. Writes nothing. Exit 0 when all are
+    /// current, 1 for a change or a move, 126 when one could not be judged.
+    Plan(ReportArgs),
+    /// Run in the harness root: whether the harness agrees with itself. Exit 1 on an unresolved conflict,
+    /// a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags
+    /// contradict, a pack outside the organization's namespace or a credential in a pack; 0 when none;
+    /// 126 when harness.toml cannot be read. Writes nothing.
+    Validate(ReportArgs),
+    /// Run in the harness root: the repositories by state and the conflicts still waiting for a decision.
+    /// Writes nothing.
+    Status(ReportArgs),
+}
+
+/// What `harness plan`, `validate` and `status` take.
+#[derive(clap::Args)]
+struct ReportArgs {
+    /// Also look for a moved repository under this directory (repeatable). The directories the fleet's
+    /// repositories are in are always searched.
+    #[arg(long = "root", value_name = "DIR")]
+    roots: Vec<PathBuf>,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -822,7 +846,14 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
         HarnessCommand::Resolve { id, choice, reason, dry_run } => {
             organization::resolve::run(&organization::resolve::Args { dir, id: &id, choice: &choice, reason: reason.as_deref(), dry_run })
         }
+        HarnessCommand::Plan(given) => organization::report::plan(&report_args(dir, &given)),
+        HarnessCommand::Validate(given) => organization::report::validate(&report_args(dir, &given)),
+        HarnessCommand::Status(given) => organization::report::status(&report_args(dir, &given)),
     }
+}
+
+fn report_args<'a>(dir: &'a std::path::Path, given: &'a ReportArgs) -> organization::report::Args<'a> {
+    organization::report::Args { dir, roots: &given.roots, json: given.json }
 }
 
 /// The commands that only read and tell: they change nothing and judge no change.

@@ -31,8 +31,22 @@
       "additionalProperties": false,
       "description": "One repository of the fleet against the harness.",
       "properties": {
+        "changes": {
+          "description": "What `update` would do there, as `fleet status` words it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "id": {
           "description": "The fleet's `id`, or the discovered identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "new_path": {
+          "description": "For `moved`: where it is, relative to the harness root.",
           "type": [
             "string",
             "null"
@@ -60,17 +74,26 @@
     },
     "HarnessState": {
       "description": "Where the harness stands.",
-      "enum": [
-        "current",
-        "drift",
-        "unable"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "current",
+            "drift",
+            "unable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "moved",
+          "description": "Not where the fleet lists it, but found by its `id`: `new_path` says where.",
+          "type": "string"
+        }
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "`forjen harness validate --json`.",
+  "description": "`forjen harness plan|validate|status --json`.",
   "properties": {
     "conflicts": {
       "default": [],

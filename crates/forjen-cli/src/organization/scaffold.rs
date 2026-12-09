@@ -90,7 +90,7 @@ fn named(dir: &Path, org: Option<&str>, chosen: &Integrations) -> Result<Named, 
     if org == "core" {
         return Err("--org \"core\": the organization's pack is named after it, and `core` is FORJEN's own".into());
     }
-    let manifest = HarnessManifest { schema: 1, org: org.into(), integrations: chosen.clone(), resolutions: Vec::new() };
+    let manifest = HarnessManifest { schema: 1, org: org.into(), integrations: chosen.clone(), policy: Default::default(), resolutions: Vec::new() };
     Ok(Named { text: format!("{MANIFEST_HEADER}{}", manifest.to_toml()), manifest })
 }
 

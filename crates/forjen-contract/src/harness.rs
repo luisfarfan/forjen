@@ -34,9 +34,35 @@ pub struct HarnessManifest {
     /// What to write besides the harness itself; each is opt-in.
     #[serde(default, skip_serializing_if = "Integrations::is_empty")]
     pub integrations: Integrations,
+    /// What every repository's profile must agree with (`[policy]`).
+    #[serde(default, skip_serializing_if = "Policy::is_empty")]
+    pub policy: Policy,
     /// How each conflict was decided, by a person.
     #[serde(default, rename = "resolution", skip_serializing_if = "Vec::is_empty")]
     pub resolutions: Vec<Resolution>,
+}
+
+/// What the organization requires of the profile of each repository of its fleet (`[policy]`). A profile
+/// that says otherwise is a `policy:<repo>:<what>` conflict: the profile stays the repository's, and a
+/// person decides.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    /// The only mode a profile may use. Absent: any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::profile::Mode>,
+    /// The only agents a profile may list. Absent: any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<String>>,
+    /// Packs every profile must list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packs: Vec<String>,
+}
+
+impl Policy {
+    pub fn is_empty(&self) -> bool {
+        *self == Policy::default()
+    }
 }
 
 /// Opt-in files of the harness root (`[integrations]`).
@@ -189,6 +215,8 @@ pub struct HarnessDiscovery {
 pub enum HarnessState {
     Current,
     Drift,
+    /// Not where the fleet lists it, but found by its `id`: `new_path` says where.
+    Moved,
     Unable,
 }
 
@@ -201,11 +229,17 @@ pub struct HarnessRepo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     pub state: HarnessState,
+    /// For `moved`: where it is, relative to the harness root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
+    /// What `update` would do there, as `fleet status` words it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
     #[serde(default)]
     pub problems: Vec<String>,
 }
 
-/// `forjen harness validate --json`.
+/// `forjen harness plan|validate|status --json`.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HarnessReport {
