@@ -306,8 +306,7 @@ fn records(root: &Path, run: &str, after: Option<u64>) -> Vec<Record> {
         // A plain segment compressed between the listing and now is read in its compressed form.
         let reader = open(dir, &name).or_else(|_| open(dir, &format!("{name}.gz")));
         let Ok(reader) = reader else { continue };
-        let lines = BufReader::new(reader).lines().map_while(Result::ok).filter_map(|line| parse(&line));
-        for (line, mut record) in lines.enumerate() {
+        for (line, mut record) in finished_lines(reader).filter_map(|line| parse(&line)).enumerate() {
             record.seq = position(number, line as u64);
             if wanted(record.seq) {
                 records.push(record);
@@ -315,6 +314,22 @@ fn records(root: &Path, run: &str, after: Option<u64>) -> Vec<Record> {
         }
     }
     records
+}
+
+/// The lines of a segment the writer finished. Each entry is written with its `\n`: a last line without
+/// one is still being written, and is read whole (at the same position) once it is.
+fn finished_lines(reader: impl Read) -> impl Iterator<Item = String> {
+    let mut reader = BufReader::new(reader);
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(_) if line.last() == Some(&b'\n') => {
+                line.pop();
+                Some(String::from_utf8_lossy(&line).into_owned())
+            }
+            _ => None,
+        }
+    })
 }
 
 /// The end of a run's output as the command printed it, at most `limit` bytes.
@@ -391,6 +406,26 @@ mod tests {
         assert_eq!(texts, ["line 5", "line 6", "line 7"]);
         let all = read_after(root.path(), "ab06", None);
         assert_eq!(all.iter().map(|r| r.seq).collect::<Vec<_>>()[..5], first.iter().map(|r| r.seq).collect::<Vec<_>>()[..]);
+    }
+
+    #[test]
+    fn a_line_still_being_written_is_read_once_it_is_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let mut w = writer(root.path(), "ab08", 4);
+        w.write(0, b"first\n");
+        let run = run_dir(root.path(), "ab08").unwrap();
+        let segment = run.join("000001.log");
+        let whole = std::fs::read_to_string(&segment).unwrap();
+        // The writer stopped halfway through its next entry, as a reader may find it.
+        let mut file = std::fs::OpenOptions::new().append(true).open(&segment).unwrap();
+        let next = whole.replace("first", "second");
+        let (head, end) = next.as_bytes().split_at(whole.len() - 4);
+        file.write_all(head).unwrap();
+        let seen = read_after(root.path(), "ab08", None);
+        assert_eq!(seen.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["first"], "the half line is not delivered");
+        file.write_all(end).unwrap();
+        let rest = read_after(root.path(), "ab08", seen.last().map(|r| r.seq));
+        assert_eq!(rest.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["second"], "and arrives whole");
     }
 
     #[test]

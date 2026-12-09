@@ -38,6 +38,7 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `perf-report` | `forjen lab perf --json` | panels |
 | `perf-experiment`, `perf-experiment-result` | a person · `forjen lab experiment --json` | panels |
 | `schema-index` | `forjen schema --json` | every program that reads the others |
+| `feature-list` | `forjen schema --features` (0.4.1) | programs that use what 0.4.1 added |
 
 ### The index, for programs built against FORJEN
 
@@ -59,8 +60,10 @@ engine through `engine snapshot` and `engine operate`.
 
 ### Features (0.4.1)
 
-`features` in `schema-index` names what a program may ask beyond reading a document's shape. A program
-uses a feature only where the index of the FORJEN it asks lists it; through `--remote` it asks the other
+`forjen schema --features` prints `feature-list`: what a program may ask beyond reading a document's
+shape. It is a document of its own because the 0.4.0 shape of `schema-index` is closed; a FORJEN without
+the option (exit `2`) offers none of them. A program uses a feature only where the FORJEN it asks lists
+it; through `--remote` it asks the other
 machine's FORJEN, which may be older, and falls back when the option is refused (exit `2`).
 
 | Feature | What it offers |
@@ -68,6 +71,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `runs-list-cursor` | `runs list --cursor NEXT`; `next` in `run-list` when the page is full. Opaque: given back as printed |
 | `runs-logs-after` | `seq` in every `run-log-record`, increasing and stable while the log is kept; `runs logs --json --after SEQ [--follow]` |
 | `snapshot-remotes` | `remotes` in `engine-snapshot`: the names `--remote` accepts |
+| `lab-propose-expect` | `lab propose NUMBER --expect OPPORTUNITY` (the entry as `lab opportunities --json` printed it) refuses if the last list was written again since; `--pack` must be the list's pack |
 
 ### Frozen baselines
 

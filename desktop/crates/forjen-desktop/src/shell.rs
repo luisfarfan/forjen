@@ -143,7 +143,7 @@ impl Shell {
 
     fn close_detail(&mut self, _: &CloseDetail, _: &mut Window, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
-            hub.close_focus();
+            hub.focus = None;
             cx.notify();
         });
     }

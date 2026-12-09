@@ -164,12 +164,14 @@ fn the_binary_is_one_the_desktop_was_built_for() {
         assert!(caps.lab(), "a 0.4 binary lists the lab's schemas: {caps:?}");
     }
     if version(&caps) >= (0, 4, 1) {
-        for feature in ["runs-list-cursor", "runs-logs-after", "snapshot-remotes"] {
+        for feature in ["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect"] {
             assert!(caps.feature(feature), "0.4.1 names {feature}: {:?}", caps.features);
         }
-        for schema in ["pack-catalog", "pack-history", "doctor-report"] {
+        for schema in ["pack-catalog", "pack-history", "doctor-report", "feature-list"] {
             assert!(caps.has(schema), "0.4.1 lists {schema}");
         }
+    } else {
+        assert!(caps.features.is_empty(), "before 0.4.1 nothing beyond the documents is used: {:?}", caps.features);
     }
 }
 
@@ -185,21 +187,28 @@ fn the_lab_documents_parse_as_forjen_writes_them() {
         return;
     }
     f.run("lab", "true");
-    let report = f.client.lab_report(&caps, 7, &cancel).unwrap();
+    let report = f.client.lab().lab_report(&caps, 7, &cancel).unwrap();
     assert!(report.from <= report.to);
-    let perf = f.client.perf_report(&caps, 7, &cancel).unwrap();
+    let perf = f.client.lab().perf_report(&caps, 7, &cancel).unwrap();
     assert!(perf.from <= perf.to);
-    assert!(f.client.proposals(&caps, &cancel).unwrap().is_empty(), "a fresh FORJEN_HOME has no proposals");
+    assert!(f.client.lab().proposals(&caps, &cancel).unwrap().is_empty(), "a fresh FORJEN_HOME has no proposals");
     // Opportunities are found in one installed pack.
     f.pack();
-    let found = f.client.opportunities(&caps, 7, "house", &cancel).unwrap();
+    let found = f.client.lab().opportunities(&caps, 7, "house", &cancel).unwrap();
     assert_eq!(found.pack, "house");
-    assert!(found.opportunities.iter().all(|o| !o.kind.is_empty()), "{found:?}");
+    assert!(found.opportunities.iter().all(|o| !o.kind.is_empty() && !o.printed.is_empty()), "{found:?}");
+    if caps.feature("lab-propose-expect") {
+        // A list read again since it was shown: the draft is refused rather than made of another one.
+        let other = r#"{"kind":"create","skills":["elsewhere"],"basis":"association","summary":"not shown","support":1}"#;
+        let plan = forjen_desktop_core::ops::plan_propose(1, Some("house"), "not shown", Some(other.into()));
+        assert!(f.client.execute(&plan, &cancel).is_err(), "a mismatched opportunity is refused");
+        assert!(f.client.lab().proposals(&caps, &cancel).unwrap().is_empty(), "and nothing was drafted");
+    }
     if caps.has("pack-history") {
-        let history = f.client.pack_history(&caps, "house", &cancel).unwrap();
+        let history = f.client.lab().pack_history(&caps, "house", &cancel).unwrap();
         assert_eq!(history.installed.version, "1.0.0");
         assert!(history.restorable().is_empty(), "the only version is the one installed: nothing to roll back to");
-        let catalog = f.client.pack_catalog(&caps, &cancel).unwrap();
+        let catalog = f.client.lab().pack_catalog(&caps, &cancel).unwrap();
         let house = catalog.packs.iter().find(|p| p.name == "house").expect("listed");
         assert_eq!((house.skills.as_slice(), house.owner.as_str()), (&["api".to_owned()][..], "platform"));
     }
@@ -227,11 +236,11 @@ fn the_pack_catalog_and_history_parse_when_offered() {
         assert!(version(&caps) < (0, 4, 1), "0.4.1 offers the pack catalog");
         return;
     }
-    let catalog = f.client.pack_catalog(&caps, &cancel).unwrap();
+    let catalog = f.client.lab().pack_catalog(&caps, &cancel).unwrap();
     let names: Vec<&str> = catalog.packs.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["core"], "a fresh FORJEN_HOME holds only the embedded pack: {catalog:?}");
     assert!(catalog.packs[0].valid && !catalog.packs[0].version.is_empty());
-    assert!(f.client.pack_history(&caps, "absent", &cancel).is_err(), "an unknown pack is refused, not made up");
+    assert!(f.client.lab().pack_history(&caps, "absent", &cancel).is_err(), "an unknown pack is refused, not made up");
 }
 
 #[test]
@@ -302,7 +311,7 @@ fn a_pack_rollback_planned_here_brings_back_the_version_kept() {
     std::fs::write(source.join("pack.toml"), "name = \"house\"\nversion = \"1.1.0\"\nlicense = \"private\"\nowner = \"platform\"\n").unwrap();
     let out = Command::new(&f.binary).env("FORJEN_HOME", f.home.path()).args(["pack", "add"]).arg(&source).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let history = f.client.pack_history(&caps, "house", &cancel).unwrap();
+    let history = f.client.lab().pack_history(&caps, "house", &cancel).unwrap();
     assert_eq!(history.installed.version, "1.1.0");
     let back: Vec<&str> = history.restorable().iter().map(|e| e.version.as_str()).collect();
     assert_eq!(back, ["1.0.0"]);
@@ -311,5 +320,5 @@ fn a_pack_rollback_planned_here_brings_back_the_version_kept() {
     assert!(plan.request().writes());
     let done = f.client.execute(&plan, &cancel).unwrap();
     assert!(done.answer.done(), "{:?}", done.answer);
-    assert_eq!(f.client.pack_history(&caps, "house", &cancel).unwrap().installed.version, "1.0.0");
+    assert_eq!(f.client.lab().pack_history(&caps, "house", &cancel).unwrap().installed.version, "1.0.0");
 }

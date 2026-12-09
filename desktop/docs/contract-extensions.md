@@ -8,8 +8,11 @@ ledger, no parsing of output that is not a contract, no logic copied from the co
 
 0.4.1 adds to the 0.4.0 contracts without changing any of them: every new field is optional, every new
 document has its own schema, and the frozen 0.4.0 baselines still pass (`schemas/baseline/0.4.0`).
-`forjen schema --json` names the new behaviours in `features`, so the desktop asks for them only where
-they are offered and keeps its 0.4.0 path elsewhere (a remote may run an older FORJEN).
+`forjen schema --features` (`feature-list`, its own document: `schema-index` keeps its closed 0.4.0
+shape) names the new behaviours, so the desktop asks for them only where they are offered and keeps its
+0.4.0 path elsewhere. A remote may run an older or newer FORJEN than this machine: log positions are used
+there when the records it sends carry them. The compatibility test now also refuses a field added to an
+object a released version reads closed.
 
 | # | Extension | Contract | 0.4.0 fallback in the desktop |
 |---|---|---|---|
@@ -18,6 +21,7 @@ they are offered and keeps its 0.4.0 path elsewhere (a remote may run an older F
 | 4 | `doctor --json` | `doctor-report` (`checks[{ok,text}]`, `problems`) | the `ok` / `!!` lines of `doctor`, read as checks |
 | 9 | log positions | `log-record.seq`; `runs logs --after SEQ`; feature `runs-logs-after` | a reconnection reads from the beginning and skips the records already received |
 | – | the packs of the machine | `pack list --json` → `pack-catalog` | Skills shows only what the lab report saw |
+| – | drafting the opportunity shown | `lab propose N --expect OPPORTUNITY`; feature `lab-propose-expect` | the number is taken as it is: the confirmation says which list it refers to |
 | – | the versions of a pack | `pack history NAME --json` → `pack-history` (`restorable`) | rollback is not offered |
 
 FORJEN fixes found while integrating, in the same release: a log segment read while it was being

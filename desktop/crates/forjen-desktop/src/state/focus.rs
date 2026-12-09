@@ -60,6 +60,43 @@ pub struct Focus {
 }
 
 /// The hub's focus, if it is still the run `machine`/`id`: answers for a run no longer open are dropped.
+/// Reads `runs logs --follow` on a thread of its own, skipping the first `skip` records, and sends each
+/// record on; stops when nobody receives any more.
+fn read_in_thread(
+    client: std::sync::Arc<forjen_desktop_core::gateway::Shared>,
+    (machine, id): (Machine, String),
+    (after, mut skip): (Option<u64>, usize),
+    stop: CancelToken,
+    sender: async_channel::Sender<LogRecord>,
+) {
+    std::thread::spawn(move || {
+        let _ = client.follow_log(&machine, &id, after, &stop, &mut |record| {
+            if skip > 0 {
+                skip -= 1;
+                return Flow::Continue;
+            }
+            if sender.send_blocking(record).is_ok() { Flow::Continue } else { Flow::Stop }
+        });
+    });
+}
+
+/// Appends what the thread sends to the open run, in batches; returns how many records were kept.
+async fn deliver(this: &WeakEntity<Hub>, receiver: async_channel::Receiver<LogRecord>, machine: &Machine, id: &str, cx: &mut AsyncApp) -> usize {
+    let mut got = 0usize;
+    while let Ok(first) = receiver.recv().await {
+        let batch: Vec<LogRecord> = std::iter::once(first).chain(std::iter::from_fn(|| receiver.try_recv().ok())).collect();
+        let kept = this.update(cx, |hub, cx| {
+            cx.notify();
+            focused(hub, machine, id).map(|f| f.append(batch))
+        });
+        match kept {
+            Ok(Some(n)) => got += n,
+            _ => break,
+        }
+    }
+    got
+}
+
 fn focused<'a>(hub: &'a mut Hub, machine: &Machine, id: &str) -> Option<&'a mut Focus> {
     hub.focus.as_mut().filter(|f| f.is(machine, id))
 }
@@ -87,8 +124,9 @@ impl Focus {
     }
 
     /// Whether the run is still queued or running, as last read.
+    /// Read again on each tick: an open run, or a follow waiting to know whether its run is still open.
     pub fn is_live(&self) -> bool {
-        self.detail.value().is_some_and(|d| d.run.is_open())
+        self.detail.value().is_some_and(|d| d.run.is_open()) || matches!(self.follow, Follow::Waiting { .. })
     }
 
     pub fn load(&self, reader: &mut Reader, cx: &mut Context<Hub>) {
@@ -106,7 +144,8 @@ impl Focus {
             move |c, k| c.run_detail(&m, &i, k),
             move |hub, r| {
                 if let Some(f) = focused(hub, &m2, &i2) {
-                    let open = r.as_ref().is_ok_and(|d| d.run.is_open());
+                    // A failed read says nothing about the run: not known, rather than closed.
+                    let open = r.as_ref().ok().map(|d| d.run.is_open());
                     f.detail.settle(r, SystemTime::now());
                     f.on_state(open);
                 }
@@ -126,11 +165,14 @@ impl Focus {
         );
     }
 
-    /// What the run's state means for its follow.
-    fn on_state(&mut self, open: bool) {
+    /// What the run's state means for its follow. `None`: the state could not be read (the machine did not
+    /// answer); a follow waiting to reconnect counts it as one more attempt and is asked again next tick.
+    fn on_state(&mut self, open: Option<bool>) {
         self.follow = match (self.follow, open) {
-            (Follow::Idle | Follow::Waiting { .. }, true) => Follow::Wanted,
-            (Follow::Waiting { .. } | Follow::Wanted, false) => Follow::Ended,
+            (Follow::Idle | Follow::Waiting { .. }, Some(true)) => Follow::Wanted,
+            (Follow::Waiting { .. } | Follow::Wanted, Some(false)) => Follow::Ended,
+            (Follow::Waiting { attempt }, None) if attempt >= RECONNECTS => Follow::GaveUp,
+            (Follow::Waiting { attempt }, None) => Follow::Waiting { attempt: attempt + 1 },
             (state, _) => state,
         };
     }
@@ -147,6 +189,11 @@ impl Focus {
                 let at = SystemTime::now();
                 match r {
                     Ok(records) => {
+                        // Another machine's FORJEN may give positions where this one's index cannot say so
+                        // (it is asked through `--remote`): records that all carry one say it does.
+                        if !records.is_empty() && records.iter().all(|r| r.seq.is_some()) && f.received == 0 {
+                            f.offsets = true;
+                        }
                         f.log_state.settle(Ok(records.len()), at);
                         f.last_seq = records.iter().filter_map(|r| r.seq).max();
                         f.log = records;
@@ -204,42 +251,13 @@ impl Focus {
         }
         let cancel = reader.token();
         self.following = Some(cancel.clone());
-        // Without positions, the first follow reads from the beginning: what the tail showed is read
-        // again in order, so it is replaced; a reconnection skips what was received.
-        let (after, mut skip) = if self.offsets {
-            (self.last_seq, 0)
-        } else {
-            if self.received == 0 {
-                self.log.clear();
-            }
-            (None, self.received)
-        };
+        let (after, skip) = self.resume_point();
         self.follow = Follow::Running;
         let (sender, receiver) = async_channel::bounded::<LogRecord>(4096);
-        let (m, i, stop) = (self.machine.clone(), self.id.clone(), cancel.clone());
-        std::thread::spawn(move || {
-            let _ = client.follow_log(&m, &i, after, &stop, &mut |record| {
-                if skip > 0 {
-                    skip -= 1;
-                    return Flow::Continue;
-                }
-                if sender.send_blocking(record).is_ok() { Flow::Continue } else { Flow::Stop }
-            });
-        });
+        read_in_thread(client, (self.machine.clone(), self.id.clone()), (after, skip), cancel.clone(), sender);
         let (machine, id) = (self.machine.clone(), self.id.clone());
         cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
-            let mut got = 0usize;
-            while let Ok(first) = receiver.recv().await {
-                let batch: Vec<LogRecord> = std::iter::once(first).chain(std::iter::from_fn(|| receiver.try_recv().ok())).collect();
-                let kept = this.update(cx, |hub, cx| {
-                    cx.notify();
-                    focused(hub, &machine, &id).map(|f| f.append(batch))
-                });
-                match kept {
-                    Ok(Some(n)) => got += n,
-                    _ => break,
-                }
-            }
+            let got = deliver(&this, receiver, &machine, &id, cx).await;
             let cancelled = cancel.is_cancelled();
             let pause = this
                 .update(cx, |hub, cx| {
@@ -252,17 +270,28 @@ impl Focus {
                 .ok()
                 .flatten();
             // Dropped while the run may still be open: read its state, then start again if it still is.
-            if let Some(pause) = pause {
-                cx.background_executor().timer(pause).await;
-                this.update(cx, |hub, cx| {
-                    if let Some(f) = hub.focus.as_ref().filter(|f| f.is(&machine, &id)) {
-                        f.load_meta(&mut hub.reader, cx);
-                    }
-                })
-                .ok();
-            }
+            let Some(pause) = pause else { return };
+            cx.background_executor().timer(pause).await;
+            let _ = this.update(cx, |hub, cx| {
+                if let Some(f) = hub.focus.as_ref().filter(|f| f.is(&machine, &id)) {
+                    f.load_meta(&mut hub.reader, cx);
+                }
+            });
         })
         .detach();
+    }
+
+    /// Where a follow starts: after the last position held, or, without positions, from the beginning
+    /// skipping what was received. The first follow without positions reads again what the tail showed,
+    /// in order, so the tail is replaced.
+    fn resume_point(&mut self) -> (Option<u64>, usize) {
+        if self.offsets {
+            return (self.last_seq, 0);
+        }
+        if self.received == 0 {
+            self.log.clear();
+        }
+        (None, self.received)
     }
 
     /// A follow ended. Returns the pause before reading the run's state again, when it should be followed
@@ -285,6 +314,13 @@ impl Focus {
         // Wanted again only if the next reading of its state says it is still open (`on_state`).
         self.follow = Follow::Waiting { attempt };
         Some(Duration::from_millis(500 * (1u64 << attempt.min(5))))
+    }
+}
+
+/// A run closed (another opened, the detail closed, the app quit) stops following its log.
+impl Drop for Focus {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -332,14 +368,31 @@ mod tests {
     }
 
     #[test]
+    fn a_state_that_could_not_be_read_is_another_attempt_not_the_end() {
+        let mut f = Focus::new(Machine::Remote("legion".into()), "abcd".into(), false);
+        f.follow = Follow::Waiting { attempt: 1 };
+        f.on_state(None);
+        assert_eq!(f.follow, Follow::Waiting { attempt: 2 }, "the machine did not answer: asked again");
+        assert!(f.is_live(), "and read again on the next tick");
+        f.on_state(Some(true));
+        assert_eq!(f.follow, Follow::Wanted);
+        f.follow = Follow::Waiting { attempt: RECONNECTS };
+        f.on_state(None);
+        assert_eq!(f.follow, Follow::GaveUp, "bounded");
+        f.follow = Follow::Wanted;
+        f.on_state(None);
+        assert_eq!(f.follow, Follow::Wanted, "an unknown state does not end a follow");
+    }
+
+    #[test]
     fn a_closed_run_is_not_followed_and_an_open_one_is_wanted_once() {
         let mut f = Focus::new(Machine::Local, "abcd".into(), false);
-        f.on_state(false);
+        f.on_state(Some(false));
         assert_eq!(f.follow, Follow::Idle);
-        f.on_state(true);
+        f.on_state(Some(true));
         assert_eq!(f.follow, Follow::Wanted);
         f.follow = Follow::Ended;
-        f.on_state(true);
+        f.on_state(Some(true));
         assert_eq!(f.follow, Follow::Ended, "a follow that ended for good is not started again");
     }
 }

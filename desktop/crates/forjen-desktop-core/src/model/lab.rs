@@ -341,6 +341,9 @@ pub struct Opportunity {
     pub basis: Basis,
     pub support: u32,
     pub evidence: Vec<String>,
+    /// The entry as FORJEN printed it, given back to `lab propose --expect`.
+    #[serde(skip)]
+    pub printed: String,
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]

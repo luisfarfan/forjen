@@ -260,17 +260,17 @@ fn a_followed_log_resumes_after_its_last_position(cx: &mut TestAppContext) {
 
 /// What a FORJEN 0.4.1 answers: its index names the features, and its list gives a cursor.
 fn recorded_041() -> Recording {
-    let index = r#"{"schema":1,"forjen":"0.4.1","documents":[],"commands":[],"features":["runs-list-cursor","runs-logs-after","snapshot-remotes"]}"#;
+    let features = r#"{"schema":1,"forjen":"0.4.1","features":["runs-list-cursor","runs-logs-after","snapshot-remotes"]}"#;
     let mut runs: serde_json::Value = serde_json::from_str(include_str!("../tests/fixtures/runs.json")).unwrap();
     runs["next"] = serde_json::json!("41dac6319cd46e54.b9500013");
     let first = Request::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
     let older = Request::Runs(Machine::Local, RunFilter { limit: 2000, cursor: Some("41dac6319cd46e54.b9500013".into()), ..Default::default() });
     let page = r#"{"schema":1,"runs":[{"id":"00aa00aa00aa00aa00aa00aa00aa00aa","kind":"supervised","origin":"demo-host","state":"passed","label":"old","requested":1.0}]}"#;
-    let schemas = format!("{}pack-catalog\npack-history\ndoctor-report\n", include_str!("../tests/fixtures/schema.txt"));
+    let schemas = format!("{}pack-catalog\npack-history\ndoctor-report\nfeature-list\n", include_str!("../tests/fixtures/schema.txt"));
     Recording::default()
         .answer("--version", 0, "forjen 0.4.1\n")
         .answer("schema", 0, &schemas)
-        .answer("schema --json", 0, index)
+        .answer("schema --features", 0, features)
         .answer(&args(&Request::Snapshot(Machine::Local)), 0, include_str!("../tests/fixtures/snapshot.json"))
         .answer(&args(&first), 0, &runs.to_string())
         .answer(&args(&older), 0, page)
@@ -366,7 +366,7 @@ fn an_older_snapshot_arriving_late_never_replaces_a_newer_one(cx: &mut TestAppCo
 fn recorded_lab() -> Recording {
     use forjen_desktop_core::request::Request as R;
     let schemas = format!(
-        "{}pack-catalog\npack-history\ndoctor-report\nlab-report\nperf-report\nlab-proposal-list\nlab-opportunities\nlab-proposal\n",
+        "{}pack-catalog\npack-history\ndoctor-report\nfeature-list\nlab-report\nperf-report\nlab-proposal-list\nlab-opportunities\nlab-proposal\n",
         include_str!("../tests/fixtures/schema.txt")
     );
     let catalog = r#"{"schema":1,"packs":[{"name":"core","version":"0.1.0","origin":"embedded","valid":true},{"name":"house","version":"1.1.0","origin":"local","owner":"platform","valid":true,"skills":["api"]}]}"#;
@@ -395,7 +395,7 @@ fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) 
     }
     o.hub.read_with(cx, |hub, _| {
         assert_eq!(hub.lab.packs.value().map(|c| c.packs.len()), Some(2));
-        assert_eq!(hub.opportunity_pack().as_deref(), Some("house"), "the first pack with skills");
+        assert_eq!(hub.lab.opportunity_pack().as_deref(), Some("house"), "the first pack with skills");
         assert_eq!(hub.lab.opportunities.value().map(|o| o.opportunities.len()), Some(1), "looked for once the catalogue was known");
         assert_eq!(hub.lab.proposals.value().map(Vec::len), Some(2));
     });

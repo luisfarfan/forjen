@@ -9,10 +9,13 @@ use forjen_desktop_core::model::lab::{
     ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal,
 };
 use forjen_desktop_core::source::Source;
-use gpui_kit::Context;
+use gpui_kit::{AsyncApp, Context, PathPromptOptions, WeakEntity};
 
 use super::reader::Reader;
 use crate::hub::Hub;
+
+/// The runs an experiment is compared against.
+pub const EXPERIMENT_DAYS: u32 = 30;
 
 /// One of the lab's documents, to read again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +55,8 @@ pub struct Lab {
     pub proposal: BTreeMap<String, Source<serde_json::Value>>,
     /// The catalogue arrived before any pack was chosen: look for opportunities once it is known.
     pub want_opportunities: bool,
+    /// The pack open in Skills and Governance.
+    pub selected_pack: Option<String>,
 }
 
 impl Lab {
@@ -75,12 +80,12 @@ impl Lab {
             LabDoc::Report => {
                 self.report.begin();
                 let key = format!("lab:{days}");
-                reader.fetch_latest("lab", key, cx, move |c, k| c.lab_report(&caps, days, k), move |hub, r| hub.lab.report.settle(r, now()));
+                reader.fetch_latest("lab", key, cx, move |c, k| c.lab().lab_report(&caps, days, k), move |hub, r| hub.lab.report.settle(r, now()));
             }
             LabDoc::Perf => {
                 self.perf.begin();
                 let key = format!("perf:{days}");
-                reader.fetch_latest("perf", key, cx, move |c, k| c.perf_report(&caps, days, k), move |hub, r| hub.lab.perf.settle(r, now()));
+                reader.fetch_latest("perf", key, cx, move |c, k| c.lab().perf_report(&caps, days, k), move |hub, r| hub.lab.perf.settle(r, now()));
             }
             LabDoc::Proposals => {
                 self.proposals.begin();
@@ -88,7 +93,7 @@ impl Lab {
                     "proposals",
                     "proposals".into(),
                     cx,
-                    move |c, k| c.proposals(&caps, k),
+                    move |c, k| c.lab().proposals(&caps, k),
                     move |hub, r| hub.lab.proposals.settle(r, now()),
                 );
             }
@@ -101,7 +106,7 @@ impl Lab {
                     "opportunities",
                     key,
                     cx,
-                    move |c, k| c.opportunities(&caps, days, &pack, k),
+                    move |c, k| c.lab().opportunities(&caps, days, &pack, k),
                     move |hub, r| hub.lab.opportunities.settle(r, now()),
                 );
             }
@@ -111,7 +116,7 @@ impl Lab {
                     "packs",
                     "packs".into(),
                     cx,
-                    move |c, k| c.pack_catalog(&caps, k),
+                    move |c, k| c.lab().pack_catalog(&caps, k),
                     move |hub, r| {
                         hub.lab.packs.settle(r, now());
                         // Opportunities waited for a pack to look in.
@@ -129,7 +134,13 @@ impl Lab {
             Some(manifest) => {
                 self.fleet.begin();
                 let key = format!("fleet:{}", manifest.display());
-                reader.fetch_latest("fleet", key, cx, move |c, k| c.fleet(&caps, &manifest, k), |hub, r| hub.lab.fleet.settle(r, SystemTime::now()));
+                reader.fetch_latest(
+                    "fleet",
+                    key,
+                    cx,
+                    move |c, k| c.lab().fleet(&caps, &manifest, k),
+                    |hub, r| hub.lab.fleet.settle(r, SystemTime::now()),
+                );
             }
             None => {
                 if let Err(missing) = caps.require("fleet-report") {
@@ -137,6 +148,29 @@ impl Lab {
                 }
             }
         }
+    }
+
+    /// The pack opportunities are looked for in: the one open, else the first installed pack that has
+    /// skills (the embedded `core` pack has none).
+    pub fn opportunity_pack(&self) -> Option<String> {
+        self.selected_pack.clone().or_else(|| self.packs.value()?.packs.iter().find(|p| !p.skills.is_empty()).map(|p| p.name.clone()))
+    }
+
+    /// Asks the person for an experiment file (TOML, written down before the change) and compares it
+    /// against the runs of the last 30 days. Reading it changes nothing.
+    pub fn pick_experiment(cx: &mut Context<Hub>) {
+        let picked =
+            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Compare experiment".into()) });
+        cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(file) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |hub, cx| {
+                let caps = hub.caps.value().cloned();
+                hub.lab.compare(&file, EXPERIMENT_DAYS, caps, &mut hub.reader, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The versions kept of `pack`.
@@ -148,7 +182,7 @@ impl Lab {
             &format!("pack-history:{pack}"),
             format!("pack-history:{pack}"),
             cx,
-            move |c, k| c.pack_history(&caps, &p, k),
+            move |c, k| c.lab().pack_history(&caps, &p, k),
             move |hub, r| hub.lab.pack_history.entry(p2).or_default().settle(r, SystemTime::now()),
         );
     }
@@ -161,7 +195,7 @@ impl Lab {
             "fleet-plan",
             format!("fleet-plan:{}", manifest.display()),
             cx,
-            move |c, k| c.fleet_dry_run(&m, k),
+            move |c, k| c.lab().fleet_dry_run(&m, k),
             |hub, r| hub.lab.fleet_plan.settle(r, SystemTime::now()),
         );
     }
@@ -175,7 +209,7 @@ impl Lab {
             &format!("experiment:{}", file.display()),
             format!("experiment:{}:{days}", file.display()),
             cx,
-            move |c, k| c.experiment(&caps, &f, days, k),
+            move |c, k| c.lab().experiment(&caps, &f, days, k),
             move |hub, r| hub.lab.experiments.entry(f2).or_default().settle(r, SystemTime::now()),
         );
     }
@@ -189,7 +223,7 @@ impl Lab {
             &format!("proposal:{id}"),
             format!("proposal:{id}"),
             cx,
-            move |c, k| c.proposal(&caps, &i, k),
+            move |c, k| c.lab().proposal(&caps, &i, k),
             move |hub, r| hub.lab.proposal.entry(i2).or_default().settle(r, SystemTime::now()),
         );
     }

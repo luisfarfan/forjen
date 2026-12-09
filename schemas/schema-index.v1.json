@@ -58,13 +58,6 @@
       },
       "type": "array"
     },
-    "features": {
-      "description": "Options a program may use beyond the documents' shapes, by name (`FEATURES`). Absent from FORJEN\nbefore 0.4.1: a program then uses none of them.",
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
     "forjen": {
       "description": "The version of FORJEN that printed it.",
       "type": "string"

@@ -178,7 +178,7 @@ fn project(entity: &Entity<Hub>, hub: &Hub, path: &Path, cx: &App) -> impl IntoE
                 .justify_between()
                 .child(
                     v_flex()
-                        .child(div().text_lg().font_semibold().child(hub.project_name(path)))
+                        .child(div().text_lg().font_semibold().child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
                         .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
                 )
                 .child(

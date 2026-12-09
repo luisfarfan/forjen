@@ -96,6 +96,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("pack-history", text::<pack::PackHistory>()),
         ("doctor-report", text::<evidence::DoctorReport>()),
         ("schema-index", text::<index::SchemaIndex>()),
+        ("feature-list", text::<index::FeatureList>()),
     ]
 }
 
@@ -139,7 +140,9 @@ mod schema_tests {
                 };
                 let new: serde_json::Value = serde_json::from_str(now).unwrap();
                 let release = version.file_name().to_string_lossy().into_owned();
-                broken.extend(super::compat::breaks(&old, &new).into_iter().map(|b| format!("{release} {name}: {b}")));
+                let printed = super::index::COMMAND_OUTPUTS.iter().any(|(_, document)| *document == name);
+                let found = if printed { super::compat::breaks_printed(&old, &new) } else { super::compat::breaks(&old, &new) };
+                broken.extend(found.into_iter().map(|b| format!("{release} {name}: {b}")));
                 read += 1;
             }
         }

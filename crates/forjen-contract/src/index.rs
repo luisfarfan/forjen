@@ -13,9 +13,18 @@ pub struct SchemaIndex {
     pub forjen: String,
     pub documents: Vec<Document>,
     pub commands: Vec<CommandOutput>,
-    /// Options a program may use beyond the documents' shapes, by name (`FEATURES`). Absent from FORJEN
-    /// before 0.4.1: a program then uses none of them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+}
+
+/// What a program can ask of this FORJEN beyond reading its documents (`forjen schema --features`, from
+/// 0.4.1). A FORJEN without the command offers none of them. Kept apart from `schema-index`, whose 0.4.0
+/// shape is closed.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureList {
+    pub schema: u32,
+    /// The version of FORJEN that printed it.
+    pub forjen: String,
+    /// Names from `FEATURES`.
     pub features: Vec<String>,
 }
 
@@ -23,8 +32,10 @@ pub struct SchemaIndex {
 /// - `runs-list-cursor`: `runs list --cursor NEXT`, and `next` in `run-list`;
 /// - `runs-logs-after`: `runs logs --json --after SEQ`, and `seq` in each `run-log-record`
 ///   (`--tail` with `--json` prints records too);
-/// - `snapshot-remotes`: `remotes` in `engine-snapshot`.
-pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes"];
+/// - `snapshot-remotes`: `remotes` in `engine-snapshot`;
+/// - `lab-propose-expect`: `lab propose NUMBER --expect OPPORTUNITY` drafts only the opportunity shown,
+///   and `--pack` must name the pack of the last list.
+pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect"];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +85,7 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("lab perf --json", "perf-report"),
     ("lab experiment --json", "perf-experiment-result"),
     ("schema --json", "schema-index"),
+    ("schema --features", "feature-list"),
 ];
 
 /// Outputs for inspection and operation by a person, not for programs: their shape may change in any

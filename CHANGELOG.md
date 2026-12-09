@@ -22,8 +22,14 @@ built for 0.4.0 reads 0.4.1's documents unchanged. The ledger is not touched.
   commands) and **`pack history NAME --json`** (`pack-history`: the installed version and each version
   kept, with whether it can be brought back).
 - **`doctor --json`** (`doctor-report`): each check with its state; the exit code is unchanged.
+- A log line still being written is no longer read half: `runs logs --follow` and `--after` deliver it
+  whole once the writer finishes it (before, its end was lost to a reader that resumed after it).
+- **`lab propose NUMBER --expect OPPORTUNITY`**: drafts only if entry NUMBER of the last list is still the
+  opportunity shown (another `lab opportunities` renumbers them); `--pack` with a number must name the
+  list's pack.
 - `remotes` in `engine-snapshot`: the names of the machines the queue reaches, never how.
-- `features` in `schema-index`: the options above, by name, for a program to use only where offered.
+- **`schema --features`** (`feature-list`): the options above, by name, for a program to use only where
+  offered. A document of its own: `schema-index` keeps its closed 0.4.0 shape.
 
 ### Fixed
 

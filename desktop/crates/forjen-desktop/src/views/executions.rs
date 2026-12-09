@@ -183,7 +183,7 @@ impl Executions {
     fn set_machine(&mut self, machine: Machine, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
             hub.selected_machine = machine.clone();
-            hub.close_focus();
+            hub.focus = None;
             hub.ensure_history(&machine, false, cx);
             hub.schedule(cx);
         });

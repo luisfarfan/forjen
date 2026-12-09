@@ -669,12 +669,23 @@ pub fn schema_index() -> forjen_contract::index::SchemaIndex {
         .collect();
     let commands =
         COMMAND_OUTPUTS.iter().map(|(command, document)| CommandOutput { command: (*command).into(), document: (*document).into() }).collect();
-    let features = forjen_contract::index::FEATURES.iter().map(|f| (*f).to_owned()).collect();
-    SchemaIndex { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), documents, commands, features }
+    SchemaIndex { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), documents, commands }
 }
 
-pub fn schema(name: Option<&str>, json: bool) -> Result<i32, String> {
+pub fn feature_list() -> forjen_contract::index::FeatureList {
+    forjen_contract::index::FeatureList {
+        schema: forjen_contract::SCHEMA,
+        forjen: crate::context::VERSION.into(),
+        features: forjen_contract::index::FEATURES.iter().map(|f| (*f).to_owned()).collect(),
+    }
+}
+
+pub fn schema(name: Option<&str>, json: bool, features: bool) -> Result<i32, String> {
     let all = forjen_contract::schemas();
+    if features {
+        println!("{}", serde_json::to_string_pretty(&feature_list()).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&schema_index()).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);

@@ -37,17 +37,19 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
                 .children(skill_insights.into_iter().map(|i| insight_row(i, cx)))
                 .into_any_element()
         }))
-        .child(ui::section(format!("Opportunities{}", hub.opportunity_pack().map(|p| format!(" in {p}")).unwrap_or_default()), cx))
-        .child(match (&hub.lab.opportunities, hub.opportunity_pack()) {
+        .child(ui::section(format!("Opportunities{}", hub.lab.opportunity_pack().map(|p| format!(" in {p}")).unwrap_or_default()), cx))
+        .child(match (&hub.lab.opportunities, hub.lab.opportunity_pack()) {
             (forjen_desktop_core::source::Source::Idle, None) => {
                 ui::muted("FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet.", cx).into_any_element()
             }
-            (source, _) => ui::source(source, cx, |o| opportunities(entity, &o.pack, &o.opportunities, cx)),
+            (source, _) => ui::source(source, cx, |o| {
+                opportunities(entity, &o.pack, &o.opportunities, hub.caps.value().is_some_and(|c| c.feature("lab-propose-expect")), cx)
+            }),
         })
 }
 
 fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl IntoElement {
-    let open = hub.opportunity_pack().as_deref() == Some(p.name.as_str());
+    let open = hub.lab.opportunity_pack().as_deref() == Some(p.name.as_str());
     let (h, name) = (entity.clone(), p.name.clone());
     let (h2, name2) = (entity.clone(), p.name.clone());
     ui::card(cx)
@@ -88,7 +90,7 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
         })
 }
 
-fn opportunities(entity: &Entity<Hub>, pack: &str, list: &[Opportunity], cx: &App) -> AnyElement {
+fn opportunities(entity: &Entity<Hub>, pack: &str, list: &[Opportunity], checked: bool, cx: &App) -> AnyElement {
     if list.is_empty() {
         return ui::muted("The sessions show nothing worth changing in the period.", cx).into_any_element();
     }
@@ -102,7 +104,9 @@ fn opportunities(entity: &Entity<Hub>, pack: &str, list: &[Opportunity], cx: &Ap
             };
             // Opportunities are numbered from 1 in the order FORJEN listed them (`lab propose NUMBER`).
             let number = (i + 1) as u32;
-            let plan = forjen_desktop_core::ops::plan_propose(number, (!pack.is_empty()).then_some(pack), &o.summary);
+            // Where FORJEN can check it, the draft is of the opportunity shown or of none.
+            let expect = (checked && !o.printed.is_empty()).then(|| o.printed.clone());
+            let plan = forjen_desktop_core::ops::plan_propose(number, (!pack.is_empty()).then_some(pack), &o.summary, expect);
             let hub = entity.clone();
             ui::card(cx)
                 .gap_1()

@@ -205,6 +205,17 @@ pub struct Client<G: Gateway> {
     pub gateway: G,
 }
 
+/// The features document (`feature-list`, FORJEN 0.4.1).
+#[derive(serde::Deserialize)]
+struct FeatureList {
+    #[serde(default)]
+    features: Vec<String>,
+}
+
+fn schemas_listed(schemas: &[String], name: &str) -> bool {
+    schemas.iter().any(|s| s == name)
+}
+
 /// The exit codes after which stdout holds the document.
 fn read_doc<T: DeserializeOwned>(answer: &Answer, codes: &[i32], name: &'static str) -> Result<T, Problem> {
     match answer.code {
@@ -216,6 +227,11 @@ fn read_doc<T: DeserializeOwned>(answer: &Answer, codes: &[i32], name: &'static 
 impl<G: Gateway> Client<G> {
     pub fn new(gateway: G) -> Self {
         Client { gateway }
+    }
+
+    /// The improvement lab, the packs and the fleet: the documents of FORJEN 0.4.
+    pub fn lab(&self) -> Lab<'_, G> {
+        Lab { client: self }
     }
 
     fn get<T: DeserializeOwned>(&self, request: Request, codes: &[i32], name: &'static str, cancel: &CancelToken) -> Result<T, Problem> {
@@ -232,16 +248,13 @@ impl<G: Gateway> Client<G> {
         if schemas.code != Some(0) {
             return Err(Problem::Refused { code: schemas.code, message: schemas.message() });
         }
-        let schemas = String::from_utf8_lossy(&schemas.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-        // The index names the options too; a FORJEN without one (0.3.0) offers none.
-        let features = self
-            .gateway
-            .ask(&Request::SchemaIndex, cancel)
-            .ok()
-            .filter(|a| a.code == Some(0))
-            .and_then(|a| serde_json::from_slice::<serde_json::Value>(&a.stdout).ok())
-            .and_then(|index| index.get("features").and_then(|f| serde_json::from_value::<Vec<String>>(f.clone()).ok()))
-            .unwrap_or_default();
+        let schemas: Vec<String> =
+            String::from_utf8_lossy(&schemas.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        // What it offers beyond its documents; a FORJEN without `schema --features` (before 0.4.1) offers none.
+        let features = match schemas_listed(&schemas, "feature-list") {
+            true => self.get::<FeatureList>(Request::Features, &[0], "feature-list", cancel).map(|f| f.features).unwrap_or_default(),
+            false => Vec::new(),
+        };
         Ok(Capabilities { version, schemas, features })
     }
 
@@ -334,72 +347,6 @@ impl<G: Gateway> Client<G> {
         serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("resource-list: {e}")))
     }
 
-    pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
-        caps.require("pack-catalog")?;
-        self.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
-    }
-
-    pub fn pack_history(&self, caps: &Capabilities, pack: &str, cancel: &CancelToken) -> Result<PackHistory, Problem> {
-        caps.require("pack-history")?;
-        self.get(Request::PackHistory(pack.into()), &[0], "pack-history", cancel)
-    }
-
-    pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
-        caps.require("lab-opportunities")?;
-        self.get(Request::LabOpportunities { since_days, pack: pack.to_owned() }, &[0], "lab-opportunities", cancel)
-    }
-
-    /// An experiment compared now. Too few runs exits 126 with the result saying so: a verdict, not an error.
-    pub fn experiment(&self, caps: &Capabilities, file: &Path, since_days: u32, cancel: &CancelToken) -> Result<ExperimentResult, Problem> {
-        caps.require("perf-experiment-result")?;
-        self.get(Request::LabExperiment { file: file.into(), since_days }, &[0, 1, 126], "perf-experiment-result", cancel)
-    }
-
-    /// What `fleet apply` would do, without doing it.
-    pub fn fleet_dry_run(&self, manifest: &Path, cancel: &CancelToken) -> Result<String, Problem> {
-        let answer = self.gateway.ask(&Request::FleetApply { manifest: manifest.into(), dry_run: true }, cancel)?;
-        match answer.code {
-            Some(0 | 1) => Ok(format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr))),
-            code => Err(Problem::Refused { code, message: answer.message() }),
-        }
-    }
-
-    /// One proposal, with its evaluation when it has one (the fingerprint a reviewer pins).
-    pub fn proposal(&self, caps: &Capabilities, id: &str, cancel: &CancelToken) -> Result<serde_json::Value, Problem> {
-        caps.require("lab-proposal")?;
-        let answer = self.gateway.ask(&Request::LabProposal(id.into()), cancel)?;
-        if answer.code != Some(0) {
-            return Err(Problem::Refused { code: answer.code, message: answer.message() });
-        }
-        serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("lab-proposal: {e}")))
-    }
-
-    pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
-        caps.require("lab-report")?;
-        self.get(Request::LabAnalyze { since_days }, &[0], "lab-report", cancel)
-    }
-
-    pub fn perf_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<PerfReport, Problem> {
-        caps.require("perf-report")?;
-        self.get(Request::LabPerf { since_days }, &[0], "perf-report", cancel)
-    }
-
-    pub fn proposals(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<Vec<Proposal>, Problem> {
-        caps.require("lab-proposal")?;
-        let list: crate::model::lab::ProposalList = self.get(Request::LabProposals, &[0], "lab-proposal-list", cancel)?;
-        Ok(list.into_vec())
-    }
-
-    pub fn pack_lint(&self, caps: &Capabilities, pack: &str, repo: &Path, cancel: &CancelToken) -> Result<PackLint, Problem> {
-        caps.require("pack-lint")?;
-        self.get(Request::PackLint { pack: pack.into(), repo: repo.into() }, &[0, 1], "pack-lint", cancel)
-    }
-
-    pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
-        caps.require("fleet-report")?;
-        self.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1], "fleet-report", cancel)
-    }
-
     /// Sends an operation. A refusal is an answer, not an error: it comes back as `rejected`.
     pub fn operate(&self, request: &Request, cancel: &CancelToken) -> Result<OperationAnswer, Problem> {
         if !matches!(request, Request::Operate { .. }) {
@@ -458,6 +405,86 @@ impl<G: Gateway> Client<G> {
 
     pub fn mutate(&self, repo: &Path, cancel: &CancelToken) -> Result<forjen_contract::mutation::MutationReport, Problem> {
         self.get(Request::Mutate { repo: repo.into() }, &[0, 1, 126], "mutation-report", cancel)
+    }
+}
+
+/// The improvement lab, the packs of the machine and the fleet, read through a [`Client`].
+pub struct Lab<'a, G: Gateway> {
+    client: &'a Client<G>,
+}
+
+impl<G: Gateway> Lab<'_, G> {
+    pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
+        caps.require("pack-catalog")?;
+        self.client.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
+    }
+
+    pub fn pack_history(&self, caps: &Capabilities, pack: &str, cancel: &CancelToken) -> Result<PackHistory, Problem> {
+        caps.require("pack-history")?;
+        self.client.get(Request::PackHistory(pack.into()), &[0], "pack-history", cancel)
+    }
+
+    pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
+        caps.require("lab-opportunities")?;
+        let raw: serde_json::Value =
+            self.client.get(Request::LabOpportunities { since_days, pack: pack.to_owned() }, &[0], "lab-opportunities", cancel)?;
+        let mut found: Opportunities = serde_json::from_value(raw.clone()).map_err(|e| Problem::Unreadable(format!("lab-opportunities: {e}")))?;
+        let printed = raw.get("opportunities").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        for (o, p) in found.opportunities.iter_mut().zip(printed) {
+            o.printed = p.to_string();
+        }
+        Ok(found)
+    }
+
+    /// An experiment compared now. Too few runs exits 126 with the result saying so: a verdict, not an error.
+    pub fn experiment(&self, caps: &Capabilities, file: &Path, since_days: u32, cancel: &CancelToken) -> Result<ExperimentResult, Problem> {
+        caps.require("perf-experiment-result")?;
+        self.client.get(Request::LabExperiment { file: file.into(), since_days }, &[0, 1, 126], "perf-experiment-result", cancel)
+    }
+
+    /// What `fleet apply` would do, without doing it.
+    pub fn fleet_dry_run(&self, manifest: &Path, cancel: &CancelToken) -> Result<String, Problem> {
+        let answer = self.client.gateway.ask(&Request::FleetApply { manifest: manifest.into(), dry_run: true }, cancel)?;
+        match answer.code {
+            Some(0 | 1) => Ok(format!("{}{}", String::from_utf8_lossy(&answer.stdout), String::from_utf8_lossy(&answer.stderr))),
+            code => Err(Problem::Refused { code, message: answer.message() }),
+        }
+    }
+
+    /// One proposal, with its evaluation when it has one (the fingerprint a reviewer pins).
+    pub fn proposal(&self, caps: &Capabilities, id: &str, cancel: &CancelToken) -> Result<serde_json::Value, Problem> {
+        caps.require("lab-proposal")?;
+        let answer = self.client.gateway.ask(&Request::LabProposal(id.into()), cancel)?;
+        if answer.code != Some(0) {
+            return Err(Problem::Refused { code: answer.code, message: answer.message() });
+        }
+        serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("lab-proposal: {e}")))
+    }
+
+    pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
+        caps.require("lab-report")?;
+        self.client.get(Request::LabAnalyze { since_days }, &[0], "lab-report", cancel)
+    }
+
+    pub fn perf_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<PerfReport, Problem> {
+        caps.require("perf-report")?;
+        self.client.get(Request::LabPerf { since_days }, &[0], "perf-report", cancel)
+    }
+
+    pub fn proposals(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<Vec<Proposal>, Problem> {
+        caps.require("lab-proposal")?;
+        let list: crate::model::lab::ProposalList = self.client.get(Request::LabProposals, &[0], "lab-proposal-list", cancel)?;
+        Ok(list.into_vec())
+    }
+
+    pub fn pack_lint(&self, caps: &Capabilities, pack: &str, repo: &Path, cancel: &CancelToken) -> Result<PackLint, Problem> {
+        caps.require("pack-lint")?;
+        self.client.get(Request::PackLint { pack: pack.into(), repo: repo.into() }, &[0, 1], "pack-lint", cancel)
+    }
+
+    pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
+        caps.require("fleet-report")?;
+        self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1], "fleet-report", cancel)
     }
 }
 

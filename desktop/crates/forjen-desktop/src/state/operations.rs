@@ -37,6 +37,8 @@ pub struct Operations {
     pub activity: Vec<Activity>,
     /// Confirmed operations never answered, as of the last change to the record.
     unanswered: Vec<Entry>,
+    /// Plans sent in this session still waiting for their answer: not lost, so never offered again.
+    sending: std::collections::HashSet<String>,
     /// What the last start found: changes interrupted by a stop, now said, and entries compacted away.
     pub recovered: Recovery,
 }
@@ -60,7 +62,7 @@ impl Operations {
             }
         }
         let unanswered = audit.unanswered();
-        Operations { audit: Arc::new(audit), activity: Vec::new(), unanswered, recovered }
+        Operations { audit: Arc::new(audit), activity: Vec::new(), unanswered, sending: Default::default(), recovered }
     }
 
     /// Carries out a plan the person confirmed (`acknowledged`: they ticked that it cannot be undone).
@@ -81,6 +83,7 @@ impl Operations {
         }
         let index = self.activity.len();
         self.activity.push(entry);
+        self.sending.insert(plan.id.as_str().to_owned());
         let audit = self.audit.clone();
         let job_plan = plan.clone();
         reader.fetch(format!("op:{}", plan.id.as_str()), cx, move |c, k| c.execute(&job_plan, k), move |hub, r| settle(hub, &audit, &plan, index, r));
@@ -88,9 +91,9 @@ impl Operations {
     }
 
     /// Operations recorded as confirmed with no answer: sent, perhaps, when the desktop stopped. Each is
-    /// sent again only through a new confirmation (`ops::plan_resend`).
-    pub fn unanswered(&self) -> &[Entry] {
-        &self.unanswered
+    /// sent again only through a new confirmation (`ops::plan_resend`). One still on its way is not lost.
+    pub fn unanswered(&self) -> Vec<&Entry> {
+        self.unanswered.iter().filter(|e| !self.sending.contains(&e.id)).collect()
     }
 
     /// The queue of `machine` records the operations it received, by identifier: an unanswered one found
@@ -136,6 +139,7 @@ fn settle(hub: &mut Hub, audit: &Audit, plan: &Plan, index: usize, result: Resul
     if let Some(a) = hub.ops.activity.get_mut(index) {
         a.state = state;
     }
+    hub.ops.sending.remove(plan.id.as_str());
     hub.ops.unanswered = audit.unanswered();
     let target = match plan.request() {
         Request::Operate { machine, .. } => Some(machine),

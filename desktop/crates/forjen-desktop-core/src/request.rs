@@ -168,8 +168,8 @@ impl AdoptionMode {
 pub enum Request {
     Version,
     Schemas,
-    /// `schema --json`: the index, with its `features`.
-    SchemaIndex,
+    /// `schema --features` (`feature-list`, 0.4.1): what this FORJEN offers beyond its documents.
+    Features,
     Snapshot(Machine),
     Runs(Machine, RunFilter),
     RunShow(Machine, String),
@@ -277,6 +277,9 @@ pub enum Request {
     LabPropose {
         number: u32,
         pack: Option<String>,
+        /// The opportunity as FORJEN printed it (`--expect`, 0.4.1): drafted only if it is still entry
+        /// `number` of the last list.
+        expect: Option<String>,
     },
     /// Judges a proposal by the suites of its pack.
     LabEvaluate(String),
@@ -325,20 +328,22 @@ impl Request {
             | Request::LabPerf { .. }
             | Request::LabProposals
             | Request::LabProposal(_)
-            | Request::PackLint { .. }
-            | Request::FleetStatus { .. }
-            | Request::FleetApply { .. }
             | Request::LabOpportunities { .. }
             | Request::LabPropose { .. }
             | Request::LabEvaluate(_)
             | Request::LabPublish { .. }
             | Request::LabExperiment { .. } => self.lab_argv(),
-            Request::PackCatalog | Request::PackHistory(_) | Request::PackRollback { .. } => self.pack_argv(),
+            Request::PackCatalog
+            | Request::PackHistory(_)
+            | Request::PackRollback { .. }
+            | Request::PackLint { .. }
+            | Request::FleetStatus { .. }
+            | Request::FleetApply { .. } => self.pack_argv(),
             Request::Reservations => Ok(vec!["engine".into(), "reservations".into()]),
             Request::Resources => Ok(vec!["resource".into(), "list".into(), "--json".into()]),
             Request::Version
             | Request::Schemas
-            | Request::SchemaIndex
+            | Request::Features
             | Request::Snapshot(_)
             | Request::Runs(..)
             | Request::RunShow(..)
@@ -354,7 +359,7 @@ impl Request {
         Ok(match self {
             Request::Version => words(&["--version"]),
             Request::Schemas => words(&["schema"]),
-            Request::SchemaIndex => words(&["schema", "--json"]),
+            Request::Features => words(&["schema", "--features"]),
             Request::Snapshot(m) => [words(&["engine", "snapshot"]), m.args()].concat(),
             Request::Runs(m, filter) => [filter.args()?, m.args()].concat(),
             Request::RunShow(m, run) => [words(&["runs", "show"]), vec![checked_run(run)?], words(&["--json"]), m.args()].concat(),
@@ -400,23 +405,15 @@ impl Request {
             Request::LabPerf { since_days } => [words(&["lab", "perf", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabProposals => words(&["lab", "proposals", "--json"]),
             Request::LabProposal(id) => [words(&["lab", "proposals"]), vec![name_ok(id)?], words(&["--json"])].concat(),
-            Request::PackLint { pack, repo } => [repo_args(repo)?, words(&["pack", "lint"]), vec![name_ok(pack)?], words(&["--json"])].concat(),
-            Request::FleetStatus { manifest } if manifest.is_absolute() => {
-                [words(&["fleet", "status", "--json", "--manifest"]), vec![manifest.to_string_lossy().into_owned()]].concat()
-            }
-            Request::FleetStatus { .. } => return Err("the manifest must be an absolute path".into()),
-            Request::FleetApply { manifest, dry_run } => {
-                let mode = if *dry_run { "--dry-run" } else { "--yes" };
-                [words(&["fleet", "apply", mode, "--manifest"]), vec![absolute(manifest)?]].concat()
-            }
             // FORJEN finds opportunities in one pack at a time: `--pack` is required.
             Request::LabOpportunities { since_days, pack } => {
                 [words(&["lab", "opportunities", "--json", "--since-days"]), vec![since_days.to_string(), "--pack".to_owned(), name_ok(pack)?]]
                     .concat()
             }
-            Request::LabPropose { number, pack } => {
+            Request::LabPropose { number, pack, expect } => {
                 let pack = pack.as_deref().map(|p| name_ok(p).map(|p| vec!["--pack".to_owned(), p])).transpose()?.unwrap_or_default();
-                [words(&["lab", "propose"]), vec![number.to_string()], pack].concat()
+                let expect = expect.iter().flat_map(|e| ["--expect".to_owned(), e.clone()]).collect();
+                [words(&["lab", "propose"]), vec![number.to_string()], pack, expect].concat()
             }
             Request::LabEvaluate(id) => [words(&["lab", "evaluate"]), vec![name_ok(id)?]].concat(),
             Request::LabPublish { id, to } => {
@@ -430,17 +427,26 @@ impl Request {
         })
     }
 
-    /// The packs of this machine.
+    /// The packs of this machine, and the fleet that receives them.
     fn pack_argv(&self) -> Result<Vec<String>, String> {
         let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
         Ok(match self {
+            Request::PackLint { pack, repo } => [repo_args(repo)?, words(&["pack", "lint"]), vec![name_ok(pack)?], words(&["--json"])].concat(),
+            Request::FleetStatus { manifest } if manifest.is_absolute() => {
+                [words(&["fleet", "status", "--json", "--manifest"]), vec![manifest.to_string_lossy().into_owned()]].concat()
+            }
+            Request::FleetStatus { .. } => return Err("the manifest must be an absolute path".into()),
+            Request::FleetApply { manifest, dry_run } => {
+                let mode = if *dry_run { "--dry-run" } else { "--yes" };
+                [words(&["fleet", "apply", mode, "--manifest"]), vec![absolute(manifest)?]].concat()
+            }
             Request::PackCatalog => words(&["pack", "list", "--json"]),
             Request::PackHistory(pack) => [words(&["pack", "history"]), vec![name_ok(pack)?], words(&["--json"])].concat(),
             Request::PackRollback { pack, to } => {
                 let to = to.as_deref().map(|v| name_ok(v).map(|v| vec!["--to".to_owned(), v])).transpose()?.unwrap_or_default();
                 [words(&["pack", "rollback"]), vec![name_ok(pack)?], to].concat()
             }
-            _ => return Err("not a pack request".into()),
+            _ => return Err("not a pack or fleet request".into()),
         })
     }
 
@@ -492,7 +498,9 @@ impl Request {
             }
             Request::PackRollback { pack, .. } => format!("pack {pack}"),
             Request::FleetApply { manifest, .. } => manifest.display().to_string(),
-            Request::LabPropose { number, pack } => format!("opportunity {number}{}", pack.as_ref().map(|p| format!(" of {p}")).unwrap_or_default()),
+            Request::LabPropose { number, pack, .. } => {
+                format!("opportunity {number}{}", pack.as_ref().map(|p| format!(" of {p}")).unwrap_or_default())
+            }
             Request::LabEvaluate(id) | Request::LabPublish { id, .. } => format!("proposal {id}"),
             _ => String::new(),
         }

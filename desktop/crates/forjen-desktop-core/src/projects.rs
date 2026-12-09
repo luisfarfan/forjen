@@ -92,6 +92,15 @@ pub fn discover(histories: &[(&str, &[Arc<Run>])], added: &[PathBuf]) -> Vec<Pro
     projects
 }
 
+/// The name the history gives the repository at `path` (one of its working trees), else the folder's.
+pub fn project_name(projects: &[Project], path: &std::path::Path) -> String {
+    projects
+        .iter()
+        .find(|p| p.worktrees.iter().any(|w| w == path))
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -95,7 +95,7 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
                     .outline()
                     .icon(IconName::FolderOpen)
                     .label("Compare an experiment…")
-                    .on_click(move |_, _, cx| h_pick.update(cx, |hub, cx| hub.pick_experiment(cx))),
+                    .on_click(move |_, _, cx| h_pick.update(cx, |_, cx| crate::state::lab::Lab::pick_experiment(cx))),
             ),
         )
         .child(ui::muted(
@@ -185,11 +185,38 @@ fn group_row(g: &Group, cx: &App) -> impl IntoElement {
 }
 
 fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoElement {
-    use forjen_desktop_core::perf::{Rank, ranked};
+    use forjen_desktop_core::perf::ranked;
     let by = hub.perf_by.clone().filter(|b| p.runs.contains_key(b)).or_else(|| p.runs.keys().next().cloned());
-    let groupings = p.runs.keys().map(|key| {
+    let groups = by.as_ref().and_then(|b| p.runs.get(b)).map(|g| ranked(g, "", hub.perf_rank)).unwrap_or_default();
+    v_flex()
+        .gap_4()
+        .child(ui::muted(format!("Machines: {}", if p.machines.is_empty() { fmt::UNKNOWN.to_owned() } else { p.machines.join(", ") }), cx))
+        .child(
+            h_flex()
+                .gap_1()
+                .flex_wrap()
+                .child(ui::muted("Group", cx))
+                .children(grouping_buttons(entity, p, by.as_deref()))
+                .child(div().w(px(16.)))
+                .child(ui::muted("Rank by", cx))
+                .children(rank_buttons(entity, hub)),
+        )
+        .child(
+            ui::card(cx)
+                .child(ui::card_title(format!("Runs by {}", by.clone().unwrap_or_default()), cx))
+                .when(groups.is_empty(), |this| this.child(ui::muted("No runs in the period.", cx)))
+                .children(groups.into_iter().take(25).map(|g| group_row(g, cx))),
+        )
+        .children(correlated(p, cx))
+        .children(sessions(p, cx))
+        .children(critical_paths(p, cx))
+}
+
+/// One button per grouping of the report (by machine, repository, requester…), the one shown marked.
+fn grouping_buttons<'a>(entity: &'a Entity<Hub>, p: &'a PerfReport, by: Option<&'a str>) -> impl Iterator<Item = Button> + 'a {
+    p.runs.keys().map(move |key| {
         let (h, k) = (entity.clone(), key.clone());
-        let on = by.as_deref() == Some(key.as_str());
+        let on = by == Some(key.as_str());
         Button::new(SharedString::from(format!("perf-by-{key}")))
             .xsmall()
             .map(|b| if on { b.primary() } else { b.ghost() })
@@ -200,8 +227,13 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
                     cx.notify();
                 })
             })
-    });
-    let ranks = Rank::ALL.into_iter().map(|rank| {
+    })
+}
+
+/// One button per measure the groups can be ranked by.
+fn rank_buttons<'a>(entity: &'a Entity<Hub>, hub: &'a Hub) -> impl Iterator<Item = Button> + 'a {
+    use forjen_desktop_core::perf::Rank;
+    Rank::ALL.into_iter().map(|rank| {
         let h = entity.clone();
         let on = hub.perf_rank == rank;
         Button::new(SharedString::from(format!("perf-rank-{}", rank.label())))
@@ -214,20 +246,15 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
                     cx.notify();
                 })
             })
-    });
-    let groups = by.as_ref().and_then(|b| p.runs.get(b)).map(|g| ranked(g, "", hub.perf_rank)).unwrap_or_default();
-    v_flex()
-        .gap_4()
-        .child(ui::muted(format!("Machines: {}", if p.machines.is_empty() { fmt::UNKNOWN.to_owned() } else { p.machines.join(", ") }), cx))
-        .child(h_flex().gap_1().flex_wrap().child(ui::muted("Group", cx)).children(groupings).child(div().w(px(16.))).child(ui::muted("Rank by", cx)).children(ranks))
-        .child(
-            ui::card(cx)
-                .child(ui::card_title(format!("Runs by {}", by.clone().unwrap_or_default()), cx))
-                .when(groups.is_empty(), |this| this.child(ui::muted("No runs in the period.", cx)))
-                .children(groups.into_iter().take(25).map(|g| group_row(g, cx))),
-        )
-        .when(!p.correlated.is_empty(), |this| {
-            this.child(ui::section("Across agents, REIN and CI", cx)).child(ui::card(cx).children(p.correlated.iter().take(20).map(|c| {
+    })
+}
+
+/// Repositories and branches seen across supervised runs, agent sessions, REIN and CI.
+fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
+    if p.correlated.is_empty() {
+        return None;
+    }
+    Some(v_flex().gap_3().child(ui::section("Across agents, REIN and CI", cx)).child(ui::card(cx).children(p.correlated.iter().take(20).map(|c| {
                 ui::kv(
                     format!("{} · {}", c.repo, if c.branch.is_empty() { fmt::UNKNOWN } else { &c.branch }),
                     format!(
@@ -247,35 +274,43 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
                     ),
                     cx,
                 )
-            })))
-        })
-        .children(p.sessions.iter().map(|(by, groups)| {
-            ui::card(cx).child(ui::card_title(format!("Sessions by {by}"), cx)).children(groups.iter().take(15).map(|g| {
-                ui::kv(
-                    g.key.clone(),
-                    format!(
-                        "{} sessions · {} · {} verifications · {} rebases ({}) · {} oom",
-                        g.sessions,
-                        fmt::seconds(g.seconds),
-                        g.verifications,
-                        g.rebases,
-                        fmt::seconds(g.rebase_seconds),
-                        g.oom
-                    ),
-                    cx,
-                )
-            }))
+            }))))
+}
+
+fn sessions<'a>(p: &'a PerfReport, cx: &'a App) -> impl Iterator<Item = Div> + 'a {
+    p.sessions.iter().map(|(by, groups)| {
+        ui::card(cx).child(ui::card_title(format!("Sessions by {by}"), cx)).children(groups.iter().take(15).map(|g| {
+            ui::kv(
+                g.key.clone(),
+                format!(
+                    "{} sessions · {} · {} verifications · {} rebases ({}) · {} oom",
+                    g.sessions,
+                    fmt::seconds(g.seconds),
+                    g.verifications,
+                    g.rebases,
+                    fmt::seconds(g.rebase_seconds),
+                    g.oom
+                ),
+                cx,
+            )
         }))
-        .when(!p.critical.is_empty(), |this| {
-            this.child(ui::section("Critical paths", cx)).children(p.critical.iter().take(5).map(|c| {
-                ui::card(cx)
-                    .gap_1()
-                    .child(ui::kv(c.label.clone(), format!("{} total · {} waiting", fmt::seconds(c.seconds), fmt::seconds(c.queued)), cx))
-                    .children(c.steps.iter().map(|s| {
-                        ui::muted(format!("→ {} · queue {} · run {}", s.label, fmt::seconds(s.queue_seconds), fmt::seconds(s.run_seconds)), cx)
-                    }))
-            }))
-        })
+    })
+}
+
+fn critical_paths(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
+    if p.critical.is_empty() {
+        return None;
+    }
+    Some(v_flex().gap_3().child(ui::section("Critical paths", cx)).children(p.critical.iter().take(5).map(|c| {
+        ui::card(cx)
+            .gap_1()
+            .child(ui::kv(c.label.clone(), format!("{} total · {} waiting", fmt::seconds(c.seconds), fmt::seconds(c.queued)), cx))
+            .children(
+                c.steps
+                    .iter()
+                    .map(|s| ui::muted(format!("→ {} · queue {} · run {}", s.label, fmt::seconds(s.queue_seconds), fmt::seconds(s.run_seconds)), cx)),
+            )
+    })))
 }
 
 fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<ExperimentResult>, cx: &App) -> AnyElement {
@@ -287,7 +322,13 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
         .tooltip("Compare again")
         .accessibility_label("Compare this experiment again")
         .loading(source.is_loading())
-        .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.compare_experiment(&f, cx)));
+        .on_click(move |_, _, cx| {
+            h.update(cx, |hub, cx| {
+                let caps = hub.caps.value().cloned();
+                hub.lab.compare(&f, crate::state::lab::EXPERIMENT_DAYS, caps, &mut hub.reader, cx);
+                cx.notify();
+            })
+        });
     ui::card(cx)
         .gap_2()
         .child(h_flex().gap_2().items_center().child(ui::mono(file.display().to_string(), cx)).child(div().flex_1()).child(again))
@@ -481,7 +522,13 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
                         .ghost()
                         .loading(detail.is_some_and(Source::is_loading))
                         .label("Read again")
-                        .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.open_proposal(&pid, cx))),
+                        .on_click(move |_, _, cx| {
+                            h.update(cx, |hub, cx| {
+                                let caps = hub.caps.value().cloned();
+                                hub.lab.refresh_proposal(&pid, caps, &mut hub.reader, cx);
+                                cx.notify();
+                            })
+                        }),
                 )
                 .child(
                     Button::new(SharedString::from(format!("terminal-{}", p.id)))
@@ -501,9 +548,7 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
 }
 
 pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let empty = Repo::default();
     let repo_path = hub.settings.governance_repo.clone().or_else(|| hub.selected_project.clone());
-    let repo = repo_path.as_ref().and_then(|p| hub.repos.get(p)).unwrap_or(&empty);
     v_flex()
         .gap_5()
         .p_6()
@@ -516,122 +561,137 @@ pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement
         .child(ui::section("Packs", cx))
         .child(packs(entity, hub, cx))
         .child(h_flex().justify_between().items_center().child(ui::section("Fleet", cx)).children(fleet_actions(entity, hub)))
-        .when_some(hub.lab.fleet.value(), |this, f| {
-            let s = forjen_desktop_core::governance::summary(f);
-            this.child(
+        .children(hub.lab.fleet.value().map(|f| fleet_summary(f, cx)))
+        .children(fleet_plan(entity, hub, cx))
+        .child(fleet_state(hub, cx))
+        .children(pack_lint(hub, cx))
+        .child(ui::section("Approvals and policy of the repository", cx))
+        .child(repository_policy(repo_path.as_deref(), hub, cx))
+}
+
+/// How many repositories of the fleet are as the manifest says, drifted, or could not be judged.
+fn fleet_summary(f: &FleetReport, cx: &App) -> impl IntoElement {
+    let s = forjen_desktop_core::governance::summary(f);
+    h_flex()
+        .gap_3()
+        .child(ui::stat("Current", s.current.to_string(), "repositories as the manifest says", Tone::Good, cx))
+        .child(ui::stat("Drift", s.drift.to_string(), "a version or rule differs", if s.drift > 0 { Tone::Warn } else { Tone::Muted }, cx))
+        .child(ui::stat("Could not judge", s.unable.to_string(), "missing or unreadable", if s.unable > 0 { Tone::Bad } else { Tone::Muted }, cx))
+}
+
+/// What applying the manifest would change (its dry run), with the confirmed apply under it.
+fn fleet_plan(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Option<AnyElement> {
+    if matches!(hub.lab.fleet_plan, Source::Idle) {
+        return None;
+    }
+    Some(ui::source(&hub.lab.fleet_plan, cx, |text| {
+        let plan = hub.settings.fleet_manifest.as_ref().map(|m| forjen_desktop_core::ops::plan_fleet_apply(m, text));
+        let h = entity.clone();
+        ui::card(cx)
+            .child(ui::card_title("What applying the manifest would change (dry run)", cx))
+            .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx)))
+            .when_some(plan, |this, plan| {
+                this.child(
+                    h_flex().justify_end().child(
+                        Button::new("fleet-apply")
+                            .small()
+                            .primary()
+                            .label("Apply to the fleet…")
+                            .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx)),
+                    ),
+                )
+            })
+            .into_any_element()
+    }))
+}
+
+/// The fleet's repositories, or why there are none to show.
+fn fleet_state(hub: &Hub, cx: &App) -> AnyElement {
+    match (&hub.settings.fleet_manifest, &hub.lab.fleet) {
+        (None, Source::Failed(p)) => ui::problem(p, cx).into_any_element(),
+        (None, _) => ui::pending(
+            "No fleet manifest",
+            "Name a fleet manifest in Settings to see which packs each repository has, which are locked and what drifted.",
+            cx,
+        )
+        .into_any_element(),
+        (Some(_), source) => ui::source(source, cx, |f| fleet(f, cx).into_any_element()),
+    }
+}
+
+/// The last pack lint, when one was read.
+fn pack_lint(hub: &Hub, cx: &App) -> Option<impl IntoElement> {
+    if matches!(hub.lab.lint, Source::Idle) {
+        return None;
+    }
+    Some(v_flex().gap_3().child(ui::section("Pack lint", cx)).child(ui::source(&hub.lab.lint, cx, |l| {
+        ui::card(cx)
+            .child(ui::card_title(format!("{} {}", l.pack, l.version), cx))
+            .children(l.findings.iter().map(|f| {
                 h_flex()
-                    .gap_3()
-                    .child(ui::stat("Current", s.current.to_string(), "repositories as the manifest says", Tone::Good, cx))
-                    .child(ui::stat(
-                        "Drift",
-                        s.drift.to_string(),
-                        "a version or rule differs",
-                        if s.drift > 0 { Tone::Warn } else { Tone::Muted },
-                        cx,
-                    ))
-                    .child(ui::stat(
-                        "Could not judge",
-                        s.unable.to_string(),
-                        "missing or unreadable",
-                        if s.unable > 0 { Tone::Bad } else { Tone::Muted },
-                        cx,
-                    )),
-            )
-        })
-        .when(!matches!(hub.lab.fleet_plan, Source::Idle), |this| {
-            this.child(ui::source(&hub.lab.fleet_plan, cx, |text| {
-                let plan = hub.settings.fleet_manifest.as_ref().map(|m| forjen_desktop_core::ops::plan_fleet_apply(m, text));
-                let h = entity.clone();
+                    .gap_2()
+                    .child(ui::pill(f.level.clone(), if f.level == "error" { Tone::Bad } else { Tone::Warn }, cx))
+                    .child(ui::muted(format!("{} {}", f.path, f.message), cx))
+            }))
+            .into_any_element()
+    })))
+}
+
+/// The repository's approved commands and the rule changes in its working tree.
+fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -> AnyElement {
+    let empty = Repo::default();
+    let repo = repo_path.and_then(|p| hub.repos.get(p)).unwrap_or(&empty);
+    match repo_path {
+        None => ui::muted("Choose a project (or a governance repository in Settings).", cx).into_any_element(),
+        Some(path) => v_flex()
+            .gap_3()
+            .child(ui::mono(path.display().to_string(), cx))
+            .child(ui::source(&repo.approval, cx, |a| {
                 ui::card(cx)
-                    .child(ui::card_title("What applying the manifest would change (dry run)", cx))
-                    .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx)))
-                    .when_some(plan, |this, plan| {
-                        this.child(
-                            h_flex().justify_end().child(
-                                Button::new("fleet-apply")
-                                    .small()
-                                    .primary()
-                                    .label("Apply to the fleet…")
-                                    .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx)),
-                            ),
-                        )
-                    })
+                    .child(ui::kv("Commands approved", if a.approved { "yes" } else { "no" }, cx))
+                    .child(ui::kv("How", if a.how.is_empty() { fmt::UNKNOWN } else { &a.how }, cx))
+                    .child(ui::kv("Fingerprint", fmt::short_id(&a.fingerprint).to_owned(), cx))
+                    .children(a.commands.iter().map(|c| ui::mono(c.clone(), cx)))
                     .into_any_element()
             }))
-        })
-        .child(match (&hub.settings.fleet_manifest, &hub.lab.fleet) {
-            (None, Source::Failed(p)) => ui::problem(p, cx).into_any_element(),
-            (None, _) => ui::pending(
-                "No fleet manifest",
-                "Name a fleet manifest in Settings to see which packs each repository has, which are locked and what drifted.",
-                cx,
-            )
-            .into_any_element(),
-            (Some(_), source) => ui::source(source, cx, |f| fleet(f, cx).into_any_element()),
-        })
-        .when(!matches!(hub.lab.lint, Source::Idle), |this| {
-            this.child(ui::section("Pack lint", cx)).child(ui::source(&hub.lab.lint, cx, |l| {
+            .child(ui::source(&repo.lint, cx, |r| {
                 ui::card(cx)
-                    .child(ui::card_title(format!("{} {}", l.pack, l.version), cx))
-                    .children(l.findings.iter().map(|f| {
+                    .child(ui::card_title("Rule changes in the working tree", cx))
+                    .when(r.policy.is_empty(), |this| this.child(ui::muted("None: the rules are as committed.", cx)))
+                    .children(r.policy.iter().map(|p| {
+                        let tone = match p.direction {
+                            forjen_contract::report::PolicyDirection::Loosens => Tone::Bad,
+                            forjen_contract::report::PolicyDirection::Tightens => Tone::Good,
+                            forjen_contract::report::PolicyDirection::Neutral => Tone::Muted,
+                        };
                         h_flex()
                             .gap_2()
-                            .child(ui::pill(f.level.clone(), if f.level == "error" { Tone::Bad } else { Tone::Warn }, cx))
-                            .child(ui::muted(format!("{} {}", f.path, f.message), cx))
+                            .child(ui::pill(format!("{:?}", p.direction).to_lowercase(), tone, cx))
+                            .child(ui::muted(format!("{}: {}", p.what, p.detail), cx))
                     }))
                     .into_any_element()
             }))
-        })
-        .child(ui::section("Approvals and policy of the repository", cx))
-        .child(match &repo_path {
-            None => ui::muted("Choose a project (or a governance repository in Settings).", cx).into_any_element(),
-            Some(path) => v_flex()
-                .gap_3()
-                .child(ui::mono(path.display().to_string(), cx))
-                .child(ui::source(&repo.approval, cx, |a| {
-                    ui::card(cx)
-                        .child(ui::kv("Commands approved", if a.approved { "yes" } else { "no" }, cx))
-                        .child(ui::kv("How", if a.how.is_empty() { fmt::UNKNOWN } else { &a.how }, cx))
-                        .child(ui::kv("Fingerprint", fmt::short_id(&a.fingerprint).to_owned(), cx))
-                        .children(a.commands.iter().map(|c| ui::mono(c.clone(), cx)))
-                        .into_any_element()
-                }))
-                .child(ui::source(&repo.lint, cx, |r| {
-                    ui::card(cx)
-                        .child(ui::card_title("Rule changes in the working tree", cx))
-                        .when(r.policy.is_empty(), |this| this.child(ui::muted("None: the rules are as committed.", cx)))
-                        .children(r.policy.iter().map(|p| {
-                            let tone = match p.direction {
-                                forjen_contract::report::PolicyDirection::Loosens => Tone::Bad,
-                                forjen_contract::report::PolicyDirection::Tightens => Tone::Good,
-                                forjen_contract::report::PolicyDirection::Neutral => Tone::Muted,
-                            };
-                            h_flex()
-                                .gap_2()
-                                .child(ui::pill(format!("{:?}", p.direction).to_lowercase(), tone, cx))
-                                .child(ui::muted(format!("{}: {}", p.what, p.detail), cx))
-                        }))
-                        .into_any_element()
-                }))
-                .child(ui::muted(
-                    "Changing a rule or a limit is a person's decision, in its own commit. Rolling back FORJEN's own last change is in Projects.",
-                    cx,
-                ))
-                .into_any_element(),
-        })
+            .child(ui::muted(
+                "Changing a rule or a limit is a person's decision, in its own commit. Rolling back FORJEN's own last change is in Projects.",
+                cx,
+            ))
+            .into_any_element(),
+    }
 }
 
 fn fleet_actions(entity: &Entity<Hub>, hub: &Hub) -> Option<Button> {
     hub.settings.fleet_manifest.as_ref()?;
     let h = entity.clone();
-    Some(
-        Button::new("fleet-preview")
-            .small()
-            .outline()
-            .loading(hub.lab.fleet_plan.is_loading())
-            .label("Preview distribution")
-            .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.preview_fleet(cx))),
-    )
+    Some(Button::new("fleet-preview").small().outline().loading(hub.lab.fleet_plan.is_loading()).label("Preview distribution").on_click(
+        move |_, _, cx| {
+            h.update(cx, |hub, cx| {
+                if let Some(manifest) = hub.settings.fleet_manifest.clone() {
+                    hub.lab.refresh_fleet_plan(&manifest, &mut hub.reader, cx);
+                    cx.notify();
+                }
+            })
+        },
+    ))
 }
 
 /// The packs of this machine; the one open shows its versions, who consumes it and what a rollback
@@ -640,14 +700,14 @@ fn packs(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
     ui::source(&hub.lab.packs, cx, |catalog| {
         let tabs = catalog.packs.iter().map(|p| {
             let (h, name) = (entity.clone(), p.name.clone());
-            let on = hub.selected_pack.as_deref() == Some(p.name.as_str());
+            let on = hub.lab.selected_pack.as_deref() == Some(p.name.as_str());
             Button::new(SharedString::from(format!("gov-pack-{}", p.name)))
                 .small()
                 .map(|b| if on { b.primary() } else { b.outline() })
                 .label(format!("{} {}", p.name, p.version))
                 .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.select_pack(name.clone(), cx)))
         });
-        let open = hub.selected_pack.as_ref().and_then(|name| catalog.packs.iter().find(|p| &p.name == name));
+        let open = hub.lab.selected_pack.as_ref().and_then(|name| catalog.packs.iter().find(|p| &p.name == name));
         v_flex()
             .gap_3()
             .when(catalog.packs.is_empty(), |this| this.child(ui::muted("No pack is installed on this machine (`forjen pack install`).", cx)))

@@ -341,9 +341,11 @@ pub fn plan_fleet_apply(manifest: &Path, dry_run: &str) -> Plan {
 }
 
 /// Plans drafting a proposal from an opportunity of the lab's last list.
-pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str) -> Plan {
+/// `expect` is the opportunity as FORJEN printed it, where FORJEN offers to check it (`lab-propose-expect`):
+/// then the draft is of the opportunity shown or of none, even if the list was read again since.
+pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str, expect: Option<String>) -> Plan {
     Plan::new(
-        Request::LabPropose { number, pack: pack.map(str::to_owned) },
+        Request::LabPropose { number, pack: pack.map(str::to_owned), expect },
         format!("Draft a proposal from opportunity {number}"),
         format!(
             "Drafts a proposal for \"{summary}\" in FORJEN's lab. Nothing installed or published changes: it has to be evaluated, reviewed by a person and published."
@@ -502,7 +504,7 @@ mod tests {
         }
         assert_eq!(plan_gate(repo).command_line(), "forjen -C /w/app verify --json");
         assert_eq!(plan_pack_rollback("team", "1.2.0", Some("1.1.0")).command_line(), "forjen pack rollback team --to 1.1.0");
-        assert_eq!(plan_propose(3, Some("team"), "x").risk, Risk::Low);
+        assert_eq!(plan_propose(3, Some("team"), "x", None).risk, Risk::Low);
         let fleet = plan_fleet_apply(Path::new("/w/fleet.toml"), "would update api\n");
         assert_eq!(fleet.command_line(), "forjen fleet apply --yes --manifest /w/fleet.toml");
         assert!(fleet.preview.is_some());

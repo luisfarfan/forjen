@@ -81,10 +81,21 @@ impl Audit {
         &self.path
     }
 
-    /// Appends one entry, durably: the line and, the first time, the directory entry of the file.
-    pub fn record(&self, entry: &Entry) -> Result<(), String> {
+    /// Held while the record is written or rewritten, so that another instance of the desktop never
+    /// appends to a file that a compaction is about to replace. Released when dropped.
+    fn lock(&self) -> Result<fs::File, String> {
         let dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = self.path.with_extension("lock");
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        file.lock().map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(file)
+    }
+
+    /// Appends one entry, durably: the line and, the first time, the directory entry of the file.
+    pub fn record(&self, entry: &Entry) -> Result<(), String> {
+        let _held = self.lock()?;
+        let dir = self.path.parent().map(Path::to_path_buf).unwrap_or_default();
         let created = !self.path.exists();
         let mut line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
         line.push('\n');
@@ -159,6 +170,8 @@ impl Audit {
     /// Rewrites the record when it has grown past `COMPACT_AFTER`, atomically (a new file renamed over the
     /// old): nothing waiting for an answer is dropped. Returns how many entries were dropped.
     pub fn compact(&self) -> Result<usize, String> {
+        // Read and replaced under the lock: an entry another instance appends meanwhile waits for it.
+        let _held = self.lock()?;
         let entries = self.entries();
         if entries.len() <= COMPACT_AFTER {
             return Ok(0);
@@ -182,9 +195,15 @@ impl Audit {
     }
 }
 
+/// A change that failed before FORJEN answered (no binary, a timeout, an answer that could not be read)
+/// was said to the person when it happened: it is closed. A queue operation that failed so stays open:
+/// the queue may have received it, and its own record says so (`reconciled`).
 fn unanswered_of(entries: &[Entry]) -> Vec<Entry> {
-    let closed: std::collections::HashSet<&str> =
-        entries.iter().filter(|e| matches!(e.phase.as_str(), "answered" | "interrupted")).map(|e| e.id.as_str()).collect();
+    let closed: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| matches!(e.phase.as_str(), "answered" | "interrupted") || (e.phase == "failed" && !e.is_queue_operation()))
+        .map(|e| e.id.as_str())
+        .collect();
     let mut seen = std::collections::HashSet::new();
     entries.iter().filter(|e| e.phase == "confirmed" && !closed.contains(e.id.as_str()) && seen.insert(e.id.as_str())).cloned().collect()
 }
@@ -217,6 +236,38 @@ mod tests {
         assert_eq!(lost[0].id, second.id.as_str());
         assert_eq!(audit.entries().len(), 4);
         assert_eq!(lost[0].resend(), Some(second.request()), "sent again under the same identifier");
+    }
+
+    #[test]
+    fn a_change_that_failed_before_an_answer_is_closed_but_a_queue_operation_stays_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let audit = Audit::new(dir.path());
+        let verify = crate::ops::plan_gate(std::path::Path::new("/tmp/repo"));
+        audit.confirmed(&verify, false).unwrap();
+        audit.failed(&verify, "no answer within 15 s").unwrap();
+        assert!(audit.unanswered().is_empty(), "said when it failed: not reported later as interrupted");
+        let pause = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
+        audit.confirmed(&pause, false).unwrap();
+        audit.failed(&pause, "no answer within 15 s").unwrap();
+        assert_eq!(audit.unanswered().len(), 1, "the queue may have it: its own record says");
+    }
+
+    #[test]
+    fn an_entry_appended_by_another_instance_while_compacting_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, other) = (Audit::new(dir.path()), Audit::new(dir.path()));
+        let plan = plan_for_queue(&Machine::Local, Action::Resume, None).unwrap();
+        one.confirmed(&plan, false).unwrap();
+        one.answered(&plan, "applied", "").unwrap();
+        // A long record, written at once rather than entry by entry.
+        let pair = fs::read_to_string(one.path()).unwrap();
+        fs::write(one.path(), pair.repeat(COMPACT_AFTER / 2 + 1)).unwrap();
+        let late = plan_for_queue(&Machine::Local, Action::Pause, Some(5)).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| one.compact().unwrap());
+            s.spawn(|| other.confirmed(&late, false).unwrap());
+        });
+        assert!(one.unanswered().iter().any(|e| e.id == late.id.as_str()), "the entry written meanwhile is still there");
     }
 
     #[test]

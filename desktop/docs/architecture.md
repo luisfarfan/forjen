@@ -5,7 +5,9 @@ forjen-desktop (GPUI Kit)             forjen-desktop-core (no GUI)            fo
   shell, views, palette, confirm  ->    gateway: Request -> argv -> Answer  ->  versioned JSON on stdout
   hub + state/* (what was read)         model/* (serde of the contracts)        exit codes
                                         projections: overview, projects,
-                                        ops (plans), audit, cadence, history
+                                        ops (plans, risk, guard), audit,
+                                        cadence, history, perf, governance,
+                                        onboarding
 ```
 
 **One port.** `gateway::Gateway` is the only way to FORJEN: `Cli` runs the binary (timeouts, output
@@ -19,19 +21,35 @@ FORJEN's documents. The core only projects them (counts for a day, alerts from l
 projects grouped from the history's own `code.repo`), and every projection keeps unknown apart from
 zero (`Option`, `—`) and supervised runs apart from observed ones.
 
-**Writes.** An operation is a `Plan` (`ops.rs`): what it does, how it is undone (or that it cannot be),
-the exact command, an id FORJEN uses to recognise a resend. The person sees all of that in a dialog;
-on confirmation the plan is appended to the desktop's log of operations *before* it is sent; if the
-record cannot be written nothing is sent. The answer is recorded too, and an operation left without one
-(the app stopped) is listed in Settings to send again with the same id. Approvals, reviews and
+**Writes.** Every change (queue operations, the quality gate, mutation testing, adoption, rollback, pack
+rollback, fleet apply, drafting, evaluating and publishing a proposal) is a `Plan` (`ops.rs`): what it
+does, how it is undone (or that it cannot be), the exact command, a risk (low, medium, high) and an id
+FORJEN uses to recognise a resend. The person sees all of that in a dialog; a high-risk plan (cancel,
+withdraw) also needs a ticked acknowledgement. On confirmation the plan is appended to the desktop's log
+of operations *before* it is sent; if the record cannot be written nothing is sent. Queue actions are
+refused on observed runs, runs of unknown provenance and runs of another machine (`ops::guard`).
+
+**Recovery.** The answer is recorded too. At start the record is compacted (written aside, then renamed),
+changes to a repository or the lab left without an answer are marked interrupted and said, never resent
+by themselves, and queue operations left without one are looked up in the queue's own record of
+operations (the snapshot) and answered from it; the rest can be sent again, after a new confirmation,
+under the same id, while the intent is recent (an hour). Approvals, reviews and
 publications that need a person are handed to the terminal (`forjen trust`, `forjen lab review`):
 the desktop never approves on anybody's behalf, and has no control that loosens a gate.
 
 **State.** `Hub` is one GPUI entity that decides what is read when. Each part of the state has its
-own owner in `state/`: `Reader` (the client, reads in flight, shutdown), `Histories` (read once, kept
-current by snapshots, read again when a snapshot shows a gap), `Focus` (the open run; its log is
-followed by a thread reading `runs logs --follow`, appended in batches, capped), `Repos`, `Lab`,
-`Operations`. Reads run on the background executor; only their results touch the state.
+own owner in `state/`: `Reader` (the client, reads in flight, shutdown; every read of a slot carries a
+generation and an answer that is no longer the latest is dropped), `Histories` (a first page, then older
+pages by cursor where FORJEN offers it, else a growing limit; at most 250 000 runs held, indexed by id;
+kept current by snapshots, read again when a snapshot shows a gap), `Focus` (the open run; its log is
+followed by a thread reading `runs logs --follow`, resumed after the last position on a reconnection with
+a growing pause, records already held dropped, capped), `Repos`, `Lab`, `Operations`. A snapshot older
+than the one shown is dropped. Reads run on the background executor; only their results touch the state.
+
+**Versions.** The desktop is built for FORJEN 0.4.1 and reads 0.4.0: `schema --features` names the features a
+binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-propose-expect`), and each
+is used only where offered. A remote may run another FORJEN than this machine; its answers say so (no
+`next`, no `seq`), and log positions are used there when its records carry them.
 
 **No unnecessary polling.** One timer, only for what the current screen shows live, at the pace of
 the fastest machine on it (`cadence.rs`: slower when the window is in the background, never for

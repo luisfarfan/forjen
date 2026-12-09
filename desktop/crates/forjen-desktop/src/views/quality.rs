@@ -101,7 +101,7 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
         .items_center()
         .child(
             v_flex()
-                .child(div().text_lg().font_semibold().child(hub.project_name(path)))
+                .child(div().text_lg().font_semibold().child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
                 .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
         )
         .child(div().flex_1())
@@ -222,7 +222,7 @@ fn trend(hub: &Hub, path: &Path, cx: &App) -> AnyElement {
     let Some(h) = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()) else {
         return ui::muted("The local history is not read yet.", cx).into_any_element();
     };
-    let name = hub.project_name(path);
+    let name = forjen_desktop_core::projects::project_name(&hub.projects(), path);
     let mut days: BTreeMap<i64, (u32, u32)> = BTreeMap::new();
     for run in h.history.runs() {
         if run.code.repo != name || run.check.is_empty() {

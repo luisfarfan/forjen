@@ -4,7 +4,7 @@
 //! decides what is read when.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,7 +17,7 @@ use forjen_desktop_core::projects::{self, Project};
 use forjen_desktop_core::request::{Machine, Request};
 use forjen_desktop_core::settings::{Settings, data_dir};
 use forjen_desktop_core::source::Source;
-use gpui_kit::{AsyncApp, Context, PathPromptOptions, Subscription, Task, WeakEntity};
+use gpui_kit::{AsyncApp, Context, Subscription, Task, WeakEntity};
 
 use crate::actions::Module;
 pub use crate::state::focus::Focus;
@@ -49,8 +49,6 @@ pub struct Hub {
     pub window_active: bool,
     pub selected_machine: Machine,
     pub selected_project: Option<PathBuf>,
-    /// The pack open in Skills and Governance.
-    pub selected_pack: Option<String>,
     /// How the Performance Lab ranks its groups, and which grouping it shows.
     pub perf_rank: forjen_desktop_core::perf::Rank,
     pub perf_by: Option<String>,
@@ -96,7 +94,6 @@ impl Hub {
             window_active: true,
             selected_machine: Machine::Local,
             selected_project: None,
-            selected_pack: None,
             perf_rank: forjen_desktop_core::perf::Rank::QueueP95,
             perf_by: None,
             last_asked: HashMap::new(),
@@ -164,7 +161,7 @@ impl Hub {
         if std::mem::take(&mut self.pending_reload) {
             self.ensure_history(&Machine::Local, true, cx);
         }
-        if std::mem::take(&mut self.lab.want_opportunities) && self.opportunity_pack().is_some() {
+        if std::mem::take(&mut self.lab.want_opportunities) && self.lab.opportunity_pack().is_some() {
             self.refresh_lab(LabDoc::Opportunities, cx);
         }
         if std::mem::take(&mut self.stale_lab) {
@@ -254,18 +251,12 @@ impl Hub {
         if self.focus.as_ref().is_some_and(|f| f.is(&machine, &id)) {
             return;
         }
-        self.close_focus();
+        self.focus = None;
         // Log positions are offered by this FORJEN; a remote's follow is resumed by count if it refuses them.
         let offsets = machine == Machine::Local && self.caps.value().is_some_and(|c| c.log_offsets());
         let focus = Focus::new(machine, id, offsets);
         focus.load(&mut self.reader, cx);
         self.focus = Some(focus);
-    }
-
-    pub fn close_focus(&mut self) {
-        if let Some(mut focus) = self.focus.take() {
-            focus.stop();
-        }
     }
 
     /// Reads one of the lab's documents again (governance also reads its repository).
@@ -274,7 +265,7 @@ impl Hub {
             caps: self.caps.value().cloned(),
             days: self.settings.lab_days,
             manifest: self.settings.fleet_manifest.clone(),
-            pack: self.opportunity_pack(),
+            pack: self.lab.opportunity_pack(),
         };
         self.lab.refresh(doc, scope, &mut self.reader, cx);
         if doc == LabDoc::Fleet
@@ -296,52 +287,12 @@ impl Hub {
     pub fn select_pack(&mut self, pack: String, cx: &mut Context<Self>) {
         let caps = self.caps.value().cloned();
         self.lab.refresh_pack_history(&pack, caps, &mut self.reader, cx);
-        let changed = self.selected_pack.as_deref() != Some(pack.as_str());
-        self.selected_pack = Some(pack);
+        let changed = self.lab.selected_pack.as_deref() != Some(pack.as_str());
+        self.lab.selected_pack = Some(pack);
         if changed || self.lab.opportunities.value().is_none() {
             self.refresh_lab(LabDoc::Opportunities, cx);
         }
         cx.notify();
-    }
-
-    /// The pack opportunities are looked for in: the one open, else the first installed pack that has
-    /// skills (the embedded `core` pack has none).
-    pub fn opportunity_pack(&self) -> Option<String> {
-        self.selected_pack.clone().or_else(|| self.lab.packs.value()?.packs.iter().find(|p| !p.skills.is_empty()).map(|p| p.name.clone()))
-    }
-
-    /// Asks the person for an experiment file (TOML, written down before the change) and compares it
-    /// against the runs of the last 30 days. Reading it changes nothing.
-    pub fn pick_experiment(&mut self, cx: &mut Context<Self>) {
-        let picked =
-            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Compare experiment".into()) });
-        cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
-            let Ok(Ok(Some(paths))) = picked.await else { return };
-            let Some(file) = paths.into_iter().next() else { return };
-            let _ = this.update(cx, |hub, cx| hub.compare_experiment(&file, cx));
-        })
-        .detach();
-    }
-
-    pub fn compare_experiment(&mut self, file: &std::path::Path, cx: &mut Context<Self>) {
-        let caps = self.caps.value().cloned();
-        self.lab.compare(file, 30, caps, &mut self.reader, cx);
-        cx.notify();
-    }
-
-    /// Reads one proposal again, with what an approval would bind to.
-    pub fn open_proposal(&mut self, id: &str, cx: &mut Context<Self>) {
-        let caps = self.caps.value().cloned();
-        self.lab.refresh_proposal(id, caps, &mut self.reader, cx);
-        cx.notify();
-    }
-
-    /// What applying the fleet manifest would change, without changing it.
-    pub fn preview_fleet(&mut self, cx: &mut Context<Self>) {
-        if let Some(manifest) = self.settings.fleet_manifest.clone() {
-            self.lab.refresh_fleet_plan(&manifest, &mut self.reader, cx);
-            cx.notify();
-        }
     }
 
     /// What this machine's engine holds for another engine on it.
@@ -355,15 +306,6 @@ impl Hub {
             move |c, k| c.reservations(&caps, k),
             |hub, r| hub.reservations.settle(r, SystemTime::now()),
         );
-    }
-
-    /// The name the history gives the repository at `path` (one of its working trees), else the folder's.
-    pub fn project_name(&self, path: &Path) -> String {
-        self.projects()
-            .into_iter()
-            .find(|p| p.worktrees.iter().any(|w| w == path))
-            .map(|p| p.name)
-            .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
     }
 
     pub fn projects(&self) -> Vec<Project> {
@@ -502,6 +444,6 @@ pub fn kind_of(machine: &Machine) -> Kind {
 
 impl Drop for Hub {
     fn drop(&mut self) {
-        self.close_focus();
+        self.focus = None;
     }
 }

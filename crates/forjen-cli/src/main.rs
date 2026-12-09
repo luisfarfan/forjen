@@ -259,6 +259,9 @@ enum Command {
         name: Option<String>,
         #[arg(long, conflicts_with = "name")]
         json: bool,
+        /// What a program may ask of this version beyond reading its documents (`feature-list`).
+        #[arg(long, conflicts_with_all = ["name", "json"])]
+        features: bool,
     },
     /// Called by the agents' hooks.
     #[command(hide = true)]
@@ -740,7 +743,7 @@ fn reading_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
         Command::Explain { rule } => commands::explain(ctx, rule.as_deref()),
         Command::Guide { name } => commands::guide(ctx, &name),
         Command::Backtest { last, profile, json } => backtest::run(ctx, backtest::Args { last, profile, json }),
-        Command::Schema { name, json } => commands::schema(name.as_deref(), json),
+        Command::Schema { name, json, features } => commands::schema(name.as_deref(), json, features),
         _ => Ok(exit::PASS),
     }
 }
