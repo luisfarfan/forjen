@@ -2,12 +2,14 @@
 //! and every folder name, so it survives a rename or a move. Without commits there is none, and one is
 //! never guessed.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use forjen_static::vcs::Repo;
 
 /// What can be said about the identity of the repository in a directory.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Identity {
     Known(String),
     /// Not judged, and why.
@@ -17,6 +19,21 @@ pub enum Identity {
 /// The identity of the repository whose working tree is `dir`: the parentless commit reachable from
 /// HEAD (the smallest sha when there are several).
 pub fn of(dir: &Path) -> Identity {
+    // Asked several times per repository in one command (each agent, each report): git runs once.
+    static SEEN: OnceLock<Mutex<HashMap<PathBuf, Identity>>> = OnceLock::new();
+    let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let seen = SEEN.get_or_init(Mutex::default);
+    if let Some(known) = seen.lock().ok().and_then(|m| m.get(&key).cloned()) {
+        return known;
+    }
+    let found = read(dir);
+    if let Ok(mut m) = seen.lock() {
+        m.insert(key, found.clone());
+    }
+    found
+}
+
+fn read(dir: &Path) -> Identity {
     let repo = match Repo::discover(dir) {
         Ok(Some(repo)) => repo,
         Ok(None) => return Identity::Unable("git cannot read this repository".into()),

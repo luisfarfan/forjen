@@ -54,6 +54,9 @@ fn rules_agent(profile: &Profile) -> &str {
 
 /// The files of the local packs this agent gets in this repository, where it reads each kind.
 fn from_packs(ctx: &Ctx, profile: &Profile, given: &[PackFile], agent: &str, skills: &str) -> Result<Vec<Item>, String> {
+    if given.is_empty() {
+        return Ok(Vec::new());
+    }
     let repo = ctx.repo_name();
     let id = match crate::organization::identity::of(&ctx.root) {
         crate::organization::identity::Identity::Known(id) => id,

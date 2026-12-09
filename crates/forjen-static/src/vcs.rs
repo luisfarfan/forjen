@@ -11,6 +11,8 @@ use crate::safe;
 
 pub struct Repo {
     root: PathBuf,
+    /// Asked with the root, in the same run of git: every worktree shares it.
+    common: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,12 +54,18 @@ fn command(root: &Path) -> Command {
 impl Repo {
     /// The repository that holds `dir`. `Ok(None)` when it is not in one; `Err` when git cannot run.
     pub fn discover(dir: &Path) -> Result<Option<Repo>, String> {
-        let output = command(dir).args(["rev-parse", "--show-toplevel"]).output().map_err(|e| format!("git is not available: {e}"))?;
+        let output = command(dir)
+            .args(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"])
+            .output()
+            .map_err(|e| format!("git is not available: {e}"))?;
         if !output.status.success() {
             return Ok(None);
         }
-        let root = String::from_utf8_lossy(&output.stdout).trim_end_matches(['\n', '\r']).to_string();
-        Ok(Some(Repo { root: PathBuf::from(root) }))
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
+        let root = lines.next().unwrap_or_default().to_string();
+        let common = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
+        Ok(Some(Repo { root: PathBuf::from(root), common }))
     }
 
     pub fn root(&self) -> &Path {
@@ -76,7 +84,7 @@ impl Repo {
 
     /// The directory shared by every worktree of the repository: where local state lives.
     pub fn common_dir(&self) -> Option<PathBuf> {
-        self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(PathBuf::from)
+        self.common.clone().or_else(|| self.line(&["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(PathBuf::from))
     }
 
     /// The working trees of the repository that exist on disk, the main one first.
