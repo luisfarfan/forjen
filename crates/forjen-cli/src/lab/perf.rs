@@ -9,7 +9,7 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::lab::Session;
-use forjen_contract::perf::{Experiment, ExperimentList, ExperimentResult, ExperimentVerdict, Group, ListedExperiment, PerfReport};
+use forjen_contract::perf::{AfterResult, ExperimentFile, ExperimentList, ExperimentVerdict, Group, ListedExperiment, PerfReport};
 use forjen_lab::perf;
 
 use crate::context::VERSION;
@@ -134,9 +134,9 @@ pub fn report(since_days: f64, json: bool) -> Result<i32, String> {
 
 /// Reads an experiment written down before. Too few runs is said, and is no result: exit 126.
 /// An experiment file, read: the experiment and the digest of its text.
-fn read_experiment(file: &Path) -> Result<(Experiment, String), String> {
+fn read_experiment(file: &Path) -> Result<(ExperimentFile, String), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let experiment: Experiment = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let experiment: ExperimentFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok((experiment, forjen_lab::proposal::sha256(&text)))
 }
 
@@ -154,7 +154,8 @@ fn experiment_files(dir: &Path) -> Result<Vec<(String, std::path::PathBuf)>, Str
 }
 
 pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, String> {
-    let (experiment, digest) = read_experiment(file)?;
+    let (written, digest) = read_experiment(file)?;
+    let experiment = written.experiment();
     let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
     let result = perf::experiment(&experiment, &runs, VERSION, &digest)?;
     if json {
@@ -190,51 +191,68 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
         for confounder in &result.confounders {
             println!("  confounded by {confounder}");
         }
-        print_after(&result);
+        if let Some(selector) = &written.after {
+            print_after(&perf::after(&experiment, selector, &runs, VERSION, &digest)?);
+        }
     }
     Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
 }
 
-fn print_after(result: &ExperimentResult) {
-    if let Some(after) = &result.after {
-        let median = after.median.map_or("-".to_string(), |v| format!("{v:.1}"));
-        println!("  after adoption: {} run(s) (median {median}) against the baseline: {}", after.runs, verdict_text(after.verdict));
+fn print_after(after: &AfterResult) {
+    let median = after.median.map_or("-".to_string(), |v| format!("{v:.1}"));
+    println!("  after adoption: {} run(s) (median {median}) against the baseline: {}", after.runs, verdict_text(after.verdict));
+}
+
+/// One experiment file read from the runs: its result, its record, and what happened after adoption.
+fn listed(name: String, path: &Path, runs: &[forjen_contract::run::RunView]) -> Result<ListedExperiment, String> {
+    let (written, digest) = read_experiment(path)?;
+    let experiment = written.experiment();
+    let result = perf::experiment(&experiment, runs, VERSION, &digest)?;
+    let after = written.after.as_ref().map(|s| perf::after(&experiment, s, runs, VERSION, &digest)).transpose()?;
+    Ok(ListedExperiment { file: name, result, record: written.record, after })
+}
+
+fn print_listed(item: &ListedExperiment) {
+    let r = &item.result;
+    let status = item.record.as_ref().map(|x| x.status).unwrap_or_default();
+    println!("\n{} [{}] {}: {}", item.file, status.name(), r.experiment.name, verdict_text(r.verdict));
+    println!("  hypothesis: {}", r.experiment.hypothesis);
+    println!("  measured: {}; baseline {} run(s), candidate {} run(s)", r.experiment.metric, r.baseline_runs, r.candidate_runs);
+    let record = item.record.clone().unwrap_or_default();
+    let fields = [
+        ("owner", &record.owner),
+        ("answers", &record.opportunity),
+        ("change", &record.change),
+        ("decision", &record.decision),
+        ("rollback", &record.rollback),
+    ];
+    for (what, value) in fields.iter().filter(|(_, v)| !v.is_empty()) {
+        println!("  {what}: {value}");
+    }
+    if !r.confounders.is_empty() {
+        println!("  not a cause: confounded by {}", r.confounders.join("; "));
+    }
+    if let Some(after) = &item.after {
+        print_after(after);
     }
 }
 
 /// `lab experiments DIR`: each experiment read from the runs, with where it stands.
 pub fn experiments(dir: &Path, since_days: f64, json: bool) -> Result<i32, String> {
     let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
-    let (mut listed, mut problems) = (Vec::new(), Vec::new());
+    let (mut found, mut problems) = (Vec::new(), Vec::new());
     for (name, path) in experiment_files(dir)? {
-        match read_experiment(&path).and_then(|(e, digest)| perf::experiment(&e, &runs, VERSION, &digest)) {
-            Ok(result) => listed.push(ListedExperiment { file: name, result }),
+        match listed(name.clone(), &path, &runs) {
+            Ok(item) => found.push(item),
             Err(why) => problems.push(format!("{name}: {why}")),
         }
     }
-    let list = ExperimentList { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), experiments: listed, problems };
+    let list = ExperimentList { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), experiments: found, problems };
     if json {
         println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
     } else {
         println!("{} experiment(s) in {}", list.experiments.len(), dir.display());
-        for item in &list.experiments {
-            let r = &item.result;
-            let status = r.experiment.record.as_ref().map(|x| x.status).unwrap_or_default();
-            println!("\n{} [{}] {}: {}", item.file, status.name(), r.experiment.name, verdict_text(r.verdict));
-            println!("  hypothesis: {}", r.experiment.hypothesis);
-            println!("  measured: {}; baseline {} run(s), candidate {} run(s)", r.experiment.metric, r.baseline_runs, r.candidate_runs);
-            if let Some(record) = &r.experiment.record {
-                for (what, value) in [("owner", &record.owner), ("answers", &record.opportunity), ("change", &record.change), ("decision", &record.decision), ("rollback", &record.rollback)] {
-                    if !value.is_empty() {
-                        println!("  {what}: {value}");
-                    }
-                }
-            }
-            if !r.confounders.is_empty() {
-                println!("  not a cause: confounded by {}", r.confounders.join("; "));
-            }
-            print_after(r);
-        }
+        list.experiments.iter().for_each(print_listed);
         for problem in &list.problems {
             println!("\nnot read: {problem}");
         }

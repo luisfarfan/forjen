@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::lab::{CommandKind, Session, Step};
-use forjen_contract::perf::{AfterResult, CriticalPath, Experiment, ExperimentResult, ExperimentVerdict, Group, PathStep, PerfReport, Selector, SessionGroup};
+use forjen_contract::perf::{
+    AfterResult, CriticalPath, Experiment, ExperimentResult, ExperimentVerdict, Group, PathStep, PerfReport, Selector, SessionGroup,
+};
 use forjen_contract::run::{Cleanup, FailureClass, ResourceView, RunState, RunView};
 
 use crate::collect::digest;
@@ -354,22 +356,6 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
     };
     let evidence = base.iter().take(10).chain(cand.iter().take(10)).map(|(r, _)| r.id.clone()).collect();
     let (baseline_failed, candidate_failed, failure_p, failure_verdict) = failures(e, &all_base, &all_cand);
-    // After adoption, the same reading with the runs `after` selects in the candidate's place.
-    let after = match &e.after {
-        None => None,
-        Some(selector) => {
-            let again = Experiment { candidate: selector.clone(), after: None, record: None, ..e.clone() };
-            let r = experiment(&again, runs, forjen, digest).map_err(|why| format!("after: {why}"))?;
-            Some(AfterResult {
-                runs: r.candidate_runs,
-                median: r.candidate_median,
-                p: r.p,
-                verdict: r.verdict,
-                failed: r.candidate_failed,
-                failure_verdict: r.failure_verdict,
-            })
-        }
-    };
     Ok(ExperimentResult {
         schema: forjen_contract::SCHEMA,
         forjen: forjen.into(),
@@ -387,7 +373,20 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         failure_verdict,
         confounders: confounders(&all_base, &all_cand),
         evidence,
-        after,
+    })
+}
+
+/// After adoption: the runs `after` selects, read against the baseline as the candidate was.
+pub fn after(e: &Experiment, after: &Selector, runs: &[RunView], forjen: &str, digest: &str) -> Result<AfterResult, String> {
+    let again = Experiment { candidate: after.clone(), ..e.clone() };
+    let r = experiment(&again, runs, forjen, digest).map_err(|why| format!("after: {why}"))?;
+    Ok(AfterResult {
+        runs: r.candidate_runs,
+        median: r.candidate_median,
+        p: r.p,
+        verdict: r.verdict,
+        failed: r.candidate_failed,
+        failure_verdict: r.failure_verdict,
     })
 }
 

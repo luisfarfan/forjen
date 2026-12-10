@@ -47,17 +47,6 @@
       "additionalProperties": false,
       "description": "An experiment written down before it is read: what is compared, by which measure, and how many runs a\nside needs before anything is said.",
       "properties": {
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Selector"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The runs after the candidate was adopted, read against the baseline the same way: whether the\ngain held once it was the rule. Absent until there is something adopted to measure."
-        },
         "baseline": {
           "$ref": "#/$defs/Selector"
         },
@@ -79,17 +68,6 @@
         },
         "name": {
           "type": "string"
-        },
-        "record": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ExperimentRecord"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Where the experiment stands, as the people who run it write it down in the file. FORJEN reads it\nand never writes it: the file, in the repository that owns the change, is the record."
         },
         "schema": {
           "format": "uint32",
@@ -141,17 +119,6 @@
     "ExperimentResult": {
       "additionalProperties": false,
       "properties": {
-        "after": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AfterResult"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The runs `after` selected, read against the baseline as the candidate is. Absent without `after`."
-        },
         "baseline_failed": {
           "default": 0,
           "description": "Runs each side selected that failed (failed, interrupted, out of memory, timed out): a candidate\nthat is faster when it passes and fails more often is not better.",
@@ -311,9 +278,31 @@
     "ListedExperiment": {
       "additionalProperties": false,
       "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs its `after` selected, read against the baseline as the candidate is. Absent without\n`after`."
+        },
         "file": {
           "description": "The file, relative to the directory read.",
           "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExperimentRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What its file says it led to."
         },
         "result": {
           "$ref": "#/$defs/ExperimentResult"

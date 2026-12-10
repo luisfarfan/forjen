@@ -108,7 +108,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "An experiment written down before it is read: what is compared, by which measure, and how many runs a\nside needs before anything is said.",
+  "description": "An experiment's file: the experiment, and what it led to. The file, in the repository that owns the\nchange, is the record: FORJEN reads it and never writes it.",
   "properties": {
     "after": {
       "anyOf": [
@@ -152,7 +152,7 @@
           "type": "null"
         }
       ],
-      "description": "Where the experiment stands, as the people who run it write it down in the file. FORJEN reads it\nand never writes it: the file, in the repository that owns the change, is the record."
+      "description": "Where the experiment stands, as the people who run it write it down."
     },
     "schema": {
       "format": "uint32",
@@ -168,6 +168,6 @@
     "baseline",
     "candidate"
   ],
-  "title": "Experiment",
+  "title": "ExperimentFile",
   "type": "object"
 }

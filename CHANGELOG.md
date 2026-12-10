@@ -31,7 +31,11 @@ run id read under the name REIN writes. Additive over 0.7.1: no document, comman
 - Experiments keep what they led to: `[record]` (status, owner repository, the bottleneck answered, the
   change, the decision, how to roll back) and `[after]` (the runs once adopted, read against the
   baseline). `forjen lab experiments DIR [--json]` reads a directory of them, worked or not. New
-  document `perf-experiment-list`; `perf-experiment` and `perf-experiment-result` gain optional fields.
+  document `perf-experiment-list`; the experiment file (`perf-experiment`) gains optional fields and the
+  printed `perf-experiment-result` is unchanged.
+- The `forjen-improve` skill and `forjen guide improve` cover the engineering system too: rank with
+  `lab bottlenecks`, find the owner, write the experiment first, build the candidate in its own worktree,
+  read it with `lab experiment`, propose it in the owner's repository and record the decision.
 
 ### Changed
 

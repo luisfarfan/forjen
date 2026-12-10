@@ -89,8 +89,6 @@ fn exp(min_runs: u32) -> Experiment {
         baseline: Selector { label: "test".into(), ..Selector::default() },
         candidate: Selector { label: "test-split".into(), ..Selector::default() },
         min_runs,
-        after: None,
-        record: None,
     }
 }
 
@@ -221,12 +219,10 @@ fn after_adoption_the_runs_are_read_against_the_baseline_as_the_candidate_was() 
         (0..12).map(|i| run(&format!("{label}{i}"), label, RunState::Passed, f64::from(i), base + f64::from(i % 5))).collect()
     };
     let runs: Vec<RunView> = side("test", 100.0).into_iter().chain(side("test-split", 60.0)).chain(side("test-adopted", 100.0)).collect();
-    let e = Experiment { after: Some(Selector { label: "test-adopted".into(), ..Selector::default() }), ..exp(10) };
-    let r = experiment(&e, &runs, "0.4.0", "d").unwrap();
-    assert_eq!(r.verdict, ExperimentVerdict::Lower, "the candidate was faster");
-    let after = r.after.expect("measured after adoption");
-    assert_eq!((after.runs, after.verdict), (12, ExperimentVerdict::NoDifference), "and the gain did not hold once adopted");
-    assert!(experiment(&exp(10), &runs, "0.4.0", "d").unwrap().after.is_none(), "nothing after without `after`");
+    assert_eq!(experiment(&exp(10), &runs, "0.4.0", "d").unwrap().verdict, ExperimentVerdict::Lower, "the candidate was faster");
+    let adopted = Selector { label: "test-adopted".into(), ..Selector::default() };
+    let r = after(&exp(10), &adopted, &runs, "0.4.0", "d").unwrap();
+    assert_eq!((r.runs, r.verdict), (12, ExperimentVerdict::NoDifference), "and the gain did not hold once adopted");
 }
 
 fn on(id: &str, check: &str, state: RunState, at: f64, seconds: f64, commit: &str) -> RunView {
@@ -258,6 +254,13 @@ fn bottlenecks_rank_the_time_spent_by_repository_and_check_and_tell_their_kinds_
         r.command = format!("pytest tests/test_{i}.py");
         runs.push(r);
     }
+    // Reported by another system without a command: one commit failed and passed, but which proof each
+    // run was cannot be told.
+    for i in 0..4 {
+        let mut r = on(&format!("x{i}"), "observed", if i % 2 == 0 { RunState::Failed } else { RunState::Passed }, f64::from(i), 600.0, "obs");
+        r.command.clear();
+        runs.push(r);
+    }
     let mut nameless = on("n1", "x", RunState::Passed, 0.0, 1.0, "c");
     nameless.code.repo.clear();
     runs.push(nameless);
@@ -268,19 +271,29 @@ fn bottlenecks_rank_the_time_spent_by_repository_and_check_and_tell_their_kinds_
     assert_eq!((slow.runs, slow.confidence, slow.hours), (40, Confidence::High, 6.67));
     assert!(ids.contains(&"flaky:api:e2e") && !ids.contains(&"failing:api:e2e"), "a commit that failed and passed is flaky: {ids:?}");
     assert!(ids.contains(&"repeated:api:lint"), "three proofs made again: {ids:?}");
-    assert!(ids.contains(&"failing:api:test:one") && !ids.iter().any(|i| i.ends_with("api:test:one") && !i.starts_with("failing") && !i.starts_with("slow")), "{ids:?}");
+    assert!(
+        ids.contains(&"failing:api:test:one")
+            && !ids.iter().any(|i| i.ends_with("api:test:one") && !i.starts_with("failing") && !i.starts_with("slow")),
+        "{ids:?}"
+    );
     let repeated = report.bottlenecks.iter().find(|b| b.id == "repeated:api:lint").unwrap();
     assert_eq!((repeated.runs, repeated.confidence), (3, Confidence::Low));
     assert!(report.unknowns.iter().any(|u| u.starts_with("1 run(s) name no repository")));
+    assert!(!ids.contains(&"flaky:api:observed") && !ids.contains(&"repeated:api:observed"), "{ids:?}");
+    assert!(report.unknowns.iter().any(|u| u.starts_with("4 run(s) recorded neither")), "{:?}", report.unknowns);
     assert!(report.unknowns.iter().any(|u| u.contains("not measured")), "cost and risk are said to be unmeasured");
 
-    let tried = Experiment {
-        record: Some(forjen_contract::perf::ExperimentRecord {
-            status: forjen_contract::perf::ExperimentStatus::Rejected,
-            ..Default::default()
-        }),
+    let e = exp(10);
+    let tried = forjen_contract::perf::ExperimentFile {
+        schema: 1,
+        name: e.name,
+        hypothesis: e.hypothesis,
+        metric: e.metric,
         baseline: Selector { repo: "api".into(), check: "pytest".into(), ..Selector::default() },
-        ..exp(10)
+        candidate: e.candidate,
+        min_runs: 10,
+        after: None,
+        record: Some(forjen_contract::perf::ExperimentRecord { status: forjen_contract::perf::ExperimentStatus::Rejected, ..Default::default() }),
     };
     let report = bottlenecks(&runs, &[("split.toml".into(), tried)], "0.8.0");
     let slow = report.bottlenecks.iter().find(|b| b.id == "slow:api:pytest").unwrap();

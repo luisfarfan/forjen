@@ -113,7 +113,7 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lab-opportunities", text::<lab::OpportunityList>()),
         ("lab-proposal-list", text::<lab::ProposalList>()),
         ("perf-report", text::<perf::PerfReport>()),
-        ("perf-experiment", text::<perf::Experiment>()),
+        ("perf-experiment", text::<perf::ExperimentFile>()),
         ("perf-experiment-result", text::<perf::ExperimentResult>()),
         ("perf-experiment-list", text::<perf::ExperimentList>()),
         ("bottleneck-report", text::<perf::BottleneckReport>()),

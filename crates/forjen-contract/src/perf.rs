@@ -185,14 +185,44 @@ pub struct Experiment {
     pub candidate: Selector,
     #[serde(default = "min_runs")]
     pub min_runs: u32,
+}
+
+/// An experiment's file: the experiment, and what it led to. The file, in the repository that owns the
+/// change, is the record: FORJEN reads it and never writes it.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentFile {
+    pub schema: u32,
+    pub name: String,
+    pub hypothesis: String,
+    /// `run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.
+    pub metric: String,
+    pub baseline: Selector,
+    pub candidate: Selector,
+    #[serde(default = "min_runs")]
+    pub min_runs: u32,
     /// The runs after the candidate was adopted, read against the baseline the same way: whether the
     /// gain held once it was the rule. Absent until there is something adopted to measure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Selector>,
-    /// Where the experiment stands, as the people who run it write it down in the file. FORJEN reads it
-    /// and never writes it: the file, in the repository that owns the change, is the record.
+    /// Where the experiment stands, as the people who run it write it down.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record: Option<ExperimentRecord>,
+}
+
+impl ExperimentFile {
+    /// The experiment itself: what is compared, and how.
+    pub fn experiment(&self) -> Experiment {
+        Experiment {
+            schema: self.schema,
+            name: self.name.clone(),
+            hypothesis: self.hypothesis.clone(),
+            metric: self.metric.clone(),
+            baseline: self.baseline.clone(),
+            candidate: self.candidate.clone(),
+            min_runs: self.min_runs,
+        }
+    }
 }
 
 /// What an experiment led to, kept in its file (`[record]`) whether it worked or not: a rejected
@@ -300,9 +330,6 @@ pub struct ExperimentResult {
     pub confounders: Vec<String>,
     /// The runs read, each side, at most twenty: enough to check by hand.
     pub evidence: Vec<String>,
-    /// The runs `after` selected, read against the baseline as the candidate is. Absent without `after`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<AfterResult>,
 }
 
 /// What the runs after adoption say against the baseline.
@@ -339,6 +366,13 @@ pub struct ListedExperiment {
     /// The file, relative to the directory read.
     pub file: String,
     pub result: ExperimentResult,
+    /// What its file says it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<ExperimentRecord>,
+    /// The runs its `after` selected, read against the baseline as the candidate is. Absent without
+    /// `after`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AfterResult>,
 }
 
 /// What a bottleneck costs.
@@ -349,7 +383,8 @@ pub enum BottleneckKind {
     Slow,
     /// Time the check's runs waited for room before they started.
     Waiting,
-    /// Time spent on runs that failed on code that never passed the check in the window.
+    /// Time spent on failed runs of a proof that never passed in the window, or that cannot be told
+    /// apart (no evidence key, no command, a dirty tree).
     Failing,
     /// Time spent on failed runs of a proof that also passed: the same evidence key, or the same clean
     /// commit and command, both failed and passed. Not proof of a flaky check (the environment may have

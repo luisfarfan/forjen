@@ -87,7 +87,7 @@
         },
         {
           "const": "failing",
-          "description": "Time spent on runs that failed on code that never passed the check in the window.",
+          "description": "Time spent on failed runs of a proof that never passed in the window, or that cannot be told\napart (no evidence key, no command, a dirty tree).",
           "type": "string"
         },
         {
