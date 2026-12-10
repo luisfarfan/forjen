@@ -110,15 +110,15 @@ these is a cause.
 
 ## What a planner would need to record
 
-Three fields turn candidates into measurements and close the chain to production. REIN 3.0 already writes the
-first; the other two are REIN's to add, in its own change. FORJEN reads each when present and changes nothing
-when absent:
+Three fields turn candidates into measurements and close the chain to production. REIN 3.0 writes the first
+and REIN 3.2 the other two. FORJEN reads each when present and changes nothing when absent, so records an
+earlier REIN wrote keep their candidates and `unknown` links:
 
 | Field | In | Turns |
 | --- | --- | --- |
 | `head`, `treeState` | each ship gate: REIN 3.0 writes them (a ship gate keeps the summary of `rein gate --json`); ship gates of earlier versions lack them | `no-task-between` into `same-code`, and makes a reused pass provable |
-| `integrated` (commit) | the ship state, per repository | the `integration`, `ci`, `release` and `production` links into known ones |
-| `forjenRun` (the engine's run id) | each slot run under `forjen run` | engine runs into duplicates removed by identifier, so they can be added |
+| `integrated` (commit) | the state `rein done` archives, per repository (REIN 3.2; left out when the landing commit cannot be named exactly, as after a squash) | the `integration`, `ci`, `release` and `production` links into known ones |
+| `runId` (the runner's run id) | each slot admitted through `gate.execution` whose runner reports an `id` (REIN 3.2) | engine runs into duplicates removed by identifier, so they can be added |
 
 ## Evidence
 
