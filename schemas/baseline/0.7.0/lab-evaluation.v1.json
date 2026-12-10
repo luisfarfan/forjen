@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "Comparison": {
+      "additionalProperties": false,
+      "description": "Each replayed case scored with the baseline and with the candidate. Descriptive: the interval is a\npercentile bootstrap with a fixed seed and nothing corrects for many comparisons.",
+      "properties": {
+        "baseline": {
+          "format": "double",
+          "type": "number"
+        },
+        "better": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "candidate": {
+          "format": "double",
+          "type": "number"
+        },
+        "cases": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "delta": {
+          "format": "double",
+          "type": "number"
+        },
+        "high": {
+          "format": "double",
+          "type": "number"
+        },
+        "low": {
+          "description": "95% interval of the mean difference.",
+          "format": "double",
+          "type": "number"
+        },
+        "sign_p": {
+          "description": "Two-sided exact sign test over the cases that changed.",
+          "format": "double",
+          "type": "number"
+        },
+        "worse": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cases",
+        "baseline",
+        "candidate",
+        "delta",
+        "low",
+        "high",
+        "better",
+        "worse",
+        "sign_p"
+      ],
+      "type": "object"
+    },
+    "EvalCheck": {
+      "additionalProperties": false,
+      "description": "One check of an evaluation.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/EvalVerdict"
+        }
+      },
+      "required": [
+        "name",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "EvalLevel": {
+      "description": "How much an evaluation shows, each level including the ones before it.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "Not even its form holds.",
+          "type": "string"
+        },
+        {
+          "const": "structural",
+          "description": "It is well formed, in scope, within budget and hides nothing: no case judged its behaviour.",
+          "type": "string"
+        },
+        {
+          "const": "no-regression",
+          "description": "Cases of its skills were judged and none got worse, nor did any case of the other skills.",
+          "type": "string"
+        },
+        {
+          "const": "improvement",
+          "description": "Besides, it does better: more cases hold than before, or replayed answers score higher with an\ninterval above zero and a sign test under 0.05.",
+          "type": "string"
+        }
+      ]
+    },
+    "EvalVerdict": {
+      "description": "The verdict of an evaluation or of one of its checks: a failure outranks \"unable\", which outranks a pass.",
+      "enum": [
+        "pass",
+        "fail",
+        "unable"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`evaluation.json`: what the evaluators said about one exact candidate.",
+  "properties": {
+    "at": {
+      "type": "string"
+    },
+    "candidate": {
+      "type": "string"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/EvalCheck"
+      },
+      "type": "array"
+    },
+    "comparison": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Comparison"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The paired comparison of baseline and candidate over the replayed cases, when there were any."
+    },
+    "evaluator": {
+      "type": "string"
+    },
+    "evidence": {
+      "description": "Digest of the answers to replayed cases it judged (kept beside the proposal); empty without any.",
+      "type": "string"
+    },
+    "level": {
+      "$ref": "#/$defs/EvalLevel",
+      "default": "none",
+      "description": "What the evidence shows, and what this kind of change needs it to show before it is approved."
+    },
+    "pack": {
+      "default": "",
+      "description": "Digest of every file of the pack the candidate was judged against: budgets, duplicates and routes\ndepend on the other skills too.",
+      "type": "string"
+    },
+    "proposal": {
+      "type": "string"
+    },
+    "required": {
+      "$ref": "#/$defs/EvalLevel",
+      "default": "none"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "suite": {
+      "description": "Digest of the suite of cases, and of the evaluator (the binary's version and its rules): an\nevaluation of a candidate made by a changed evaluator is another evaluation.",
+      "type": "string"
+    },
+    "verdict": {
+      "$ref": "#/$defs/EvalVerdict"
+    }
+  },
+  "required": [
+    "schema",
+    "proposal",
+    "candidate",
+    "suite",
+    "evaluator",
+    "at",
+    "checks",
+    "verdict"
+  ],
+  "title": "Evaluation",
+  "type": "object"
+}

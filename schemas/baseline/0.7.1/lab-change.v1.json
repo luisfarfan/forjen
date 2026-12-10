@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "ChangeRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "gate": {
+          "description": "The last full gate's status there (`passed`, `failed`), when recorded.",
+          "type": "string"
+        },
+        "integrated": {
+          "description": "The commit it was integrated as, when the planner records it.",
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "type": "object"
+    },
+    "ChangeTask": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "attempts": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dispatches": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`implementation`, `gate`, `review`...",
+          "type": "string"
+        },
+        "launch_head": {
+          "description": "The commit it started from.",
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "started": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A change a planner shipped: its tasks, who did them, where, from which commit.",
+  "properties": {
+    "audit": {
+      "type": "string"
+    },
+    "audit_rounds": {
+      "default": 0,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "change": {
+      "type": "string"
+    },
+    "changed_files": {
+      "default": 0,
+      "description": "How many files it changed, when recorded.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ended": {
+      "default": 0.0,
+      "format": "double",
+      "type": "number"
+    },
+    "id": {
+      "description": "`<change>@<run>`: one run of the plan.",
+      "type": "string"
+    },
+    "machine": {
+      "type": "string"
+    },
+    "phase": {
+      "description": "`done`, `implementing`, `audit`, `cancelled`...",
+      "type": "string"
+    },
+    "repos": {
+      "description": "The repositories it touched, and a digest of each one's working tree.",
+      "items": {
+        "$ref": "#/$defs/ChangeRepo"
+      },
+      "type": "array"
+    },
+    "root": {
+      "description": "The repository holding the plan.",
+      "type": "string"
+    },
+    "run": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "type": "string"
+    },
+    "started": {
+      "default": 0.0,
+      "description": "Unix seconds of its first and last known moment (a task's start, a gate).",
+      "format": "double",
+      "type": "number"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/ChangeTask"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "source",
+    "root",
+    "change",
+    "phase",
+    "repos",
+    "tasks"
+  ],
+  "title": "Change",
+  "type": "object"
+}

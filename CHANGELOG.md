@@ -4,7 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.7.1] - 2026-12-09
+
+A fix to `lab velocity`. Additive over 0.7.0: no document, command or default changes.
 
 ### Fixed
 
@@ -17,7 +19,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 ## [0.7.0] - 2026-12-09
 
 The binary's own life cycle (`forjen self`), the tools a harness requires (`[tools]`) and immutable,
-attested releases. To be released as 0.7.0, the first release to publish `SHA256SUMS` and a build
+attested releases. 0.7.0 is the first release to publish `SHA256SUMS` and a build
 provenance attestation; releases before it are checked by their per-archive `.sha256` only. Additive over
 0.6.0: every document keeps `schema = 1` and what 0.6.0 printed parses unchanged; 0.6.0 and earlier refuse
 a profile with `[tools]`.
