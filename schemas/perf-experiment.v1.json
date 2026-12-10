@@ -1,5 +1,66 @@
 {
   "$defs": {
+    "ExperimentRecord": {
+      "additionalProperties": false,
+      "description": "What an experiment led to, kept in its file (`[record]`) whether it worked or not: a rejected\nexperiment is what keeps the next one from repeating it without new evidence.",
+      "properties": {
+        "change": {
+          "description": "The pull request or commit that carries the candidate.",
+          "type": "string"
+        },
+        "decision": {
+          "description": "Who decided what, and why.",
+          "type": "string"
+        },
+        "opportunity": {
+          "description": "The bottleneck it answers: an `id` from `forjen lab bottlenecks`.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "The repository that owns the change (the fix lives there, never in FORJEN).",
+          "type": "string"
+        },
+        "rollback": {
+          "description": "How the candidate is undone.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExperimentStatus",
+          "default": "proposed"
+        }
+      },
+      "type": "object"
+    },
+    "ExperimentStatus": {
+      "description": "Where an experiment stands.",
+      "oneOf": [
+        {
+          "const": "proposed",
+          "description": "Written down, nothing run yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The candidate is being run.",
+          "type": "string"
+        },
+        {
+          "const": "adopted",
+          "description": "A person adopted the candidate.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "A person decided against it: the result, the reasons and the file stay.",
+          "type": "string"
+        },
+        {
+          "const": "rolled-back",
+          "description": "Adopted, then undone.",
+          "type": "string"
+        }
+      ]
+    },
     "Selector": {
       "additionalProperties": false,
       "description": "Which runs a side of an experiment is made of. Every field given must match; none given matches all.",
@@ -49,6 +110,17 @@
   "additionalProperties": false,
   "description": "An experiment written down before it is read: what is compared, by which measure, and how many runs a\nside needs before anything is said.",
   "properties": {
+    "after": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Selector"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The runs after the candidate was adopted, read against the baseline the same way: whether the\ngain held once it was the rule. Absent until there is something adopted to measure."
+    },
     "baseline": {
       "$ref": "#/$defs/Selector"
     },
@@ -70,6 +142,17 @@
     },
     "name": {
       "type": "string"
+    },
+    "record": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExperimentRecord"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the experiment stands, as the people who run it write it down in the file. FORJEN reads it\nand never writes it: the file, in the repository that owns the change, is the record."
     },
     "schema": {
       "format": "uint32",

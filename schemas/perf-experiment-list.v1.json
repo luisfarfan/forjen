@@ -1,0 +1,407 @@
+{
+  "$defs": {
+    "AfterResult": {
+      "additionalProperties": false,
+      "description": "What the runs after adoption say against the baseline.",
+      "properties": {
+        "failed": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failure_verdict": {
+          "$ref": "#/$defs/ExperimentVerdict"
+        },
+        "median": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verdict": {
+          "$ref": "#/$defs/ExperimentVerdict"
+        }
+      },
+      "required": [
+        "runs",
+        "verdict",
+        "failure_verdict"
+      ],
+      "type": "object"
+    },
+    "Experiment": {
+      "additionalProperties": false,
+      "description": "An experiment written down before it is read: what is compared, by which measure, and how many runs a\nside needs before anything is said.",
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs after the candidate was adopted, read against the baseline the same way: whether the\ngain held once it was the rule. Absent until there is something adopted to measure."
+        },
+        "baseline": {
+          "$ref": "#/$defs/Selector"
+        },
+        "candidate": {
+          "$ref": "#/$defs/Selector"
+        },
+        "hypothesis": {
+          "type": "string"
+        },
+        "metric": {
+          "description": "`run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.",
+          "type": "string"
+        },
+        "min_runs": {
+          "default": 10,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExperimentRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the experiment stands, as the people who run it write it down in the file. FORJEN reads it\nand never writes it: the file, in the repository that owns the change, is the record."
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema",
+        "name",
+        "hypothesis",
+        "metric",
+        "baseline",
+        "candidate"
+      ],
+      "type": "object"
+    },
+    "ExperimentRecord": {
+      "additionalProperties": false,
+      "description": "What an experiment led to, kept in its file (`[record]`) whether it worked or not: a rejected\nexperiment is what keeps the next one from repeating it without new evidence.",
+      "properties": {
+        "change": {
+          "description": "The pull request or commit that carries the candidate.",
+          "type": "string"
+        },
+        "decision": {
+          "description": "Who decided what, and why.",
+          "type": "string"
+        },
+        "opportunity": {
+          "description": "The bottleneck it answers: an `id` from `forjen lab bottlenecks`.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "The repository that owns the change (the fix lives there, never in FORJEN).",
+          "type": "string"
+        },
+        "rollback": {
+          "description": "How the candidate is undone.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExperimentStatus",
+          "default": "proposed"
+        }
+      },
+      "type": "object"
+    },
+    "ExperimentResult": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The runs `after` selected, read against the baseline as the candidate is. Absent without `after`."
+        },
+        "baseline_failed": {
+          "default": 0,
+          "description": "Runs each side selected that failed (failed, interrupted, out of memory, timed out): a candidate\nthat is faster when it passes and fails more often is not better.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "baseline_median": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "baseline_runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "candidate_failed": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "candidate_median": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "candidate_runs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "confounders": {
+          "default": [],
+          "description": "What else differs between the sides and could explain a difference: machines, FORJEN versions,\nrepositories, requesters, when they ran. A result with any is to be read with them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "digest": {
+          "description": "Digest of the experiment as written: the result is about that one.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "The runs read, each side, at most twenty: enough to check by hand.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "experiment": {
+          "$ref": "#/$defs/Experiment"
+        },
+        "failure_p": {
+          "description": "Two-sided, by Fisher's exact test on passed against failed; absent with too few runs.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "failure_verdict": {
+          "$ref": "#/$defs/ExperimentVerdict",
+          "default": "insufficient-evidence",
+          "description": "How the failure rate went with the candidate, read the same way as `verdict`."
+        },
+        "forjen": {
+          "type": "string"
+        },
+        "p": {
+          "description": "Two-sided, by the rank-sum test (normal approximation, ties corrected).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verdict": {
+          "$ref": "#/$defs/ExperimentVerdict"
+        }
+      },
+      "required": [
+        "schema",
+        "forjen",
+        "experiment",
+        "digest",
+        "baseline_runs",
+        "candidate_runs",
+        "verdict",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "ExperimentStatus": {
+      "description": "Where an experiment stands.",
+      "oneOf": [
+        {
+          "const": "proposed",
+          "description": "Written down, nothing run yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The candidate is being run.",
+          "type": "string"
+        },
+        {
+          "const": "adopted",
+          "description": "A person adopted the candidate.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "A person decided against it: the result, the reasons and the file stay.",
+          "type": "string"
+        },
+        {
+          "const": "rolled-back",
+          "description": "Adopted, then undone.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExperimentVerdict": {
+      "description": "What an experiment's runs say.",
+      "oneOf": [
+        {
+          "enum": [
+            "lower",
+            "higher"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "insufficient-evidence",
+          "description": "A side has fewer runs than the experiment asked for: nothing is said.",
+          "type": "string"
+        },
+        {
+          "const": "no-difference",
+          "description": "No difference the runs can tell from chance.",
+          "type": "string"
+        }
+      ]
+    },
+    "ListedExperiment": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "The file, relative to the directory read.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/ExperimentResult"
+        }
+      },
+      "required": [
+        "file",
+        "result"
+      ],
+      "type": "object"
+    },
+    "Selector": {
+      "additionalProperties": false,
+      "description": "Which runs a side of an experiment is made of. Every field given must match; none given matches all.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Unix seconds: runs requested from, and before.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "requester": {
+          "description": "`agent:claude-code`, `ci:github-actions`, or a kind alone (`ci`).",
+          "type": "string"
+        },
+        "until": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab experiments --json`: every experiment of a directory, worked or not, each read from the\nruns as a single file is.",
+  "properties": {
+    "experiments": {
+      "items": {
+        "$ref": "#/$defs/ListedExperiment"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "problems": {
+      "default": [],
+      "description": "Files that could not be read as an experiment, with why.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "experiments"
+  ],
+  "title": "ExperimentList",
+  "type": "object"
+}

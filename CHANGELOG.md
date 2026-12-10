@@ -22,6 +22,17 @@ behaviour; the `schema` number of each document is the compatibility contract.
 Fixes to the life cycle of packs and of the binary, fleet commands about ten times faster, and the REIN
 run id read under the name REIN writes. Additive over 0.7.1: no document, command or default changes.
 
+### Added
+
+- `forjen lab bottlenecks [--since-days N] [--experiments DIR] [--json]`: where verification time went, by
+  repository and check, ranked by hours weighted by confidence, in five kinds (`slow`, `waiting`,
+  `failing`, `flaky`, `repeated`), each with the runs behind it and the experiments already written for
+  it. Cost and risk of a fix are said to be unmeasured. New document `bottleneck-report`.
+- Experiments keep what they led to: `[record]` (status, owner repository, the bottleneck answered, the
+  change, the decision, how to roll back) and `[after]` (the runs once adopted, read against the
+  baseline). `forjen lab experiments DIR [--json]` reads a directory of them, worked or not. New
+  document `perf-experiment-list`; `perf-experiment` and `perf-experiment-result` gain optional fields.
+
 ### Changed
 
 - `forjen harness plan|status|update`, `forjen fleet status|apply` and `forjen update` judge an installed
