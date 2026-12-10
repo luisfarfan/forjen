@@ -22,6 +22,14 @@ use crate::ui::{self, Tone};
 
 /// Rows of a repository table shown before it scrolls; the rows themselves are drawn only when in view.
 const ROWS_IN_VIEW: usize = 12;
+/// Cards of varying height (a plan's repositories, conflicts, experiments) are drawn up to this many; the
+/// rest are counted, with the command that lists them all.
+const CARDS_SHOWN: usize = 50;
+
+/// What is not drawn of `total`, and where to read it all.
+fn more(total: usize, command: &str, cx: &App) -> Option<Div> {
+    (total > CARDS_SHOWN).then(|| ui::muted(format!("{} more not shown here: `{command}` lists them all.", total - CARDS_SHOWN), cx))
+}
 /// Runs of a bottleneck's evidence offered to open.
 const RUNS_OFFERED: usize = 5;
 
@@ -180,7 +188,13 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
                 )),
         )
         .children(r.problems.iter().map(|p| ui::pill(p.clone(), Tone::Bad, cx)))
-        .when(!r.conflicts.is_empty(), |this| this.child(ui::section("Conflicts", cx)).children(r.conflicts.iter().map(|c| conflict(c, cx))))
+        .when(!r.conflicts.is_empty(), |this| {
+            this.child(ui::section("Conflicts", cx)).children(r.conflicts.iter().take(CARDS_SHOWN).map(|c| conflict(c, cx))).children(more(
+                r.conflicts.len(),
+                "forjen harness status",
+                cx,
+            ))
+        })
         .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
         .child(repo_table(entity, r.repos.len(), cx))
 }
@@ -241,6 +255,7 @@ fn repo_row(r: &HarnessRepo, height: Pixels, cx: &App) -> Div {
 /// The plan: the same report, the repositories it would change first.
 fn plan(r: &HarnessReport, cx: &App) -> Div {
     let changing: Vec<&HarnessRepo> = r.repos.iter().filter(|x| !x.changes.is_empty() || x.new_path.is_some()).collect();
+    let hidden = more(changing.len(), "forjen harness plan", cx);
     ui::stack(cx)
         .child(ui::muted(
             match changing.len() {
@@ -249,13 +264,14 @@ fn plan(r: &HarnessReport, cx: &App) -> Div {
             },
             cx,
         ))
-        .children(changing.into_iter().map(|x| {
+        .children(changing.into_iter().take(CARDS_SHOWN).map(|x| {
             v_flex()
                 .gap_0p5()
                 .child(ui::strong_child(cx).child(x.path.clone()))
                 .children(x.new_path.iter().map(|n| ui::caption(format!("moved: now at {n}"), cx)))
                 .children(x.changes.iter().map(|c| ui::caption(c.clone(), cx)))
         }))
+        .children(hidden)
         .children(r.problems.iter().map(|p| ui::pill(p.clone(), Tone::Bad, cx)))
 }
 
@@ -275,7 +291,8 @@ fn discovery(entity: &Entity<Hub>, d: &HarnessDiscovery, cx: &App) -> Div {
             ),
             cx,
         ))
-        .children(d.conflicts.iter().map(|c| conflict(c, cx)))
+        .children(d.conflicts.iter().take(CARDS_SHOWN).map(|c| conflict(c, cx)))
+        .children(more(d.conflicts.len(), "forjen harness discover", cx))
         .when(!d.repos.is_empty(), |this| {
             this.child(
                 div().h(row * d.repos.len().min(ROWS_IN_VIEW) as f32).child(
@@ -412,7 +429,8 @@ fn experiments(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
 fn list(l: &ExperimentList, cx: &App) -> Div {
     ui::stack(cx)
         .when(l.experiments.is_empty(), |this| this.child(ui::muted("No experiment in this folder.", cx)))
-        .children(l.experiments.iter().map(|e| experiment(e, cx)))
+        .children(l.experiments.iter().take(CARDS_SHOWN).map(|e| experiment(e, cx)))
+        .children(more(l.experiments.len(), "forjen lab experiments", cx))
         .when(!l.problems.is_empty(), |this| {
             this.child(ui::section("Not read as an experiment", cx)).children(l.problems.iter().map(|p| ui::muted(p.clone(), cx)))
         })

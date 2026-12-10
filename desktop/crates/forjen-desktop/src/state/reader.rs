@@ -21,6 +21,10 @@ pub struct Reader {
     /// The newest request of each slot (a screen's document, a machine's snapshot): an answer to an
     /// older one is dropped when it arrives, so a slow old answer never replaces a newer state.
     latest: HashMap<String, u64>,
+    /// The request number each key in flight was started as, so asking it again makes it the newest.
+    asked: HashMap<String, u64>,
+    /// The last number given in each slot: numbers are never given twice, even when `latest` goes back.
+    issued: HashMap<String, u64>,
     shutdown: CancelToken,
 }
 
@@ -35,7 +39,16 @@ fn isolated_env() -> Vec<(String, String)> {
 
 impl Reader {
     pub fn new(given: Option<Arc<dyn Gateway>>) -> Self {
-        Reader { binary: None, client: None, given, in_flight: HashSet::new(), latest: HashMap::new(), shutdown: CancelToken::new() }
+        Reader {
+            binary: None,
+            client: None,
+            given,
+            in_flight: HashSet::new(),
+            latest: HashMap::new(),
+            asked: HashMap::new(),
+            issued: HashMap::new(),
+            shutdown: CancelToken::new(),
+        }
     }
 
     /// Uses the given gateway, else finds the binary (`configured` first).
@@ -63,6 +76,7 @@ impl Reader {
 
     pub fn release(&mut self, key: &str) {
         self.in_flight.remove(key);
+        self.asked.remove(key);
     }
 
     pub fn busy(&self, key: &str) -> bool {
@@ -71,9 +85,25 @@ impl Reader {
 
     /// Starts a new request in `slot`; earlier ones in it become stale.
     pub fn next_in(&mut self, slot: &str) -> u64 {
-        let n = self.latest.entry(slot.to_owned()).or_default();
+        let n = self.issued.entry(slot.to_owned()).or_default();
         *n += 1;
+        self.latest.insert(slot.to_owned(), *n);
         *n
+    }
+
+    /// The number of a new request of `slot` for `key`, or none when the same question is on its way:
+    /// asked again, its answer becomes the newest of the slot again, even if another question of the slot
+    /// was asked in between (A, then B, then A).
+    fn ask_latest(&mut self, slot: &str, key: &str) -> Option<u64> {
+        if self.busy(key) {
+            if let Some(n) = self.asked.get(key) {
+                self.latest.insert(slot.to_owned(), *n);
+            }
+            return None;
+        }
+        let n = self.next_in(slot);
+        self.asked.insert(key.to_owned(), n);
+        Some(n)
     }
 
     /// Whether `n` is still the newest request of `slot`.
@@ -90,10 +120,7 @@ impl Reader {
         J: FnOnce(&Shared, &CancelToken) -> Result<T, Problem> + Send + 'static,
         A: FnOnce(&mut Hub, Result<T, Problem>) + 'static,
     {
-        if self.busy(&key) {
-            return; // the same question is on its way; its answer is the newest one
-        }
-        let n = self.next_in(slot);
+        let Some(n) = self.ask_latest(slot, &key) else { return };
         let slot = slot.to_owned();
         self.fetch(key, cx, job, move |hub, result| {
             if hub.reader.is_latest(&slot, n) {
@@ -153,5 +180,26 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         self.shutdown.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_asked_again_while_on_its_way_is_the_newest_again() {
+        let mut reader = Reader::new(None);
+        let a = reader.ask_latest("slot", "a").unwrap();
+        reader.claim("a");
+        let b = reader.ask_latest("slot", "b").unwrap();
+        reader.claim("b");
+        assert!(reader.is_latest("slot", b) && !reader.is_latest("slot", a));
+        assert_eq!(reader.ask_latest("slot", "a"), None, "not asked twice");
+        assert!(reader.is_latest("slot", a), "A's answer is the one kept");
+        assert!(!reader.is_latest("slot", b), "B's answer is dropped");
+        reader.release("a");
+        let again = reader.ask_latest("slot", "a").unwrap();
+        assert!(reader.is_latest("slot", again) && again > b);
     }
 }

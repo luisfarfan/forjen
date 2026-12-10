@@ -24,37 +24,44 @@ pub fn read(hub: &mut Hub, doc: OrgDoc, cx: &mut Context<Hub>) {
     match doc {
         OrgDoc::Status | OrgDoc::Plan => {
             let Some(root) = hub.org.harness_root().map(Path::to_path_buf) else { return };
+            let input = Some(root.clone());
             if doc == OrgDoc::Status {
-                fetch(hub, doc, ticket, None, cx, |d| &mut d.status, move |o, k| o.harness_status(&caps, &root, k));
+                fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.status, move |o, k| o.harness_status(&caps, &root, k));
             } else {
-                fetch(hub, doc, ticket, None, cx, |d| &mut d.plan, move |o, k| o.harness_plan(&caps, &root, k));
+                fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.plan, move |o, k| o.harness_plan(&caps, &root, k));
             }
         }
         OrgDoc::Discovery => {
             let Some(root) = hub.org.workspace.clone() else { return };
-            fetch(hub, doc, ticket, None, cx, |d| &mut d.discovery, move |o, k| o.discover(&caps, &root, k));
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.discovery, move |o, k| o.discover(&caps, &root, k));
         }
         OrgDoc::Bottlenecks => {
             let dir = experiments.clone();
-            fetch(hub, doc, ticket, Some(experiments), cx, |d| &mut d.bottlenecks, move |o, k| o.bottlenecks(&caps, days, dir.as_deref(), k));
+            fetch(hub, doc, ticket, (Some(experiments), None), cx, |d| &mut d.bottlenecks, move |o, k| o.bottlenecks(&caps, days, dir.as_deref(), k));
         }
         OrgDoc::Experiments => {
             let Some(dir) = experiments.clone() else { return };
-            fetch(hub, doc, ticket, Some(experiments), cx, |d| &mut d.experiments, move |o, k| o.experiments(&caps, &dir, k));
+            fetch(hub, doc, ticket, (Some(experiments), None), cx, |d| &mut d.experiments, move |o, k| o.experiments(&caps, &dir, k));
         }
     }
 }
 
+/// What a read depends on besides the organization: its experiments folder (for what reads one), and the
+/// path it reads (a harness root, a workspace). Both are part of the question, so a read of another
+/// workspace is never taken for the one on its way.
+type Inputs = (Option<Option<PathBuf>>, Option<PathBuf>);
+
 /// Starts one read. Its answer is kept only if the organization (and, for what depends on it, its
-/// experiments folder) is still the one it was asked for.
-fn fetch<T, J>(hub: &mut Hub, doc: OrgDoc, ticket: Ticket, folder: Option<Option<PathBuf>>, cx: &mut Context<Hub>, slot: Slot<T>, job: J)
+/// experiments folder) is still the one it was asked for, and it is still the newest read of its slot.
+fn fetch<T, J>(hub: &mut Hub, doc: OrgDoc, ticket: Ticket, (folder, input): Inputs, cx: &mut Context<Hub>, slot: Slot<T>, job: J)
 where
     T: Send + 'static,
     J: FnOnce(&Organization<'_, std::sync::Arc<dyn forjen_desktop_core::gateway::Gateway>>, &CancelToken) -> Result<T, Problem> + Send + 'static,
 {
     slot(&mut hub.org.docs).begin();
     let slot_name = format!("org-{doc:?}");
-    let key = format!("{slot_name}:{ticket:?}:{folder:?}");
+    let key = format!("{slot_name}:{ticket:?}:{folder:?}:{input:?}");
     let org = ticket.org.clone();
     hub.reader.fetch_latest(
         &slot_name,

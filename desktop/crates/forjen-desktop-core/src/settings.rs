@@ -93,9 +93,23 @@ impl OrgEntry {
 }
 
 /// Organizations as typed in Settings: `name=/harness/root`, separated by commas or new lines; a name
-/// alone has no harness root yet. What was chosen for a name before (its experiments) is kept.
+/// alone has no harness root yet. What was chosen for a name before (its experiments) is kept. A comma
+/// inside a path cannot be told from one between two entries: `acme=/x/a,b` is refused rather than read
+/// as a second organization `b`.
 pub fn parse_orgs(text: &str, before: &[OrgEntry]) -> Result<Vec<OrgEntry>, String> {
     let mut list: Vec<OrgEntry> = Vec::new();
+    for raw in text.split('\n') {
+        let mut previous_root = false;
+        for part in raw.split(',') {
+            if previous_root && !part.is_empty() && !part.starts_with(char::is_whitespace) && !part.contains('=') {
+                return Err(format!(
+                    "{}: a harness root cannot contain a comma here; leave a space after a comma between two organizations",
+                    raw.trim()
+                ));
+            }
+            previous_root = part.contains('=') && !part.trim_end().ends_with('=');
+        }
+    }
     for item in text.split([',', '\n']).map(str::trim).filter(|i| !i.is_empty()) {
         let (name, root) = item.split_once('=').map_or((item, ""), |(n, r)| (n.trim(), r.trim()));
         crate::request::Org::new(name)?;
@@ -279,6 +293,8 @@ mod tests {
         assert!(parse_orgs("acme=relative", &[]).is_err());
         assert!(parse_orgs("acme=/a, acme=/b", &[]).is_err());
         assert!(parse_orgs("  ", &[]).unwrap().is_empty());
+        assert!(parse_orgs("acme=/x/a,b", &[]).is_err(), "a comma in a path is refused, never a second organization");
+        assert_eq!(parse_orgs("acme=/x/a, b", &[]).unwrap().len(), 2, "a comma and a space separate two");
     }
 
     #[test]

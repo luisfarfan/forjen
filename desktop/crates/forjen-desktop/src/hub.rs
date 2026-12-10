@@ -63,6 +63,9 @@ pub struct Hub {
     pending_reload: bool,
     /// A change touched the lab's documents: the screen in view reads them again.
     stale_lab: bool,
+    /// The organization's screen was open while FORJEN's capabilities were still unknown: it reads what it
+    /// shows once they arrive.
+    stale_org: bool,
     /// Projects discovered, kept until a history or the list added by hand changes.
     projects_memo: std::cell::RefCell<Option<ProjectsMemo>>,
     _quit: Subscription,
@@ -105,6 +108,7 @@ impl Hub {
             revision: 0,
             pending_reload: false,
             stale_lab: false,
+            stale_org: false,
             projects_memo: Default::default(),
             // Every command started (a gate, a follow) is stopped when the app quits, and given a moment.
             _quit: cx.on_app_quit(|hub: &mut Hub, cx| {
@@ -129,6 +133,7 @@ impl Hub {
             |c, k| c.capabilities(k),
             |hub, r| {
                 hub.caps.settle(r, SystemTime::now());
+                hub.stale_org = hub.module == Module::Organization;
                 // Pages and log positions depend on what this FORJEN offers: the local history is read again
                 // with them once known.
                 let cursors = hub.caps.value().is_some_and(|c| c.cursors());
@@ -169,6 +174,9 @@ impl Hub {
         }
         if std::mem::take(&mut self.lab.want_opportunities) && self.lab.opportunity_pack().is_some() {
             self.refresh_lab(LabDoc::Opportunities, cx);
+        }
+        if std::mem::take(&mut self.stale_org) {
+            crate::state::org::refresh(self, false, cx);
         }
         if std::mem::take(&mut self.stale_lab) {
             self.refresh_visible(cx);
