@@ -176,13 +176,15 @@ person declares the repository's tags and packs, and its profile is the local co
 the repository (`<git common dir>/forjen/forjen.toml`) when it adopted it. There `update` restates the
 profile's `tags` and `packs` lines that differ from the fleet's, under the repository's turn and only if
 the file is still what was planned on, then brings the repository up to date; if that fails, the profile
-is put back. Every other line stays; a list written over several lines is left to a person. `--dry-run`
+is put back and its working trees are brought back in step with it. Every other line stays; a list written over several lines is left to a person. `--dry-run`
 says `profile <path>: tags [...] -> [...]` and writes nothing.
 
 Only the profile FORJEN last wrote is restated: `update` records its hash beside it
 (`<git common dir>/forjen/profile.sha256`) when it adopts the repository or restates the profile. One a
-person edited since is left to them and said. A local profile written by other tooling, with no hash
-recorded, is recorded once, on the first run where it agrees with its entry (`profile <path>: recorded`).
+person edited since is left to them and said. A local profile FORJEN did not last write (other tooling
+adopted it, or a person edited it) is recorded on the first run where it agrees with its entry
+(`profile <path>: recorded`), so a person hands it back to the fleet by making it agree.
+`forjen uninstall --purge` removes the record with the profile.
 A pack the fleet names that this machine does not hold and this update does not install leaves the
 profile as it is, and the plan says so. A profile the repository holds (`forjen.toml`) is a person's and is
 still left. To go back, revert the fleet entry and rerun `update`.

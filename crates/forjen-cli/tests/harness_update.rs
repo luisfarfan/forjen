@@ -1014,3 +1014,46 @@ fn a_local_profile_written_elsewhere_is_claimed_once_when_it_agrees_then_kept_in
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     assert!(fs::read_to_string(&profile).unwrap().contains("tags = [\"web\"]"));
 }
+
+#[test]
+fn a_missing_pack_is_said_by_the_plan_even_while_another_pack_is_being_installed() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let manifest = fs::read_to_string(w.harness().join("packs/acme/pack.toml")).unwrap();
+    put(&w.harness(), "packs/acme/pack.toml", &manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\""));
+    refleet(&w, "packs = [\"acme\"]", "packs = [\"acme\", \"acme-ghost\"]");
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert_eq!(dry.code, 1, "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains("left       ../ws/a: the fleet gives it packs this machine cannot use"), "{}", dry.out);
+}
+
+#[test]
+fn a_working_tree_that_cannot_be_updated_puts_the_profile_and_the_other_trees_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let a = w.ws().join("a");
+    let side = w.dir.path().join("work/a-side");
+    git_in(&a, &["worktree", "add", "-q", "-b", "side", side.to_str().unwrap()]);
+    assert_eq!(w.run_in(&side, &["update", "--yes"]).code, 0);
+    put(
+        &w.harness(),
+        "packs/acme-extra/pack.toml",
+        "name = \"acme-extra\"\nversion = \"0.1.0\"\ndescription = \"More.\"\nlicense = \"LicenseRef-Internal\"\nowner = \"acme\"\n\n[rules.extra]\nstatus = \"active\"\nconsumers = [\"_all\"]\n",
+    );
+    put(&w.harness(), "packs/acme-extra/rules/extra.md", "# Extra\n\nOne more rule.\n");
+    refleet(&w, "packs = [\"acme\"]", "packs = [\"acme\", \"acme-extra\"]");
+    let profile = a.join(".git/forjen/forjen.toml");
+    let was = fs::read(&profile).unwrap();
+    let rules = side.join(".claude/rules");
+    fs::set_permissions(&rules, fs::Permissions::from_mode(0o555)).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes", "--worktrees"]);
+    fs::set_permissions(&rules, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("put back"), "{}", ran.out);
+    assert_eq!(fs::read(&profile).unwrap(), was, "the profile is as it was");
+    assert!(!a.join(".claude/rules/extra.md").exists(), "the main tree is back in step with it: {}", ran.out);
+    let again = w.at_harness(&["harness", "update", "--yes", "--worktrees"]);
+    assert_eq!(again.code, 0, "once the cause is gone a rerun converges: {}{}", again.out, again.err);
+    assert!(a.join(".claude/rules/extra.md").is_file() && side.join(".claude/rules/extra.md").is_file());
+}

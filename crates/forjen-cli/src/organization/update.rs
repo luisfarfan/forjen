@@ -296,9 +296,10 @@ fn profile_of(ctx: &Ctx) -> Result<Option<forjen_contract::profile::Profile>, St
     ctx.profile().map_err(|why| format!("its profile cannot be read: {why}"))
 }
 
-fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -> RepoPlan {
+/// `pending` names the packs this update installs before it comes to the repositories.
+fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) -> RepoPlan {
     let mut plan = RepoPlan { path: at.entry.path.clone(), doing: Do::Current, kept: Vec::new(), claim: false };
-    match decide(loaded, at, worktrees, packs_pending) {
+    match decide(loaded, at, worktrees, pending) {
         Ok((doing, kept, claim)) => (plan.doing, plan.kept, plan.claim) = (doing, kept, claim),
         Err(why) => plan.doing = Do::Failed(why),
     }
@@ -345,7 +346,7 @@ fn fleet_owned(ctx: &Ctx, entry: &forjen_contract::fleet::FleetRepo) -> Option<S
 
 /// What to do in one repository, the files of it that are kept as a person left them, and whether its
 /// local profile is to be recorded as FORJEN's. An `Err` is a repository that cannot be judged.
-fn decide(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -> Result<(Do, Vec<String>, bool), String> {
+fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) -> Result<(Do, Vec<String>, bool), String> {
     if let At::Lost(why) = &at.at {
         return Err(why.clone());
     }
@@ -366,16 +367,19 @@ fn decide(loaded: &Loaded, at: &Located, worktrees: bool, packs_pending: bool) -
     let kept = status.kept.clone();
     if let Some(text) = owned.as_deref().filter(|_| !agrees) {
         let doing = match written_by_forjen(&ctx, text) {
-            Some(true) => restate(&ctx, at.entry, &profile, text, packs_pending).unwrap_or_else(Do::Left),
+            Some(true) => restate(&ctx, at.entry, &profile, text, pending).unwrap_or_else(Do::Left),
             _ => Do::Left(format!(
-                "{}; its local profile is not the one FORJEN last wrote, so it is not restated: a person's edit wins",
+                "{}; its local profile is not the one FORJEN last wrote, so it is not restated: a person's edit wins. \
+                 Make its tags and packs say what the entry says, and the next update keeps it in step again",
                 crate::fleet::disagreements(at.entry, &profile).join("; ")
             )),
         };
         return Ok((doing, kept, false));
     }
-    let claim = owned.as_deref().is_some_and(|text| written_by_forjen(&ctx, text).is_none());
-    Ok((judge(status, &ctx, at, (worktrees, packs_pending)), kept, claim))
+    // A profile that agrees with its entry and that FORJEN did not last write (adopted by other tooling, or
+    // edited by a person since) is recorded: what the fleet restates from then on is that text.
+    let claim = owned.as_deref().is_some_and(|text| written_by_forjen(&ctx, text) != Some(true));
+    Ok((judge(status, &ctx, at, (worktrees, !pending.is_empty())), kept, claim))
 }
 
 /// The local profile restated with the fleet's tags and packs. `Err` says why it cannot be: the repository
@@ -385,7 +389,7 @@ fn restate(
     entry: &forjen_contract::fleet::FleetRepo,
     profile: &forjen_contract::profile::Profile,
     was: &str,
-    packs_pending: bool,
+    pending: &[String],
 ) -> Result<Do, String> {
     let path = ctx.local_profile_path();
     let mut wanted = profile.clone();
@@ -410,7 +414,8 @@ fn restate(
     }
     // A pack this machine does not hold, and that this update does not install, would leave the repository
     // unusable: judged here, so that the plan says what the run would do.
-    if !packs_pending && let Err(why) = crate::commands::locked_packs(&wanted.harness.packs) {
+    let held: Vec<String> = wanted.harness.packs.iter().filter(|p| !pending.contains(p)).cloned().collect();
+    if let Err(why) = crate::commands::locked_packs(&held) {
         return Err(format!("the fleet gives it packs this machine cannot use ({why}): its profile is not restated"));
     }
     let now = restated(was, tags.map(Vec::as_slice), packs.as_deref()).map_err(|why| format!("{}: {why}", path.display()))?;
@@ -536,24 +541,33 @@ fn adopt(ctx: &Ctx, a: &Adoption, org: &str) -> Result<(), String> {
 }
 
 /// Writes the restated profile under the repository's turn, if it is still what was planned on, and brings
-/// the repository up to date with it. If that fails, the profile it had is put back.
+/// the repository up to date with it. If that fails, the profile it had is put back and its working trees
+/// are brought back in step with it, as far as they can be.
 fn restate_profile(ctx: &Ctx, r: &Restate, worktrees: bool) -> Result<(), String> {
     let path = ctx.local_profile_path();
-    {
+    let swap = |from: &str, to: &str| -> Result<(), String> {
         let _turn = harness::turn(ctx)?;
         let is = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if is != r.was {
-            return Err(format!("{} changed while this update was planned: rerun it", path.display()));
+        if is != from {
+            return Err(format!("{} changed while this update ran: left as it is; rerun it", path.display()));
         }
-        crate::materialize::write_atomic(&path, r.now.as_bytes())?;
-        println!("  profile    {}", r.said.join("; "));
-    }
+        crate::materialize::write_atomic(&path, to.as_bytes())
+    };
+    swap(&r.was, &r.now)?;
+    println!("  profile    {}", r.said.join("; "));
     if let Err(why) = bring_up_to_date(ctx, worktrees) {
-        let _turn = harness::turn(ctx)?;
-        crate::materialize::write_atomic(&path, r.was.as_bytes())?;
-        return Err(format!("{why}; its profile was put back as it was"));
+        swap(&r.now, &r.was)?;
+        let back = match bring_up_to_date(ctx, worktrees) {
+            Ok(()) => "its profile and its working trees were put back as they were".to_string(),
+            Err(again) => format!("its profile was put back as it was; bringing its working trees back failed too: {again}"),
+        };
+        return Err(format!("{why}; {back}"));
     }
-    record_profile(ctx)
+    let _turn = harness::turn(ctx)?;
+    match std::fs::read_to_string(&path) {
+        Ok(is) if is == r.now => record_profile(ctx),
+        _ => Ok(()),
+    }
 }
 
 fn bring_up_to_date(ctx: &Ctx, worktrees: bool) -> Result<(), String> {
@@ -629,8 +643,8 @@ fn plans(loaded: &Loaded, located: &[Located], args: &Args) -> Result<Plans, Str
     let fixes = path_fixes(loaded, located);
     let template = template(loaded, &fixes)?;
     let packs = pack_plans(loaded);
-    let packs_pending = packs.iter().any(|p| matches!(p.doing, PackDo::Install));
-    let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, packs_pending)).collect();
+    let pending: Vec<String> = packs.iter().filter(|p| matches!(p.doing, PackDo::Install)).map(|p| p.name.clone()).collect();
+    let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, &pending)).collect();
     let template_changes = import::changed(&template.plan, &template.docs);
     let inventories = inventory::pending(&found(located))?;
     Ok(Plans { template, fixes, template_changes, packs, repos, inventories })
@@ -701,7 +715,7 @@ fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Ve
     }
     // Judged again: the packs are on this machine now.
     for at in located {
-        let now = plan_repo(loaded, at, args.worktrees, false);
+        let now = plan_repo(loaded, at, args.worktrees, &[]);
         println!("== {}", now.path);
         let done = carry_out(&now, at, &loaded.manifest.org, args.worktrees).and_then(|()| claim(&now, at));
         if let Err(why) = done {

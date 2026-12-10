@@ -360,7 +360,7 @@ impl Apply<'_> {
         let removed = self.run("uninstall", &plan, Lock::new(VERSION, lock.mode), &[], lock.mode)?;
         if removed && purge && !self.dry_run {
             let _ = std::fs::remove_file(self.ctx.local_profile_path());
-            for part in ["evidence", "effective", "certified", "tools.json"] {
+            for part in ["evidence", "effective", "certified", "tools.json", "profile.sha256"] {
                 let path = self.ctx.repo_state().join(part);
                 let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
             }
