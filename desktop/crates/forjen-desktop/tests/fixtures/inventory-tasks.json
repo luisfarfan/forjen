@@ -1,0 +1,139 @@
+{
+  "schema": 1,
+  "forjen": "0.9.0",
+  "root": "/work/acme",
+  "repos": [
+    {
+      "path": "search",
+      "tasks": [
+        {
+          "runner": "npm",
+          "name": "build",
+          "file": "package.json",
+          "shape": "command",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "ci",
+          "file": "package.json",
+          "shape": "pipeline",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "lint",
+          "file": "package.json",
+          "shape": "command",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "test",
+          "file": "package.json",
+          "shape": "command",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "test:e2e",
+          "file": "package.json",
+          "shape": "command",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "test:e2e:headed",
+          "file": "package.json",
+          "shape": "command",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "gen",
+          "file": "package.json",
+          "shape": "pipeline",
+          "dynamic": false,
+          "declared": [
+            "tsx"
+          ]
+        },
+        {
+          "runner": "npm",
+          "name": "run-any",
+          "file": "package.json",
+          "shape": "wrapper",
+          "dynamic": true,
+          "declared": []
+        },
+        {
+          "runner": "npm",
+          "name": "t",
+          "file": "package.json",
+          "shape": "alias",
+          "dynamic": false,
+          "declared": []
+        }
+      ],
+      "suites": [
+        {
+          "name": "npm:test",
+          "cwd": "",
+          "identity": "vitest run"
+        },
+        {
+          "name": "npm:test:e2e",
+          "cwd": "",
+          "identity": "playwright test"
+        },
+        {
+          "name": "npm:test:e2e:headed",
+          "cwd": "",
+          "identity": "playwright test"
+        }
+      ]
+    },
+    {
+      "path": "api",
+      "tasks": [
+        {
+          "runner": "mise",
+          "name": "test",
+          "file": "mise.toml",
+          "dynamic": false,
+          "declared": []
+        },
+        {
+          "runner": "mise",
+          "name": "deploy",
+          "file": "mise.toml",
+          "dynamic": false,
+          "declared": []
+        }
+      ],
+      "suites": [
+        {
+          "name": "mise:test",
+          "cwd": "",
+          "identity": ""
+        },
+        {
+          "name": "pack:rust:test",
+          "cwd": "",
+          "identity": ""
+        }
+      ]
+    },
+    {
+      "path": "scratch",
+      "tasks": [],
+      "suites": []
+    }
+  ]
+}

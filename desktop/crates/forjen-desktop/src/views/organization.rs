@@ -21,13 +21,13 @@ use crate::state::org as reads;
 use crate::ui::{self, Tone};
 
 /// Rows of a repository table shown before it scrolls; the rows themselves are drawn only when in view.
-const ROWS_IN_VIEW: usize = 12;
+pub(super) const ROWS_IN_VIEW: usize = 12;
 /// Cards of varying height (a plan's repositories, conflicts, experiments) are drawn up to this many; the
 /// rest are counted, with the command that lists them all.
-const CARDS_SHOWN: usize = 50;
+pub(super) const CARDS_SHOWN: usize = 50;
 
 /// What is not drawn of `total`, and where to read it all.
-fn more(total: usize, command: &str, cx: &App) -> Option<Div> {
+pub(super) fn more(total: usize, command: &str, cx: &App) -> Option<Div> {
     (total > CARDS_SHOWN).then(|| ui::muted(format!("{} more not shown here: `{command}` lists them all.", total - CARDS_SHOWN), cx))
 }
 /// Runs of a bottleneck's evidence offered to open.
@@ -150,13 +150,16 @@ fn harness(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
                         .outline()
                         .icon(IconName::Folder)
                         .loading(docs.discovery.is_loading())
-                        .on_click(move |_, _, cx| h_disc.update(cx, |_, cx| reads::pick_workspace(cx))),
+                        .on_click(move |_, _, cx| h_disc.update(cx, |_, cx| reads::pick_workspace(&[OrgDoc::Discovery], cx))),
                 )
                 .child(ui::caption("`forjen harness discover ROOT`: each repository's identity and agent files; nothing is run.", cx)),
         )
+        .children(hub.org.workspace.as_ref().map(|w| ui::mono_muted(format!("workspace {}", w.display()), cx)))
         .when(!matches!(docs.discovery, forjen_desktop_core::source::Source::Idle), |this| {
             this.child(ui::source(&docs.discovery, cx, |d| discovery(entity, d, cx).into_any_element()))
         })
+        .child(super::workspace::checkouts(entity, hub, cx))
+        .child(super::workspace::inventory(entity, hub, cx))
 }
 
 fn state_tone(state: forjen_contract::harness::HarnessState) -> (Tone, &'static str) {
@@ -209,7 +212,7 @@ fn conflict(c: &Conflict, cx: &App) -> impl IntoElement {
 }
 
 /// The height of one row of a repository table.
-fn row_height(cx: &App) -> Pixels {
+pub(super) fn row_height(cx: &App) -> Pixels {
     let t = cx.prism().tokens();
     px(t.geometry.control_md + t.spacing.xs)
 }

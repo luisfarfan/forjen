@@ -31,7 +31,7 @@ pub struct RepoInventory {
     pub policies: Vec<Source>,
     /// The repository has more files than are read (20 000, five directories down): what is above was
     /// found among the first in name order and may be incomplete.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
 
@@ -287,4 +287,17 @@ pub struct SuiteReading {
     /// (`--headed`, `--ui`, `--reporter`, `-v`); configuration, projects, filters and environment kept.
     /// Suites with one identity are variants of one suite. Empty when no test command was read.
     pub identity: String,
+}
+
+#[cfg(test)]
+mod tests {
+    /// A document reads back as it is printed: `truncated` is left out when false.
+    #[test]
+    fn an_inventory_that_was_not_truncated_reads_back() {
+        let inventory = super::RepoInventory { schema: crate::SCHEMA, id: "git:x".into(), ..Default::default() };
+        let text = serde_json::to_string(&inventory).unwrap();
+        assert!(!text.contains("truncated"), "{text}");
+        let back: super::RepoInventory = serde_json::from_str(&text).expect("it reads back");
+        assert_eq!(back, inventory);
+    }
 }

@@ -247,8 +247,7 @@
         "suites",
         "ci",
         "services",
-        "policies",
-        "truncated"
+        "policies"
       ],
       "type": "object"
     },

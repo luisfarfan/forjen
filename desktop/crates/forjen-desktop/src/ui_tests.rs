@@ -588,6 +588,50 @@ fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn a_workspace_s_checkouts_and_inventory_are_read_only_when_asked(cx: &mut TestAppContext) {
+    use forjen_desktop_core::request::Request as R;
+    let root = || std::path::PathBuf::from("/work/acme");
+    let (checkouts, inventory, tasks) = (
+        for_org("acme", R::HarnessCheckouts { root: root() }),
+        for_org("acme", R::HarnessInventory { root: root() }),
+        for_org("acme", R::HarnessInventoryTasks { root: root() }),
+    );
+    let schemas = format!(
+        "{}feature-list\nharness-report\nharness-discovery\ncheckout-report\ninventory-report\ninventory-tasks\n",
+        include_str!("../tests/fixtures/schema.txt")
+    );
+    let recording = recorded_org(false)
+        .answer("schema", 0, &schemas)
+        .answer(&checkouts, 0, include_str!("../tests/fixtures/checkouts.json"))
+        .answer(&inventory, 126, include_str!("../tests/fixtures/inventory.json"))
+        .answer(&tasks, 0, include_str!("../tests/fixtures/inventory-tasks.json"));
+    let gateway = Arc::new(recording);
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    navigate(cx, &o, Module::Organization);
+    assert!(has(cx, &o, "org-checkouts") && has(cx, &o, "org-inventory"));
+    assert_eq!((gateway.asked(&checkouts), gateway.asked(&inventory), gateway.asked(&tasks)), (0, 0, 0), "nothing read before it is asked");
+
+    o.hub.update(cx, |hub, _| hub.org.choose_workspace(root()));
+    click(cx, &o, "org-checkouts");
+    click(cx, &o, "org-inventory");
+    assert_eq!((gateway.asked(&checkouts), gateway.asked(&inventory), gateway.asked(&tasks)), (1, 1, 1), "one call per document, for acme");
+    o.hub.read_with(cx, |hub, _| {
+        let report = hub.org.docs.checkouts.value().expect("acme's checkouts");
+        assert_eq!(forjen_desktop_core::workspace::checkout_count(&report.repos), 4);
+        assert!(hub.org.docs.inventory.value().is_some(), "exit 126 still carries the inventory");
+    });
+    o.hub.read_with(cx, |hub, _| {
+        let (report, tasks) = (hub.org.docs.inventory.value().expect("read"), hub.org.docs.inventory_tasks.value());
+        let totals = forjen_desktop_core::workspace::totals(report, tasks);
+        assert_eq!((totals.tasks, totals.unknown_tools, totals.suites), (11, 2, 4), "variants grouped by the identities read beside it");
+    });
+
+    o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "beta", cx));
+    cx.run_until_parked();
+    o.hub.read_with(cx, |hub, _| assert!(hub.org.docs.inventory.value().is_none() && hub.org.workspace.is_none(), "nothing of acme's is kept"));
+}
+
+#[gpui_kit::test]
 fn a_forjen_without_bottlenecks_says_so(cx: &mut TestAppContext) {
     use forjen_desktop_core::org::OrgView;
     let o = open_shared(cx, Arc::new(recorded_org(false)), seed_orgs);

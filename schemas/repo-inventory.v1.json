@@ -352,8 +352,7 @@
     "suites",
     "ci",
     "services",
-    "policies",
-    "truncated"
+    "policies"
   ],
   "title": "RepoInventory",
   "type": "object"

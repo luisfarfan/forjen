@@ -1,0 +1,350 @@
+{
+  "schema": 1,
+  "forjen": "0.9.0",
+  "root": "/work/acme",
+  "repos": [
+    {
+      "path": "search",
+      "state": "found",
+      "problems": [],
+      "record": "changed",
+      "verified": [
+        "npm:test",
+        "npm:test:e2e:headed",
+        "npm:lint"
+      ],
+      "inventory": {
+        "schema": 1,
+        "id": "git:e0effd7472f0743d1a960345f65f010082133820",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sources": [
+          {
+            "path": "package.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ],
+        "stacks": [
+          {
+            "name": "node",
+            "markers": [
+              "package.json"
+            ]
+          }
+        ],
+        "package_managers": [
+          {
+            "name": "npm",
+            "stack": "node",
+            "lockfile": "package-lock.json"
+          }
+        ],
+        "workspaces": [],
+        "tasks": [
+          {
+            "runner": "npm",
+            "name": "build",
+            "file": "package.json",
+            "run": "ng build",
+            "invocation": "npm run build",
+            "tools": [
+              "ng"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "npm",
+            "name": "ci",
+            "file": "package.json",
+            "run": "npm run lint && npm run test",
+            "invocation": "npm run ci",
+            "tools": [],
+            "refs": [
+              "npm:lint",
+              "npm:test"
+            ],
+            "unknown": [],
+            "state": "discovered"
+          },
+          {
+            "runner": "npm",
+            "name": "lint",
+            "file": "package.json",
+            "run": "eslint .",
+            "invocation": "npm run lint",
+            "tools": [
+              "eslint"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "npm",
+            "name": "test",
+            "file": "package.json",
+            "run": "vitest run",
+            "invocation": "npm run test",
+            "tools": [
+              "vitest"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "npm",
+            "name": "test:e2e",
+            "file": "package.json",
+            "run": "playwright test",
+            "invocation": "npm run test:e2e",
+            "tools": [
+              "playwright"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "npm",
+            "name": "test:e2e:headed",
+            "file": "package.json",
+            "run": "playwright test --headed",
+            "invocation": "npm run test:e2e:headed",
+            "tools": [
+              "playwright"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "npm",
+            "name": "gen",
+            "file": "package.json",
+            "run": "tsx scripts/gen.ts && weirdtool --go",
+            "invocation": "npm run gen",
+            "tools": [],
+            "refs": [],
+            "unknown": [
+              "weirdtool"
+            ],
+            "state": "unknown",
+            "hint": "no stack declares weirdtool: add a stack to the organization's pack (stacks/<name>.toml) with [[tool]] name = \"weirdtool\", or declare it in a manifest of the repository"
+          },
+          {
+            "runner": "npm",
+            "name": "run-any",
+            "file": "package.json",
+            "run": "sh -c \"$CMD\"",
+            "invocation": "npm run run-any",
+            "tools": [],
+            "refs": [],
+            "unknown": [],
+            "state": "discovered"
+          },
+          {
+            "runner": "npm",
+            "name": "t",
+            "file": "package.json",
+            "run": "npm run test",
+            "invocation": "npm run t",
+            "tools": [],
+            "refs": [
+              "npm:test"
+            ],
+            "unknown": [],
+            "state": "discovered"
+          }
+        ],
+        "suites": [
+          {
+            "name": "npm:test",
+            "run": "npm run test",
+            "tools": [
+              "vitest"
+            ],
+            "state": "resolved"
+          },
+          {
+            "name": "npm:test:e2e",
+            "run": "npm run test:e2e",
+            "tools": [
+              "playwright"
+            ],
+            "state": "resolved"
+          },
+          {
+            "name": "npm:test:e2e:headed",
+            "run": "npm run test:e2e:headed",
+            "tools": [
+              "playwright"
+            ],
+            "state": "resolved"
+          }
+        ],
+        "ci": {
+          "systems": [
+            "github-actions"
+          ],
+          "pipelines": [
+            {
+              "path": ".github/workflows/ci.yml",
+              "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "verifying_jobs": 2,
+          "deploying_jobs": 0,
+          "unknown": 0
+        },
+        "services": [],
+        "policies": []
+      }
+    },
+    {
+      "path": "api",
+      "state": "found",
+      "problems": [],
+      "record": "new",
+      "verified": [],
+      "inventory": {
+        "schema": 1,
+        "id": "git:67c11d834ccfe06dc426293d418bba90a7d5cbf6",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sources": [
+          {
+            "path": "package.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ],
+        "stacks": [
+          {
+            "name": "rust",
+            "markers": [
+              "package.json"
+            ]
+          }
+        ],
+        "package_managers": [
+          {
+            "name": "npm",
+            "stack": "node",
+            "lockfile": "package-lock.json"
+          }
+        ],
+        "workspaces": [],
+        "tasks": [
+          {
+            "runner": "mise",
+            "name": "test",
+            "file": "mise.toml",
+            "run": "cargo test --workspace",
+            "invocation": "mise run test",
+            "tools": [
+              "cargo"
+            ],
+            "refs": [],
+            "unknown": [],
+            "state": "resolved"
+          },
+          {
+            "runner": "mise",
+            "name": "deploy",
+            "file": "mise.toml",
+            "run": "./deploy.sh && kubectl apply -f k8s",
+            "invocation": "mise run deploy",
+            "tools": [],
+            "refs": [],
+            "unknown": [
+              "kubectl"
+            ],
+            "state": "unknown",
+            "hint": "no stack declares kubectl: add it to the organization's pack, or declare it in mise.toml [tools]"
+          }
+        ],
+        "suites": [
+          {
+            "name": "mise:test",
+            "run": "mise run test",
+            "tools": [
+              "cargo"
+            ],
+            "state": "resolved"
+          },
+          {
+            "name": "pack:rust:test",
+            "run": "cargo test --workspace",
+            "tools": [
+              "cargo"
+            ],
+            "state": "resolved"
+          }
+        ],
+        "ci": {
+          "systems": [
+            "github-actions"
+          ],
+          "pipelines": [
+            {
+              "path": ".github/workflows/ci.yml",
+              "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "verifying_jobs": 2,
+          "deploying_jobs": 0,
+          "unknown": 0
+        },
+        "services": [],
+        "policies": []
+      }
+    },
+    {
+      "path": "scratch",
+      "state": "unable",
+      "problems": [
+        "scratch: not a git repository with commits: no identity"
+      ],
+      "record": "unrecorded",
+      "verified": [],
+      "inventory": {
+        "schema": 1,
+        "id": "",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "sources": [
+          {
+            "path": "package.json",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ],
+        "stacks": [],
+        "package_managers": [
+          {
+            "name": "npm",
+            "stack": "node",
+            "lockfile": "package-lock.json"
+          }
+        ],
+        "workspaces": [],
+        "tasks": [],
+        "suites": [],
+        "ci": {
+          "systems": [
+            "github-actions"
+          ],
+          "pipelines": [
+            {
+              "path": ".github/workflows/ci.yml",
+              "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "verifying_jobs": 2,
+          "deploying_jobs": 0,
+          "unknown": 0
+        },
+        "services": [],
+        "policies": []
+      }
+    }
+  ]
+}
