@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "forjen-contract",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-desktop-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "forjen-contract",
  "getrandom 0.4.4",

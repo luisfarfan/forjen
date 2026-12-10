@@ -293,6 +293,20 @@ pub enum Request {
         file: PathBuf,
         since_days: u32,
     },
+    // 0.6.0 contracts: asked only when the binary lists their schemas.
+    /// How verification is spent, from a plan to an integrated change (`flow-report`).
+    LabFlow {
+        since_days: u32,
+    },
+    /// Delivery measured from a repository's history (`velocity-report`).
+    LabVelocity {
+        repo: PathBuf,
+        since_days: u32,
+    },
+    /// What a repository's CI/CD declares, read without running it (`pipeline-map`).
+    PipelineDiscover {
+        repo: PathBuf,
+    },
 }
 
 /// Limits per kind of answer: a snapshot is small, a history can be large.
@@ -332,7 +346,10 @@ impl Request {
             | Request::LabPropose { .. }
             | Request::LabEvaluate(_)
             | Request::LabPublish { .. }
-            | Request::LabExperiment { .. } => self.lab_argv(),
+            | Request::LabExperiment { .. }
+            | Request::LabFlow { .. }
+            | Request::LabVelocity { .. }
+            | Request::PipelineDiscover { .. } => self.lab_argv(),
             Request::PackCatalog
             | Request::PackHistory(_)
             | Request::PackRollback { .. }
@@ -423,6 +440,12 @@ impl Request {
             Request::LabExperiment { file, since_days } => {
                 [words(&["lab", "experiment"]), vec![absolute(file)?], words(&["--json", "--since-days"]), vec![since_days.to_string()]].concat()
             }
+            Request::LabFlow { since_days } => [words(&["lab", "flow", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
+            // The repository is the positional directory: `-C` does not move what these commands read.
+            Request::LabVelocity { repo, since_days } => {
+                [words(&["lab", "velocity"]), vec![absolute(repo)?], words(&["--json", "--since-days"]), vec![since_days.to_string()]].concat()
+            }
+            Request::PipelineDiscover { repo } => [words(&["pipeline", "discover"]), vec![absolute(repo)?], words(&["--json"])].concat(),
             _ => return Err("not a lab request".into()),
         })
     }
@@ -532,6 +555,8 @@ impl Request {
         match self {
             Request::Verify { .. } | Request::Mutate { .. } | Request::LabEvaluate(_) => Duration::from_secs(3 * 3600),
             Request::LabOpportunities { .. } | Request::LabExperiment { .. } | Request::FleetApply { .. } => Duration::from_secs(300),
+            Request::LabFlow { .. } | Request::LabVelocity { .. } => Duration::from_secs(300),
+            Request::PipelineDiscover { .. } => Duration::from_secs(120),
             Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => Duration::from_secs(300),
             Request::Init { .. } | Request::Rollback { .. } => Duration::from_secs(120),
             Request::FleetStatus { .. } | Request::Doctor { .. } => Duration::from_secs(120),
@@ -544,6 +569,7 @@ impl Request {
         match self {
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
             Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
+            Request::LabFlow { .. } | Request::PipelineDiscover { .. } => LARGE,
             _ => SMALL,
         }
     }
@@ -639,5 +665,16 @@ mod tests {
         assert!(Request::LabPublish { id: "p1".into(), to: Some("rel".into()) }.argv().is_err());
         assert_eq!(Request::PackHistory("team".into()).argv().unwrap(), ["pack", "history", "team", "--json"]);
         assert!(Request::PackRollback { pack: "../x".into(), to: None }.argv().is_err());
+    }
+
+    #[test]
+    fn flow_velocity_and_pipelines_are_reads_of_an_absolute_repository() {
+        assert_eq!(Request::LabFlow { since_days: 30 }.argv().unwrap(), ["lab", "flow", "--json", "--since-days", "30"]);
+        let velocity = Request::LabVelocity { repo: "/r".into(), since_days: 14 };
+        assert_eq!(velocity.argv().unwrap(), ["lab", "velocity", "/r", "--json", "--since-days", "14"]);
+        assert_eq!(Request::PipelineDiscover { repo: "/r".into() }.argv().unwrap(), ["pipeline", "discover", "/r", "--json"]);
+        assert!(Request::LabVelocity { repo: "rel".into(), since_days: 1 }.argv().is_err());
+        assert!(Request::PipelineDiscover { repo: "--json".into() }.argv().is_err());
+        assert!(!velocity.writes() && !Request::LabFlow { since_days: 1 }.writes());
     }
 }

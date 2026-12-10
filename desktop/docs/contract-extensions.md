@@ -38,6 +38,15 @@ disk, cleanup and reuse (`temp_dirs`, `resource_disk_mb`, `resource_tmpfs_mb`, `
 --dry-run`, `lab proposals ID --json`. Runs posted by CI (`external-run`, `runs observe`) arrive in the
 run list as observed runs: the desktop offers no queue action on them.
 
+## Read by the desktop from 0.6.0
+
+`flow-report` (`lab flow --json --since-days N`, Verification Flow), `velocity-report` (`lab velocity DIR
+--json --since-days N`, Delivery) and `pipeline-map` (`pipeline discover DIR --json`, Pipelines), as the
+contract's own closed types. Each is asked only when the binary lists its schema; an older one gets the
+screen's "needs 0.6" badge and a banner saying so. The desktop passes no `--release-tags` (deployment
+frequency is then absent, with FORJEN's reason) and no `--parallel` (no scenarios): both are a person's
+choice that the screens do not offer yet.
+
 ## Still pending
 
 | # | Extension | Today | Why it waits |

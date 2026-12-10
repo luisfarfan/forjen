@@ -401,17 +401,12 @@ fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) 
     });
     // The evaluated proposal waits for a person: there is no button that reviews or approves it.
     navigate(cx, &o, Module::Evolution);
-    let has = |cx: &mut TestAppContext, id: &str| {
-        let id = gpui_kit::SharedString::from(id.to_owned());
-        cx.update_window(o.window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.try_find(id.clone()).is_some()
-        })
-        .unwrap()
-    };
-    assert!(has(cx, "evaluate-p-draft"), "a draft is evaluated from here, after confirmation");
-    assert!(!has(cx, "publish-p-eval") && !has(cx, "review-p-eval") && !has(cx, "approve-p-eval"), "nothing here reviews or publishes it");
-    assert!(has(cx, "terminal-p-eval"), "the review is handed to a terminal");
+    assert!(has(cx, &o, "evaluate-p-draft"), "a draft is evaluated from here, after confirmation");
+    assert!(
+        !has(cx, &o, "publish-p-eval") && !has(cx, &o, "review-p-eval") && !has(cx, &o, "approve-p-eval"),
+        "nothing here reviews or publishes it"
+    );
+    assert!(has(cx, &o, "terminal-p-eval"), "the review is handed to a terminal");
 
     click(cx, &o, "evaluate-p-draft");
     assert!(dialog_open(cx, &o), "evaluating starts work: it is confirmed first");
@@ -421,8 +416,81 @@ fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) 
     // A rollback is offered only to a version kept whole and not installed.
     o.hub.update(cx, |hub, cx| hub.select_pack("house".into(), cx));
     navigate(cx, &o, Module::Governance);
-    assert!(has(cx, "rollback-house-1.0.0"));
-    assert!(!has(cx, "rollback-house-1.1.0"), "the installed version is not offered");
+    assert!(has(cx, &o, "rollback-house-1.0.0"));
+    assert!(!has(cx, &o, "rollback-house-1.1.0"), "the installed version is not offered");
+}
+
+/// A project the recorded documents describe (no such directory is read: the answers are recorded).
+const DEMO: &str = "/work/demo-api";
+
+/// What a FORJEN 0.7.1 answers for Flow, Delivery and Pipelines. The flow is made up (no real records);
+/// the velocity and the pipeline map are what the real binary wrote for a demo repository.
+fn recorded_flow() -> Recording {
+    use forjen_desktop_core::request::Request as R;
+    let schemas = format!("{}feature-list\nlab-report\nflow-report\nvelocity-report\npipeline-map\n", include_str!("../tests/fixtures/schema.txt"));
+    recorded_041()
+        .answer("schema", 0, &schemas)
+        .answer(&args(&R::LabFlow { since_days: 30 }), 0, include_str!("../tests/fixtures/flow.json"))
+        .answer(&args(&R::LabVelocity { repo: DEMO.into(), since_days: 30 }), 0, include_str!("../tests/fixtures/velocity.json"))
+        .answer(&args(&R::PipelineDiscover { repo: DEMO.into() }), 0, include_str!("../tests/fixtures/pipeline.json"))
+}
+
+fn has(cx: &mut TestAppContext, o: &Opened, id: &str) -> bool {
+    let id = gpui_kit::SharedString::from(id.to_owned());
+    cx.update_window(o.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id.clone()).is_some()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn flow_delivery_and_pipelines_show_what_forjen_measured_and_what_it_did_not(cx: &mut TestAppContext) {
+    use forjen_desktop_core::request::Request as R;
+    let gateway = Arc::new(recorded_flow());
+    let o = open_shared(cx, gateway.clone(), |_| {});
+    let (velocity, pipelines) = (args(&R::LabVelocity { repo: DEMO.into(), since_days: 30 }), args(&R::PipelineDiscover { repo: DEMO.into() }));
+    navigate(cx, &o, Module::Flow);
+    navigate(cx, &o, Module::Delivery);
+    navigate(cx, &o, Module::Pipelines);
+    assert_eq!((gateway.asked(&velocity), gateway.asked(&pipelines)), (0, 0), "read per project: nothing before one is open");
+
+    o.hub.update(cx, |hub, _| hub.selected_project = Some(DEMO.into()));
+    navigate(cx, &o, Module::Delivery);
+    assert!(has(cx, &o, "d-read"), "Delivery drew the project open");
+    navigate(cx, &o, Module::Pipelines);
+    assert!(has(cx, &o, "p-read"), "Pipelines drew the project open");
+    navigate(cx, &o, Module::Delivery);
+    assert_eq!((gateway.asked(&velocity), gateway.asked(&pipelines)), (1, 1), "each read once, not on every visit");
+    click(cx, &o, "d-read");
+    cx.run_until_parked();
+    assert_eq!(gateway.asked(&velocity), 2, "and again when asked");
+
+    o.hub.read_with(cx, |hub, _| {
+        let flow = hub.lab.flow.value().expect("the flow was read");
+        assert_eq!((flow.totals.executions, flow.totals.supervised), (15, 40), "gates and supervised runs, apart");
+        let repo = hub.repos.get(std::path::Path::new(DEMO)).expect("the project was read");
+        let measures = &repo.velocity.value().expect("its delivery").measures;
+        let recovery = measures.iter().find(|m| m.name == "recovery-time").expect("listed");
+        assert_eq!(forjen_desktop_core::delivery::figure(recovery), None, "absent stays absent, with its reason: {}", recovery.basis);
+        let lead = measures.iter().find(|m| m.name == "lead-time").expect("listed");
+        assert_eq!(forjen_desktop_core::delivery::figure(lead).as_deref(), Some("48 hours"), "a measured one is shown");
+        let map = repo.pipelines.value().expect("its pipelines");
+        assert_eq!((map.repos[0].summary.jobs, map.repos[0].summary.unknown), (3, 2));
+    });
+    navigate(cx, &o, Module::Flow);
+    assert!(has(cx, &o, "flow-read"), "Flow drew its report");
+}
+
+#[gpui_kit::test]
+fn a_forjen_before_060_says_flow_is_not_offered(cx: &mut TestAppContext) {
+    let o = open(cx, recorded_lab());
+    navigate(cx, &o, Module::Flow);
+    o.hub.read_with(cx, |hub, _| {
+        let problem = hub.lab.flow.problem().expect("said, not hidden");
+        assert!(matches!(problem, forjen_desktop_core::source::Problem::Unsupported { .. }), "{problem:?}");
+        assert!(problem.message().contains("0.6.0"), "{}", problem.message());
+    });
 }
 
 #[gpui_kit::test]

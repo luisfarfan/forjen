@@ -70,14 +70,17 @@ later; CI runs them against the `forjen` of the same commit and against 0.4.0 bu
 | Agents | requesters from the history; models, tokens, tools from the lab | `runs list`, `lab analyze` |
 | Skills | the packs of the machine and their skills, use in the period, opportunities per pack, a proposal drafted from one | `pack list`, `lab analyze`, `lab opportunities`, `lab propose` |
 | Governance | per pack: versions, consumers in the fleet, rollback to a version kept; fleet state, distribution preview and apply; pack lint, approvals, rule changes | `pack history`, `pack rollback`, `fleet status`, `fleet apply --dry-run`, `fleet apply`, `pack lint`, `trust` |
+| Pipelines | per project: pipelines and their triggers, jobs and the order between them, steps by what they do, references not resolved and why; read from the files, nothing run | `pipeline discover` (0.6.0) |
 | Performance Lab | groups by any grouping ranked by waiting, running, failures or memory; too few runs marked; daily trend; temporary resources, cleanup, reuse; agents, REIN and CI correlated; critical paths; experiments with insufficient evidence said | `lab perf`, `lab analyze`, `lab experiment`, `runs list` |
 | Skill Evolution | proposals with their changes; evaluate and publish after confirmation; the review handed to a person at a terminal; SkillLens and SkillOpt-Sleep through `lab extend` | `lab proposals`, `lab evaluate`, `lab publish` |
+| Verification Flow | where the planner's gates go and why each ran; supervised and CI runs counted apart, never added; proofs made again (measured or not proven); each change traced to its first unknown link; scenarios when FORJEN gives them | `lab flow` (0.6.0) |
+| Delivery | per project: lead time, throughput, releases, change failure, recovery, verification and tokens per change, each with its basis; a measure without evidence absent with its reason, never 0 | `lab velocity` (0.6.0) |
 | Settings | binary, remotes, manifest, cadence, theme; diagnostics (`doctor`, features offered); this session's operations; unanswered, reconciled and interrupted operations | local settings, `doctor --json` |
 
 What FORJEN does not offer yet is shown as such, on a dashed card naming what is missing; see
 [docs/contract-extensions.md](docs/contract-extensions.md).
 
-Keys: ⌘K search screens, projects, runs, packs, skills, proposals and machines, ⌘1–⌘9 screens, ⌘R read again, ⌘B sidebar, ⇧⌘L theme, ⌘, settings, Esc
+Keys: ⌘K search screens, projects, runs, packs, skills, proposals and machines, ⌘1–⌘9 the first nine screens, ⌘R read again, ⌘B sidebar, ⇧⌘L theme, ⌘, settings, Esc
 closes the detail (Ctrl on Linux).
 
 See [docs/architecture.md](docs/architecture.md) and [docs/evidence.md](docs/evidence.md).

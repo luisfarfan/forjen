@@ -1,11 +1,14 @@
-//! What the desktop reads from FORJEN, in the shapes the screens use. The repository and quality reports
-//! are the contract's own types (`forjen_contract::report`); runs and machines are read through a
+//! What the desktop reads from FORJEN, in the shapes the screens use. The repository and quality reports,
+//! the flow, velocity and pipeline documents are the contract's own types (closed: a new field comes in
+//! a new document, docs/contracts.md); runs and machines are read through a
 //! tolerant projection so that a newer state never stops the history from showing.
 
 pub mod lab;
 pub mod run;
 pub mod snapshot;
 
+pub use forjen_contract::flow::{FlowReport, VelocityReport};
+pub use forjen_contract::pipeline::PipelineMap;
 pub use forjen_contract::report::{CheckReport, VerifyReport};
 
 /// `forjen trust --json`: whether the repository's commands are approved. Approves nothing.

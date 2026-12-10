@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "forjen": "0.7.1",
+  "repo": "demo-api",
+  "branch": "main",
+  "since": 1794283446.804428,
+  "until": 1796875446.804428,
+  "measures": [
+    {
+      "name": "lead-time",
+      "unit": "hours",
+      "value": 48.0,
+      "p50": 48.0,
+      "p90": 48.0,
+      "count": 1,
+      "basis": "first-parent history: from the earliest commit a merge brought to the merge; 1 commit(s) made on the branch itself left out (git records when a commit was made, not when it was pushed)"
+    },
+    {
+      "name": "throughput",
+      "unit": "changes per week",
+      "value": 0.5,
+      "count": 2,
+      "basis": "changes landed on the branch (reverts of landed changes left out)"
+    },
+    {
+      "name": "deployment-frequency",
+      "unit": "releases per week",
+      "count": 0,
+      "basis": "no release tags named (`--release-tags GLOB`); a deployment FORJEN cannot see is not counted"
+    },
+    {
+      "name": "change-failure-rate",
+      "unit": "percent",
+      "value": 0.0,
+      "count": 0,
+      "basis": "reverts of a change that had landed, per change landed (0 revert(s) of commits that never landed are not failures): a failure fixed forward, or an incident with no revert, is not seen"
+    },
+    {
+      "name": "recovery-time",
+      "unit": "hours",
+      "count": 0,
+      "basis": "no revert of a landed change in the window: incidents and their repair are not recorded anywhere FORJEN reads"
+    },
+    {
+      "name": "verification-minutes-per-change",
+      "unit": "minutes",
+      "count": 0,
+      "basis": "no verification recorded for this repository (`forjen lab ingest --source rein`)"
+    },
+    {
+      "name": "tokens-per-change",
+      "unit": "tokens",
+      "count": 0,
+      "basis": "no agent session of this repository in the lab (`forjen lab ingest`)"
+    }
+  ]
+}
