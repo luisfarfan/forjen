@@ -4,11 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-10
 
 Native harness convergence: an organization's `forjen harness update` keeps the repositories it adopted
 in step with `fleet.toml` on its own, so an adopter needs no script of its own to write their profiles.
-No document changes shape.
+No document changes shape: the 56 schemas are 0.9.0's, frozen again in `schemas/baseline/0.10.0/`.
 
 ### Fixed
 

@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "Measure": {
+      "additionalProperties": false,
+      "description": "One measure: a value with its basis, or absent with the reason. Never zero for \"unknown\".",
+      "properties": {
+        "basis": {
+          "description": "What it is read from, or why it is absent.",
+          "type": "string"
+        },
+        "count": {
+          "description": "How many observations it rests on.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "`lead-time`, `deployment-frequency`, `change-failure-rate`, `recovery-time`, `throughput`,\n`verification-seconds-per-change`, `tokens-per-change`.",
+          "type": "string"
+        },
+        "p50": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "p90": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "description": "The unit of `value` and of the quantiles.",
+          "type": "string"
+        },
+        "value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "unit",
+        "count",
+        "basis"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab velocity --json`: delivery measured from a repository's history and the lab's records.",
+  "properties": {
+    "branch": {
+      "description": "The branch read (its first-parent history).",
+      "type": "string"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "measures": {
+      "items": {
+        "$ref": "#/$defs/Measure"
+      },
+      "type": "array"
+    },
+    "repo": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "since": {
+      "format": "double",
+      "type": "number"
+    },
+    "until": {
+      "format": "double",
+      "type": "number"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "repo",
+    "branch",
+    "since",
+    "until",
+    "measures"
+  ],
+  "title": "VelocityReport",
+  "type": "object"
+}
