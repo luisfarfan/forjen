@@ -77,7 +77,8 @@ fn slot(value: &Value) -> Option<GateSlot> {
         seconds: number(value, "elapsedMs") / 1000.0,
         cached: value.get("cached").and_then(Value::as_bool).unwrap_or(false),
         outcome: if outcome.is_empty() { "unknown".into() } else { identifier(&outcome) },
-        run: identifier(&text(value, "forjenRun")),
+        // REIN 3.2 keeps the execution runner's own id for the run as `runId` (`gate.execution`).
+        run: identifier(&text(value, "runId")),
     })
 }
 
@@ -233,6 +234,14 @@ mod tests {
         for absent in ["/home/someone", "tests/a.py", "abc", "all slots passed", "verification"] {
             assert!(!kept.contains(absent), "{absent} leaked into {kept}");
         }
+    }
+
+    #[test]
+    fn a_slot_keeps_the_runners_run_id() {
+        let line = r#"{"at":1800000002,"kind":"gate","repo":"api","slots":[{"slot":"test","elapsedMs":1000,"outcome":"ok","runId":"0193f0a2-7c1e"},{"slot":"lint","elapsedMs":0,"outcome":"ok"}],"tier":"task"}"#;
+        let gate = gate(line, &origin(LOCAL)).expect("a gate");
+        assert_eq!(gate.slots[0].run, "0193f0a2-7c1e");
+        assert_eq!(gate.slots[1].run, "", "a slot without a runner id has none");
     }
 
     #[test]

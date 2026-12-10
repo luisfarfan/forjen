@@ -30,6 +30,9 @@ over 0.7.1: no document, command or default changes.
   records as rolled back from is reported as `held` (not a failure, exit 0) and the installed pack stays;
   a new version of the source installs as before, and `forjen pack add <dir>` takes the held contents
   back on purpose. Before, the next `update` reinstalled the newer source and every repository followed.
+- `forjen lab ingest --source rein` reads a check's run id from `runId`, the name REIN 3.2 gives the
+  execution runner's id for a run. It read `forjenRun`, a name REIN never wrote, so no run of the engine
+  was ever recognized in REIN's log.
 - `forjen self rollback` goes back after an upgrade made with `scripts/install.sh`, which keeps every
   version but records no history: when `self/history.json` does not describe the version the link leads
   to, the newest older release (not a pre-release) kept beside it in the layout is the one restored.
