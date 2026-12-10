@@ -16,14 +16,6 @@ behaviour; the `schema` number of each document is the compatibility contract.
   tokens per change, each with its basis; a measure FORJEN could not take is shown absent with its reason,
   never 0. *Pipelines* (`pipeline discover`, per project): pipelines, triggers, jobs and their order, steps
   by what they do, and every reference not resolved. A FORJEN before 0.6.0 is told, not guessed around.
-
-## [0.7.2] - 2026-12-09
-
-Fixes to the life cycle of packs and of the binary, fleet commands about ten times faster, and the REIN
-run id read under the name REIN writes. Additive over 0.7.1: no document, command or default changes.
-
-### Added
-
 - `forjen lab bottlenecks [--since-days N] [--experiments DIR] [--json]`: where verification time went, by
   repository and check, ranked by hours weighted by confidence, in five kinds (`slow`, `waiting`,
   `failing`, `flaky`, `repeated`), each with the runs behind it and the experiments already written for
@@ -36,6 +28,11 @@ run id read under the name REIN writes. Additive over 0.7.1: no document, comman
 - The `forjen-improve` skill and `forjen guide improve` cover the engineering system too: rank with
   `lab bottlenecks`, find the owner, write the experiment first, build the candidate in its own worktree,
   read it with `lab experiment`, propose it in the owner's repository and record the decision.
+
+## [0.7.2] - 2026-12-09
+
+Fixes to the life cycle of packs and of the binary, fleet commands about ten times faster, and the REIN
+run id read under the name REIN writes. Additive over 0.7.1: no document, command or default changes.
 
 ### Changed
 
