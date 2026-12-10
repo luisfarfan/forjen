@@ -96,7 +96,7 @@ forjen harness update --dry-run
 forjen harness update --yes
 ```
 
-`update` refreshes the harness root's files, installs the organization's pack into its namespace, runs
+`update` refreshes the template files `init` wrote in the harness root (it does not create new ones), installs the organization's pack into its namespace unless the source is older than the installed version or reuses its version for other contents (that is reported and exits 1; go back with `forjen pack rollback`), runs
 `forjen init` in each fleet entry with an `adopt` that has no profile yet, and brings repositories that
 lag behind up to date. A repository that fails is reported and the others go on (exit 1): fix it and
 run `update` again; a rerun converges. Your own edits to a file FORJEN wrote are kept and reported. To

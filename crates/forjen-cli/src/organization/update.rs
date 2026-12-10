@@ -82,9 +82,11 @@ fn template(loaded: &Loaded, fixes: &[(String, String)]) -> Result<Template, Str
     let ours = |path: &str| lock.as_ref().is_some_and(|l| l.files.iter().any(|m| m.path == path));
     // A document that is there and that FORJEN does not own was handed to the person (an import edited it,
     // or it was theirs before): it is not refreshed. One FORJEN owns and a person edited is kept and said.
+    // `update` refreshes the templates `harness.lock` records; creating them is `init`'s job, so a root
+    // that `init` did not write (its pack built elsewhere and installed with `pack add`) gets none.
     let mut desired: Vec<Item> = scaffold::items(&named, &named.manifest.integrations)
         .into_iter()
-        .filter(|i| !docs.iter().any(|(d, _)| *d == i.path) && (ours(&i.path) || !loaded.base.join(&i.path).exists()))
+        .filter(|i| !docs.iter().any(|(d, _)| *d == i.path) && ours(&i.path))
         .collect();
     let except: BTreeSet<String> = desired.iter().map(|i| i.path.clone()).chain(docs.iter().map(|(d, _)| d.clone())).collect();
     desired.extend(import::carried(&loaded.base, lock.as_ref(), &except));
@@ -124,6 +126,9 @@ fn show_template(base: &Path, template: &Template, fixes: &[(String, String)]) {
 enum PackDo {
     Install,
     Current,
+    /// An older source, or other contents under the installed version: left uninstalled and said. It is a
+    /// person's to decide, so it counts as a problem (exit 1), but the repositories keep the installed pack.
+    Kept(String),
     Failed(String),
 }
 
@@ -164,13 +169,43 @@ fn pack_plans(loaded: &Loaded) -> Vec<PackPlan> {
             if !report::in_namespace(org, &manifest.name) {
                 return failed(format!("the pack {:?} is outside the namespace of {org} (its packs are named {org} or {org}-…)", manifest.name));
             }
-            let current = match pack::installed(&manifest.name) {
-                Ok(current) => pack::history::identity(&current) == pack::history::identity(&files),
-                Err(_) => false,
-            };
-            PackPlan { dir, name: manifest.name, version: manifest.version, doing: if current { PackDo::Current } else { PackDo::Install } }
+            let doing = judge_pack(&manifest.name, &manifest.version, &files);
+            PackPlan { dir, name: manifest.name, version: manifest.version, doing }
         })
         .collect()
+}
+
+/// The numeric `major.minor.patch` of a version; a pre-release or build suffix is ignored.
+fn core_version(version: &str) -> Option<[u64; 3]> {
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+    let found = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(found)
+}
+
+/// What installing this source would do, given what is installed. A source older than the installed
+/// version, or with the installed version and other contents, is never installed: going back is
+/// `forjen pack rollback`, and a version never names other contents.
+fn judge_pack(name: &str, version: &str, files: &std::collections::BTreeMap<String, String>) -> PackDo {
+    let Ok(current) = pack::installed(name) else {
+        return PackDo::Install;
+    };
+    if current.is_empty() || pack::history::identity(&current) == pack::history::identity(files) {
+        return if current.is_empty() { PackDo::Install } else { PackDo::Current };
+    }
+    let has = pack::history::version_of(&current);
+    let back = format!("to go back use `forjen pack rollback {name}`");
+    if has == version {
+        return PackDo::Kept(format!(
+            "is {version} with other contents than the installed {name} {has}: not installed; give the new contents a new version"
+        ));
+    }
+    match (core_version(version), core_version(&has)) {
+        (Some(source), Some(installed)) if source < installed => {
+            PackDo::Kept(format!("is {version}, the installed {name} is {has}: not installed; {back}"))
+        }
+        _ => PackDo::Install,
+    }
 }
 
 // --- the repositories --------------------------------------------------------------------------------------
@@ -363,6 +398,7 @@ impl Plans {
         for pack in &self.packs {
             match &pack.doing {
                 PackDo::Install => println!("  pack       install {} {} into the namespace of {}", pack.name, pack.version, loaded.manifest.org),
+                PackDo::Kept(why) => println!("  kept       packs/{}: {why}", pack.name),
                 PackDo::Failed(why) => println!("  failed     packs/{}: {why}", pack.name),
                 PackDo::Current => {}
             }
@@ -459,7 +495,7 @@ fn carry_out(now: &RepoPlan, at: &Located, org: &str, worktrees: bool) -> Result
 
 fn failed_pack(pack: &PackPlan) -> Option<String> {
     match &pack.doing {
-        PackDo::Failed(why) => Some(format!("packs/{}: {why}", pack.name)),
+        PackDo::Failed(why) | PackDo::Kept(why) => Some(format!("packs/{}: {why}", pack.name)),
         _ => None,
     }
 }

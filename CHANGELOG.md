@@ -13,6 +13,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
   says how many the filter left out. It lets an existing global lab move into an organization's namespace one
   repository at a time. Without `--repo` nothing changes. Feature `lab-export-repo`.
 
+### Fixed
+
+- `forjen harness update` no longer downgrades an organization's pack. A source in `packs/` older than the
+  installed version, or with the installed version and other contents, is reported and not installed, so the
+  repositories keep the installed pack (going back is `forjen pack rollback`). It also no longer creates the
+  `packs/<org>/` scaffold in a harness root `init` never ran in: it refreshes only the templates
+  `harness.lock` records. Before, the second `update` in such a root installed the empty scaffold over the
+  pack and removed its files from every repository.
+
 ## [0.5.0] - 2026-12-09
 
 The organization's harness. Additive over 0.4.1: every document keeps `schema = 1`, every new field is
