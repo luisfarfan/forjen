@@ -7,13 +7,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::lab::{CommandKind, Session, Step};
-use forjen_contract::perf::{CriticalPath, Experiment, ExperimentResult, ExperimentVerdict, Group, PathStep, PerfReport, Selector, SessionGroup};
+use forjen_contract::perf::{
+    AfterResult, CriticalPath, Experiment, ExperimentResult, ExperimentVerdict, Group, PathStep, PerfReport, Selector, SessionGroup,
+};
 use forjen_contract::run::{Cleanup, FailureClass, ResourceView, RunState, RunView};
 
 use crate::collect::digest;
 use crate::stats::{fisher, quantile, rank_sum};
 
+mod bottleneck;
 mod correlate;
+pub use bottleneck::bottlenecks;
 pub use correlate::{confounders, correlate};
 
 /// The runs read, by id, and the resources each registered: what a group of runs is measured against.
@@ -369,6 +373,20 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         failure_verdict,
         confounders: confounders(&all_base, &all_cand),
         evidence,
+    })
+}
+
+/// After adoption: the runs `after` selects, read against the baseline as the candidate was.
+pub fn after(e: &Experiment, after: &Selector, runs: &[RunView], forjen: &str, digest: &str) -> Result<AfterResult, String> {
+    let again = Experiment { candidate: after.clone(), ..e.clone() };
+    let r = experiment(&again, runs, forjen, digest).map_err(|why| format!("after: {why}"))?;
+    Ok(AfterResult {
+        runs: r.candidate_runs,
+        median: r.candidate_median,
+        p: r.p,
+        verdict: r.verdict,
+        failed: r.candidate_failed,
+        failure_verdict: r.failure_verdict,
     })
 }
 

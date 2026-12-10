@@ -1,6 +1,6 @@
 ---
 name: forjen-improve
-description: Change existing code and leave it better without making anything worse: find hotspots, pin behaviour, separate moves from changes, fix what a finding names. Use when refactoring, fixing a FORJEN finding, or editing code that is already over its limits.
+description: Change existing code, or how it is verified and delivered, and leave it better without making anything worse. Use when refactoring, fixing a FORJEN finding, editing code over its limits, or making checks, CI or delivery faster or more reliable (forjen lab bottlenecks, experiments).
 ---
 
 Run `forjen guide improve` and follow what it prints: the guide ships with the installed version of FORJEN,

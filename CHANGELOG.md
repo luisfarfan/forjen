@@ -16,6 +16,18 @@ behaviour; the `schema` number of each document is the compatibility contract.
   tokens per change, each with its basis; a measure FORJEN could not take is shown absent with its reason,
   never 0. *Pipelines* (`pipeline discover`, per project): pipelines, triggers, jobs and their order, steps
   by what they do, and every reference not resolved. A FORJEN before 0.6.0 is told, not guessed around.
+- `forjen lab bottlenecks [--since-days N] [--experiments DIR] [--json]`: where verification time went, by
+  repository and check, ranked by hours weighted by confidence, in five kinds (`slow`, `waiting`,
+  `failing`, `flaky`, `repeated`), each with the runs behind it and the experiments already written for
+  it. Cost and risk of a fix are said to be unmeasured. New document `bottleneck-report`.
+- Experiments keep what they led to: `[record]` (status, owner repository, the bottleneck answered, the
+  change, the decision, how to roll back) and `[after]` (the runs once adopted, read against the
+  baseline). `forjen lab experiments DIR [--json]` reads a directory of them, worked or not. New
+  document `perf-experiment-list`; the experiment file (`perf-experiment`) gains optional fields and the
+  printed `perf-experiment-result` is unchanged.
+- The `forjen-improve` skill and `forjen guide improve` cover the engineering system too: rank with
+  `lab bottlenecks`, find the owner, write the experiment first, build the candidate in its own worktree,
+  read it with `lab experiment`, propose it in the owner's repository and record the decision.
 
 ## [0.7.2] - 2026-12-09
 

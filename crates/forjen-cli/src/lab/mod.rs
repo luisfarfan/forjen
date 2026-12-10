@@ -156,6 +156,28 @@ pub enum LabCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Every experiment of a directory (`*.toml`, as `lab experiment` reads one), worked or not, with
+    /// where each stands (`[record]` in its file): what was tried, so it is not tried again without new
+    /// evidence. Exit 126 when a file could not be read as an experiment.
+    Experiments {
+        dir: PathBuf,
+        #[arg(long, default_value_t = 90.0)]
+        since_days: f64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Where verification time goes, by repository and check, ranked: time run, time waited, failures,
+    /// failures of code that also passed, proofs made again. Facts from the runs, with the runs behind
+    /// each; what a fix would cost is not measured. With `--experiments DIR`, what was already tried.
+    Bottlenecks {
+        #[arg(long, default_value_t = 30.0)]
+        since_days: f64,
+        /// A directory of experiments (`lab experiments`): each bottleneck lists those that answer it.
+        #[arg(long)]
+        experiments: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Record what an agent can use as a session starts, from the JSON a session-start hook is given on
     /// stdin (`session_id`, `cwd`). FORJEN's own session-start hook does it already; this is for a hook of
     /// your own. Only where the lab is in use; never fails.
@@ -293,6 +315,8 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
         LabCommand::Perf { since_days, json } => perf::report(since_days, json),
         LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
+        LabCommand::Experiments { dir, since_days, json } => perf::experiments(&dir, since_days, json),
+        LabCommand::Bottlenecks { since_days, experiments, json } => perf::bottlenecks(since_days, experiments.as_deref(), json),
         LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
         LabCommand::Snapshot { agent } => {
             use std::io::Read;

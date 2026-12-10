@@ -187,6 +187,97 @@ pub struct Experiment {
     pub min_runs: u32,
 }
 
+/// An experiment's file: the experiment, and what it led to. The file, in the repository that owns the
+/// change, is the record: FORJEN reads it and never writes it.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentFile {
+    pub schema: u32,
+    pub name: String,
+    pub hypothesis: String,
+    /// `run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.
+    pub metric: String,
+    pub baseline: Selector,
+    pub candidate: Selector,
+    #[serde(default = "min_runs")]
+    pub min_runs: u32,
+    /// The runs after the candidate was adopted, read against the baseline the same way: whether the
+    /// gain held once it was the rule. Absent until there is something adopted to measure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Selector>,
+    /// Where the experiment stands, as the people who run it write it down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<ExperimentRecord>,
+}
+
+impl ExperimentFile {
+    /// The experiment itself: what is compared, and how.
+    pub fn experiment(&self) -> Experiment {
+        Experiment {
+            schema: self.schema,
+            name: self.name.clone(),
+            hypothesis: self.hypothesis.clone(),
+            metric: self.metric.clone(),
+            baseline: self.baseline.clone(),
+            candidate: self.candidate.clone(),
+            min_runs: self.min_runs,
+        }
+    }
+}
+
+/// What an experiment led to, kept in its file (`[record]`) whether it worked or not: a rejected
+/// experiment is what keeps the next one from repeating it without new evidence.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentRecord {
+    #[serde(default)]
+    pub status: ExperimentStatus,
+    /// The repository that owns the change (the fix lives there, never in FORJEN).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// The bottleneck it answers: an `id` from `forjen lab bottlenecks`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub opportunity: String,
+    /// The pull request or commit that carries the candidate.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub change: String,
+    /// Who decided what, and why.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decision: String,
+    /// How the candidate is undone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollback: String,
+}
+
+/// Where an experiment stands.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExperimentStatus {
+    /// Written down, nothing run yet.
+    #[default]
+    Proposed,
+    /// The candidate is being run.
+    Running,
+    /// A person adopted the candidate.
+    Adopted,
+    /// A person decided against it: the result, the reasons and the file stay.
+    Rejected,
+    /// Adopted, then undone.
+    RolledBack,
+}
+
+impl ExperimentStatus {
+    pub fn name(self) -> &'static str {
+        match self {
+            ExperimentStatus::Proposed => "proposed",
+            ExperimentStatus::Running => "running",
+            ExperimentStatus::Adopted => "adopted",
+            ExperimentStatus::Rejected => "rejected",
+            ExperimentStatus::RolledBack => "rolled-back",
+        }
+    }
+}
+
 fn min_runs() -> u32 {
     10
 }
@@ -239,6 +330,147 @@ pub struct ExperimentResult {
     pub confounders: Vec<String>,
     /// The runs read, each side, at most twenty: enough to check by hand.
     pub evidence: Vec<String>,
+}
+
+/// What the runs after adoption say against the baseline.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AfterResult {
+    pub runs: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub median: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p: Option<f64>,
+    pub verdict: ExperimentVerdict,
+    #[serde(default)]
+    pub failed: u32,
+    pub failure_verdict: ExperimentVerdict,
+}
+
+/// `forjen lab experiments --json`: every experiment of a directory, worked or not, each read from the
+/// runs as a single file is.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ExperimentList {
+    pub schema: u32,
+    pub forjen: String,
+    pub experiments: Vec<ListedExperiment>,
+    /// Files that could not be read as an experiment, with why.
+    #[serde(default)]
+    pub problems: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListedExperiment {
+    /// The file, relative to the directory read.
+    pub file: String,
+    pub result: ExperimentResult,
+    /// What its file says it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<ExperimentRecord>,
+    /// The runs its `after` selected, read against the baseline as the candidate is. Absent without
+    /// `after`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<AfterResult>,
+}
+
+/// What a bottleneck costs.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum BottleneckKind {
+    /// Time the check's runs took.
+    Slow,
+    /// Time the check's runs waited for room, those given up on in the queue included.
+    Waiting,
+    /// Time spent on failed runs of a proof that never passed in the window, or that cannot be told
+    /// apart (no evidence key, no command, a dirty tree).
+    Failing,
+    /// Time spent on failed runs of a proof that also passed: the same evidence key, or the same clean
+    /// commit and command, both failed and passed. Not proof of a flaky check (the environment may have
+    /// changed), but where to look.
+    Flaky,
+    /// Time spent proving again what was proven: a passing run of the same proof as an earlier pass
+    /// (same evidence key, or same clean commit and command), that ran instead of reusing it.
+    Repeated,
+}
+
+impl BottleneckKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            BottleneckKind::Slow => "slow",
+            BottleneckKind::Waiting => "waiting",
+            BottleneckKind::Failing => "failing",
+            BottleneckKind::Flaky => "flaky",
+            BottleneckKind::Repeated => "repeated",
+        }
+    }
+}
+
+/// How much the evidence behind a number can carry.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum Confidence {
+    /// Fewer than 10 runs.
+    Low,
+    /// 10 to 29.
+    Medium,
+    /// 30 or more.
+    High,
+}
+
+/// An experiment already written down for a bottleneck.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tried {
+    pub file: String,
+    pub name: String,
+    pub status: ExperimentStatus,
+}
+
+/// One place where verification time goes, measured from the runs. Facts only: what it would cost to
+/// fix and what could break are not measured, and are left to whoever investigates.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Bottleneck {
+    /// Stable across reports: `<kind>:<repo>:<check>`.
+    pub id: String,
+    pub kind: BottleneckKind,
+    /// The repository the runs were of: where a fix would live.
+    pub repo: String,
+    /// The check, else the label, of the runs.
+    pub check: String,
+    /// What it cost in the window, in hours.
+    pub hours: f64,
+    /// The runs behind the number.
+    pub runs: u32,
+    pub confidence: Confidence,
+    /// `hours` weighted by confidence (1, 0.6, 0.3): the order of the list.
+    pub score: f64,
+    /// The measure, as a sentence.
+    pub measure: String,
+    /// Some of the runs behind it, at most ten: enough to check by hand.
+    pub evidence: Vec<String>,
+    /// Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else (`slow` and
+    /// `waiting` only) by a baseline that selects the same repository and check with a metric of that kind.
+    #[serde(default)]
+    pub tried: Vec<Tried>,
+}
+
+/// `forjen lab bottlenecks --json`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BottleneckReport {
+    pub schema: u32,
+    pub forjen: String,
+    pub from: f64,
+    pub to: f64,
+    /// Runs read in the window.
+    pub runs: u32,
+    pub bottlenecks: Vec<Bottleneck>,
+    /// What the runs cannot say, and why.
+    #[serde(default)]
+    pub unknowns: Vec<String>,
 }
 
 fn insufficient() -> ExperimentVerdict {

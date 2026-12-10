@@ -143,6 +143,52 @@ versions, the repositories, the requesters, and sides that ran one after the oth
 in between is not ruled out). A result with confounders is to be read with them. No pipeline is changed
 on the strength of it; that is a person's decision, with enough days of real use behind it.
 
+**What an experiment led to** is written in its file, by the people who run it, under `[record]`; and
+what happened once it was adopted is read with `[after]`, a third selector measured against the baseline
+as the candidate was:
+
+```toml
+[after]                          # the runs once the candidate was the rule
+label = "verify"
+from = 1797000000
+[record]
+status = "adopted"               # proposed | running | adopted | rejected | rolled-back
+owner = "api"                    # the repository that carries the change: never FORJEN
+opportunity = "slow:api:verify"  # the bottleneck it answers (`lab bottlenecks`)
+change = "https://…/pull/42"
+decision = "adopted by the owner: 31% faster, same failure rate"
+rollback = "revert the pull request; the old job is kept for a release"
+```
+
+The file, committed in the repository that owns the change, is the record: git keeps its history,
+FORJEN reads it and never writes it. An experiment that did not work keeps its file with `status =
+"rejected"` and its reasons, so it is not tried again without new evidence. `forjen lab experiments DIR`
+reads every `*.toml` of a directory the way `experiment` reads one, each with where it stands; a result
+with confounders says it is not a cause.
+
+**Bottlenecks.** `forjen lab bottlenecks` ranks where verification time went, by repository and check
+(else label), over the window (`--since-days`, 30 by default). Five measures, each a fact read from the
+runs and none a cause:
+
+| Kind | What it adds up |
+| --- | --- |
+| `slow` | the time the runs took |
+| `waiting` | the time they waited for room, the runs given up on in the queue (expired, withdrawn, cancelled) included: they are the worst of the contention |
+| `failing` | failed runs of a proof that never passed in the window |
+| `flaky` | failed runs of a proof that also passed on the same machine: the same evidence key, or the same clean commit and the same command. Where to look for a check that is not deterministic, not proof of one (the environment may have changed) |
+| `repeated` | passing runs of a proof an earlier run on the same machine had already passed. With an evidence key the engine could have reused it; without one (`forjen run` with no `--key`) it could not, and a key is the remedy |
+
+Each has a stable `id` (`<kind>:<repo>:<check>`, a `:` in the repository written `%3A`), the hours, the runs behind it, a confidence by their
+number (low under 10, medium under 30, high from 30) and the runs to check by hand. The order is the hours
+weighted by confidence (1, 0.6, 0.3). What a fix would cost and what it could break are not measured: the
+report says so, and whoever investigates estimates them and says they are estimates. `--experiments DIR`
+marks each bottleneck with the experiments of the directory that answer it: by `record.opportunity`, else,
+for `slow` and `waiting` only, by a baseline that selects the same repository and check with a metric of
+that kind (`run_seconds`, `cpu_seconds` or `peak_rss_mb` for `slow`, `queue_seconds` for `waiting`). A
+file of that directory that is not an experiment is listed under `unknowns`; the report is still given.
+Runs that name no repository, that ended without a start time, or that ran on uncommitted changes without
+a key are counted under `unknowns`.
+
 ## Findings
 
 `forjen lab analyze [--since-days N] [--json]` prints totals, the use of each model and skill, and
