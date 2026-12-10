@@ -22,6 +22,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
   `harness.lock` records. Before, the second `update` in such a root installed the empty scaffold over the
   pack and removed its files from every repository.
 
+- `forjen lab ingest --skill-log` with an organization active no longer creates sessions in the
+  organization's lab for repositories that are not its own. A log line holds a repository's name, not its
+  working directory, so a use now joins only a session the lab already keeps; the rest are left out and
+  counted in the summary. With no organization active nothing changes.
+
 ## [0.5.0] - 2026-12-09
 
 The organization's harness. Additive over 0.4.1: every document keeps `schema = 1`, every new field is

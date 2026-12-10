@@ -43,12 +43,21 @@ pub fn read(text: &str, known: &dyn Fn(&str) -> bool) -> Vec<Event> {
     out
 }
 
+/// Whether the event names the agent session of one of `sessions`, whatever its source.
+pub fn names_a_session(sessions: &[Session], event: &Event) -> bool {
+    sessions.iter().any(|s| owns(s, event))
+}
+
+fn owns(session: &Session, event: &Event) -> bool {
+    !event.session.is_empty() && session.id.split_once(':').is_some_and(|(_, id)| id == event.session)
+}
+
 /// Adds each event to the session of any source whose agent id it names, unless that session already
 /// shows the skill; the rest become sessions of the `skill-events` source.
 pub fn fold(sessions: &mut Vec<Session>, events: &[Event]) {
     let mut orphans: BTreeMap<String, Session> = BTreeMap::new();
     for event in events {
-        let owner = sessions.iter_mut().find(|s| !event.session.is_empty() && s.id.split_once(':').is_some_and(|(_, id)| id == event.session));
+        let owner = sessions.iter_mut().find(|s| owns(s, event));
         let step = Step::Skill { at: event.at, name: event.skill.clone(), version: event.version.clone() };
         match owner {
             Some(session) => {
