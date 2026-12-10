@@ -16,6 +16,12 @@ No document changes shape.
   agrees with a profile that does. `init` always gives a profile FORJEN's own pack, so a repository
   `harness update` had just adopted with `packs = ["<org>"]` was reported as disagreeing with its own
   entry on every later run, and left to a person.
+- `forjen harness update` installs exactly the pack files it judged, judged again with the packs' turn
+  held. Before, it read the source again when it installed, and a run that waited for the turn while
+  another installed a newer version put the older one over it; a source changed after the plan was
+  installed unseen. Now the newer pack stays (`kept`, exit 1) and what was planned is what is installed.
+- A pack entry whose `consumers` is a pattern (`"*"`, `"api-*"`) or blank is refused by `pack add`,
+  `pack lint` and `harness update`, naming `_all`. Before, it was accepted and distributed nothing.
 
 ### Changed
 
@@ -25,6 +31,10 @@ No document changes shape.
   FORJEN last wrote is restated, by the hash it records in `<git common dir>/forjen/profile.sha256`;
   one a person edited, or one the repository holds (`forjen.toml`), is still left. A pack this machine
   cannot use is said by the plan and leaves the profile as it was; a failed update puts it back.
+  The record also names the commit of the harness checkout that wrote it: a checkout that does not
+  contain that commit (an older working tree of the harness) changes no profile, and says so. A restate
+  stopped at any point leaves a profile the record still names; a profile a person edits while the
+  update waits is not recorded as FORJEN's.
 
 ## [0.9.0] - 2026-12-10
 

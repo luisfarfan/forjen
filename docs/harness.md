@@ -113,7 +113,7 @@ rules_bytes = 20000
 description_chars = 15000
 
 [skills.release]
-consumers = ["backend", "billing-api"]   # tags or repository names; default ["_all"]
+consumers = ["backend", "billing-api"]   # tags, repository names or ids, matched exactly; ["_all"] for every repository
 requires = ["python"]           # a receiver without it is an error, never a silent skip
 excludes = ["legacy"]           # a receiver with it is an error too
 agents = ["claude"]             # default: every agent of the profile
@@ -180,8 +180,14 @@ is put back and its working trees are brought back in step with it. Every other 
 says `profile <path>: tags [...] -> [...]` and writes nothing.
 
 Only the profile FORJEN last wrote is restated: `update` records its hash beside it
-(`<git common dir>/forjen/profile.sha256`) when it adopts the repository or restates the profile. One a
-person edited since is left to them and said. A local profile FORJEN did not last write (other tooling
+(`<git common dir>/forjen/profile.sha256`) when it adopts the repository or restates the profile, with the
+commit of the harness root's checkout it followed (`fleet <commit>`) when the harness root is a git
+repository. While a restate is under way the record names both texts, so a run stopped at any point leaves
+a profile that is still FORJEN's and the next run converges. A checkout of the harness that does not
+contain the recorded commit (an older working tree of it, or a branch apart from it) does not restate or
+record the profile: the plan says `left` and names the commit; git decides it, FORJEN keeps no version of
+its own. One a person edited since is left to them and said; one a person changes while the update waits
+for the repository's turn is not recorded as FORJEN's. A local profile FORJEN did not last write (other tooling
 adopted it, or a person edited it) is recorded on the first run where it agrees with its entry
 (`profile <path>: recorded`), so a person hands it back to the fleet by making it agree.
 `forjen uninstall --purge` removes the record with the profile.

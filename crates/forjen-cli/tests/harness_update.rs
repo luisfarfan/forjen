@@ -1057,3 +1057,206 @@ fn a_working_tree_that_cannot_be_updated_puts_the_profile_and_the_other_trees_ba
     assert_eq!(again.code, 0, "once the cause is gone a rerun converges: {}{}", again.out, again.err);
     assert!(a.join(".claude/rules/extra.md").is_file() && side.join(".claude/rules/extra.md").is_file());
 }
+
+// --- hardening: old checkouts, concurrent runs, ownership, selectors ----------------------------------------
+
+/// Commits everything in the harness root, making it a repository first if it is not one.
+fn commit_harness(w: &World, message: &str) -> String {
+    if !w.harness().join(".git").exists() {
+        git_in(&w.harness(), &["init", "-q"]);
+    }
+    git_in(&w.harness(), &["add", "-A"]);
+    git_in(&w.harness(), &["commit", "-q", "--allow-empty", "-m", message]);
+    head(&w.harness())
+}
+
+#[test]
+fn an_older_checkout_of_the_harness_does_not_take_a_profile_back() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let old = commit_harness(&w, "backend");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    refleet(&w, "tags = [\"backend\"]", "tags = [\"web\"]");
+    commit_harness(&w, "web");
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let profile = w.ws().join("a/.git/forjen/forjen.toml");
+    let newer = fs::read(&profile).unwrap();
+    assert!(String::from_utf8_lossy(&newer).contains("tags = [\"web\"]"));
+
+    // An older checkout of the harness, as a stale working tree of it would be.
+    let stale = w.dir.path().join("work/harness-old");
+    git_in(&w.harness(), &["worktree", "add", "-q", "--detach", stale.to_str().unwrap(), &old]);
+    let dry = w.run_in(&stale, &["harness", "update", "--dry-run"]);
+    assert_eq!(dry.code, 1, "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains("does not contain"), "the plan says why: {}", dry.out);
+    let ran = w.run_in(&stale, &["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert_eq!(fs::read(&profile).unwrap(), newer, "the older fleet did not take the profile back");
+    // The checkout that set it, and any that contains it, still keeps it in step.
+    assert!(w.at_harness(&["harness", "update", "--yes"]).out.contains("Nothing to do."));
+}
+
+#[test]
+fn a_reverted_fleet_entry_takes_the_profile_back_from_a_newer_commit() {
+    // The approved rollback: revert the entry (a new commit) and rerun.
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    commit_harness(&w, "backend");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let profile = w.ws().join("a/.git/forjen/forjen.toml");
+    let first = fs::read(&profile).unwrap();
+    refleet(&w, "tags = [\"backend\"]", "tags = [\"web\"]");
+    commit_harness(&w, "web");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    git_in(&w.harness(), &["revert", "--no-edit", "HEAD"]);
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(fs::read(&profile).unwrap(), first);
+}
+
+#[test]
+fn a_restate_cut_short_is_still_the_profile_forjen_wrote() {
+    // A run stopped between writing the profile and finishing: whichever of the two texts is on disk, the
+    // fleet still owns it, and the next run converges either way.
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let state = w.ws().join("a/.git/forjen");
+    let profile = state.join("forjen.toml");
+    let was = fs::read_to_string(&profile).unwrap();
+    let recorded = fs::read_to_string(state.join("profile.sha256")).unwrap();
+    refleet(&w, "tags = [\"backend\"]", "tags = [\"web\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let now = fs::read_to_string(&profile).unwrap();
+    // The state a stop right after the profile was written leaves: the new text, the old record and the new one.
+    let both = fs::read_to_string(state.join("profile.sha256")).unwrap();
+    let mid = format!("{}{}", recorded.lines().next().unwrap(), "\n") + &both;
+    fs::write(state.join("profile.sha256"), &mid).unwrap();
+    refleet(&w, "tags = [\"web\"]", "tags = [\"backend\"]");
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(fs::read_to_string(&profile).unwrap(), was);
+    assert_ne!(now, was);
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(again.out.contains("Nothing to do."), "{}{}", again.out, again.err);
+}
+
+/// Runs `harness update --yes` while the test holds the lock at `lock`; `meanwhile` runs once the update
+/// printed `when`, the lock still held, then the lock is let go and the update finishes.
+fn while_held(w: &World, lock: &Path, when: &str, meanwhile: impl FnOnce()) -> Ran {
+    use std::io::{BufRead, Read};
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    let held = fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+    held.lock().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_forjen"))
+        .current_dir(w.harness())
+        .args(["harness", "update", "--yes"])
+        .env_remove("FORJEN_ORG")
+        .env("FORJEN_HOME", w.home())
+        .env("FORJEN_ISOLATED_ENGINE", w.home())
+        .env("FORJEN_CACHE_DIR", w.home().join("cache"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    let mut seen = String::new();
+    loop {
+        let mut line = String::new();
+        if out.read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        seen.push_str(&line);
+        if line.contains(when) {
+            break;
+        }
+    }
+    meanwhile();
+    held.unlock().unwrap();
+    out.read_to_string(&mut seen).unwrap();
+    let mut err = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    let code = child.wait().unwrap().code().unwrap_or(-1);
+    Ran { code, out: seen, err }
+}
+
+#[test]
+fn a_pack_installed_while_the_update_waited_is_judged_again_before_anything_is_written() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let source = w.harness().join("packs/acme/pack.toml");
+    let manifest = fs::read_to_string(&source).unwrap();
+    fs::write(&source, manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\"")).unwrap();
+    put(&w.harness(), "packs/acme/rules/commits.md", "# Commits\n\nWrite commit messages in English, 0.2.0.\n");
+    let installed = w.home().join("orgs/acme/packs/acme");
+    let ran = while_held(&w, &w.home().join("orgs/acme/packs/.lock"), "install acme 0.2.0", || {
+        // Another run, from a newer checkout, installs 0.3.0 first.
+        let text = fs::read_to_string(installed.join("pack.toml")).unwrap();
+        fs::write(installed.join("pack.toml"), text.replace("version = \"0.1.0\"", "version = \"0.3.0\"")).unwrap();
+        fs::write(installed.join("rules/commits.md"), "# Commits\n\nWrite commit messages in English, 0.3.0.\n").unwrap();
+    });
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(fs::read_to_string(installed.join("pack.toml")).unwrap().contains("version = \"0.3.0\""), "{}", ran.out);
+    assert!(fs::read_to_string(installed.join("rules/commits.md")).unwrap().contains("0.3.0"), "{}", ran.out);
+    assert!(ran.out.contains("the installed acme is 0.3.0"), "{}{}", ran.out, ran.err);
+}
+
+#[test]
+fn a_pack_source_changed_after_the_plan_installs_what_was_planned_or_nothing() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let source = w.harness().join("packs/acme/pack.toml");
+    let manifest = fs::read_to_string(&source).unwrap();
+    fs::write(&source, manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\"")).unwrap();
+    put(&w.harness(), "packs/acme/rules/commits.md", "# Commits\n\nPlanned.\n");
+    let ran = while_held(&w, &w.home().join("orgs/acme/packs/.lock"), "install acme 0.2.0", || {
+        put(&w.harness(), "packs/acme/rules/commits.md", "# Commits\n\nSwapped after the plan.\n");
+    });
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let installed = fs::read_to_string(w.home().join("orgs/acme/packs/acme/rules/commits.md")).unwrap();
+    assert!(installed.contains("Planned."), "what was judged is what is installed: {installed}");
+}
+
+#[test]
+fn a_profile_edited_while_the_update_waited_is_not_recorded_as_forjens() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    w.install("a");
+    let state = w.ws().join("a/.git/forjen");
+    let profile = state.join("forjen.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    fs::write(
+        &profile,
+        text.replace("[harness]\n", "[harness]\ntags = [\"backend\"]\n").replace("packs = [\"core\"]", "packs = [\"core\", \"acme\"]"),
+    )
+    .unwrap();
+    // Packs first, so that the run's only write left is the claim.
+    assert_eq!(w.as_acme(&w.harness(), &["pack", "add", "packs/acme"]).code, 0);
+    let mine = fs::read_to_string(&profile).unwrap().replace("tags = [\"backend\"]", "tags = [\"backend\"] # mine, edited meanwhile");
+    let ran = while_held(&w, &state.join("harness.lock"), "== ../ws/a", || fs::write(&profile, &mine).unwrap());
+    assert_eq!(fs::read_to_string(&profile).unwrap(), mine, "{}{}", ran.out, ran.err);
+    let recorded = fs::read_to_string(state.join("profile.sha256")).unwrap_or_default();
+    let sha = forjen_sha(&mine);
+    assert!(!recorded.contains(&sha), "the person's text is not recorded as FORJEN's: {}{}", ran.out, ran.err);
+}
+
+fn forjen_sha(text: &str) -> String {
+    let out = Command::new("shasum").args(["-a", "256"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().and_then(|mut c| {
+        use std::io::Write;
+        c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        c.wait_with_output()
+    });
+    String::from_utf8_lossy(&out.unwrap().stdout).split_whitespace().next().unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_selector_that_is_a_pattern_is_refused_and_names_all() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let source = w.harness().join("packs/acme/pack.toml");
+    let manifest = fs::read_to_string(&source).unwrap();
+    fs::write(&source, manifest.replace("consumers = [\"_all\"]", "consumers = [\"*\"]")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("`_all`") && ran.out.contains("\"*\""), "{}{}", ran.out, ran.err);
+    assert!(!w.home().join("orgs/acme/packs/acme").exists());
+}

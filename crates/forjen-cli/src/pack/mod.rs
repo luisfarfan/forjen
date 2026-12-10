@@ -322,14 +322,24 @@ fn pack_file(path: &str, text: &str) -> Result<(), String> {
 }
 
 fn install_pack(files: &BTreeMap<String, String>) -> Result<String, String> {
+    install_judged(files, || Ok(true)).map(|(name, _)| name)
+}
+
+/// Installs exactly these files when `still`, run with the packs' turn held and what is installed put back,
+/// says they are still to be installed (`false`: left as they are): what was judged before the turn is
+/// judged again under it. The pack's name, and whether the files are the installed pack now.
+pub(crate) fn install_judged(files: &BTreeMap<String, String>, still: impl FnOnce() -> Result<bool, String>) -> Result<(String, bool), String> {
     let manifest = validate_pack(files)?;
     let _turn = turn()?;
     recover(&manifest.name)?;
+    if !still()? {
+        return Ok((manifest.name, false));
+    }
     let current = if packs_dir().join(&manifest.name).exists() { installed(&manifest.name)? } else { BTreeMap::new() };
     if history::before_replacing(&manifest.name, &current, files)? {
         replace(&manifest.name, files)?;
     }
-    Ok(manifest.name)
+    Ok((manifest.name, true))
 }
 
 /// Puts these files where the pack of that name lives, in place of what was there, whole or not at all:

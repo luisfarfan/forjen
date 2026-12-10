@@ -142,6 +142,13 @@ fn entry_holds(group: &str, name: &str, entry: &Distribution) -> Result<(), Stri
     if entry.consumers.is_empty() {
         return Err(format!("pack.toml: [{group}.{name}] has no consumers (`_all` for every repository)"));
     }
+    // A selector names a repository, an id or a tag exactly: a pattern would match nothing, silently.
+    if let Some(bad) = entry.consumers.iter().find(|c| c.is_empty() || c.chars().any(|ch| ch.is_whitespace() || "*?[]{}!".contains(ch))) {
+        return Err(format!(
+            "pack.toml: [{group}.{name}] consumers {bad:?} is not a selector: a consumer is a repository, an id or a tag, \
+             matched exactly, or `_all` for every repository"
+        ));
+    }
     if group != "skills" && !entry.agents.is_empty() && !entry.agents.iter().any(|a| a == "claude") {
         return Err(format!(
             "pack.toml: [{group}.{name}] is only for {}, which reads no {group} of its own: no repository would receive it",
@@ -209,6 +216,10 @@ mod tests {
         assert!(validate(&manifest("[skills.gone]\nstatus = \"retired\"\n"), &only_a).is_ok(), "a retired skill may have left the pack");
         assert!(validate(&manifest("[skills.a]\nrequires = [\"x\"]\nexcludes = [\"x\"]\n"), &only_a).is_err());
         assert!(validate(&manifest("[skills.a]\nconsumers = []\n"), &only_a).is_err());
+        for pattern in ["*", "api-*", "", "two words"] {
+            let refused = validate(&manifest(&format!("[skills.a]\nconsumers = [{pattern:?}]\n")), &only_a).unwrap_err();
+            assert!(refused.contains("`_all`"), "{refused}");
+        }
     }
 
     #[test]

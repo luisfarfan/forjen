@@ -138,7 +138,9 @@ Stated plainly, so that nobody has to discover them.
 - `update` composes `pack add`, `init` and `fleet apply`; a repository whose profile disagrees with
   `[policy]` is reported and left to its owners. Of a profile that disagrees with its fleet entry, only a
   local one adopted with `adopt = "local"` is restated (its `tags` and `packs`); `forjen rollback` does
-  not undo that restatement: reverting the fleet entry and rerunning `update` does.
+  not undo that restatement: reverting the fleet entry and rerunning `update` does. The guard against an
+  older checkout of the harness is by commit: two checkouts at the same commit with different uncommitted
+  `fleet.toml` both count as current, and a harness root that is not a git repository has no such guard.
 - Discovery reads to a bounded depth and number of directories; a workspace larger than that needs
   several roots. At 200 synthetic repositories `update` took about 35 s, mostly the 200 adoptions.
 - Windows native is not supported. WSL2 (repositories in the Linux file system) is documented, not

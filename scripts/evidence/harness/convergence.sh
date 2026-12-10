@@ -1,22 +1,32 @@
 #!/bin/sh
 # The everyday life of an organization's harness with `forjen harness update` and no script of its own: two
 # synthetic organizations on one machine, each with N repositories adopted locally. For each scenario: wall
-# time, exit, files written under the workspaces and FORJEN_HOME, lock files touched, and the git and forjen
-# processes started. On macOS each command runs under `sandbox-exec` with the network denied.
+# time, exit, files written and files removed under the workspaces and FORJEN_HOME, lock files touched, and the
+# git and forjen processes started. On macOS each command runs under `sandbox-exec` with the network denied and
+# every write outside OUT_DIR denied, so isolation is enforced, not only observed.
 #
 #   sh scripts/evidence/harness/convergence.sh FORJEN_BIN [OUT_DIR] [N_REPOS]
 #
-# Nothing outside OUT_DIR is written. Names, paths and contents are synthetic.
+# OUT_DIR must not exist or be empty (default: a new temporary directory): nothing is ever deleted outside it.
+# Names, paths and contents are synthetic.
 set -u
-BIN="$1"; OUT="${2:-target/harness-convergence}"; N="${3:-20}"
-rm -rf "$OUT"; mkdir -p "$OUT/shims"; OUT="$(cd "$OUT" && pwd -P)"
-SB="$OUT/nonet.sb"; printf '(version 1)
+BIN="$1"; OUT="${2:-}"; N="${3:-20}"
+if [ -z "$OUT" ]; then
+  OUT=$(mktemp -d "${TMPDIR:-/tmp}/harness-convergence.XXXXXX")
+elif [ -e "$OUT" ] && { [ ! -d "$OUT" ] || [ -n "$(ls -A "$OUT")" ]; }; then
+  echo "$OUT exists and is not an empty directory: name a new one, nothing is deleted" >&2; exit 2
+fi
+mkdir -p "$OUT/shims" "$OUT/tmp"; OUT="$(cd "$OUT" && pwd -P)"
+echo "results in $OUT"
+SB="$OUT/confined.sb"; printf '(version 1)
 (allow default)
 (deny network*)
-' > "$SB"
-command -v sandbox-exec > /dev/null || { echo "sandbox-exec not found: the network is not denied in this run" >&2; sandbox() { "$@"; }; }
+(deny file-write*)
+(allow file-write* (subpath "%s") (subpath "/dev"))
+' "$OUT" > "$SB"
+command -v sandbox-exec > /dev/null || { echo "sandbox-exec not found: network and writes are not confined in this run" >&2; sandbox() { "$@"; }; }
 command -v sandbox-exec > /dev/null && sandbox() { sandbox-exec -f "$SB" "$@"; }
-export FORJEN_HOME="$OUT/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export FORJEN_HOME="$OUT/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null TMPDIR="$OUT/tmp"
 unset FORJEN_ORG
 REALGIT=$(command -v git)
 printf '#!/bin/sh\necho git >> %s/calls.log\nexec %s "$@"\n' "$OUT" "$REALGIT" > "$OUT/shims/git"
@@ -24,19 +34,24 @@ printf '#!/bin/sh\necho forjen >> %s/calls.log\nexec %s "$@"\n' "$OUT" "$BIN" > 
 chmod +x "$OUT/shims/git" "$OUT/shims/forjen"
 G() { "$REALGIT" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
 now() { python3 -c 'import time;print(time.time())'; }
+# The files a command may change: the workspaces and FORJEN_HOME, git's own objects and index aside.
+files() { find "$OUT/ws" "$OUT/home" -type f ! -path '*/.git/objects/*' ! -path '*/.git/index' ! -name '*.lock' 2>/dev/null | sort; }
 
-# measure LABEL DIR CMD...: wall time, exit, files written (under the workspace and FORJEN_HOME), subprocesses.
+# measure LABEL DIR CMD...: wall time, exit, files written and removed, lock files touched, subprocesses.
 measure() {
   label="$1"; dir="$2"; shift 2
-  : > "$OUT/calls.log"; touch "$OUT/marker"; sleep 1
+  : > "$OUT/calls.log"; files > "$OUT/before.txt"; touch "$OUT/marker"; sleep 1
   t0=$(now)
   (cd "$dir" && PATH="$OUT/shims:$PATH" sandbox "$@" > "$OUT/last.out" 2>&1); rc=$?
   t1=$(now)
+  files > "$OUT/after.txt"
   writes=$(find "$OUT/ws" "$OUT/home" -newer "$OUT/marker" -type f ! -path '*/.git/objects/*' ! -name '*.lock' ! -path '*/.git/index' 2>/dev/null | wc -l | tr -d ' ')
+  removed=$(comm -23 "$OUT/before.txt" "$OUT/after.txt" | wc -l | tr -d ' ')
   locks=$(find "$OUT/ws" "$OUT/home" -newer "$OUT/marker" -type f -name '*.lock' 2>/dev/null | wc -l | tr -d ' ')
   procs=$(wc -l < "$OUT/calls.log" | tr -d ' ')
-  printf '%-34s exit=%-3s secs=%-6s files_written=%-5s lock_files_touched=%-3s subprocesses=%s\n' \
-    "$label" "$rc" "$(python3 -c "print(round($t1-$t0,2))")" "$writes" "$locks" "$procs" | tee -a "$OUT/metrics.txt"
+  printf '%-36s exit=%-3s secs=%-6s files_written=%-5s files_removed=%-4s lock_files_touched=%-3s subprocesses=%s\n' \
+    "$label" "$rc" "$(python3 -c "print(round($t1-$t0,2))")" "$writes" "$removed" "$locks" "$procs" | tee -a "$OUT/metrics.txt"
+  grep -i 'operation not permitted' "$OUT/last.out" | head -3 | sed 's/^/  CONFINEMENT: /' | tee -a "$OUT/metrics.txt"
 }
 
 org() {  # org NAME: a harness root and N repositories, all adopted locally
@@ -96,6 +111,7 @@ measure "acme: one repository lags"          "$H1" forjen harness update --workt
 
 # Old checkout: the pack source goes back to 0.1.0 contents.
 sed -i.bak 's/^version = "0.1.1"/version = "0.1.0"/' "$P/pack.toml" && rm -f "$P/pack.toml.bak"
+# (the update is expected to refuse it: exit 1, nothing written or removed)
 measure "acme: old checkout of the source"   "$H1" forjen harness update --worktrees --yes
 grep -E 'is 0.1.0, the installed' "$OUT/last.out" | head -1 | sed 's/^/  /' | tee -a "$OUT/metrics.txt"
 sed -i.bak 's/^version = "0.1.0"/version = "0.1.1"/' "$P/pack.toml" && rm -f "$P/pack.toml.bak"
@@ -111,3 +127,4 @@ ls "$OUT/home/orgs" | tee -a "$OUT/metrics.txt"
 grep -l 'org = "globex"' "$OUT"/ws/acme/svc*/.git/forjen/forjen.toml 2>/dev/null | wc -l | sed 's/^/acme profiles naming globex: /' | tee -a "$OUT/metrics.txt"
 for d in "$OUT"/ws/*/svc*; do [ -z "$(cd "$d" && G status --porcelain)" ] || echo "DIRTY $d"; done | tee -a "$OUT/metrics.txt"
 echo "git status clean in every repository unless listed above" | tee -a "$OUT/metrics.txt"
+grep -c CONFINEMENT "$OUT/metrics.txt" | sed 's/^/writes or connections refused by the sandbox: /' | tee -a "$OUT/metrics.txt"
