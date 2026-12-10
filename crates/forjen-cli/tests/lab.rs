@@ -600,3 +600,78 @@ fn an_extension_of_an_organization_finds_exactly_its_namespace() {
     assert_eq!(found, format!("{}|acme", lab.home().display()), "the child gets the base home and the organization, which it resolves itself");
     assert!(!lab.home().join("orgs/acme/orgs").exists(), "no namespace inside the namespace");
 }
+
+/// Sessions of three repositories and one that names none, kept on this machine.
+fn lab_with_sessions_of_repos() -> Lab {
+    let lab = Lab::new();
+    let line = |id: &str, repo: &str| {
+        format!(
+            "{{\"schema\":1,\"id\":\"{id}\",\"source\":\"skill-events\",\"started\":1000000000.0,\"ended\":1000000100.0,\"machine\":\"0123456789ab\",\"repo\":\"{repo}\"}}\n"
+        )
+    };
+    let kept = [("s1", "web"), ("s2", "web"), ("s3", "billing"), ("s4", "docs"), ("s5", "")];
+    lab.put("home/lab/sessions.jsonl", &kept.iter().map(|(id, repo)| line(id, repo)).collect::<String>());
+    lab
+}
+
+/// What `lab export` printed to stdout, and what it said on stderr.
+fn export_repos(lab: &Lab, repos: &[&str]) -> (Vec<String>, String) {
+    let mut args = vec!["lab", "export", "--since-days", "100000"];
+    for repo in repos {
+        args.extend(["--repo", repo]);
+    }
+    let ran = lab.forjen(&args, &[]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let mut ids: Vec<String> =
+        ran.out.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["id"].as_str().unwrap().to_string()).collect();
+    ids.sort();
+    (ids, ran.err)
+}
+
+#[test]
+fn export_without_repo_keeps_every_session() {
+    let lab = lab_with_sessions_of_repos();
+    let (ids, err) = export_repos(&lab, &[]);
+    assert_eq!(ids, ["s1", "s2", "s3", "s4", "s5"]);
+    assert!(err.contains("exported 5 session(s)") && !err.contains("left out"), "{err}");
+}
+
+#[test]
+fn export_repo_selects_one_repository_and_says_how_many_it_left_out() {
+    let lab = lab_with_sessions_of_repos();
+    let (ids, err) = export_repos(&lab, &["web"]);
+    assert_eq!(ids, ["s1", "s2"]);
+    assert!(err.contains("exported 2 session(s); 3 left out by --repo"), "{err}");
+}
+
+#[test]
+fn export_repo_is_repeatable_and_matches_the_name_exactly() {
+    let lab = lab_with_sessions_of_repos();
+    let (ids, err) = export_repos(&lab, &["web", "billing"]);
+    assert_eq!(ids, ["s1", "s2", "s3"]);
+    assert!(err.contains("3 session(s); 2 left out"), "{err}");
+    let (ids, err) = export_repos(&lab, &["we"]);
+    assert!(ids.is_empty(), "a prefix is not a name: {ids:?}");
+    assert!(err.contains("exported 0 session(s); 5 left out"), "{err}");
+}
+
+#[test]
+fn export_repo_leaves_out_a_session_that_names_no_repository() {
+    let lab = lab_with_sessions_of_repos();
+    let (ids, _) = export_repos(&lab, &["web", "billing", "docs"]);
+    assert_eq!(ids, ["s1", "s2", "s3", "s4"], "s5 names no repository");
+}
+
+#[test]
+fn a_repository_exported_by_name_lands_alone_in_the_organizations_lab() {
+    let lab = lab_with_sessions_of_repos();
+    let out = lab.path("web.jsonl").to_string_lossy().into_owned();
+    lab.ok(&["lab", "export", "--since-days", "100000", "--repo", "web", "--out", &out], &[]);
+    let said = lab.ok(&["lab", "import", &out], &[("FORJEN_ORG", "acme")]);
+    assert!(said.contains("imported 2 session(s)"), "{said}");
+    let org = lab.read("home/orgs/acme/lab/sessions.jsonl");
+    assert_eq!(org.lines().count(), 2, "{org}");
+    assert!(org.lines().all(|l| l.contains("\"repo\":\"web\"")), "{org}");
+    // The global lab is left as it was.
+    assert_eq!(lab.read("home/lab/sessions.jsonl").lines().count(), 5);
+}

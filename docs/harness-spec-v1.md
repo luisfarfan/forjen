@@ -156,6 +156,12 @@ With no organization set, the paths are those of 0.4.1, unchanged. Nothing is re
 another namespace implicitly. This keeps two organizations' packs, approvals and lab data apart on one
 machine; it is not a security boundary against the user of that machine.
 
+**Moving an existing global lab into an organization.** A machine's lab in the global namespace holds the
+sessions of every repository it has seen, the organization's and others'. Importing it whole would put
+other repositories' sessions into the organization's namespace. Select by repository instead: for each
+repository of the fleet, `forjen lab export --repo NAME --out NAME.jsonl`, then, with the organization active,
+`FORJEN_ORG=acme forjen lab import NAME.jsonl`. The global lab is left as it is.
+
 ## The lifecycle
 
 ```
