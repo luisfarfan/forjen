@@ -378,7 +378,13 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         candidate_failed,
         failure_p,
         failure_verdict,
-        confounders: confounders(&all_base, &all_cand),
+        confounders: {
+            let mut found = confounders(&all_base, &all_cand);
+            if not_comparable > 0 {
+                found.push(format!("{not_comparable} selected run(s) left out, not compared: their {} is not on the other side", e.same.join(", ")));
+            }
+            found
+        },
         not_comparable,
         evidence,
     })

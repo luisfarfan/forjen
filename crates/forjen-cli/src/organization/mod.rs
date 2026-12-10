@@ -19,10 +19,7 @@ pub mod update;
 
 /// `forjen harness discover ROOT`.
 pub fn discover(root: &Path, shown: &str, json: bool) -> Result<i32, String> {
-    let mut found = discover::run(root, shown)?;
-    let activity = checkouts::Activity::read();
-    let rein = checkouts::rein_changes(root, &found.repos);
-    checkouts::fill(root, &mut found.repos, &activity, &rein);
+    let found = discover::run(root, shown)?;
     if json {
         print!("{}", discover::to_json(&found));
     } else {

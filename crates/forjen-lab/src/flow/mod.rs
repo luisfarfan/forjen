@@ -79,12 +79,7 @@ pub fn report(input: &Input<'_>, forjen: &str) -> FlowReport {
     let planner = of(&|s| s == SHIP || s == LOCAL);
     let engine = of(&|s| s == "engine");
     let ci = of(&|s| s == "ci");
-    let slots: Vec<&str> = gates.iter().flat_map(|g| g.slots.iter().map(|s| s.run.as_str())).collect();
-    let ledger: BTreeSet<&str> = input.runs.iter().map(|r| r.id.as_str()).collect();
     let totals = FlowTotals {
-        slots: slots.len() as u32,
-        slots_with_run: slots.iter().filter(|r| !r.is_empty()).count() as u32,
-        slots_joined: slots.iter().filter(|r| !r.is_empty() && ledger.contains(*r)).count() as u32,
         gates: gates.len() as u32,
         executions: planner.0,
         cached: planner.1,

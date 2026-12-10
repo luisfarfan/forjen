@@ -1,4 +1,4 @@
-//! The checkouts of each repository `harness discover` found: what git lists (`git worktree list`, inside
+//! `forjen harness checkouts [ROOT]`: the checkouts of each repository `harness discover` finds: what git lists (`git worktree list`, inside
 //! the root or not), what each is at and holds uncommitted, how its `forjen.lock` compares with the main
 //! checkout's, which `rein ship` change it belongs to (the ship state a repository of the root keeps under
 //! `.rein/ship/`) and what this machine's ledger saw run in it. Everything is read; nothing is created,
@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use forjen_contract::harness::{CheckoutState, DiscoveredRepo, HarnessDrift};
+use forjen_contract::harness::{CheckoutRepo, CheckoutReport, CheckoutState, DiscoveredRepo, DiscoveryState, HarnessDrift};
 
 use crate::context::LOCK_FILE;
 
@@ -81,26 +81,95 @@ fn is_link(path: &Path) -> bool {
 /// latency without crowding the machine.
 const READERS: usize = 8;
 
-/// The checkouts of every repository that could be judged, read a few repositories at a time.
-pub fn fill(root: &Path, repos: &mut [DiscoveredRepo], activity: &Activity, rein: &BTreeMap<String, String>) {
-    let judged: Vec<&mut DiscoveredRepo> = repos.iter_mut().filter(|r| r.state != forjen_contract::harness::DiscoveryState::Unable).collect();
-    let per = judged.len().div_ceil(READERS).max(1);
-    let mut groups: Vec<Vec<&mut DiscoveredRepo>> = Vec::new();
-    for repo in judged {
-        match groups.last_mut() {
-            Some(group) if group.len() < per => group.push(repo),
-            _ => groups.push(vec![repo]),
-        }
+/// `forjen harness checkouts ROOT`: exit 0, or 126 when a repository could not be judged.
+pub fn command(root: &Path, shown: &str, json: bool) -> Result<i32, String> {
+    let found = super::discover::run(root, shown)?;
+    let report = report(root, shown, &found.repos);
+    if json {
+        print!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())? + "\n");
+    } else {
+        print!("{}", to_text(&report));
     }
-    std::thread::scope(|scope| {
-        for group in groups {
-            scope.spawn(move || {
-                for repo in group {
-                    repo.checkouts = of(&root.join(&repo.path), activity, rein);
-                }
-            });
-        }
+    Ok(if found.repos.iter().any(|r| r.state == DiscoveryState::Unable) { 126 } else { 0 })
+}
+
+/// The checkouts of every repository that could be judged, read a few repositories at a time.
+pub fn report(root: &Path, shown: &str, repos: &[DiscoveredRepo]) -> CheckoutReport {
+    let (activity, rein) = (Activity::read(), rein_changes(root, repos));
+    let judged: Vec<&DiscoveredRepo> = repos.iter().filter(|r| r.state != DiscoveryState::Unable).collect();
+    let per = judged.len().div_ceil(READERS).max(1);
+    let read: Vec<CheckoutRepo> = std::thread::scope(|scope| {
+        let workers: Vec<_> = judged
+            .chunks(per)
+            .map(|group| {
+                let (activity, rein) = (&activity, &rein);
+                scope.spawn(move || {
+                    group
+                        .iter()
+                        .map(|r| CheckoutRepo { path: r.path.clone(), checkouts: of(&root.join(&r.path), activity, rein) })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     });
+    let mut unknowns =
+        vec!["activity is this machine's ledger only: a checkout used on another machine, or by work not run under FORJEN, reads as idle".into()];
+    let unable = repos.iter().filter(|r| r.state == DiscoveryState::Unable).count();
+    if unable > 0 {
+        unknowns.push(format!("{unable} repository(ies) could not be judged: their checkouts are not listed"));
+    }
+    CheckoutReport { schema: forjen_contract::SCHEMA, forjen: crate::context::VERSION.into(), root: shown.into(), repos: read, unknowns }
+}
+
+fn to_text(report: &CheckoutReport) -> String {
+    let all: Vec<&CheckoutState> = report.repos.iter().flat_map(|r| &r.checkouts).collect();
+    let mut out = format!("{} checkouts of {} repositories under {}\n", all.len(), report.repos.len(), report.root);
+    for repo in &report.repos {
+        out.push_str(&format!("\n{}\n", repo.path));
+        out.push_str(&checkouts_text(&repo.checkouts));
+    }
+    for unknown in &report.unknowns {
+        out.push_str(&format!("\nunknown: {unknown}\n"));
+    }
+    out
+}
+
+/// One line per checkout, after a count of those that hold work, drift or were not seen running.
+fn checkouts_text(checkouts: &[CheckoutState]) -> String {
+    let count = |f: &dyn Fn(&&CheckoutState) -> bool| checkouts.iter().filter(f).count();
+    let mut out = format!(
+        "  checkouts: {} ({} with uncommitted work, {} whose harness differs from the main checkout's, {} missing, {} with no run here in 30 days)\n",
+        checkouts.len(),
+        count(&|c| c.changes.is_some_and(|n| n > 0)),
+        count(&|c| c.harness == HarnessDrift::Differs),
+        count(&|c| c.missing),
+        count(&|c| c.runs == 0),
+    );
+    for c in checkouts {
+        let mut notes = Vec::new();
+        notes.push(if c.branch.is_empty() { format!("detached at {}", &c.head[..12.min(c.head.len())]) } else { c.branch.clone() });
+        if c.main {
+            notes.push("main".into());
+        }
+        match c.changes {
+            Some(n) if n > 0 => notes.push(format!("{n} uncommitted")),
+            None if !c.missing => notes.push("not readable".into()),
+            _ => {}
+        }
+        if c.missing {
+            notes.push("missing: git still lists it".into());
+        }
+        if c.harness == HarnessDrift::Differs {
+            notes.push("harness differs".into());
+        }
+        if !c.rein_change.is_empty() {
+            notes.push(format!("rein {}", c.rein_change));
+        }
+        notes.push(if c.runs == 0 { "no run seen".into() } else { format!("{} run(s)", c.runs) });
+        out.push_str(&format!("    {}  {}\n", c.path, notes.join(", ")));
+    }
+    out
 }
 
 /// The checkouts of the repository at `dir`, the main one first (git lists it first).

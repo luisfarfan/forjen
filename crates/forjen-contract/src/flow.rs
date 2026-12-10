@@ -406,13 +406,4 @@ pub struct FlowTotals {
     pub supervised_seconds: f64,
     pub ci: u32,
     pub ci_seconds: f64,
-    /// The slots of the planner's gates, those that name the engine run they ran as (REIN >= 3.2
-    /// records it), and of those the ones whose run is in the ledger read: how much of the planner's
-    /// work is joined to the engine's by an identifier rather than by time or text.
-    #[serde(default)]
-    pub slots: u32,
-    #[serde(default)]
-    pub slots_with_run: u32,
-    #[serde(default)]
-    pub slots_joined: u32,
 }

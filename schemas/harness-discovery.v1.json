@@ -34,72 +34,6 @@
       ],
       "type": "object"
     },
-    "CheckoutState": {
-      "additionalProperties": false,
-      "description": "One checkout of a repository, as git and this machine's ledger know it. Read, never changed: FORJEN\ndoes not create, move, clean or remove a worktree.",
-      "properties": {
-        "branch": {
-          "description": "The branch it is on; empty when its HEAD is detached.",
-          "type": "string"
-        },
-        "changes": {
-          "description": "Paths with uncommitted changes (`git status --porcelain`, untracked included); absent when the\ncheckout could not be read.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "harness": {
-          "$ref": "#/$defs/HarnessDrift",
-          "description": "Its `forjen.lock` against the main checkout's."
-        },
-        "head": {
-          "type": "string"
-        },
-        "last_run": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "locked": {
-          "type": "boolean"
-        },
-        "main": {
-          "description": "The repository's main checkout (the one that holds its git directory).",
-          "type": "boolean"
-        },
-        "missing": {
-          "description": "git still lists it, but its directory is gone (`git worktree prune` would forget it).",
-          "type": "boolean"
-        },
-        "path": {
-          "description": "As git lists it: absolute.",
-          "type": "string"
-        },
-        "rein_change": {
-          "description": "The `rein ship` change whose worktree it is, by the ship state a repository of the root keeps.",
-          "type": "string"
-        },
-        "runs": {
-          "description": "Runs this machine's ledger saw start in it in the last 30 days, and when the last was asked for\n(Unix seconds).",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "path",
-        "main",
-        "head",
-        "harness",
-        "runs"
-      ],
-      "type": "object"
-    },
     "Conflict": {
       "additionalProperties": false,
       "description": "Two things that cannot both be the organization's.",
@@ -130,13 +64,6 @@
     "DiscoveredRepo": {
       "additionalProperties": false,
       "properties": {
-        "checkouts": {
-          "description": "Every checkout git knows of this repository (`git worktree list`), inside the root or not, the\nmain one first: what each is at, whether it holds uncommitted work, whether its harness differs\nfrom the main checkout's, and what this machine saw run in it. Read by `harness discover` only.",
-          "items": {
-            "$ref": "#/$defs/CheckoutState"
-          },
-          "type": "array"
-        },
         "files": {
           "default": [],
           "items": {
@@ -199,31 +126,6 @@
         {
           "const": "unable",
           "description": "Not judged: no commits, unreadable. Never guessed.",
-          "type": "string"
-        }
-      ]
-    },
-    "HarnessDrift": {
-      "description": "How a checkout's harness compares with its main checkout's, by the bytes of `forjen.lock`.",
-      "oneOf": [
-        {
-          "const": "same",
-          "description": "The same bytes (or this is the main checkout).",
-          "type": "string"
-        },
-        {
-          "const": "differs",
-          "description": "Other bytes: another FORJEN or another pack wrote it, or a person edited it.",
-          "type": "string"
-        },
-        {
-          "const": "absent",
-          "description": "Neither has a `forjen.lock`.",
-          "type": "string"
-        },
-        {
-          "const": "unknown",
-          "description": "One has a lock and the other none, or it could not be read.",
           "type": "string"
         }
       ]

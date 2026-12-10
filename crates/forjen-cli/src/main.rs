@@ -337,6 +337,17 @@ enum HarnessCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Every checkout git knows of each repository under ROOT (default: here), inside ROOT or not: its
+    /// branch or detached head, uncommitted paths, a directory git lists that is gone, its `forjen.lock`
+    /// against the main checkout's, the `rein ship` change that owns it, and the runs this machine saw in
+    /// it in 30 days. Reads only, without locks: no worktree is created, moved, cleaned or removed. Exit 0,
+    /// or 126 when a repository could not be judged.
+    Checkouts {
+        #[arg(default_value = ".")]
+        root: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     /// What each repository under ROOT (default: here) is made of, from its own files: stacks, package
     /// managers, workspaces, tasks and the tools each runs, test suites, CI, services and policy files,
     /// each with the files it was read from and their sha256. A task or suite is `resolved` when every tool
@@ -904,6 +915,7 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
             organization::scaffold::init(&organization::scaffold::Args { dir: &dir.join(target), org: org.as_deref(), with: &with, dry_run, yes })
         }
         HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
+        HarnessCommand::Checkouts { root, json } => organization::checkouts::command(&dir.join(&root), &root.display().to_string(), json),
         HarnessCommand::Inventory(given) => organization::inventory::command(dir, &given),
         HarnessCommand::Import { root, dry_run, yes } => {
             organization::import::run(&organization::import::Args { dir, root: &dir.join(&root), shown: &root.display().to_string(), dry_run, yes })

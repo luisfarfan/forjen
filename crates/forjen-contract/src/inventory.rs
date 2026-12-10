@@ -107,7 +107,8 @@ pub struct TaskEntry {
     pub refs: Vec<String>,
     /// Programs no stack recognizes but a manifest of the repository declares as a dependency or a tool
     /// (package.json, pyproject.toml, mise.toml `[tools]`, `.tool-versions`), by the name it runs as.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Printed in `inventory-tasks`, never here: `inventory-report` objects are read closed since 0.8.0.
+    #[serde(skip)]
     pub declared: Vec<String>,
     /// The first words of commands neither a stack nor a manifest accounts for. The shell, its builtins,
     /// the base system's utilities, a version or help probe (`cargo --version`) and a module of the
@@ -118,11 +119,11 @@ pub struct TaskEntry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hint: String,
     /// What the task is, by its commands. Absent when it was not read (inventories of 0.8.0).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub shape: Option<TaskShape>,
     /// A program it runs is known only when it runs (`"$engine"`, `sh -c "$command"`, `eval`): what it
     /// reaches may be more than is listed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip)]
     pub dynamic: bool,
 }
 
@@ -162,7 +163,8 @@ pub struct Suite {
     /// changes only how a run is shown or watched (`--headed`, `--ui`, `--reporter`, `-v`) left out and
     /// configuration, projects and filters kept. Suites with one identity are variants of one suite
     /// (`test:e2e` and `test:e2e:headed`). Empty when no test command was read (inventories of 0.8.0).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Printed in `inventory-tasks`, never here.
+    #[serde(skip)]
     pub identity: String,
 }
 
@@ -233,4 +235,56 @@ pub struct HistoryLine {
     pub digest: String,
     pub at: String,
     pub forjen: String,
+}
+
+/// How each task of each repository was read (`harness inventory --tasks --json`): what it is, whether
+/// what it runs is known only when it runs, the programs the repository's manifests declare, and the
+/// identity of each suite. Printed apart from `inventory-report`, whose objects a 0.8.0 reader reads
+/// closed; joined to it by the repository's `path` and the task's `runner` and `name`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryTasks {
+    pub schema: u32,
+    pub forjen: String,
+    pub root: String,
+    pub repos: Vec<TasksOfRepo>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TasksOfRepo {
+    /// As in `inventory-report`.
+    pub path: String,
+    pub tasks: Vec<TaskReading>,
+    pub suites: Vec<SuiteReading>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskReading {
+    pub runner: String,
+    pub name: String,
+    pub file: String,
+    /// What the task is, by its commands; absent when it was not read.
+    #[serde(default)]
+    pub shape: Option<TaskShape>,
+    /// A program it runs is known only when it runs (`"$engine"`, `sh -c "$command"`, `eval`): what it
+    /// reaches may be more than is listed.
+    #[serde(default)]
+    pub dynamic: bool,
+    /// Programs no stack recognizes but a manifest of the repository declares (package.json,
+    /// pyproject.toml, requirements, mise.toml `[tools]`, `.tool-versions`), by the name they run as.
+    #[serde(default)]
+    pub declared: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteReading {
+    pub name: String,
+    pub cwd: String,
+    /// Its directory and test commands without the words that only change how a run is shown or watched
+    /// (`--headed`, `--ui`, `--reporter`, `-v`); configuration, projects, filters and environment kept.
+    /// Suites with one identity are variants of one suite. Empty when no test command was read.
+    pub identity: String,
 }

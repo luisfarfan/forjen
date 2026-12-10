@@ -39,6 +39,8 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `perf-report` | `forjen lab perf --json` | panels |
 | `pipeline-map` | `forjen pipeline discover --json` | panels, the lab |
 | `repo-inventory`, `inventory-report` | `forjen harness update` (in the organization's namespace) · `forjen harness inventory --json` | panels |
+| `inventory-tasks` | `forjen harness inventory --tasks --json` | panels |
+| `checkout-report` | `forjen harness checkouts --json` | panels |
 | `lab-gate`, `lab-change` | `forjen lab ingest --source rein` | the lab |
 | `flow-report` | `forjen lab flow --json` | panels |
 | `velocity-report` | `forjen lab velocity --json` | panels |
@@ -86,6 +88,8 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `self-lifecycle` | `self check [--json] [--refresh]`, `self update`, `self rollback`; the `self-check` document, whose `schema` is the string `forjen.self-check.v1` shared by the tools of the same distribution contract |
 | `harness-tools` | `[tools.<name>]` (`version`, `update`, `install`) in a profile; `tools check [--online] [--json]` and the `tools-report` document |
 | `repo-inventory` | `harness inventory [--json] [--history REPO]` and the `inventory-report` document; the `repo-inventory` documents `harness update` records under `orgs/<org>/inventory/` |
+| `inventory-tasks` | `harness inventory --tasks --json` and the `inventory-tasks` document |
+| `harness-checkouts` | `harness checkouts [ROOT] [--json]` and the `checkout-report` document |
 
 ### Frozen baselines
 

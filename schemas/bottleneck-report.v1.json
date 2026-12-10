@@ -8,15 +8,6 @@
           "description": "The check, else the label, of the runs.",
           "type": "string"
         },
-        "commands": {
-          "description": "How many different commands (by digest) its runs ran: above one, the label groups different work.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "confidence": {
           "$ref": "#/$defs/Confidence"
         },
@@ -65,14 +56,6 @@
             "$ref": "#/$defs/Tried"
           },
           "type": "array"
-        },
-        "wall_hours": {
-          "description": "The same runs as elapsed time: the hours in which at least one of them was running (or waiting,\nfor `waiting`). Below `hours` when they overlapped. Absent from reports before 0.9.0.",
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
         }
       },
       "required": [

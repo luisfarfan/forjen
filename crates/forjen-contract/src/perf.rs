@@ -188,7 +188,7 @@ pub struct Experiment {
     /// What both sides must share for a run to be compared: `command` (the same command line, by its
     /// digest), `machine`, `requester` (its kind). A run whose value the other side never had is left out
     /// and counted in `not_comparable`. Empty: every selected run is compared, as before 0.9.0.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip)]
     pub same: Vec<String>,
 }
 
@@ -206,7 +206,9 @@ pub struct ExperimentFile {
     pub candidate: Selector,
     #[serde(default = "min_runs")]
     pub min_runs: u32,
-    /// See `Experiment::same`.
+    /// What both sides must share for a run to be compared: `command` (the same command line, by its
+    /// digest), `machine`, `requester` (its kind). A run whose value the other side never had is left out,
+    /// counted in the result's `confounders`. Empty: every selected run is compared, as before 0.9.0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub same: Vec<String>,
     /// The runs after the candidate was adopted, read against the baseline the same way: whether the
@@ -339,14 +341,11 @@ pub struct ExperimentResult {
     pub confounders: Vec<String>,
     /// Selected runs left out because the other side shares none of their `same` values: they are not
     /// compared, and the verdict is read without them.
-    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    /// Also said in `confounders` (the document is read closed since 0.7.0).
+    #[serde(skip)]
     pub not_comparable: u32,
     /// The runs read, each side, at most twenty: enough to check by hand.
     pub evidence: Vec<String>,
-}
-
-fn is_zero_u32(value: &u32) -> bool {
-    *value == 0
 }
 
 /// What the runs after adoption say against the baseline.
@@ -461,10 +460,11 @@ pub struct Bottleneck {
     pub hours: f64,
     /// The same runs as elapsed time: the hours in which at least one of them was running (or waiting,
     /// for `waiting`). Below `hours` when they overlapped. Absent from reports before 0.9.0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Said in `measure` too (the document is read closed since 0.8.0).
+    #[serde(skip)]
     pub wall_hours: Option<f64>,
     /// How many different commands (by digest) its runs ran: above one, the label groups different work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub commands: Option<u32>,
     /// The runs behind the number.
     pub runs: u32,

@@ -122,7 +122,6 @@ fn repo(item: &Found, stacks: &[StackDef], mut worktrees: Vec<String>) -> Discov
         technologies: technologies(&item.dir, stacks),
         files: classify::agent_files(&item.dir, &owned(&item.dir)),
         problems,
-        checkouts: Vec::new(),
     }
 }
 
@@ -203,12 +202,9 @@ pub fn to_text(discovery: &HarnessDiscovery) -> String {
         if !repo.technologies.is_empty() {
             out.push_str(&format!("  technologies: {}\n", repo.technologies.join(", ")));
         }
-        if repo.checkouts.is_empty() {
-            for tree in &repo.worktrees {
-                out.push_str(&format!("  worktree: {tree}\n"));
-            }
+        for tree in &repo.worktrees {
+            out.push_str(&format!("  worktree: {tree}\n"));
         }
-        out.push_str(&checkouts_text(&repo.checkouts));
         for file in &repo.files {
             let at = file.line.map(|l| format!(":{l}")).unwrap_or_default();
             out.push_str(&format!("  {}{at}  {}\n", class_name(file.class), file.path));
@@ -223,47 +219,6 @@ pub fn to_text(discovery: &HarnessDiscovery) -> String {
         if !conflict.resolved && conflict.id.starts_with("identity:") {
             out.push_str(&format!("  {}\n", identity_hint(&conflict.id)));
         }
-    }
-    out
-}
-
-/// One line per checkout, after a count of those that hold work, drift or were not seen running.
-fn checkouts_text(checkouts: &[forjen_contract::harness::CheckoutState]) -> String {
-    use forjen_contract::harness::HarnessDrift;
-    if checkouts.len() < 2 {
-        return String::new();
-    }
-    let count = |f: &dyn Fn(&&forjen_contract::harness::CheckoutState) -> bool| checkouts.iter().filter(f).count();
-    let mut out = format!(
-        "  checkouts: {} ({} with uncommitted work, {} whose harness differs from the main checkout's, {} missing, {} with no run here in 30 days)\n",
-        checkouts.len(),
-        count(&|c| c.changes.is_some_and(|n| n > 0)),
-        count(&|c| c.harness == HarnessDrift::Differs),
-        count(&|c| c.missing),
-        count(&|c| c.runs == 0),
-    );
-    for c in checkouts {
-        let mut notes = Vec::new();
-        notes.push(if c.branch.is_empty() { format!("detached at {}", &c.head[..12.min(c.head.len())]) } else { c.branch.clone() });
-        if c.main {
-            notes.push("main".into());
-        }
-        match c.changes {
-            Some(n) if n > 0 => notes.push(format!("{n} uncommitted")),
-            None if !c.missing => notes.push("not readable".into()),
-            _ => {}
-        }
-        if c.missing {
-            notes.push("missing: git still lists it".into());
-        }
-        if c.harness == HarnessDrift::Differs {
-            notes.push("harness differs".into());
-        }
-        if !c.rein_change.is_empty() {
-            notes.push(format!("rein {}", c.rein_change));
-        }
-        notes.push(if c.runs == 0 { "no run seen".into() } else { format!("{} run(s)", c.runs) });
-        out.push_str(&format!("    {}  {}\n", c.path, notes.join(", ")));
     }
     out
 }

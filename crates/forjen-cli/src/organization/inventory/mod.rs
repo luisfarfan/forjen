@@ -26,6 +26,10 @@ pub struct Given {
     root: std::path::PathBuf,
     #[arg(long)]
     json: bool,
+    /// With `--json`: print how each task was read (`inventory-tasks`: its shape, whether it is dynamic,
+    /// the programs the repository's manifests declare, each suite's identity) instead of the inventory.
+    #[arg(long, requires = "json")]
+    tasks: bool,
     /// List the recorded versions of one repository (its path or its `git:` identity) instead.
     #[arg(long, value_name = "REPO", conflicts_with = "json")]
     history: Option<String>,
@@ -34,13 +38,15 @@ pub struct Given {
 /// `forjen harness inventory`, run in `dir`.
 pub fn command(dir: &Path, given: &Given) -> Result<i32, String> {
     let shown = given.root.display().to_string();
-    run(&Args { root: &dir.join(&given.root), shown: &shown, json: given.json, history: given.history.as_deref() })
+    run(&Args { root: &dir.join(&given.root), shown: &shown, json: given.json, tasks: given.tasks, history: given.history.as_deref() })
 }
 
 pub struct Args<'a> {
     pub root: &'a Path,
     pub shown: &'a str,
     pub json: bool,
+    /// Print the `inventory-tasks` document (with `json`).
+    pub tasks: bool,
     /// A repository (a path relative to the current directory, or its identity) whose versions to list.
     pub history: Option<&'a str>,
 }
@@ -67,13 +73,47 @@ pub fn run(args: &Args) -> Result<i32, String> {
         });
     }
     let report = InventoryReport { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), root: args.shown.into(), repos };
-    if args.json {
+    if args.json && args.tasks {
+        println!("{}", serde_json::to_string_pretty(&tasks_of(&report)).map_err(|e| e.to_string())?);
+    } else if args.json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     } else {
         print!("{}", to_text(&report));
     }
     let unable = report.repos.iter().any(|r| r.state == DiscoveryState::Unable);
     Ok(if unable { exit::UNABLE } else { exit::PASS })
+}
+
+/// How each task and suite of the report was read: the facts `inventory-report` cannot carry.
+pub fn tasks_of(report: &InventoryReport) -> forjen_contract::inventory::InventoryTasks {
+    use forjen_contract::inventory::{InventoryTasks, SuiteReading, TaskReading, TasksOfRepo};
+    let repos = report
+        .repos
+        .iter()
+        .map(|entry| TasksOfRepo {
+            path: entry.path.clone(),
+            tasks: entry
+                .inventory
+                .tasks
+                .iter()
+                .map(|t| TaskReading {
+                    runner: t.runner.clone(),
+                    name: t.name.clone(),
+                    file: t.file.clone(),
+                    shape: t.shape,
+                    dynamic: t.dynamic,
+                    declared: t.declared.clone(),
+                })
+                .collect(),
+            suites: entry
+                .inventory
+                .suites
+                .iter()
+                .map(|s| SuiteReading { name: s.name.clone(), cwd: s.cwd.clone(), identity: s.identity.clone() })
+                .collect(),
+        })
+        .collect();
+    InventoryTasks { schema: report.schema, forjen: report.forjen.clone(), root: report.root.clone(), repos }
 }
 
 /// The recorded versions of one repository, oldest first.

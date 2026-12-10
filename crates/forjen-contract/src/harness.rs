@@ -180,10 +180,27 @@ pub struct DiscoveredRepo {
     pub files: Vec<AgentFile>,
     #[serde(default)]
     pub problems: Vec<String>,
-    /// Every checkout git knows of this repository (`git worktree list`), inside the root or not, the
-    /// main one first: what each is at, whether it holds uncommitted work, whether its harness differs
-    /// from the main checkout's, and what this machine saw run in it. Read by `harness discover` only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+}
+
+/// Every checkout git knows of each repository under a root (`harness checkouts ROOT --json`), inside the
+/// root or not, the main one first. Read, never changed.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutReport {
+    pub schema: u32,
+    pub forjen: String,
+    pub root: String,
+    pub repos: Vec<CheckoutRepo>,
+    /// What could not be read, and what is not known by construction.
+    pub unknowns: Vec<String>,
+}
+
+/// One repository and its checkouts.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutRepo {
+    /// As `harness discover` names it: relative to the root.
+    pub path: String,
     pub checkouts: Vec<CheckoutState>,
 }
 

@@ -191,6 +191,21 @@ namespace for each organization's state under `$FORJEN_HOME/orgs/<org>/`.
   first `update`.
 - [evidence/harness-0.5.md](evidence/harness-0.5.md) is how it was certified, on synthetic organizations.
 
+### Every checkout of a repository
+
+`forjen harness checkouts [ROOT] [--json]` lists, for each repository `discover` finds under ROOT, every
+checkout `git worktree list` knows, inside ROOT or not (agents' and
+tools' worktrees usually live elsewhere): the branch, or the detached head; how many paths hold
+uncommitted work (`git status`, untracked included; absent when it could not be read); `missing` when git
+still lists a directory that is gone; whether its `forjen.lock` has the main checkout's bytes (`same`),
+other bytes (`differs`: another FORJEN or pack wrote it, or a person edited it), neither has one
+(`absent`), or one side cannot be compared (`unknown`); the `rein ship` change whose worktree it is, from
+the ship states (`.rein/ship/*.json`) of the repositories under ROOT; and how many runs this machine's
+ledger saw start in it in the last 30 days, and when the last was. Only git runs, read-only (no index
+lock), a few repositories at a time; nothing is created, moved, cleaned or removed. Orca's worktrees are
+git worktrees and are found the same way; Orca's own records are not read (it publishes no contract
+FORJEN could read).
+
 ### What each repository is made of: the inventory
 
 `forjen harness inventory [ROOT] [--json]` reads each repository `discover` finds under ROOT and says
@@ -202,31 +217,64 @@ what it is made of, from its own files and the stacks of the core pack and the o
   `workspaces`, `pnpm-workspace.yaml`, Cargo's `[workspace] members` and `[tool.uv.workspace] members`
   declare them, globs as written;
 - `tasks` as `forjen pipeline discover` reads them (mise, make, just, package.json scripts), each with
-  how it is started (`invocation`), the stack `tools` its commands run, the tasks and scripts it calls
-  (`refs`) and the commands no stack recognizes (`unknown`); launchers (`npx`, `pnpm exec`, `uv run`,
-  `python -m`…) are dropped first, and the package managers' own commands and the shell's are nothing to
-  resolve;
-- `suites`: every task that runs a tool some stack runs as a `test` command, and every stack `test`
-  command whose conditions hold and whose tools no task runs already. A repository has as many as it
-  declares (unit, end-to-end, contract…). A suite is never inferred from a task's name;
+  how it is started (`invocation`), the stack `tools` its commands run, the tasks, scripts and the
+  repository's own executables it calls (`refs`, `bin:<name>` for one `[project.scripts]` or package.json
+  `bin` builds) and the programs nothing accounts for (`unknown`). `--tasks --json` prints, in its own
+  document (`inventory-tasks`, joined by repository path and task runner and name), what each task is
+  (`shape`: `shell`, `alias`, `wrapper`, `command`, `pipeline`), whether a program it runs is known only
+  when it runs (`dynamic`: `"$engine"`, `eval`), the programs a manifest of the repository declares
+  (`declared`) and each suite's `identity`: `inventory-report` keeps the shape 0.8.0 published, which its
+  readers read closed;
+- `suites`: every task that runs a tool some stack runs as a `test` command (or that a `[[tool]]` says is
+  a test runner, `kind = "test"`), and every stack `test` command whose conditions hold and whose tools no
+  task runs already. A repository has as many as it declares (unit, end-to-end, contract…). A suite is
+  never inferred from a task's name. Each has an `identity` (in `inventory-tasks`): its directory and test commands, without the
+  words that only change how a run is shown or watched (`--headed`, `--ui`, `--reporter`, `-v`), with its
+  configuration, projects, filters and environment. Suites with one identity are variants of one suite
+  (`test:e2e`, `test:e2e:headed`), and the text lists them as one;
 - `ci` (systems, each pipeline file with its sha256, verifying and deploying jobs, unknown references),
   `services` (the root's compose files and the CI jobs' `services`) and `policies` (`forjen.toml`,
   `forjen.lock`, `harness.toml`, `CODEOWNERS`);
 - `sources`: every file read, with its sha256, and the `digest` of the whole document. One tree gives
   one document, byte for byte.
 
-A task or suite is `resolved` when every tool it runs is one a stack declares, `unknown` when not, and
-`discovered` when there is nothing to resolve. An unknown tool is named with its remedy: a stack in the
-organization's pack (`packs/<org>/stacks/<name>.toml`) with a `[[tool]]` that matches it, and a
-`[[command]]` of its kind when it is a test runner. The remedy's pattern names the subcommand it saw
-(`\bcargo\s+build\b`): a tool takes the kind of every stack command its pattern matches, so `\bcargo\b`
-would make every `cargo` a test runner. No other configuration exists for it, and nothing is guessed from
-a framework or a name. A command run through `forjen run [options] -- <command>` is read as `<command>`;
-a script that is not a task of the file (`pnpm build` of a workspace member) is a reference, not an
-unknown tool. `verified` is said when this machine's ledger holds a passed run in the entry's own
-directory, on the commit the repository is at now with nothing uncommitted, whose command is the entry's
-invocation or text (the ledger keeps a digest of each command line, and the join compares digests); it is
-never recorded, because it changes with every run.
+**How a command is read.** Commands are split as the shell splits them, without running or expanding
+anything: quotes and escapes keep their text together (`grep -E 'a|b'` is one command), comments and
+here-document bodies are not commands, `$(…)` and backquotes are commands of their own, `sh -c '…'` is
+read through, a case arm's pattern (`web)`) is not a command, and a word that holds an expansion keeps its
+`$`, so a program known only at run time is never taken for a name. A make recipe has its variables read
+as values first (`$(PYTHON)`), `$(shell …)` as a command. Launchers (`npx`, `pnpm exec`, `uv run` and its
+options, `env`, `nohup`) are dropped; a wrapper that starts a command after `--` (`forjen run … -- <cmd>`,
+an execution script given as a variable: `python3 "$engine" run -- <cmd>`) is read as `<cmd>`. The shell's
+grammar and builtins, the base system's utilities (POSIX, coreutils, `curl`, `openssl`…), a version or help
+probe (`cargo --version`) and a module of Python's standard library (`python -m unittest`) are never tools.
+
+**Native First.** A program no stack recognizes is `declared` when a manifest of the repository declares
+it: package.json dependencies (every section, every member), pyproject.toml (`[project]` dependencies,
+optional dependencies, dependency groups, uv's and Poetry's), `requirements*.txt`, mise.toml `[tools]` and
+`.tool-versions`. An executable the repository builds is a reference, and `python -m <module>` of the
+repository or of a declared dependency is declared. A stack complements the manifests: it says what kind
+of command a tool runs, and it is the remedy only for what no manifest can say (a program installed on the
+machine, or one whose name differs from its package's: `ng` of `@angular/cli`). Whether a tool is
+installed on this machine is not the inventory's question: the same tree gives the same inventory on every
+machine (`forjen tools check` asks about the machine).
+
+A task or suite is `resolved` when every tool it runs is one a stack recognizes or a manifest declares,
+`unknown` when not, and `discovered` when there is nothing to resolve. An unknown tool is named with its
+remedy: declare it where the repository declares its tools, or a stack in the organization's pack
+(`packs/<org>/stacks/<name>.toml`) with a `[[tool]]` that matches it, and a `[[command]]` of its kind (or the
+tool's own `kind = "test"`, which proposes no check) when it is a test runner. The remedy's pattern names
+the subcommand it saw (`\bkustomize\s+build\b`): a tool takes the kind of every stack command its pattern
+matches, so `\bcargo\b` would make every `cargo` a test runner. Nothing is guessed from a framework or a
+name. A script that is not a task of the file (`pnpm build` of a workspace member) is a reference, not an
+unknown tool.
+
+**Observed, not certified.** `verified` is said when this machine's ledger holds a passed run in the
+entry's own directory, on the commit the repository is at now, with nothing uncommitted then and nothing
+uncommitted now, whose command is the entry's invocation or text (the ledger keeps a digest of each command
+line, and the join compares digests). The text says "passed here on this commit": an exit 0 that was
+observed, not a certification (`forjen verify` certifies: effectiveness and the exact tree). It is never
+recorded, because it changes with every run.
 
 A repository is read up to 20 000 files, five directories down, each directory in name order: past that
 the inventory says `truncated` (and the text, `partial`), and what it found is the same on every machine.

@@ -211,6 +211,12 @@ fn listed(repo: &str, check: &str, m: Measure, experiments: &[(String, Experimen
         evidence: evidence.iter().take(EVIDENCE).map(|r| r.id.clone()).collect(),
         tried: Vec::new(),
     };
+    if let Some(wall) = b.wall_hours.filter(|w| (b.hours - w).abs() >= 0.01) {
+        b.measure.push_str(&format!("; elapsed {wall:.2} h, the runs overlapping ({:.2} h summed)", b.hours));
+    }
+    if let Some(commands) = b.commands.filter(|n| *n > 1) {
+        b.measure.push_str(&format!("; {commands} different commands share this name: it groups different work"));
+    }
     b.tried = experiments
         .iter()
         .filter(|(_, e)| answers(e, &b))

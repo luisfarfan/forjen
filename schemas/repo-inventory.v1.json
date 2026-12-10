@@ -150,10 +150,6 @@
           "description": "The directory it runs in, relative to the repository; empty for the root.",
           "type": "string"
         },
-        "identity": {
-          "description": "What it tests, as one canonical text: the directory and the test commands it runs, with what\nchanges only how a run is shown or watched (`--headed`, `--ui`, `--reporter`, `-v`) left out and\nconfiguration, projects and filters kept. Suites with one identity are variants of one suite\n(`test:e2e` and `test:e2e:headed`). Empty when no test command was read (inventories of 0.8.0).",
-          "type": "string"
-        },
         "name": {
           "description": "`npm:test:e2e` for a task, `pack:<stack>:<id>` for a stack's command.",
           "type": "string"
@@ -185,17 +181,6 @@
       "additionalProperties": false,
       "description": "A task a runner of the repository declares (`mise`, `make`, `npm`, `just`), as `pipeline discover`\nreads it, with what its command reaches.",
       "properties": {
-        "declared": {
-          "description": "Programs no stack recognizes but a manifest of the repository declares as a dependency or a tool\n(package.json, pyproject.toml, mise.toml `[tools]`, `.tool-versions`), by the name it runs as.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "dynamic": {
-          "description": "A program it runs is known only when it runs (`\"$engine\"`, `sh -c \"$command\"`, `eval`): what it\nreaches may be more than is listed.",
-          "type": "boolean"
-        },
         "file": {
           "type": "string"
         },
@@ -223,17 +208,6 @@
         },
         "runner": {
           "type": "string"
-        },
-        "shape": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TaskShape"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "What the task is, by its commands. Absent when it was not read (inventories of 0.8.0)."
         },
         "state": {
           "$ref": "#/$defs/EntryState"
@@ -265,36 +239,6 @@
         "state"
       ],
       "type": "object"
-    },
-    "TaskShape": {
-      "description": "What a task is, by the commands it runs (the shell and the system's utilities not counted).",
-      "oneOf": [
-        {
-          "const": "shell",
-          "description": "Only the shell and the system's utilities.",
-          "type": "string"
-        },
-        {
-          "const": "alias",
-          "description": "One call of another task or script, nothing else: another name for it.",
-          "type": "string"
-        },
-        {
-          "const": "wrapper",
-          "description": "One command started through a launcher that runs it (`forjen run -- …`, an execution script given\nas a variable, `sh -c '…'`).",
-          "type": "string"
-        },
-        {
-          "const": "command",
-          "description": "One command.",
-          "type": "string"
-        },
-        {
-          "const": "pipeline",
-          "description": "Several commands or calls, in sequence or piped.",
-          "type": "string"
-        }
-      ]
     },
     "Workspace": {
       "additionalProperties": false,
