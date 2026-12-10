@@ -9,7 +9,7 @@ use std::path::Path;
 
 use forjen_contract::exit;
 use forjen_contract::lab::Session;
-use forjen_contract::perf::{Experiment, ExperimentVerdict, Group, PerfReport};
+use forjen_contract::perf::{AfterResult, ExperimentFile, ExperimentList, ExperimentVerdict, Group, ListedExperiment, PerfReport};
 use forjen_lab::perf;
 
 use crate::context::VERSION;
@@ -133,11 +133,34 @@ pub fn report(since_days: f64, json: bool) -> Result<i32, String> {
 }
 
 /// Reads an experiment written down before. Too few runs is said, and is no result: exit 126.
-pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, String> {
+/// An experiment file, read: the experiment and the digest of its text.
+fn read_experiment(file: &Path) -> Result<(ExperimentFile, String), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let experiment: Experiment = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let experiment: ExperimentFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((experiment, forjen_lab::proposal::sha256(&text)))
+}
+
+/// The experiment files of a directory, by name: `*.toml` directly in it, never followed links.
+fn experiment_files(dir: &Path) -> Result<Vec<(String, std::path::PathBuf)>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut files: Vec<(String, std::path::PathBuf)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.path())))
+        .filter(|(name, _)| name.ends_with(".toml"))
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, String> {
+    let (written, digest) = read_experiment(file)?;
+    let experiment = written.experiment();
     let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
-    let result = perf::experiment(&experiment, &runs, VERSION, &forjen_lab::proposal::sha256(&text))?;
+    let result = perf::experiment(&experiment, &runs, VERSION, &digest)?;
+    // What happened after adoption is read beside the result and never changes how it ends: an `[after]`
+    // that cannot be read is said as such.
+    let after = written.after.as_ref().map(|s| perf::after(&experiment, s, &runs, VERSION, &digest));
     if json {
         println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
     } else {
@@ -171,8 +194,115 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
         for confounder in &result.confounders {
             println!("  confounded by {confounder}");
         }
+        match &after {
+            Some(Ok(after)) => print_after(after),
+            Some(Err(why)) => println!("  after adoption: not read: {why}"),
+            None => {}
+        }
     }
     Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
+}
+
+fn print_after(after: &AfterResult) {
+    let median = after.median.map_or("-".to_string(), |v| format!("{v:.1}"));
+    println!("  after adoption: {} run(s) (median {median}) against the baseline: {}", after.runs, verdict_text(after.verdict));
+}
+
+/// One experiment file read from the runs: its result, its record, and what happened after adoption.
+/// An `[after]` that cannot be read keeps the result and is said apart (the second value).
+fn listed(name: String, path: &Path, runs: &[forjen_contract::run::RunView]) -> Result<(ListedExperiment, Option<String>), String> {
+    let (written, digest) = read_experiment(path)?;
+    let experiment = written.experiment();
+    let result = perf::experiment(&experiment, runs, VERSION, &digest)?;
+    let (after, problem) = match written.after.as_ref().map(|s| perf::after(&experiment, s, runs, VERSION, &digest)) {
+        Some(Ok(after)) => (Some(after), None),
+        Some(Err(why)) => (None, Some(format!("{name}: {why}"))),
+        None => (None, None),
+    };
+    Ok((ListedExperiment { file: name, result, record: written.record, after }, problem))
+}
+
+fn print_listed(item: &ListedExperiment) {
+    let r = &item.result;
+    let status = item.record.as_ref().map(|x| x.status).unwrap_or_default();
+    println!("\n{} [{}] {}: {}", item.file, status.name(), r.experiment.name, verdict_text(r.verdict));
+    println!("  hypothesis: {}", r.experiment.hypothesis);
+    println!("  measured: {}; baseline {} run(s), candidate {} run(s)", r.experiment.metric, r.baseline_runs, r.candidate_runs);
+    let record = item.record.clone().unwrap_or_default();
+    let fields = [
+        ("owner", &record.owner),
+        ("answers", &record.opportunity),
+        ("change", &record.change),
+        ("decision", &record.decision),
+        ("rollback", &record.rollback),
+    ];
+    for (what, value) in fields.iter().filter(|(_, v)| !v.is_empty()) {
+        println!("  {what}: {value}");
+    }
+    if !r.confounders.is_empty() {
+        println!("  not a cause: confounded by {}", r.confounders.join("; "));
+    }
+    if let Some(after) = &item.after {
+        print_after(after);
+    }
+}
+
+/// `lab experiments DIR`: each experiment read from the runs, with where it stands.
+pub fn experiments(dir: &Path, since_days: f64, json: bool) -> Result<i32, String> {
+    let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
+    let (mut found, mut problems) = (Vec::new(), Vec::new());
+    for (name, path) in experiment_files(dir)? {
+        match listed(name.clone(), &path, &runs) {
+            Ok((item, problem)) => {
+                found.push(item);
+                problems.extend(problem);
+            }
+            Err(why) => problems.push(format!("{name}: {why}")),
+        }
+    }
+    let list = ExperimentList { schema: forjen_contract::SCHEMA, forjen: VERSION.into(), experiments: found, problems };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?);
+    } else {
+        println!("{} experiment(s) in {}", list.experiments.len(), dir.display());
+        list.experiments.iter().for_each(print_listed);
+        for problem in &list.problems {
+            println!("\nnot read: {problem}");
+        }
+    }
+    Ok(if list.problems.is_empty() { exit::PASS } else { exit::UNABLE })
+}
+
+/// `lab bottlenecks`: where verification time goes, ranked, with what was already tried.
+pub fn bottlenecks(since_days: f64, experiments: Option<&Path>, json: bool) -> Result<i32, String> {
+    let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
+    let (mut tried, mut unread) = (Vec::new(), Vec::new());
+    if let Some(dir) = experiments {
+        for (name, path) in experiment_files(dir)? {
+            match read_experiment(&path) {
+                Ok((e, _)) => tried.push((name, e)),
+                Err(why) => unread.push(why),
+            }
+        }
+    }
+    let report = perf::bottlenecks(&runs, &tried, &unread, VERSION);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        return Ok(exit::PASS);
+    }
+    println!("{} run(s) read; {} bottleneck(s), most costly first (score: hours weighted by confidence)", report.runs, report.bottlenecks.len());
+    for (n, b) in report.bottlenecks.iter().enumerate() {
+        let confidence = serde_json::to_value(b.confidence).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        println!("\n{:>2}. {}  score {:.2} ({confidence} confidence)", n + 1, b.id, b.score);
+        println!("    {}", b.measure);
+        for t in &b.tried {
+            println!("    tried: {} ({}) [{}]", t.name, t.file, t.status.name());
+        }
+    }
+    for unknown in &report.unknowns {
+        println!("\nunknown: {unknown}");
+    }
+    Ok(exit::PASS)
 }
 
 /// The sessions of the repositories named, as many as were left out. With no names, every session stays.

@@ -114,6 +114,8 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("lab proposals --json", "lab-proposal-list"),
     ("lab perf --json", "perf-report"),
     ("lab experiment --json", "perf-experiment-result"),
+    ("lab experiments --json", "perf-experiment-list"),
+    ("lab bottlenecks --json", "bottleneck-report"),
     ("schema --json", "schema-index"),
     ("schema --features", "feature-list"),
     ("self check --json", "self-check"),

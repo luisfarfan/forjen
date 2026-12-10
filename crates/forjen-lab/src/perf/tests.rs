@@ -1,5 +1,6 @@
 use super::*;
 use forjen_contract::lab::Tokens;
+use forjen_contract::perf::Confidence;
 
 fn run(id: &str, label: &str, state: RunState, requested: f64, seconds: f64) -> RunView {
     let mut view: RunView = serde_json::from_value(serde_json::json!({
@@ -210,4 +211,133 @@ fn an_experiment_names_what_else_differs_between_its_sides() {
     assert!(!said.contains("host-"), "machines are counted, never named");
     let interleaved: Vec<RunView> = side("test", 0.0, "0.4.0", "host-a").into_iter().chain(side("test-split", 0.5, "0.4.0", "host-a")).collect();
     assert!(experiment(&exp(10), &interleaved, "0.4.0", "d").unwrap().confounders.is_empty(), "same machines, version, repository and time");
+}
+
+#[test]
+fn after_adoption_the_runs_are_read_against_the_baseline_as_the_candidate_was() {
+    let side = |label: &str, base: f64| -> Vec<RunView> {
+        (0..12).map(|i| run(&format!("{label}{i}"), label, RunState::Passed, f64::from(i), base + f64::from(i % 5))).collect()
+    };
+    let runs: Vec<RunView> = side("test", 100.0).into_iter().chain(side("test-split", 60.0)).chain(side("test-adopted", 100.0)).collect();
+    assert_eq!(experiment(&exp(10), &runs, "0.4.0", "d").unwrap().verdict, ExperimentVerdict::Lower, "the candidate was faster");
+    let adopted = Selector { label: "test-adopted".into(), ..Selector::default() };
+    let r = after(&exp(10), &adopted, &runs, "0.4.0", "d").unwrap();
+    assert_eq!((r.runs, r.verdict), (12, ExperimentVerdict::NoDifference), "and the gain did not hold once adopted");
+}
+
+fn on(id: &str, check: &str, state: RunState, at: f64, seconds: f64, commit: &str) -> RunView {
+    let mut r = run(id, check, state, at, seconds);
+    r.check = check.into();
+    r.code.commit = commit.into();
+    r
+}
+
+#[test]
+fn bottlenecks_rank_the_time_spent_by_repository_and_check_and_tell_their_kinds_apart() {
+    let mut runs = Vec::new();
+    // A slow suite: 40 passes of 10 minutes on 40 commits.
+    for i in 0..40 {
+        runs.push(on(&format!("s{i}"), "pytest", RunState::Passed, f64::from(i), 600.0, &format!("c{i}")));
+    }
+    // A flaky one: the same commit fails then passes, five times.
+    for i in 0..5 {
+        runs.push(on(&format!("f{i}"), "e2e", RunState::Failed, f64::from(i), 300.0, &format!("k{i}")));
+        runs.push(on(&format!("p{i}"), "e2e", RunState::Passed, f64::from(i) + 0.5, 300.0, &format!("k{i}")));
+    }
+    // Proven again: four passes of one clean commit.
+    for i in 0..4 {
+        runs.push(on(&format!("r{i}"), "lint", RunState::Passed, f64::from(i), 200.0, "same"));
+    }
+    // One test, then another, on one commit: other commands, so neither repeated nor flaky.
+    for i in 0..6 {
+        let mut r = on(&format!("o{i}"), "test:one", if i % 2 == 0 { RunState::Failed } else { RunState::Passed }, f64::from(i), 900.0, "one");
+        r.command = format!("pytest tests/test_{i}.py");
+        runs.push(r);
+    }
+    // Reported by another system without a command: one commit failed and passed, but which proof each
+    // run was cannot be told.
+    for i in 0..4 {
+        let mut r = on(&format!("x{i}"), "observed", if i % 2 == 0 { RunState::Failed } else { RunState::Passed }, f64::from(i), 600.0, "obs");
+        r.command.clear();
+        runs.push(r);
+    }
+    let mut nameless = on("n1", "x", RunState::Passed, 0.0, 1.0, "c");
+    nameless.code.repo.clear();
+    runs.push(nameless);
+    // Contention: eight runs gave up after waiting ten minutes each; they never started.
+    for i in 0..8 {
+        let mut r = on(&format!("w{i}"), "pytest", RunState::Expired, f64::from(i), 0.0, &format!("w{i}"));
+        r.started = None;
+        r.ended = Some(f64::from(i) + 600.0);
+        r.queue_seconds = 600.0;
+        runs.push(r);
+    }
+    let report = bottlenecks(&runs, &[], &["bad.toml: no".into()], "0.8.0");
+    let ids: Vec<&str> = report.bottlenecks.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(ids.first(), Some(&"slow:api:pytest"), "the most time first: {ids:?}");
+    let slow = &report.bottlenecks[0];
+    assert_eq!((slow.runs, slow.confidence, slow.hours), (40, Confidence::High, 6.67));
+    assert!(ids.contains(&"flaky:api:e2e") && !ids.contains(&"failing:api:e2e"), "a commit that failed and passed is flaky: {ids:?}");
+    assert!(ids.contains(&"repeated:api:lint"), "three proofs made again: {ids:?}");
+    assert!(
+        ids.contains(&"failing:api:test:one")
+            && !ids.iter().any(|i| i.ends_with("api:test:one") && !i.starts_with("failing") && !i.starts_with("slow")),
+        "{ids:?}"
+    );
+    let repeated = report.bottlenecks.iter().find(|b| b.id == "repeated:api:lint").unwrap();
+    assert_eq!((repeated.runs, repeated.confidence), (3, Confidence::Low));
+    assert!(report.unknowns.iter().any(|u| u.starts_with("1 run(s) name no repository")));
+    assert!(!ids.contains(&"flaky:api:observed") && !ids.contains(&"repeated:api:observed"), "{ids:?}");
+    assert!(report.unknowns.iter().any(|u| u.starts_with("4 run(s) recorded neither")), "{:?}", report.unknowns);
+    assert!(report.unknowns.iter().any(|u| u.contains("not measured")), "cost and risk are said to be unmeasured");
+    assert!(report.unknowns.iter().any(|u| u == "experiment not read: bad.toml: no"), "{:?}", report.unknowns);
+    let waiting = report.bottlenecks.iter().find(|b| b.id == "waiting:api:pytest").expect("the runs that gave up waiting are counted");
+    assert!(waiting.measure.contains("8 of them gave up"), "{}", waiting.measure);
+    assert!(waiting.hours >= 1.33, "{}", waiting.hours);
+
+    let e = exp(10);
+    let tried = forjen_contract::perf::ExperimentFile {
+        schema: 1,
+        name: e.name,
+        hypothesis: e.hypothesis,
+        metric: e.metric,
+        baseline: Selector { repo: "api".into(), check: "pytest".into(), ..Selector::default() },
+        candidate: e.candidate,
+        min_runs: 10,
+        after: None,
+        record: Some(forjen_contract::perf::ExperimentRecord { status: forjen_contract::perf::ExperimentStatus::Rejected, ..Default::default() }),
+    };
+    let report = bottlenecks(&runs, &[("split.toml".into(), tried)], &[], "0.8.0");
+    let slow = report.bottlenecks.iter().find(|b| b.id == "slow:api:pytest").unwrap();
+    assert_eq!(slow.tried.len(), 1, "a speed experiment whose baseline selects the same check answers its slowness");
+    let waiting = report.bottlenecks.iter().find(|b| b.id == "waiting:api:pytest").unwrap();
+    assert!(waiting.tried.is_empty(), "but not its waits: they are another measure");
+    assert_eq!(slow.tried[0].status, forjen_contract::perf::ExperimentStatus::Rejected);
+    assert!(report.bottlenecks.iter().find(|b| b.id == "flaky:api:e2e").unwrap().tried.is_empty());
+}
+
+#[test]
+fn a_repository_name_with_a_colon_does_not_make_two_ids_one() {
+    let mut runs = Vec::new();
+    for i in 0..5 {
+        let mut a = on(&format!("a{i}"), "c", RunState::Passed, f64::from(i), 600.0, &format!("a{i}"));
+        a.code.repo = "a:b".into();
+        let mut b = on(&format!("b{i}"), "b:c", RunState::Passed, f64::from(i), 600.0, &format!("b{i}"));
+        b.code.repo = "a".into();
+        runs.extend([a, b]);
+    }
+    let ids: Vec<String> = bottlenecks(&runs, &[], &[], "0.8.0").bottlenecks.into_iter().map(|b| b.id).collect();
+    assert!(ids.contains(&"slow:a%3Ab:c".to_string()) && ids.contains(&"slow:a:b:c".to_string()), "{ids:?}");
+}
+
+#[test]
+fn one_machine_does_not_repeat_another_machines_proof() {
+    let mut runs = Vec::new();
+    for (i, origin) in ["host-a", "host-b", "host-c", "host-d"].iter().enumerate() {
+        let mut r = on(&format!("m{i}"), "lint", RunState::Passed, i as f64, 600.0, "same");
+        r.origin = (*origin).into();
+        runs.push(r);
+    }
+    let ids: Vec<String> = bottlenecks(&runs, &[], &[], "0.8.0").bottlenecks.into_iter().map(|b| b.id).collect();
+    assert!(!ids.iter().any(|i| i.starts_with("repeated")), "{ids:?}");
 }

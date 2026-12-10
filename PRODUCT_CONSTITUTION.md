@@ -45,6 +45,9 @@ evidence. "Probably", "might be useful" and "for completeness" are not answers.
    - *YAGNI*: only what a present, named need asks for. No flag, mode or extension point for later.
    - *Lean*: no work that changes nothing. A rerun with nothing to do writes nothing, starts no process
      it does not need and reaches no network.
+   - *Single Source of Truth*: each fact has one owner, the file that declares it. What FORJEN derives
+     from it (an inventory, a report, a digest) names that file and its hash, can be rebuilt from it, and
+     is never edited in its place.
 4. **No overlap.** Which tool already does this job (a package manager, a CI system, a secrets store, an
    agent runtime, another FORJEN command)? If one does, FORJEN reads its output or names it; it does not
    become it.
@@ -70,6 +73,19 @@ telemetry, not a single quality score, not a rules marketplace.
 An adopter's knowledge, policy, configuration and adapters live in that adopter's harness. FORJEN gives
 it generic mechanisms (packs, profiles, fleets, organization namespaces, journals, locks) and nothing
 that knows its name.
+
+## Two boundaries
+
+- **Universal Engine, Local Solutions.** FORJEN provides mechanisms that hold for any organization. An
+  optimization for one organization, repository or pipeline (a faster suite, a cache, a split job, a
+  limit) is implemented in the repository that owns it: its code, its configuration, its harness or its
+  pack. FORJEN measures the optimization and certifies the change; it never carries it. A finding that can
+  only be fixed by changing FORJEN for one adopter is a missing mechanism, proposed as such.
+- **Deterministic First, AI on Demand.** Every FORJEN command works, and gives the same answer on the
+  same inputs, with no model, no agent and no network. Agents (Claude Code, Codex and others) investigate
+  and implement, invoked by a person or a person's automation; FORJEN observes, measures and certifies what
+  they did. FORJEN embeds no model, runs no agent, and keeps no parallel engine, server or store beside the
+  files it already owns.
 
 ## How every mechanism behaves
 

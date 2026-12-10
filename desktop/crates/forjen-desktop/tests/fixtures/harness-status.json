@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "forjen": "0.7.1",
+  "org": "acme",
+  "state": "drift",
+  "repos": [
+    {
+      "path": "../api",
+      "id": "git:67c11d834ccfe06dc426293d418bba90a7d5cbf6",
+      "state": "current",
+      "problems": []
+    },
+    {
+      "path": "../web",
+      "id": "git:6b6c3b2f0de478f07faa9de113103853acb3e5c0",
+      "state": "drift",
+      "problems": [],
+      "changes": [
+        "profile written by forjen 0.7.0: update brings it to 0.7.1",
+        "pack acme 1.2.0 -> 1.3.0"
+      ]
+    },
+    {
+      "path": "../catalog",
+      "id": "git:e2b28c143a19e5c00e12cd2e6e9341fa1a4b4cb7",
+      "state": "moved",
+      "problems": [],
+      "new_path": "../services/catalog"
+    },
+    {
+      "path": "../billing",
+      "id": "git:8805bb626b61fcb32e4c55b535399c92ecc8c2bb",
+      "state": "unable",
+      "problems": [
+        "fleet.toml lists ../billing: not a git repository"
+      ]
+    },
+    {
+      "path": "../search",
+      "id": "git:e0effd7472f0743d1a960345f65f010082133820",
+      "state": "current",
+      "problems": []
+    }
+  ],
+  "conflicts": [
+    {
+      "id": "skill:deploy",
+      "between": [
+        "api",
+        "web"
+      ],
+      "resolved": false
+    }
+  ],
+  "problems": []
+}

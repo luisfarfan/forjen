@@ -426,16 +426,19 @@ pipelines, their triggers, jobs, order, matrices and steps, and what each step r
 reason. Repositories read together resolve each other's actions and workflows. Nothing is run or fetched.
 `--json` prints the `pipeline-map` document. See [engineering-flow.md](engineering-flow.md).
 
-## `forjen lab ingest|snapshot|analyze|perf|flow|velocity|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen lab ingest|snapshot|analyze|perf|flow|velocity|bottlenecks|experiment|experiments|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
 See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,
 `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
+`experiments DIR --json` the `perf-experiment-list`, `bottlenecks [--since-days N] [--experiments DIR]
+--json` the `bottleneck-report`,
 `opportunities --json` the `lab-opportunities` and `proposals --json` the `lab-proposal-list`; the store
 keeps `lab-session`, `lab-inventory`, `lab-proposal`, `lab-evaluation` and `lab-review` documents.
 `snapshot [--agent claude|codex]` records what a session can use from the JSON a session-start hook
 gets on stdin (FORJEN's own hook already does it); it never fails and does nothing where the lab is not
 in use. `evaluate` exits
-`0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs, and
+`0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs,
+`experiments` when a file of the directory is not an experiment, and
 `extend` when the program waits for answers (`--resume DIR` goes on).
 
 `export [--since-days N] [--out FILE] [--repo NAME]...` writes the sessions kept here, one JSON document a

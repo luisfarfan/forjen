@@ -38,6 +38,22 @@ impl Machine {
     }
 }
 
+/// An organization, by the name FORJEN gives it (1 to 40 of `[a-z0-9-]`). A request made for it carries
+/// `FORJEN_ORG` in its own environment: nothing global, so two organizations never share a request.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Org(String);
+
+impl Org {
+    pub fn new(name: &str) -> Result<Org, String> {
+        forjen_contract::harness::check_org("organization", name)?;
+        Ok(Org(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A run identifier or the beginning of one: hexadecimal only.
 pub fn run_id_ok(id: &str) -> bool {
     (4..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -307,6 +323,35 @@ pub enum Request {
     PipelineDiscover {
         repo: PathBuf,
     },
+    // An organization's harness and lab (asked through `InOrg`).
+    /// Where the fleet of the harness at `root` stands (`harness-report`); writes nothing.
+    HarnessStatus {
+        root: PathBuf,
+    },
+    /// What `harness update` would change in each repository (`harness-report`); writes nothing.
+    HarnessPlan {
+        root: PathBuf,
+    },
+    /// The repositories under `root`, their identity, technologies and agent files (`harness-discovery`).
+    HarnessDiscover {
+        root: PathBuf,
+    },
+    /// Where verification time went, ranked by FORJEN (`bottleneck-report`), with the experiments of a
+    /// directory that answer each when one is given.
+    LabBottlenecks {
+        since_days: u32,
+        experiments: Option<PathBuf>,
+    },
+    /// Every experiment of a directory, each read from the runs (`perf-experiment-list`).
+    LabExperiments {
+        dir: PathBuf,
+    },
+    /// A read made for one organization: `FORJEN_ORG` is set for this request alone. Only reads are
+    /// wrapped; a change never goes through here.
+    InOrg {
+        org: Org,
+        request: Box<Request>,
+    },
 }
 
 /// Limits per kind of answer: a snapshot is small, a history can be large.
@@ -322,6 +367,11 @@ fn repo_args(repo: &Path) -> Result<Vec<String>, String> {
 
 fn absolute(path: &Path) -> Result<String, String> {
     if path.is_absolute() { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("{}: must be an absolute path", path.display())) }
+}
+
+/// `-C ROOT harness COMMAND --json`: these commands are run in the harness root.
+fn harness_args(root: &Path, command: &str) -> Result<Vec<String>, String> {
+    Ok([repo_args(root)?, vec!["harness".into(), command.into(), "--json".into()]].concat())
 }
 
 fn checked_run(run: &str) -> Result<String, String> {
@@ -350,6 +400,12 @@ impl Request {
             | Request::LabFlow { .. }
             | Request::LabVelocity { .. }
             | Request::PipelineDiscover { .. } => self.lab_argv(),
+            Request::HarnessStatus { .. }
+            | Request::HarnessPlan { .. }
+            | Request::HarnessDiscover { .. }
+            | Request::LabBottlenecks { .. }
+            | Request::LabExperiments { .. }
+            | Request::InOrg { .. } => self.org_argv(),
             Request::PackCatalog
             | Request::PackHistory(_)
             | Request::PackRollback { .. }
@@ -450,6 +506,26 @@ impl Request {
         })
     }
 
+    /// An organization's harness and lab, and the wrapper that makes a read for one.
+    fn org_argv(&self) -> Result<Vec<String>, String> {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        Ok(match self {
+            Request::HarnessStatus { root } => harness_args(root, "status")?,
+            Request::HarnessPlan { root } => harness_args(root, "plan")?,
+            Request::HarnessDiscover { root } => [words(&["harness", "discover"]), vec![absolute(root)?], words(&["--json"])].concat(),
+            Request::LabBottlenecks { since_days, experiments } => {
+                let dir = experiments.as_deref().map(|d| absolute(d).map(|d| vec!["--experiments".to_owned(), d])).transpose()?.unwrap_or_default();
+                [words(&["lab", "bottlenecks", "--json", "--since-days"]), vec![since_days.to_string()], dir].concat()
+            }
+            Request::LabExperiments { dir } => [words(&["lab", "experiments"]), vec![absolute(dir)?], words(&["--json"])].concat(),
+            Request::InOrg { request, .. } if request.writes() || matches!(**request, Request::InOrg { .. }) => {
+                return Err("only a read is made for an organization".into());
+            }
+            Request::InOrg { request, .. } => request.argv()?,
+            _ => return Err("not an organization's request".into()),
+        })
+    }
+
     /// The packs of this machine, and the fleet that receives them.
     fn pack_argv(&self) -> Result<Vec<String>, String> {
         let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
@@ -492,6 +568,14 @@ impl Request {
             args.extend(["--params".into(), params.to_string()]);
         }
         Ok([args, machine.args()].concat())
+    }
+
+    /// The environment this request alone is made with: the organization it is made for.
+    pub fn env(&self) -> Vec<(String, String)> {
+        match self {
+            Request::InOrg { org, .. } => vec![("FORJEN_ORG".to_owned(), org.as_str().to_owned())],
+            _ => Vec::new(),
+        }
     }
 
     /// Whether the request changes anything, or starts work on a machine: everything that goes through a
@@ -547,6 +631,9 @@ impl Request {
     }
 
     pub fn timeout(&self) -> Duration {
+        if let Some(limit) = self.org_timeout() {
+            return limit;
+        }
         let remote = match self {
             Request::Snapshot(m) | Request::Runs(m, _) | Request::RunShow(m, _) | Request::RunExplain(m, _) => *m != Machine::Local,
             Request::Operate { machine, .. } | Request::RunLogs { machine, .. } => *machine != Machine::Local,
@@ -565,8 +652,23 @@ impl Request {
         }
     }
 
+    /// The time an organization's read may take; `None` for every other request.
+    fn org_timeout(&self) -> Option<Duration> {
+        match self {
+            Request::InOrg { request, .. } => Some(request.timeout()),
+            // `harness plan` computes every repository's update: minutes on a fleet of twenty.
+            Request::HarnessPlan { .. } => Some(Duration::from_secs(900)),
+            Request::HarnessStatus { .. } | Request::HarnessDiscover { .. } => Some(Duration::from_secs(300)),
+            Request::LabBottlenecks { .. } | Request::LabExperiments { .. } => Some(Duration::from_secs(300)),
+            _ => None,
+        }
+    }
+
     pub fn max_output(&self) -> usize {
         match self {
+            Request::InOrg { request, .. } => request.max_output(),
+            // Every agent file of every repository, with its digest: megabytes on a large workspace.
+            Request::HarnessDiscover { .. } => LARGE,
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
             Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
             Request::LabFlow { .. } | Request::PipelineDiscover { .. } => LARGE,
@@ -676,5 +778,46 @@ mod tests {
         assert!(Request::LabVelocity { repo: "rel".into(), since_days: 1 }.argv().is_err());
         assert!(Request::PipelineDiscover { repo: "--json".into() }.argv().is_err());
         assert!(!velocity.writes() && !Request::LabFlow { since_days: 1 }.writes());
+    }
+
+    #[test]
+    fn an_organization_is_a_plain_name() {
+        assert_eq!(Org::new("acme-2").unwrap().as_str(), "acme-2");
+        for bad in ["", "Acme", "a b", "../x", "a=b"] {
+            assert!(Org::new(bad).is_err(), "{bad}");
+        }
+        assert!(Org::new(&"a".repeat(41)).is_err());
+    }
+
+    #[test]
+    fn a_read_for_an_organization_carries_it_in_its_own_environment_only() {
+        let acme = Org::new("acme").unwrap();
+        let status = Request::InOrg { org: acme, request: Box::new(Request::HarnessStatus { root: "/h".into() }) };
+        assert_eq!(status.argv().unwrap(), ["-C", "/h", "harness", "status", "--json"]);
+        assert_eq!(status.env(), [("FORJEN_ORG".to_owned(), "acme".to_owned())]);
+        assert!(Request::HarnessStatus { root: "/h".into() }.env().is_empty(), "nothing global: the same read without it carries none");
+        assert_eq!(status.timeout(), Request::HarnessStatus { root: "/h".into() }.timeout());
+        assert!(!status.writes());
+
+        let plan = Request::HarnessPlan { root: "/h".into() };
+        assert_eq!(plan.argv().unwrap(), ["-C", "/h", "harness", "plan", "--json"]);
+        assert_eq!(Request::HarnessDiscover { root: "/w".into() }.argv().unwrap(), ["harness", "discover", "/w", "--json"]);
+        assert!(Request::HarnessDiscover { root: "w".into() }.argv().is_err());
+        let ranked = Request::LabBottlenecks { since_days: 14, experiments: Some("/e".into()) };
+        assert_eq!(ranked.argv().unwrap(), ["lab", "bottlenecks", "--json", "--since-days", "14", "--experiments", "/e"]);
+        let plain = Request::LabBottlenecks { since_days: 30, experiments: None };
+        assert_eq!(plain.argv().unwrap(), ["lab", "bottlenecks", "--json", "--since-days", "30"]);
+        assert_eq!(Request::LabExperiments { dir: "/e".into() }.argv().unwrap(), ["lab", "experiments", "/e", "--json"]);
+        assert!(Request::LabExperiments { dir: "e".into() }.argv().is_err());
+    }
+
+    #[test]
+    fn a_change_or_a_nested_organization_is_never_made_for_one() {
+        let acme = Org::new("acme").unwrap();
+        let change = Request::InOrg { org: acme.clone(), request: Box::new(Request::Rollback { repo: "/r".into() }) };
+        assert!(change.argv().is_err());
+        assert!(!change.writes(), "and it is not a plan either");
+        let inner = Request::InOrg { org: acme.clone(), request: Box::new(Request::LabFlow { since_days: 1 }) };
+        assert!(Request::InOrg { org: acme, request: Box::new(inner) }.argv().is_err());
     }
 }

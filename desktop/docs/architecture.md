@@ -43,7 +43,9 @@ generation and an answer that is no longer the latest is dropped), `Histories` (
 pages by cursor where FORJEN offers it, else a growing limit; at most 250 000 runs held, indexed by id;
 kept current by snapshots, read again when a snapshot shows a gap), `Focus` (the open run; its log is
 followed by a thread reading `runs logs --follow`, resumed after the last position on a reconnection with
-a growing pause, records already held dropped, capped), `Repos`, `Lab`, `Operations`. A snapshot older
+a growing pause, records already held dropped, capped), `Repos`, `Lab`, `Operations`, and the organization chosen (`forjen-desktop-core::org::OrgState`, read by
+`state/org`): each answer carries the organization and the turn it was asked in, and is dropped if another
+was chosen since, so one organization's documents are never shown for another. A snapshot older
 than the one shown is dropped. Reads run on the background executor; only their results touch the state.
 
 **Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: Verification Flow, Delivery and

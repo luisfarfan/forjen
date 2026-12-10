@@ -261,6 +261,29 @@ fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_
     assert_eq!(read.code, 0, "{}", read.err);
     assert!(read.out.contains("no-difference"), "one run a side tells nothing from chance: {}", read.out);
 
+    // A directory of experiments, each with what it led to; one that is not an experiment is said.
+    lab.put(
+        "experiments/split.toml",
+        "schema = 1\nname = \"split\"\nhypothesis = \"build is faster\"\nmetric = \"run_seconds\"\nmin_runs = 1\n[baseline]\nlabel = \"rein:verify\"\n[candidate]\nlabel = \"build\"\n[after]\nlabel = \"build\"\nprofile = \"heavy\"\n[record]\nstatus = \"rejected\"\nowner = \"api\"\ndecision = \"no gain\"\n",
+    );
+    let dir = lab.path("experiments").to_string_lossy().into_owned();
+    let list: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "experiments", &dir, "--json"], &[])).unwrap();
+    let first = &list["experiments"][0];
+    assert_eq!((first["file"].as_str(), first["record"]["status"].as_str()), (Some("split.toml"), Some("rejected")), "{list}");
+    assert_eq!(first["after"]["runs"], 1, "after adoption is read against the baseline: {list}");
+    assert!(lab.ok(&["lab", "experiments", &dir], &[]).contains("[rejected] split"));
+    lab.put("experiments/broken.toml", "name = 1\n");
+    let broken = lab.forjen(&["lab", "experiments", &dir, "--json"], &[]);
+    assert_eq!(broken.code, 126, "a file that is not an experiment is not judged: {}", broken.out);
+    assert!(broken.out.contains("broken.toml"));
+    std::fs::remove_file(lab.path("experiments/broken.toml")).unwrap();
+
+    // Bottlenecks: these runs are too few to list, and the report says what it cannot measure.
+    let bottlenecks: serde_json::Value =
+        serde_json::from_str(&lab.ok(&["lab", "bottlenecks", "--since-days", "100000", "--experiments", &dir, "--json"], &[])).unwrap();
+    assert_eq!(bottlenecks["runs"], 3, "{bottlenecks}");
+    assert!(bottlenecks["unknowns"].as_array().unwrap().iter().any(|u| u.as_str().unwrap().contains("not measured")), "{bottlenecks}");
+
     // Another machine's sessions: exported, imported once, told apart by machine.
     // A session kept without its machine (from a skill log, or read before machines were recorded) was
     // read here: the export says so.
