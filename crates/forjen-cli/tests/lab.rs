@@ -264,7 +264,7 @@ fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_
     // A directory of experiments, each with what it led to; one that is not an experiment is said.
     lab.put(
         "experiments/split.toml",
-        "schema = 1\nname = \"split\"\nhypothesis = \"build is faster\"\nmetric = \"run_seconds\"\nmin_runs = 1\n[baseline]\nlabel = \"rein:verify\"\n[candidate]\nlabel = \"build\"\n[after]\nlabel = \"build\"\n[record]\nstatus = \"rejected\"\nowner = \"api\"\ndecision = \"no gain\"\n",
+        "schema = 1\nname = \"split\"\nhypothesis = \"build is faster\"\nmetric = \"run_seconds\"\nmin_runs = 1\n[baseline]\nlabel = \"rein:verify\"\n[candidate]\nlabel = \"build\"\n[after]\nlabel = \"build\"\nprofile = \"heavy\"\n[record]\nstatus = \"rejected\"\nowner = \"api\"\ndecision = \"no gain\"\n",
     );
     let dir = lab.path("experiments").to_string_lossy().into_owned();
     let list: serde_json::Value = serde_json::from_str(&lab.ok(&["lab", "experiments", &dir, "--json"], &[])).unwrap();

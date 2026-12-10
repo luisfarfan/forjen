@@ -173,18 +173,21 @@ runs and none a cause:
 | Kind | What it adds up |
 | --- | --- |
 | `slow` | the time the runs took |
-| `waiting` | the time they waited for room before starting |
+| `waiting` | the time they waited for room, the runs given up on in the queue (expired, withdrawn, cancelled) included: they are the worst of the contention |
 | `failing` | failed runs of a proof that never passed in the window |
-| `flaky` | failed runs of a proof that also passed: the same evidence key, or the same clean commit and the same command. Where to look for a check that is not deterministic, not proof of one (the environment may have changed) |
-| `repeated` | passing runs of a proof an earlier run had already passed, that ran instead of reusing it |
+| `flaky` | failed runs of a proof that also passed on the same machine: the same evidence key, or the same clean commit and the same command. Where to look for a check that is not deterministic, not proof of one (the environment may have changed) |
+| `repeated` | passing runs of a proof an earlier run on the same machine had already passed. With an evidence key the engine could have reused it; without one (`forjen run` with no `--key`) it could not, and a key is the remedy |
 
-Each has a stable `id` (`<kind>:<repo>:<check>`), the hours, the runs behind it, a confidence by their
+Each has a stable `id` (`<kind>:<repo>:<check>`, a `:` in the repository written `%3A`), the hours, the runs behind it, a confidence by their
 number (low under 10, medium under 30, high from 30) and the runs to check by hand. The order is the hours
 weighted by confidence (1, 0.6, 0.3). What a fix would cost and what it could break are not measured: the
 report says so, and whoever investigates estimates them and says they are estimates. `--experiments DIR`
-marks each bottleneck with the experiments of the directory that answer it (by `record.opportunity`, else
-by a baseline that selects the same repository and check). Runs that name no repository are counted and
-left out: whose fix they would be cannot be told.
+marks each bottleneck with the experiments of the directory that answer it: by `record.opportunity`, else,
+for `slow` and `waiting` only, by a baseline that selects the same repository and check with a metric of
+that kind (`run_seconds`, `cpu_seconds` or `peak_rss_mb` for `slow`, `queue_seconds` for `waiting`). A
+file of that directory that is not an experiment is listed under `unknowns`; the report is still given.
+Runs that name no repository, that ended without a start time, or that ran on uncommitted changes without
+a key are counted under `unknowns`.
 
 ## Findings
 

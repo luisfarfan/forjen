@@ -51,7 +51,7 @@
         },
         "tried": {
           "default": [],
-          "description": "Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else by a baseline\nthat selects the same repository and check.",
+          "description": "Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else (`slow` and\n`waiting` only) by a baseline that selects the same repository and check with a metric of that kind.",
           "items": {
             "$ref": "#/$defs/Tried"
           },
@@ -82,7 +82,7 @@
         },
         {
           "const": "waiting",
-          "description": "Time the check's runs waited for room before they started.",
+          "description": "Time the check's runs waited for room, those given up on in the queue included.",
           "type": "string"
         },
         {

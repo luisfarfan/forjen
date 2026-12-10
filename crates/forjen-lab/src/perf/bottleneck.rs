@@ -39,16 +39,31 @@ fn check(run: &RunView) -> &str {
     if run.check.is_empty() { &run.label } else { &run.check }
 }
 
-/// What one proof is of: the run's evidence key when the engine gave one (the check and the exact
-/// content), else its clean commit and the digest of its command. A check run with other arguments (one
-/// test, then another) is another proof, not the same one again. Absent for a dirty or unnamed tree, and
-/// for a run that recorded no command (as runs another system reported may not): its proofs cannot be
-/// told apart, so it is never called flaky or repeated.
+/// What one proof is of, on one machine: the run's evidence key when the engine gave one (the check and
+/// the exact content), else its clean commit and the digest of its command. A check run with other
+/// arguments (one test, then another) is another proof, and one machine's proof is not another's (it can
+/// neither reuse it nor share its environment). Absent for a dirty or unnamed tree, and for a run that
+/// recorded no command (as runs another system reported may not): its proofs cannot be told apart, so it
+/// is never called flaky or repeated.
 fn proof(run: &RunView) -> Option<String> {
-    if !run.evidence_key.is_empty() {
-        return Some(run.evidence_key.clone());
-    }
-    (!run.code.dirty && !run.code.commit.is_empty() && !run.command.is_empty()).then(|| format!("{}\0{}", run.code.commit, run.command))
+    let what = if !run.evidence_key.is_empty() {
+        run.evidence_key.clone()
+    } else if !run.code.dirty && !run.code.commit.is_empty() && !run.command.is_empty() {
+        format!("{}\0{}", run.code.commit, run.command)
+    } else {
+        return None;
+    };
+    Some(format!("{}\0{what}", run.origin))
+}
+
+/// Whether a run is measured: it ran (passed or failed) or it waited and was given up on.
+fn measured(run: &RunView) -> bool {
+    (run.started.is_some() && (run.state == RunState::Passed || failed(run))) || waited_out(run)
+}
+
+/// A run that never started after waiting for room: expired, withdrawn or cancelled in the queue.
+fn waited_out(run: &RunView) -> bool {
+    run.started.is_none() && run.queue_seconds > 0.0 && matches!(run.state, RunState::Expired | RunState::Withdrawn | RunState::Cancelled)
 }
 
 /// One measure of one repository and check, before it is judged worth listing.
@@ -81,11 +96,19 @@ fn slow<'a>(ran: &[&'a RunView]) -> Measure<'a> {
     Measure { kind: BottleneckKind::Slow, seconds, runs: ran.to_vec(), sentence }
 }
 
-fn waiting<'a>(ran: &[&'a RunView]) -> Measure<'a> {
-    let waits = sorted(ran.iter().map(|r| r.queue_seconds));
+/// Time in the queue, of the runs that ran and of those given up on while waiting: the second are the
+/// worst of the contention.
+fn waiting<'a>(all: &[&'a RunView]) -> Measure<'a> {
+    let waits = sorted(all.iter().map(|r| r.queue_seconds));
     let seconds: f64 = waits.iter().sum();
-    let runs: Vec<&RunView> = ran.iter().copied().filter(|r| r.queue_seconds > 0.0).collect();
-    let sentence = format!("{} run(s) waited {:.1} h for room before starting; p95 wait {:.0} s", runs.len(), hours(seconds), quantile(&waits, 0.95));
+    let runs: Vec<&RunView> = all.iter().copied().filter(|r| r.queue_seconds > 0.0).collect();
+    let gave_up = all.iter().filter(|r| waited_out(r)).count();
+    let sentence = format!(
+        "{} run(s) waited {:.1} h for room ({gave_up} of them gave up before starting); p95 wait {:.0} s",
+        runs.len(),
+        hours(seconds),
+        quantile(&waits, 0.95)
+    );
     Measure { kind: BottleneckKind::Waiting, seconds, runs, sentence }
 }
 
@@ -123,7 +146,7 @@ fn repeated<'a>(ran: &[&'a RunView]) -> Measure<'a> {
         again.extend(list.iter().skip(1).copied());
     }
     let sentence = format!(
-        "{} passing run(s), {:.1} h, proved again what an earlier pass had proven (same content, same command)",
+        "{} passing run(s), {:.1} h, proved again what an earlier pass on the same machine had proven (same content, same command)",
         again.len(),
         hours(total(&again))
     );
@@ -131,9 +154,10 @@ fn repeated<'a>(ran: &[&'a RunView]) -> Measure<'a> {
 }
 
 fn measures<'a>(runs: &[&'a RunView]) -> Vec<Measure<'a>> {
-    let ran: Vec<&RunView> = runs.iter().copied().filter(|r| r.started.is_some() && (r.state == RunState::Passed || failed(r))).collect();
+    let all: Vec<&RunView> = runs.iter().copied().filter(|r| measured(r)).collect();
+    let ran: Vec<&RunView> = all.iter().copied().filter(|r| r.started.is_some()).collect();
     let [flaky, failing] = failures(&ran);
-    vec![slow(&ran), waiting(&ran), flaky, failing, repeated(&ran)]
+    vec![slow(&ran), waiting(&all), flaky, failing, repeated(&ran)]
 }
 
 /// Whether an experiment answers a bottleneck: it names it, or its baseline selects the same
@@ -144,8 +168,21 @@ fn answers(e: &ExperimentFile, b: &Bottleneck) -> bool {
     {
         return record.opportunity == b.id;
     }
+    // Without a name, only by what the experiment measures: a speed experiment answers `slow`, a wait
+    // experiment `waiting`. Failures and repeats are answered only by naming them.
+    let measures_it = match b.kind {
+        BottleneckKind::Slow => matches!(e.metric.as_str(), "run_seconds" | "cpu_seconds" | "peak_rss_mb"),
+        BottleneckKind::Waiting => e.metric == "queue_seconds",
+        _ => false,
+    };
     let s = &e.baseline;
-    s.repo == b.repo && (s.check == b.check || s.label == b.check)
+    measures_it && s.repo == b.repo && (s.check == b.check || s.label == b.check)
+}
+
+/// A bottleneck's id: `<kind>:<repo>:<check>`, with a `:` in the repository written `%3A` so that two
+/// ids never collide.
+fn id(kind: BottleneckKind, repo: &str, check: &str) -> String {
+    format!("{}:{}:{check}", kind.name(), repo.replace('%', "%25").replace(':', "%3A"))
 }
 
 /// One measure as a bottleneck, when it is worth listing: enough hours, enough runs.
@@ -158,7 +195,7 @@ fn listed(repo: &str, check: &str, m: Measure, experiments: &[(String, Experimen
     evidence.sort_by(|a, b| b.run_seconds.total_cmp(&a.run_seconds).then_with(|| a.id.cmp(&b.id)));
     let confidence = confidence(m.runs.len());
     let mut b = Bottleneck {
-        id: format!("{}:{repo}:{check}", m.kind.name()),
+        id: id(m.kind, repo, check),
         kind: m.kind,
         repo: repo.into(),
         check: check.into(),
@@ -179,8 +216,18 @@ fn listed(repo: &str, check: &str, m: Measure, experiments: &[(String, Experimen
 }
 
 /// What the runs cannot say: whose some runs are, which proof others were, and what a fix would cost.
-fn unknowns(all: &[RunView]) -> Vec<String> {
-    let mut out = Vec::new();
+fn unknowns(all: &[RunView], unread: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = unread.iter().map(|why| format!("experiment not read: {why}")).collect();
+    let unstarted = all.iter().filter(|r| r.started.is_none() && (r.state == RunState::Passed || failed(r))).count();
+    if unstarted > 0 {
+        out.push(format!(
+            "{unstarted} run(s) ended without saying when they started (as some reported by another system): their time is not measured"
+        ));
+    }
+    let dirty = all.iter().filter(|r| !r.code.repo.is_empty() && r.evidence_key.is_empty() && r.code.dirty).count();
+    if dirty > 0 {
+        out.push(format!("{dirty} run(s) ran on uncommitted changes without an evidence key: which proof each was cannot be told"));
+    }
     let unproven = all.iter().filter(|r| !r.code.repo.is_empty() && r.evidence_key.is_empty() && r.command.is_empty()).count();
     if unproven > 0 {
         out.push(format!(
@@ -197,7 +244,8 @@ fn unknowns(all: &[RunView]) -> Vec<String> {
 
 /// The ranking over the runs read, with the experiments of a directory (file, experiment) marked
 /// against what they answer.
-pub fn bottlenecks(all: &[RunView], experiments: &[(String, ExperimentFile)], forjen: &str) -> BottleneckReport {
+/// `unread` names the experiment files that could not be read, with why: said, never fatal.
+pub fn bottlenecks(all: &[RunView], experiments: &[(String, ExperimentFile)], unread: &[String], forjen: &str) -> BottleneckReport {
     let mut groups: BTreeMap<(&str, &str), Vec<&RunView>> = BTreeMap::new();
     for run in all.iter().filter(|r| !r.code.repo.is_empty()) {
         groups.entry((run.code.repo.as_str(), check(run))).or_default().push(run);
@@ -214,6 +262,6 @@ pub fn bottlenecks(all: &[RunView], experiments: &[(String, ExperimentFile)], fo
         to,
         runs: all.len() as u32,
         bottlenecks: list,
-        unknowns: unknowns(all),
+        unknowns: unknowns(all, unread),
     }
 }

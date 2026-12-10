@@ -158,6 +158,9 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
     let experiment = written.experiment();
     let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
     let result = perf::experiment(&experiment, &runs, VERSION, &digest)?;
+    // What happened after adoption is read beside the result and never changes how it ends: an `[after]`
+    // that cannot be read is said as such.
+    let after = written.after.as_ref().map(|s| perf::after(&experiment, s, &runs, VERSION, &digest));
     if json {
         println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
     } else {
@@ -191,8 +194,10 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
         for confounder in &result.confounders {
             println!("  confounded by {confounder}");
         }
-        if let Some(selector) = &written.after {
-            print_after(&perf::after(&experiment, selector, &runs, VERSION, &digest)?);
+        match &after {
+            Some(Ok(after)) => print_after(after),
+            Some(Err(why)) => println!("  after adoption: not read: {why}"),
+            None => {}
         }
     }
     Ok(if result.verdict == ExperimentVerdict::InsufficientEvidence { exit::UNABLE } else { exit::PASS })
@@ -204,12 +209,17 @@ fn print_after(after: &AfterResult) {
 }
 
 /// One experiment file read from the runs: its result, its record, and what happened after adoption.
-fn listed(name: String, path: &Path, runs: &[forjen_contract::run::RunView]) -> Result<ListedExperiment, String> {
+/// An `[after]` that cannot be read keeps the result and is said apart (the second value).
+fn listed(name: String, path: &Path, runs: &[forjen_contract::run::RunView]) -> Result<(ListedExperiment, Option<String>), String> {
     let (written, digest) = read_experiment(path)?;
     let experiment = written.experiment();
     let result = perf::experiment(&experiment, runs, VERSION, &digest)?;
-    let after = written.after.as_ref().map(|s| perf::after(&experiment, s, runs, VERSION, &digest)).transpose()?;
-    Ok(ListedExperiment { file: name, result, record: written.record, after })
+    let (after, problem) = match written.after.as_ref().map(|s| perf::after(&experiment, s, runs, VERSION, &digest)) {
+        Some(Ok(after)) => (Some(after), None),
+        Some(Err(why)) => (None, Some(format!("{name}: {why}"))),
+        None => (None, None),
+    };
+    Ok((ListedExperiment { file: name, result, record: written.record, after }, problem))
 }
 
 fn print_listed(item: &ListedExperiment) {
@@ -243,7 +253,10 @@ pub fn experiments(dir: &Path, since_days: f64, json: bool) -> Result<i32, Strin
     let (mut found, mut problems) = (Vec::new(), Vec::new());
     for (name, path) in experiment_files(dir)? {
         match listed(name.clone(), &path, &runs) {
-            Ok(item) => found.push(item),
+            Ok((item, problem)) => {
+                found.push(item);
+                problems.extend(problem);
+            }
             Err(why) => problems.push(format!("{name}: {why}")),
         }
     }
@@ -263,14 +276,16 @@ pub fn experiments(dir: &Path, since_days: f64, json: bool) -> Result<i32, Strin
 /// `lab bottlenecks`: where verification time goes, ranked, with what was already tried.
 pub fn bottlenecks(since_days: f64, experiments: Option<&Path>, json: bool) -> Result<i32, String> {
     let runs = crate::runs::since(forjen_engine::sys::now() - since_days * 86_400.0)?;
-    let mut tried = Vec::new();
+    let (mut tried, mut unread) = (Vec::new(), Vec::new());
     if let Some(dir) = experiments {
         for (name, path) in experiment_files(dir)? {
-            let (e, _) = read_experiment(&path)?;
-            tried.push((name, e));
+            match read_experiment(&path) {
+                Ok((e, _)) => tried.push((name, e)),
+                Err(why) => unread.push(why),
+            }
         }
     }
-    let report = perf::bottlenecks(&runs, &tried, VERSION);
+    let report = perf::bottlenecks(&runs, &tried, &unread, VERSION);
     if json {
         println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
         return Ok(exit::PASS);

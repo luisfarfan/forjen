@@ -381,7 +381,7 @@ pub struct ListedExperiment {
 pub enum BottleneckKind {
     /// Time the check's runs took.
     Slow,
-    /// Time the check's runs waited for room before they started.
+    /// Time the check's runs waited for room, those given up on in the queue included.
     Waiting,
     /// Time spent on failed runs of a proof that never passed in the window, or that cannot be told
     /// apart (no evidence key, no command, a dirty tree).
@@ -451,8 +451,8 @@ pub struct Bottleneck {
     pub measure: String,
     /// Some of the runs behind it, at most ten: enough to check by hand.
     pub evidence: Vec<String>,
-    /// Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else by a baseline
-    /// that selects the same repository and check.
+    /// Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else (`slow` and
+    /// `waiting` only) by a baseline that selects the same repository and check with a metric of that kind.
     #[serde(default)]
     pub tried: Vec<Tried>,
 }
