@@ -55,7 +55,7 @@ jobs:
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/forjen" LICENSE README.md THIRD_PARTY.md "$name/"
           tar -czf "$name.tar.gz" "$name"
-          # Kept beside SHA256SUMS for installers written before 0.6.0, which read the archive's own file.
+          # Kept beside SHA256SUMS for installers written before 0.7.0, which read the archive's own file.
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

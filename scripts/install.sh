@@ -9,8 +9,8 @@
 #   FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.6.0
 #
 # The archive is checked against the SHA256SUMS its release publishes (the archive's own .sha256 for
-# releases before 0.6.0). With FORJEN_SHA256 it must also be the one the caller pinned: a release that was
-# replaced does not install. When `gh` is on PATH, the build provenance of releases from 0.6.0 on is checked
+# releases before 0.7.0). With FORJEN_SHA256 it must also be the one the caller pinned: a release that was
+# replaced does not install. When `gh` is on PATH, the build provenance of releases from 0.7.0 on is checked
 # with `gh attestation verify` (required with FORJEN_REQUIRE_ATTESTATION=1).
 #
 # FORJEN_PREFIX (default ~/.local) places lib/ and bin/; FORJEN_BIN_DIR places the link alone.
@@ -69,7 +69,7 @@ if [ -n "${FORJEN_SHA256:-}" ]; then
 fi
 
 attested=yes
-case "$version" in 0.[0-5].* | 0.[0-5]) attested=no ;; esac
+case "$version" in 0.[0-6].* | 0.[0-6]) attested=no ;; esac
 # `gh` must be signed in to fetch an attestation; one that is not cannot check it (that refuses nothing).
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 \
   && { [ "$attested" = yes ] || [ "${FORJEN_REQUIRE_ATTESTATION:-}" = 1 ]; }; then

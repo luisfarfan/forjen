@@ -248,7 +248,7 @@ FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.6.
 ```
 
 The script downloads the archive and the checksums its release publishes with `curl` (`SHA256SUMS`, or the
-archive's own `.sha256` before 0.6.0), checks the archive against them, checks its attestation when `gh`
+archive's own `.sha256` before 0.7.0), checks the archive against them, checks its attestation when `gh`
 is installed, and installs into `~/.local/lib/forjen/<version>/forjen` with a link in `~/.local/bin`
 (`FORJEN_PREFIX` and `FORJEN_BIN_DIR` change them): the layout `forjen self update` manages. Without a tag
 it installs the latest release. A checksum that is

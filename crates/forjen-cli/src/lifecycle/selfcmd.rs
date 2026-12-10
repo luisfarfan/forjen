@@ -267,15 +267,15 @@ fn tempdir_in(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// The provenance of the archive, with `gh attestation verify`, when `gh` is there. Required with
-/// `FORJEN_REQUIRE_ATTESTATION=1`. Releases before 0.6.0 were published without one.
+/// `FORJEN_REQUIRE_ATTESTATION=1`. Releases before 0.7.0 were published without one.
 fn attest(archive: &Path, version: &str) -> Result<(), String> {
     let required = std::env::var("FORJEN_REQUIRE_ATTESTATION").is_ok_and(|v| v == "1");
-    let attested = Version::parse(version).is_some_and(|v| v >= Version::parse("0.6.0").expect("a version"));
+    let attested = Version::parse(version).is_some_and(|v| v >= Version::parse("0.7.0").expect("a version"));
     let Some(gh) = which("gh") else {
         return if required { Err("FORJEN_REQUIRE_ATTESTATION=1 and `gh` is not on PATH: the provenance cannot be checked".into()) } else { Ok(()) };
     };
     if !attested && !required {
-        println!("  note       releases before 0.6.0 carry no attestation: checked by SHA-256 only");
+        println!("  note       releases before 0.7.0 carry no attestation: checked by SHA-256 only");
         return Ok(());
     }
     // `gh` installed but signed in nowhere cannot ask for the attestation: that is not a refusal of the archive.

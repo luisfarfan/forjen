@@ -351,7 +351,7 @@ The FORJEN binary, apart from the files it manages (`forjen update`, `forjen har
 - `update [--version X] [--dry-run] [--yes]`: a Homebrew or cargo installation is never touched: the
   manager's command is printed and, with `--yes`, run (its exit code is returned). A standalone one
   (`<root>/<version>/forjen` behind a symbolic link in `FORJEN_BIN_DIR`, `~/.local/bin` or on `PATH`)
-  downloads the release archive and `SHA256SUMS` (the archive's own `.sha256` for releases before 0.6.0),
+  downloads the release archive and `SHA256SUMS` (the archive's own `.sha256` for releases before 0.7.0),
   refuses an archive whose SHA-256 differs, checks its build provenance with `gh attestation verify` when
   `gh` is on `PATH` and signed in (required with `FORJEN_REQUIRE_ATTESTATION=1`), unpacks it beside the current version,
   runs `<new> --version`, and moves the link in one rename. The current and previous versions are kept;

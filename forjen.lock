@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "forjen": "0.6.0",
+  "forjen": "0.7.0",
   "mode": "versioned",
   "packs": [
     {

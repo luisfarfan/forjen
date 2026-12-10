@@ -77,7 +77,7 @@ impl World {
     }
 
     /// Publishes `version` in `rel/v<version>/`: its archive and SHA256SUMS (or, without `sums`, the
-    /// archive's own `.sha256`, as releases before 0.6.0 did).
+    /// archive's own `.sha256`, as releases before 0.7.0 did).
     fn release(&self, version: &str, sums: bool) {
         let name = Self::archive(version);
         let stem = name.trim_end_matches(".tar.gz");
@@ -257,10 +257,16 @@ fn a_release_before_sha256sums_is_checked_by_its_own_sha256_file() {
         return;
     }
     let w = World::new();
-    w.release("0.5.9", false);
-    let ran = w.forjen(&["self", "update", "--version", "0.5.9", "--yes"]);
+    // 0.6.0 was published with a `.sha256` per archive and no attestation: a signed-in `gh` that would
+    // refuse any attestation must not be asked for one.
+    let gh = w.bin().join("gh");
+    fs::write(&gh, "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho 'no attestations found' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    w.release("0.6.0", false);
+    let ran = w.forjen(&["self", "update", "--version", "0.6.0", "--yes"]);
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
-    assert_eq!(w.points_to(), w.version_dir("0.5.9").join("forjen"));
+    assert!(ran.out.contains("before 0.7.0 carry no attestation"), "{}", ran.out);
+    assert_eq!(w.points_to(), w.version_dir("0.6.0").join("forjen"));
 }
 
 #[test]

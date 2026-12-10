@@ -144,7 +144,7 @@ pub fn fetch_asset(version: &str, name: &str, out: &Path) -> Result<(), Fetch> {
     curl(&format!("{}/v{version}/{name}", download()), Some(out), Duration::from_secs(300)).map(|_| ())
 }
 
-/// The SHA-256 the release publishes for `archive`: from `SHA256SUMS`, or, for releases before 0.6.0
+/// The SHA-256 the release publishes for `archive`: from `SHA256SUMS`, or, for releases before 0.7.0
 /// that have none, from the archive's own `.sha256`.
 pub fn published_sha256(version: &str, archive: &str, work: &Path) -> Result<String, String> {
     let sums = work.join("SHA256SUMS");

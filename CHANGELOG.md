@@ -7,8 +7,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
 ## [Unreleased]
 
 The binary's own life cycle (`forjen self`), the tools a harness requires (`[tools]`) and immutable,
-attested releases. Additive over 0.6.0: every document keeps `schema = 1` and what 0.6.0 printed parses
-unchanged; 0.6.0 and earlier refuse a profile with `[tools]`.
+attested releases. To be released as 0.7.0, the first release to publish `SHA256SUMS` and a build
+provenance attestation; releases before it are checked by their per-archive `.sha256` only. Additive over
+0.6.0: every document keeps `schema = 1` and what 0.6.0 printed parses unchanged; 0.6.0 and earlier refuse
+a profile with `[tools]`.
 
 ### Added
 
