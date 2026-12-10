@@ -1142,12 +1142,16 @@ fn a_restate_cut_short_is_still_the_profile_forjen_wrote() {
 /// Runs `harness update --yes` while the test holds the lock at `lock`; `meanwhile` runs once the update
 /// printed `when`, the lock still held, then the lock is let go and the update finishes.
 fn while_held(w: &World, lock: &Path, when: &str, meanwhile: impl FnOnce()) -> Ran {
+    while_held_in(w, &w.harness(), lock, when, meanwhile)
+}
+
+fn while_held_in(w: &World, cwd: &Path, lock: &Path, when: &str, meanwhile: impl FnOnce()) -> Ran {
     use std::io::{BufRead, Read};
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     let held = fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
     held.lock().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_forjen"))
-        .current_dir(w.harness())
+        .current_dir(cwd)
         .args(["harness", "update", "--yes"])
         .env_remove("FORJEN_ORG")
         .env("FORJEN_HOME", w.home())
@@ -1259,4 +1263,75 @@ fn a_selector_that_is_a_pattern_is_refused_and_names_all() {
     assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
     assert!(ran.out.contains("`_all`") && ran.out.contains("\"*\""), "{}{}", ran.out, ran.err);
     assert!(!w.home().join("orgs/acme/packs/acme").exists());
+}
+
+/// `a` adopted from commit `backend` of a git harness root, then restated from a later commit `web`: the
+/// world, the two commits and the profile's path.
+fn restated_from_a_later_commit() -> (World, String, String, PathBuf) {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let old = commit_harness(&w, "backend");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    refleet(&w, "tags = [\"backend\"]", "tags = [\"web\"]");
+    let new = commit_harness(&w, "web");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    (w, old, new, PathBuf::from("a/.git/forjen"))
+}
+
+#[test]
+fn a_copy_of_an_older_harness_that_is_not_a_checkout_changes_nothing_and_keeps_the_record() {
+    let (w, old, new, state) = restated_from_a_later_commit();
+    let state = w.ws().join(state);
+    let (profile, record) = (fs::read(state.join("forjen.toml")).unwrap(), fs::read_to_string(state.join("profile.sha256")).unwrap());
+    assert!(record.contains(&format!("fleet {new}")), "{record}");
+    // The older fleet, exported without its history, beside the real root.
+    let copy = w.dir.path().join("work/harness-export");
+    fs::create_dir_all(&copy).unwrap();
+    let tar = Command::new("git").current_dir(w.harness()).args(["archive", &old]).output().unwrap().stdout;
+    let mut untar = Command::new("tar").current_dir(&copy).args(["-x"]).stdin(Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(untar.stdin.as_mut().unwrap(), &tar).unwrap();
+    drop(untar.stdin.take());
+    assert!(untar.wait().unwrap().success());
+    let ran = w.run_in(&copy, &["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("not a git checkout"), "{}", ran.out);
+    assert_eq!(fs::read(state.join("forjen.toml")).unwrap(), profile);
+    assert_eq!(fs::read_to_string(state.join("profile.sha256")).unwrap(), record, "the record keeps its commit");
+}
+
+#[test]
+fn a_harness_checkout_that_moves_during_the_run_does_not_apply_what_the_plan_refused() {
+    let (w, old, _new, state) = restated_from_a_later_commit();
+    let state = w.ws().join(state);
+    let profile = fs::read(state.join("forjen.toml")).unwrap();
+    git_in(&w.harness(), &["checkout", "-q", "--detach", &old]);
+    // Something to write, so that the run goes past its plan and waits for the packs' turn.
+    let source = w.harness().join("packs/acme/pack.toml");
+    let manifest = fs::read_to_string(&source).unwrap();
+    fs::write(&source, manifest.replace("version = \"0.1.0\"", "version = \"0.2.0\"")).unwrap();
+    let harness = w.harness();
+    let ran = while_held(&w, &w.home().join("orgs/acme/packs/.lock"), "install acme 0.2.0", || {
+        git_in(&harness, &["checkout", "-q", "--detach", "main"]);
+    });
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert_eq!(fs::read(state.join("forjen.toml")).unwrap(), profile, "{}", ran.out);
+}
+
+#[test]
+fn a_claim_from_an_older_checkout_never_takes_the_recorded_commit_back() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let old = commit_harness(&w, "backend");
+    let new = commit_harness(&w, "later");
+    w.install("a");
+    let state = w.ws().join("a/.git/forjen");
+    let profile = state.join("forjen.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    let agreeing = text.replace("[harness]\n", "[harness]\ntags = [\"backend\"]\n").replace("packs = [\"core\"]", "packs = [\"core\", \"acme\"]");
+    fs::write(&profile, &agreeing).unwrap();
+    assert_eq!(w.as_acme(&w.harness(), &["pack", "add", "packs/acme"]).code, 0);
+    let stale = w.dir.path().join("work/harness-old");
+    git_in(&w.harness(), &["worktree", "add", "-q", "--detach", stale.to_str().unwrap(), &old]);
+    // While the older checkout waits for the repository's turn, a run from the newer one claims the profile.
+    let newer = format!("{}\nfleet {new}\n", forjen_sha(&agreeing));
+    let ran = while_held_in(&w, &stale, &state.join("harness.lock"), "== ../ws/a", || fs::write(state.join("profile.sha256"), &newer).unwrap());
+    assert_eq!(fs::read_to_string(state.join("profile.sha256")).unwrap(), newer, "{}{}", ran.out, ran.err);
 }

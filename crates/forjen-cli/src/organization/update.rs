@@ -308,9 +308,9 @@ fn profile_of(ctx: &Ctx) -> Result<Option<forjen_contract::profile::Profile>, St
 }
 
 /// `pending` names the packs this update installs before it comes to the repositories.
-fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) -> RepoPlan {
+fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String], src: Source) -> RepoPlan {
     let mut plan = RepoPlan { path: at.entry.path.clone(), doing: Do::Current, kept: Vec::new(), claim: None };
-    match decide(loaded, at, worktrees, pending) {
+    match decide(loaded, at, worktrees, pending, src) {
         Ok((doing, kept, claim)) => (plan.doing, plan.kept, plan.claim) = (doing, kept, claim),
         Err(why) => plan.doing = Do::Failed(why),
     }
@@ -371,24 +371,45 @@ fn fleet_commit(base: &Path) -> Option<String> {
     Ctx::locate(base).ok()?.repo?.head()
 }
 
+/// The checkout of the harness this run follows: its root, and the commit it was at when its fleet.toml was
+/// read (`None`: not a git checkout with a commit). Read once, before fleet.toml, and never again but to see
+/// that it did not move.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    base: &'a Path,
+    head: Option<&'a str>,
+}
+
 /// Why this checkout of the harness may not change a profile: the commit of the harness the profile was last
 /// set from is not in this checkout's history, so this fleet.toml is older than, or apart from, the one that
-/// set it. Git decides it; FORJEN keeps no version of its own. `None` when it may, or when nothing was recorded.
-fn older_checkout(ctx: &Ctx, base: &Path) -> Option<String> {
+/// set it, or there is no history to tell. Git decides it; FORJEN keeps no version of its own. `None` when it
+/// may, or when no commit was recorded.
+fn older_checkout(ctx: &Ctx, src: Source) -> Option<String> {
     let recorded = record_of(ctx)?.fleet?;
-    let harness = Ctx::locate(base).ok()?;
-    let repo = harness.repo.as_ref()?;
-    let head = repo.head()?;
-    if repo.merge_base(&recorded, &head).as_deref() == Some(recorded.as_str()) {
+    let short = |c: &str| c.chars().take(12).collect::<String>();
+    let contains = src.head.is_some_and(|head| {
+        let repo = Ctx::locate(src.base).ok().and_then(|harness| harness.repo);
+        repo.and_then(|repo| repo.merge_base(&recorded, head)).as_deref() == Some(recorded.as_str())
+    });
+    if contains {
         return None;
     }
-    let short = |c: &str| c.chars().take(12).collect::<String>();
+    let this = src.head.map_or_else(|| "which is not a git checkout with a commit".to_string(), |head| format!("({})", short(head)));
     Some(format!(
-        "its local profile was set from commit {} of the harness, which this checkout ({}) does not contain: an older or other \
+        "its local profile was set from commit {} of the harness, which this checkout {this} does not contain: an older or other \
          checkout does not change it. Run the update from a checkout that holds that commit (git pull), or revert there",
-        short(&recorded),
-        short(&head)
+        short(&recorded)
     ))
+}
+
+/// Under the repository's turn, before its profile or its record is written: the judgment of the plan still
+/// holds. The harness checkout is at the commit fleet.toml was read from, and that commit contains the one
+/// recorded with the profile (another run may have recorded a newer one meanwhile).
+fn source_holds(ctx: &Ctx, src: Source) -> Result<(), String> {
+    if fleet_commit(src.base).as_deref() != src.head {
+        return Err("the checkout of the harness moved while this update ran: nothing was changed here; rerun it".into());
+    }
+    older_checkout(ctx, src).map_or(Ok(()), Err)
 }
 
 /// The text of the local profile when the fleet may own it: the entry says `adopt = "local"` and the
@@ -402,7 +423,7 @@ fn fleet_owned(ctx: &Ctx, entry: &forjen_contract::fleet::FleetRepo) -> Option<S
 
 /// What to do in one repository, the files of it that are kept as a person left them, and whether its
 /// local profile is to be recorded as FORJEN's. An `Err` is a repository that cannot be judged.
-fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) -> Result<(Do, Vec<String>, Option<String>), String> {
+fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String], src: Source) -> Result<(Do, Vec<String>, Option<String>), String> {
     if let At::Lost(why) = &at.at {
         return Err(why.clone());
     }
@@ -423,7 +444,7 @@ fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) ->
     let kept = status.kept.clone();
     if let Some(text) = owned.as_deref().filter(|_| !agrees) {
         let doing = match written_by_forjen(&ctx, text) {
-            Some(true) => match older_checkout(&ctx, &loaded.base) {
+            Some(true) => match older_checkout(&ctx, src) {
                 Some(why) => Do::Left(why),
                 None => restate(&ctx, at.entry, &profile, text, pending).unwrap_or_else(Do::Left),
             },
@@ -438,7 +459,7 @@ fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String]) ->
     // A profile that agrees with its entry and that FORJEN did not last write (adopted by other tooling, or
     // edited by a person since) is recorded: what the fleet restates from then on is that text. Not from an
     // older checkout, whose commit would let it restate the profile later.
-    let claim = owned.filter(|text| written_by_forjen(&ctx, text) != Some(true)).filter(|_| older_checkout(&ctx, &loaded.base).is_none());
+    let claim = owned.filter(|text| written_by_forjen(&ctx, text) != Some(true)).filter(|_| older_checkout(&ctx, src).is_none());
     Ok((judge(status, &ctx, at, (worktrees, !pending.is_empty())), kept, claim))
 }
 
@@ -592,8 +613,9 @@ fn show_repo(plan: &RepoPlan) {
     }
 }
 
-fn adopt(ctx: &Ctx, a: &Adoption, org: &str, fleet: Option<&str>) -> Result<(), String> {
+fn adopt(ctx: &Ctx, a: &Adoption, org: &str, src: Source) -> Result<(), String> {
     let _turn = harness::turn(ctx)?;
+    source_holds(ctx, src)?;
     let report = crate::commands::diagnose(ctx, &a.packs, false)?;
     let enrol = Enrol { packs: a.packs.clone(), tags: a.tags.clone(), org: Some(org.to_string()) };
     harness::Apply { ctx, dry_run: false, yes: true }.init(&report, Some(a.mode), None, enrol)?;
@@ -602,7 +624,7 @@ fn adopt(ctx: &Ctx, a: &Adoption, org: &str, fleet: Option<&str>) -> Result<(), 
     }
     let path = ctx.local_profile_path();
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    record_profile(ctx, &[&text], fleet)
+    record_profile(ctx, &[&text], src.head)
 }
 
 /// Writes the restated profile under the repository's turn, if it is still what was planned on, and brings
@@ -612,17 +634,22 @@ fn adopt(ctx: &Ctx, a: &Adoption, org: &str, fleet: Option<&str>) -> Result<(), 
 /// The record names both texts before the profile changes and only the one it settles on after, each write
 /// under the turn: wherever a run stops, the profile on disk is one FORJEN recorded, and the next run
 /// converges from it.
-fn restate_profile(ctx: &Ctx, r: &Restate, worktrees: bool, fleet: Option<&str>) -> Result<(), String> {
+fn restate_profile(ctx: &Ctx, r: &Restate, worktrees: bool, src: Source) -> Result<(), String> {
     let path = ctx.local_profile_path();
-    let previous = record_of(ctx).and_then(|rec| rec.fleet);
-    let swap = |from: &str, to: &str, fleet: Option<&str>| -> Result<(), String> {
+    // Returns the commit the record named before, read under the same turn.
+    let swap = |from: &str, to: &str, fleet: Option<&str>, judged: Option<Source>| -> Result<Option<String>, String> {
         let _turn = harness::turn(ctx)?;
         let is = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if is != from {
             return Err(format!("{} changed while this update ran: left as it is; rerun it", path.display()));
         }
+        if let Some(src) = judged {
+            source_holds(ctx, src)?;
+        }
+        let previous = record_of(ctx).and_then(|rec| rec.fleet);
         record_profile(ctx, &[from, to], fleet)?;
-        crate::materialize::write_atomic(&path, to.as_bytes())
+        crate::materialize::write_atomic(&path, to.as_bytes())?;
+        Ok(previous)
     };
     let settle = |text: &str, fleet: Option<&str>| -> Result<(), String> {
         let _turn = harness::turn(ctx)?;
@@ -631,10 +658,10 @@ fn restate_profile(ctx: &Ctx, r: &Restate, worktrees: bool, fleet: Option<&str>)
             _ => Ok(()),
         }
     };
-    swap(&r.was, &r.now, fleet)?;
+    let previous = swap(&r.was, &r.now, src.head, Some(src))?;
     println!("  profile    {}", r.said.join("; "));
     if let Err(why) = bring_up_to_date(ctx, worktrees) {
-        if let Err(back) = swap(&r.now, &r.was, previous.as_deref()) {
+        if let Err(back) = swap(&r.now, &r.was, previous.as_deref(), None) {
             return Err(format!("{why}; putting its profile back failed: {back}"));
         }
         let back = match bring_up_to_date(ctx, worktrees) {
@@ -644,7 +671,7 @@ fn restate_profile(ctx: &Ctx, r: &Restate, worktrees: bool, fleet: Option<&str>)
         settle(&r.was, previous.as_deref())?;
         return Err(format!("{why}; {back}"));
     }
-    settle(&r.now, fleet)
+    settle(&r.now, src.head)
 }
 
 fn bring_up_to_date(ctx: &Ctx, worktrees: bool) -> Result<(), String> {
@@ -716,12 +743,12 @@ impl Plans {
     }
 }
 
-fn plans(loaded: &Loaded, located: &[Located], args: &Args) -> Result<Plans, String> {
+fn plans(loaded: &Loaded, located: &[Located], args: &Args, src: Source) -> Result<Plans, String> {
     let fixes = path_fixes(loaded, located);
     let template = template(loaded, &fixes)?;
     let packs = pack_plans(loaded);
     let pending: Vec<String> = packs.iter().filter(|p| matches!(p.doing, PackDo::Install)).map(|p| p.name.clone()).collect();
-    let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, &pending)).collect();
+    let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, &pending, src)).collect();
     let template_changes = import::changed(&template.plan, &template.docs);
     let inventories = inventory::pending(&found(located))?;
     Ok(Plans { template, fixes, template_changes, packs, repos, inventories })
@@ -744,13 +771,16 @@ fn record_inventories(loaded: &Loaded, located: &[Located]) -> Result<(), String
 }
 
 pub fn run(args: &Args) -> Result<i32, String> {
+    // Before fleet.toml is read: what the run follows is never newer than what it read.
+    let head = fleet_commit(args.dir);
     let loaded = report::load(args.dir)?;
     let org = loaded.manifest.org.clone();
     if context::organization() != Some(org.as_str()) {
         return Err(format!("this is not the harness root of {org}: run `forjen harness update` in the directory that holds its harness.toml"));
     }
     let located = report::locate_all(&loaded, args.roots);
-    let plans = plans(&loaded, &located, args)?;
+    let src = Source { base: &loaded.base, head: head.as_deref() };
+    let plans = plans(&loaded, &located, args, src)?;
     plans.show(&loaded);
     let problems = plans.problems();
     if !plans.writes() && problems.is_empty() {
@@ -769,14 +799,14 @@ pub fn run(args: &Args) -> Result<i32, String> {
         println!("Nothing was changed.");
         return Ok(exit::PASS);
     }
-    let failures = apply(&loaded, &located, &plans, args);
+    let failures = apply(&loaded, &located, &plans, (args, src));
     println!("\nUpdated. Nothing was committed, pushed or fetched. To undo the harness root: forjen rollback; a repository: forjen rollback there");
     finish(failures)
 }
 
 /// Carries the plans out: the harness root, the packs, then each repository in its own turn. What fails is
 /// said and returned; the rest goes on.
-fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Vec<String> {
+fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, (args, src): (&Args, Source)) -> Vec<String> {
     let mut failures: Vec<String> = plans.packs.iter().filter_map(failed_pack).collect();
     if plans.template_changes
         && let Err(why) = write_template(&loaded.base, &plans.template)
@@ -791,11 +821,10 @@ fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Ve
         }
     }
     // Judged again: the packs are on this machine now.
-    let fleet = fleet_commit(&loaded.base);
     for at in located {
-        let now = plan_repo(loaded, at, args.worktrees, &[]);
+        let now = plan_repo(loaded, at, args.worktrees, &[], src);
         println!("== {}", now.path);
-        let done = carry_out(&now, at, &loaded.manifest.org, (args.worktrees, fleet.as_deref())).and_then(|()| claim(&now, at, fleet.as_deref()));
+        let done = carry_out(&now, at, &loaded.manifest.org, (args.worktrees, src)).and_then(|()| claim(&now, at, src));
         if let Err(why) = done {
             println!("  not updated: {why}");
             failures.push(format!("{}: {why}", now.path));
@@ -808,10 +837,10 @@ fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Ve
     failures
 }
 
-fn carry_out(now: &RepoPlan, at: &Located, org: &str, (worktrees, fleet): (bool, Option<&str>)) -> Result<(), String> {
+fn carry_out(now: &RepoPlan, at: &Located, org: &str, (worktrees, src): (bool, Source)) -> Result<(), String> {
     match &now.doing {
-        Do::Adopt(a) => adopt(&Ctx::locate(&at.dir)?, a, org, fleet),
-        Do::Restate(r) => restate_profile(&Ctx::locate(&at.dir)?, r, worktrees, fleet),
+        Do::Adopt(a) => adopt(&Ctx::locate(&at.dir)?, a, org, src),
+        Do::Restate(r) => restate_profile(&Ctx::locate(&at.dir)?, r, worktrees, src),
         Do::Update(_) => bring_up_to_date(&Ctx::locate(&at.dir)?, worktrees),
         Do::Failed(why) => Err(why.clone()),
         Do::Left(why) => Err(format!("left to a person: {why}")),
@@ -828,7 +857,7 @@ fn carry_out(now: &RepoPlan, at: &Located, org: &str, (worktrees, fleet): (bool,
 
 /// Records a local profile its fleet entry keeps in step as FORJEN's, under the repository's turn, if it is
 /// still the text that was judged: one a person changed meanwhile is theirs.
-fn claim(now: &RepoPlan, at: &Located, fleet: Option<&str>) -> Result<(), String> {
+fn claim(now: &RepoPlan, at: &Located, src: Source) -> Result<(), String> {
     let Some(judged) = now.claim.as_deref() else {
         return Ok(());
     };
@@ -839,7 +868,8 @@ fn claim(now: &RepoPlan, at: &Located, fleet: Option<&str>) -> Result<(), String
         println!("  profile    {} changed while this update ran: not recorded as FORJEN's", path.display());
         return Ok(());
     }
-    record_profile(&ctx, &[judged], fleet)?;
+    source_holds(&ctx, src)?;
+    record_profile(&ctx, &[judged], src.head)?;
     println!("  profile    recorded as the one its fleet entry keeps in step");
     Ok(())
 }

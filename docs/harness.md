@@ -184,9 +184,10 @@ Only the profile FORJEN last wrote is restated: `update` records its hash beside
 commit of the harness root's checkout it followed (`fleet <commit>`) when the harness root is a git
 repository. While a restate is under way the record names both texts, so a run stopped at any point leaves
 a profile that is still FORJEN's and the next run converges. A checkout of the harness that does not
-contain the recorded commit (an older working tree of it, or a branch apart from it) does not restate or
-record the profile: the plan says `left` and names the commit; git decides it, FORJEN keeps no version of
-its own. One a person edited since is left to them and said; one a person changes while the update waits
+contain the recorded commit (an older working tree of it, a branch apart from it, or a copy without its
+history) does not restate or record the profile: the plan says `left` and names the commit; git decides it,
+FORJEN keeps no version of its own. The commit is read once, before `fleet.toml`, and checked again under
+each repository's turn: a checkout that moves during the run changes nothing. One a person edited since is left to them and said; one a person changes while the update waits
 for the repository's turn is not recorded as FORJEN's. A local profile FORJEN did not last write (other tooling
 adopted it, or a person edited it) is recorded on the first run where it agrees with its entry
 (`profile <path>: recorded`), so a person hands it back to the fleet by making it agree.
