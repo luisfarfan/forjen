@@ -18,10 +18,10 @@ workspace = true
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
-forjen-contract = { version = "0.7.1", path = "../forjen-contract" }
-forjen-engine = { version = "0.7.1", path = "../forjen-engine" }
-forjen-lab = { version = "0.7.1", path = "../forjen-lab" }
-forjen-static = { version = "0.7.1", path = "../forjen-static" }
+forjen-contract = { version = "0.7.2", path = "../forjen-contract" }
+forjen-engine = { version = "0.7.2", path = "../forjen-engine" }
+forjen-lab = { version = "0.7.2", path = "../forjen-lab" }
+forjen-static = { version = "0.7.2", path = "../forjen-static" }
 globset = "0.4.22"
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -4,10 +4,10 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.7.2] - 2026-12-09
 
-Fixes to the life cycle of packs and of the binary, and fleet commands about ten times faster. Additive
-over 0.7.1: no document, command or default changes.
+Fixes to the life cycle of packs and of the binary, fleet commands about ten times faster, and the REIN
+run id read under the name REIN writes. Additive over 0.7.1: no document, command or default changes.
 
 ### Changed
 

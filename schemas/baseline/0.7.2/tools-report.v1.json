@@ -1,0 +1,102 @@
+{
+  "$defs": {
+    "ToolStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "latest": {
+          "description": "With `--online`, the latest release the tool's own `self check --json` reported.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it was found on `PATH`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remedy": {
+          "description": "What a person does next, when anything: the install hint, the tool's own update command.",
+          "type": "string"
+        },
+        "required": {
+          "description": "The requirement as written, when there is one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "`ok`, `missing`, `outdated` (the version does not meet the requirement) or `unknown-version` (it\nprinted no version to judge).",
+          "type": "string"
+        },
+        "update": {
+          "description": "`notify`, `pin` or `manual`.",
+          "type": "string"
+        },
+        "update_available": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "update",
+        "state"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen tools check --json`: each tool the harness requires and where it stands.",
+  "properties": {
+    "forjen": {
+      "description": "The version of FORJEN that judged.",
+      "type": "string"
+    },
+    "online": {
+      "description": "Whether each tool was also asked for its latest release (`--online`).",
+      "type": "boolean"
+    },
+    "problems": {
+      "description": "How many tools do not meet their requirement.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tools": {
+      "items": {
+        "$ref": "#/$defs/ToolStatus"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "online",
+    "tools",
+    "problems"
+  ],
+  "title": "ToolsReport",
+  "type": "object"
+}
