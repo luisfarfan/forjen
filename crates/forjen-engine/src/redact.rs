@@ -43,18 +43,35 @@ pub struct Redactor {
     in_key: [bool; 2],
 }
 
+/// The fixed patterns, compiled once per process: a redactor is made per stream and per file (a pack of a
+/// hundred files is checked in every repository and worktree that receives it), and compiling them each
+/// time was most of what `fleet status` cost. A `Regex` clone shares the compiled program.
+struct Fixed {
+    whole: Vec<Regex>,
+    keep_name: Vec<Regex>,
+    name: Regex,
+}
+
+fn fixed() -> &'static Fixed {
+    static FIXED: std::sync::OnceLock<Fixed> = std::sync::OnceLock::new();
+    FIXED.get_or_init(|| {
+        let compile = |patterns: &[&str]| patterns.iter().filter_map(|p| Regex::new(p).ok()).collect::<Vec<_>>();
+        Fixed { whole: compile(WHOLE), keep_name: compile(KEEP_NAME), name: Regex::new(SECRET_NAME).expect("a fixed pattern") }
+    })
+}
+
 impl Redactor {
     /// `extra` are the machine's own patterns; `env` is the environment the command runs with.
     pub fn new(extra: &[String], env: impl Iterator<Item = (String, String)>) -> Redactor {
-        let compile = |patterns: &[&str]| patterns.iter().filter_map(|p| Regex::new(p).ok()).collect::<Vec<_>>();
-        let mut whole = compile(WHOLE);
+        let fixed = fixed();
+        let mut whole = fixed.whole.clone();
         whole.extend(extra.iter().filter_map(|p| Regex::new(p).ok()));
-        let name = Regex::new(SECRET_NAME).expect("a fixed pattern");
+        let name = &fixed.name;
         let mut literals: Vec<String> = env.filter(|(key, value)| value.len() >= 8 && name.is_match(key)).map(|(_, value)| value).collect();
         // Longest first, so a secret that contains another is masked whole.
         literals.sort_by_key(|value| std::cmp::Reverse(value.len()));
         literals.dedup();
-        Redactor { whole, keep_name: compile(KEEP_NAME), literals, in_key: [false; 2] }
+        Redactor { whole, keep_name: fixed.keep_name.clone(), literals, in_key: [false; 2] }
     }
 
     /// One line of output with its secrets masked. `stream` (0 or 1) keeps the state of a key block.

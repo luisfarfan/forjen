@@ -278,6 +278,74 @@ fn rollback_without_an_update_has_nothing_to_go_back_to() {
 }
 
 #[test]
+fn rollback_after_an_install_script_upgrade_goes_back_to_the_version_it_left_in_place() {
+    // scripts/install.sh moves the link and keeps every version, but writes no self/history.json.
+    let w = World::new();
+    let current = env!("CARGO_PKG_VERSION");
+    let older = w.version_dir("0.0.1");
+    fs::create_dir_all(&older).unwrap();
+    let script = older.join("forjen");
+    fs::write(&script, "#!/bin/sh\necho \"forjen 0.0.1\"\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let dry = w.forjen(&["self", "rollback", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains(&format!("{current} -> 0.0.1")), "{}", dry.out);
+    assert_eq!(w.points_to(), w.version_dir(current).join("forjen"), "a dry run moves nothing");
+    let back = w.forjen(&["self", "rollback", "--yes"]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    assert_eq!(w.points_to(), script);
+    // The way forward again is recorded: the version left is rolled back to from the one it went to.
+    let again = w.run_with(&w.version_dir(current).join("forjen"), &["self", "rollback", "--yes"], &[]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    assert_eq!(w.points_to(), w.version_dir(current).join("forjen"));
+}
+
+#[test]
+fn update_never_removes_a_version_another_installer_put_in_the_layout() {
+    if target().is_none() {
+        return;
+    }
+    // An organization pins its own versions in the same layout (scripts of its own, no history).
+    let w = World::new();
+    let pinned = w.version_dir("0.0.2");
+    fs::create_dir_all(&pinned).unwrap();
+    fs::write(pinned.join("forjen"), "#!/bin/sh\necho \"forjen 0.0.2\"\n").unwrap();
+    fs::set_permissions(pinned.join("forjen"), fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = w.forjen(&["self", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(pinned.join("forjen").is_file(), "the pinned version was pruned: {}", ran.out);
+    // A second update, from the script NEXT, prunes only what self update itself installed.
+    w.release("9.9.9", true);
+    let next = w.version_dir(NEXT).join("forjen");
+    let old = w.version_dir(env!("CARGO_PKG_VERSION")).join("forjen");
+    let back = w.run_with(&old, &["self", "rollback", "--yes"], &[]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    let again = w.forjen(&["self", "update", "--version", "9.9.9", "--yes"]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    assert!(pinned.join("forjen").is_file(), "the pinned version was pruned on the second update");
+    assert!(!next.exists(), "the version self update installed and no longer needs is pruned");
+}
+
+#[test]
+fn another_installers_copy_of_the_target_version_is_never_replaced() {
+    if target().is_none() {
+        return;
+    }
+    let w = World::new();
+    let theirs = w.version_dir(NEXT);
+    fs::create_dir_all(&theirs).unwrap();
+    let body = format!("#!/bin/sh\n# theirs\necho \"forjen {NEXT}\"\n");
+    fs::write(theirs.join("forjen"), &body).unwrap();
+    fs::set_permissions(theirs.join("forjen"), fs::Permissions::from_mode(0o755)).unwrap();
+    let before = w.points_to();
+    let ran = w.forjen(&["self", "update", "--yes"]);
+    assert_ne!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("another installer"), "{}", ran.err);
+    assert_eq!(fs::read_to_string(theirs.join("forjen")).unwrap(), body, "their copy is untouched");
+    assert_eq!(w.points_to(), before, "the link did not move");
+}
+
+#[test]
 fn a_package_manager_installation_is_left_to_the_manager() {
     let w = World::new();
     let cellar = w.path("homebrew/Cellar/forjen/0.6.0/bin");

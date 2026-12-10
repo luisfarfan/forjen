@@ -107,7 +107,7 @@ Keeping FORJEN itself up to date is apart from the files it manages in a reposit
 forjen self check       # is a newer release out, and how is this one installed (cached for an hour)
 forjen self update      # Homebrew/cargo: prints their command (--yes runs it); standalone: download,
                         # verify, try, link. Refused while the engine has runs open
-forjen self rollback    # back to the version `self update` replaced
+forjen self rollback    # back to the version `self update` (or install.sh) replaced
 forjen doctor           # what this machine lacks, including how FORJEN is installed
 forjen tools check      # the tools this harness requires ([tools.<name>] in forjen.toml); --online
 forjen update           # then: the files FORJEN manages in this repository (harness: forjen harness update)

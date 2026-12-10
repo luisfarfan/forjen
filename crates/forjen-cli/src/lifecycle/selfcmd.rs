@@ -304,10 +304,32 @@ fn smoke(binary: &Path, version: &str) -> Result<(), String> {
 }
 
 /// Puts the tried binary at `<root>/<version>/forjen` by renames: a copy already there is replaced whole.
+/// The mark `self update` leaves in each version directory it writes: only those are ever pruned. A
+/// version another installer put in the same layout (an organization's pinned one) is never removed.
+const MARK: &str = ".installed-by-forjen-self";
+
+fn ours(dir: &Path) -> bool {
+    dir.join(MARK).is_file()
+}
+
 fn place(root: &Path, version: &str, binary: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(version);
+    // Another installer's copy of this version is never replaced or removed: it may be pinned. It is used
+    // only when it is the very binary just downloaded and checked.
+    if dir.exists() && !ours(&dir) {
+        let same = std::fs::read(dir.join("forjen")).ok().is_some_and(|there| std::fs::read(binary).ok().as_deref() == Some(&there[..]));
+        return if same {
+            Ok(dir.join("forjen"))
+        } else {
+            Err(format!(
+                "{} was put there by another installer and is not the binary of the {version} release: it was not replaced. Remove it, or install {version} with that installer",
+                dir.display()
+            ))
+        };
+    }
     let staged = tempdir_in(root, &format!(".{version}.new"))?;
     std::fs::rename(binary, staged.join("forjen")).map_err(|e| format!("{}: {e}", staged.display()))?;
-    let dir = root.join(version);
+    std::fs::write(staged.join(MARK), b"").map_err(|e| format!("{}: {e}", staged.display()))?;
     let aside = root.join(format!(".{version}.old.{}", std::process::id()));
     if dir.exists() {
         std::fs::rename(&dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -329,14 +351,15 @@ fn swap_link(link: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
-/// Keeps the current and the previous version under `root`, and removes the other version directories.
+/// Keeps the current and the previous version under `root`, and removes the other version directories that
+/// `self update` itself installed. One it did not install is left where it is.
 fn prune(root: &Path, keep: &[&Path]) {
     let kept: Vec<PathBuf> = keep.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let a_version = name.contains('.') && !name.starts_with('.') && Version::parse(&name).is_some();
-        if a_version && path.join("forjen").is_file() && !kept.contains(&path) {
+        if a_version && path.join("forjen").is_file() && ours(&path) && !kept.contains(&path) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
@@ -362,7 +385,11 @@ pub fn rollback(dry_run: bool, yes: bool) -> Result<i32, String> {
         }
         Method::Unknown => return Err(format!("{} was not installed by `self update`: there is nothing to roll back", install.exe.display())),
     }
-    let history = read_history().ok_or("no update is recorded (self/history.json): there is nothing to roll back to")?;
+    let history = match read_history() {
+        // The history describes the version the link leads to: it was written by the last move of the link.
+        Some(h) if h.link.canonicalize().ok().is_some_and(|to| Some(to) == h.current_path.canonicalize().ok()) => h,
+        _ => from_layout(&install)?,
+    };
     if !history.previous_path.is_file() {
         return Err(format!("forjen {} is no longer at {}: there is nothing to roll back to", history.previous, history.previous_path.display()));
     }
@@ -391,6 +418,39 @@ pub fn rollback(dry_run: bool, yes: bool) -> Result<i32, String> {
     })?;
     println!("forjen {} is back: {} -> {}", history.previous, history.link.display(), history.previous_path.display());
     Ok(exit::PASS)
+}
+
+/// What `self rollback` goes back to when the link was last moved by something other than `self update`
+/// (scripts/install.sh keeps every version in the layout and writes no history): the newest version older
+/// than the one that runs, kept beside it under the same root.
+fn from_layout(install: &Install) -> Result<History, String> {
+    let nothing = "no update is recorded (self/history.json) and no older version is kept beside this one: there is nothing to roll back to";
+    let Method::Standalone { root } = &install.method else {
+        return Err(nothing.into());
+    };
+    let link = bin_link(&install.exe).ok_or(nothing)?;
+    let running = Version::parse(VERSION).ok_or(nothing)?;
+    let previous = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // A pre-release is never chosen on its own: going back means the last release before this one.
+            let version =
+                Version::parse(&name).filter(|v| name.contains('.') && !name.contains(['-', '+']) && !name.starts_with('.') && *v < running)?;
+            e.path().join("forjen").is_file().then_some((version, name))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .ok_or(nothing)?;
+    Ok(History {
+        previous: previous.1.clone(),
+        current: VERSION.into(),
+        at: context::now(),
+        link,
+        previous_path: root.join(&previous.1).join("forjen"),
+        current_path: install.exe.clone(),
+    })
 }
 
 // --- doctor ------------------------------------------------------------------------------------------------

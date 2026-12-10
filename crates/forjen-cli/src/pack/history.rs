@@ -112,6 +112,13 @@ pub fn before_replacing(name: &str, current: &BTreeMap<String, String>, next: &B
     Ok(true)
 }
 
+/// When a person last went back from these exact contents with `forjen pack rollback`, if that is the last
+/// thing this machine's history says of them. Contents rolled back from are not installed again by an
+/// update: only a new version, or a `forjen pack add` a person runs, brings them forward.
+pub fn rolled_back_from(name: &str, sha: &str) -> Option<String> {
+    entries(name).into_iter().rev().find(|e| e.sha256 == sha).filter(|e| e.event == "rolled back from").map(|e| e.at)
+}
+
 /// The next patch version (`1.2.3` → `1.2.4`), for a pack saved again under the same name.
 pub fn next_patch(version: &str) -> String {
     let mut parts: Vec<u64> = version.split('.').map(|p| p.parse().unwrap_or(0)).collect();
