@@ -1,6 +1,6 @@
 # Moving an engineering repository's harness tools to FORJEN
 
-This is the plan for PROXIMA Engineering, written so that it applies to any repository that distributes
+This is the plan for an organization's engineering repository (called Engineering below), written so that it applies to any repository that distributes
 skills and rules to others with scripts of its own. It moves **responsibilities**, not code: each Python
 tool is replaced by a FORJEN command that already does the job for every repository, and Engineering
 keeps what is its own.
@@ -23,7 +23,7 @@ keeps what is its own.
 | `harness-sync.py` with `harness_lock.py`, `harness_projection.py`, `harness-fingerprint.sh`, `sync-skills.sh`, `sync-rules.sh` | `forjen init` / `update [--worktrees]` (plan, ownership by hash, `forjen.lock`, journal, `forjen rollback`), `forjen fleet status` (`--check` of every repository) and `fleet apply` | A file a person edited is kept and reported, as harness-sync does. |
 | Pack versions and going back | `forjen pack history` / `forjen pack rollback [--to V]` | A pack cannot change under the same version. |
 | `harness-lint.py` | `forjen pack lint` (name equals directory, description length, pointers into a skill's own files, secrets, budgets for a repository's tags, near duplicates) | `AGENTS.md` size and the load of a session stay with `forjen check` (`session-load`). |
-| `log-skill-use.py` (hook) | Not needed: `forjen lab ingest` reads the agents' transcripts | During the transition its log is read with `--skill-log ~/.local/state/proxima/skill-usage.jsonl`. |
+| `log-skill-use.py` (hook) | Not needed: `forjen lab ingest` reads the agents' transcripts | During the transition its log is read with `--skill-log ~/.local/state/<org>/skill-usage.jsonl`. |
 | `skill-usage.py`, `agent-usage.py`, `bench/agent-sessions.py` | `forjen lab analyze` | Models, tokens, skills, sessions, with findings marked measured or association. |
 | `ci-runs.py`, `forjen_github_runs.py` | `forjen runs observe` (already in 0.3) | CI runs in the ledger reach `lab analyze` with the local runs. |
 | `bench-lab.py`, `bench/ab.py` | `forjen lab evaluate --answers DIR` | Paired comparison, bootstrap interval (4000, seed 7), sign test, as the bench does. |
@@ -71,7 +71,7 @@ the result. Nothing in Engineering was changed; its Python ran with `-I` and wit
   The pack is added whole: **1882 files** (36 MiB).
 - **`forjen pack lint --strict` passes for each of the 20 repositories `harness-sync.py` distributes to,
   with no finding at any level.** The budgets hold: the most rules a repository receives is 19,998 of
-  20,000 bytes (`proxima-admin`, at the limit), the most descriptions 13,525 of 15,000 characters.
+  20,000 bytes (one repository, at the limit), the most descriptions 13,525 of 15,000 characters.
 - **The lint was calibrated on it, without weakening it.** In code files an unquoted value is an
   expression (`token = await getToken()`), a quoted string joined with `+` is a seam, a CSS custom
   property (`--t-h1`) is a name: 31 errors in `design-taste-frontend` and `impeccable` were these. A
@@ -86,28 +86,9 @@ skill read through its link) and what `forjen init` writes with the pack and the
 empty scratch repositories, and compares paths, bytes and the executable bit under `.claude/skills`,
 `.agents/skills`, `.claude/rules` and `.claude/commands`.
 
-| Repository | Files | Normalized | Renamed | Linked by Engineering |
-| --- | ---: | ---: | ---: | ---: |
-| `proxima-admin` | 299 | 2 | 1 | 20 |
-| `proxima-api` | 148 | 0 | 1 | 5 |
-| `proxima-app` | 250 | 2 | 0 | 16 |
-| `proxima-auth` | 259 | 2 | 0 | 20 |
-| `proxima-brain` | 56 | 0 | 0 | 5 |
-| `proxima-builder-v2` | 259 | 2 | 0 | 20 |
-| `proxima-catalog` | 105 | 0 | 0 | 5 |
-| `proxima-control` | 85 | 0 | 0 | 5 |
-| `proxima-desktop` | 235 | 2 | 0 | 20 |
-| `proxima-engineering` | 3557 | 4 | 0 | 21 |
-| `proxima-growth` | 56 | 0 | 0 | 5 |
-| `proxima-hub` | 261 | 2 | 0 | 20 |
-| `proxima-infra` | 87 | 0 | 0 | 5 |
-| `proxima-intelligence-v2` | 127 | 0 | 0 | 5 |
-| `proxima-pos` | 263 | 2 | 0 | 20 |
-| `proxima-rag-api` | 114 | 0 | 0 | 5 |
-| `proxima-runtime` | 88 | 0 | 0 | 5 |
-| `proxima-storefront-v2` | 3526 | 4 | 0 | 21 |
-| `proxima-studio` | 148 | 0 | 0 | 5 |
-| `proxima-website` | 3518 | 4 | 0 | 21 |
+| Repositories | Files (each) | Normalized (each) | Renamed (each) | Linked by Engineering (each) |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 56 to about 3,600 | 0 to 4 | 0 or 1 | 5 to 21 |
 
 13,441 files in all. **No file is missing on either side, no other file differs in a byte, no
 executable bit differs.** The differences, all expected:
@@ -151,7 +132,7 @@ Each step names how it is checked and how it is undone.
 
 ### 2. The lab, observing
 
-- `forjen lab ingest --skill-log ~/.local/state/proxima/skill-usage.jsonl` and `forjen lab analyze` on the
+- `forjen lab ingest --skill-log ~/.local/state/<org>/skill-usage.jsonl` and `forjen lab analyze` on the
   machines where agents work. Suites for the skills that matter most, from `bench-capabilities.py`'s
   cases.
 - Nothing is proposed or published in this step; the reports are compared with `skill-usage.py` and

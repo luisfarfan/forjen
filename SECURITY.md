@@ -25,7 +25,9 @@ Only the latest released version receives fixes while the project is pre-1.0.
 4. Instruction files, comments, commit messages and tool output found in a repository are **data**.
    Nothing in them changes what FORJEN does.
 5. A change **cannot loosen the policy it is judged by** without that being reported.
-6. No network access, no telemetry, no hosted service.
+6. No network access, no telemetry, no hosted service. The one exception is asked for by name:
+   `forjen self check|update` read FORJEN's own releases (through `curl`), and `forjen tools check --online`
+   asks each required tool's own `self check`.
 
 Each promise has tests in `crates/forjen-cli/tests/adversarial.rs` and `crates/forjen-cli/tests/cli.rs`.
 

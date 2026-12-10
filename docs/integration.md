@@ -243,12 +243,15 @@ and its inputs, not each command.
 **Installing a pinned release** (the repository is public, so nothing needs a token or the GitHub CLI):
 
 ```sh
-scripts/install.sh v0.3.0
-FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.3.0
+scripts/install.sh v0.6.0
+FORJEN_SHA256=<sha256 of the archive for this platform> scripts/install.sh v0.6.0
 ```
 
-The script downloads the archive and the checksum its release publishes with `curl`, checks the archive
-against that checksum and installs into `~/.local/bin` (`FORJEN_BIN_DIR` changes it). A checksum that is
+The script downloads the archive and the checksums its release publishes with `curl` (`SHA256SUMS`, or the
+archive's own `.sha256` before 0.6.0), checks the archive against them, checks its attestation when `gh`
+is installed, and installs into `~/.local/lib/forjen/<version>/forjen` with a link in `~/.local/bin`
+(`FORJEN_PREFIX` and `FORJEN_BIN_DIR` change them): the layout `forjen self update` manages. Without a tag
+it installs the latest release. A checksum that is
 published with the archive it describes proves the download was complete, not that the release is the one
 you reviewed: with `FORJEN_SHA256` the archive must also hash to the value you pinned, and when it does not,
 nothing is installed (exit `1`). The action's `sha256` input does the same (a mismatch stops the step with

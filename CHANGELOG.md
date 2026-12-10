@@ -4,6 +4,46 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+The binary's own life cycle (`forjen self`), the tools a harness requires (`[tools]`) and immutable,
+attested releases. Additive over 0.6.0: every document keeps `schema = 1` and what 0.6.0 printed parses
+unchanged; 0.6.0 and earlier refuse a profile with `[tools]`.
+
+### Added
+
+- **`forjen self check|update|rollback`**: the binary's own life cycle, apart from the files FORJEN manages
+  (`forjen update`, `forjen harness update`). `check` asks GitHub for the latest release once (3 s, through
+  `curl`) and caches the answer for an hour (`self-check` document, `"schema": "forjen.self-check.v1"`;
+  exit 2 offline). `update` leaves Homebrew and cargo installations to their manager (prints its command,
+  runs it with `--yes`); a standalone one (`<root>/<version>/forjen` behind a link) is downloaded, checked
+  against `SHA256SUMS` (the per-archive `.sha256` of releases published without one) and, with `gh`, its
+  attestation, tried with `--version` and linked in one rename. Refused (exit 3) while the engine has runs
+  open. `rollback` links the previous version back. Feature `self-lifecycle`.
+- **`[tools.<name>]` in `forjen.toml`** (`version`, `update = notify|pin|manual`, `install`): the tools a
+  harness requires, judged by **`forjen tools check [--online] [--json]`** (`tools-report` document) and by
+  `forjen doctor`. FORJEN names no tool and installs none. Feature `harness-tools`.
+- `forjen doctor` reports how FORJEN is installed: version, method, path, the link and the previous version.
+- Releases publish a combined `SHA256SUMS` and a build provenance attestation, and are never written twice
+  (no `--clobber`). FORJEN Desktop is released apart on `desktop-v*` tags as
+  `FORJEN-Desktop-<version>-aarch64-apple-darwin.app.zip`, ad hoc signed, not marked latest.
+- `scripts/install.sh` installs into `~/.local/lib/forjen/<version>/forjen` with a link in `~/.local/bin`,
+  takes the latest release when no tag is given, and verifies `SHA256SUMS` (and the attestation, with `gh`).
+
+### Fixed
+
+- `forjen harness update` refuses to install a pack source with no skill, rule or command over an installed
+  pack that has some (a newer, emptied source), and `forjen update` refuses to remove the files of a pack
+  the profile still lists when that pack resolves to no item: it names `forjen pack rollback`, or taking the
+  pack out of `[harness] packs`.
+- `forjen self update` and `scripts/install.sh` skip the attestation, with a note, when `gh` is installed but
+  not signed in, instead of refusing the update (unless `FORJEN_REQUIRE_ATTESTATION=1`).
+
+### Changed
+
+- The `forjen-maintain` skill and `forjen guide maintain` tell the binary's update (`forjen self …`) from
+  the harness's (`forjen update`, `forjen harness update`), and name `forjen doctor` and `forjen tools check`.
+
 ## [0.6.0] - 2026-12-09
 
 The engineering flow (what CI declares, what verifying a change costs from plan to integration, and how

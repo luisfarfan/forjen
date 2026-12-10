@@ -143,6 +143,27 @@ invariant = "money"             # required: what these functions protect, shown 
 - `mutation` is not a `[[check]]`: `forjen verify` does not run it (it is expensive and checks take no
   base reference). Run `forjen mutate --base <ref>` in CI next to `forjen verify`; see
   [commands.md](commands.md#forjen-mutate---base-rev---json).
+
+## Tools the harness requires
+
+```toml
+[tools.aegis]                   # the tool's command name
+version = ">=2.2.0, <3"         # optional: comparators >=, >, <=, <, =, ^, ~ (a bare version is ^), all must hold
+update = "notify"               # notify (default) | pin | manual: what to say about a newer release
+install = "brew install luisfarfan/tools/aegis"   # optional: printed when it is missing or too old
+
+[tools.forjen]
+version = ">=0.6"               # FORJEN itself: judged against the running binary
+```
+
+- `forjen tools check` finds each tool on `PATH`, runs `<tool> --version` and judges the first version it
+  prints against `version`; exit `1` when one is missing, too old or prints no version to judge.
+  `--online` also asks `<tool> self check --json` (a tool of the same distribution contract) for its latest
+  release; `notify` suggests the tool's own update command, `pin` and `manual` only report it. `--json`
+  prints the `tools-report` document. `forjen doctor` reports the same, without the network.
+- FORJEN never installs or updates another tool: no name is built in, and nothing runs but `--version` and
+  `self check --json`.
+- A profile with `[tools]` is refused by FORJEN 0.5.0 and earlier.
 - A change cannot stop a function from being critical by editing the profile alongside its code. Removing a
   function from `[[mutation.targets]]`, changing the `test` command of one, or lowering `min_score` while
   functions are declared, is a loosening ([below](#which-profile-applies)). `forjen mutate --base` also judges

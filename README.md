@@ -29,7 +29,7 @@ How to fix:
     Fix: return early for the cases that end the function (guard clauses); replace a chain of …
 ```
 
-Status: **0.3.0, before 1.0.** The engine and the CLI are implemented and tested (see
+Status: **0.6.0, before 1.0.** The engine and the CLI are implemented and tested (see
 [What is proven](#what-is-proven)). Use in real projects is just starting; nothing here claims field
 maturity it does not have.
 
@@ -82,18 +82,36 @@ FORJEN is one binary with no runtime to install beside it (no Python, no Node). 
 (Ubuntu 24.04, Debian 13); on an older system, build from a checkout.
 
 ```sh
+# Homebrew (macOS on Apple Silicon)
+brew install luisfarfan/tools/forjen
+brew install --cask luisfarfan/tools/forjen-desktop    # FORJEN Desktop, optional
+
+# standalone: the latest release, verified against its SHA256SUMS (and its attestation, when `gh` is
+# installed), into ~/.local/lib/forjen/<version>/forjen, linked from ~/.local/bin/forjen
+curl -fsSL https://raw.githubusercontent.com/luisfarfan/forjen/main/scripts/install.sh | sh
+
+# the same from a checkout, pinned to a release, and to the exact SHA-256 of its archive
+scripts/install.sh v0.6.0
+FORJEN_SHA256=<sha256 of the archive for your platform> scripts/install.sh v0.6.0
+
 # from a checkout (Rust toolchain pinned in rust-toolchain.toml)
 cargo install --locked --path crates/forjen-cli
-
-# or a pinned release asset, verified against its checksum (the repository is public: no token needed)
-scripts/install.sh v0.3.0
-
-# the same, and the archive must also be exactly the one whose SHA-256 you pinned
-FORJEN_SHA256=<sha256 of the archive for your platform> scripts/install.sh v0.3.0
 ```
 
-The installer needs `curl` and `sha256sum` or `shasum`. In GitHub Actions the same pin is the `sha256` input
-of `action.yml` ([docs/integration.md](docs/integration.md)).
+The installer needs `curl`, `tar` and `sha256sum` or `shasum`. In GitHub Actions the same pin is the
+`sha256` input of `action.yml` ([docs/integration.md](docs/integration.md)).
+
+Keeping FORJEN itself up to date is apart from the files it manages in a repository:
+
+```sh
+forjen self check       # is a newer release out, and how is this one installed (cached for an hour)
+forjen self update      # Homebrew/cargo: prints their command (--yes runs it); standalone: download,
+                        # verify, try, link. Refused while the engine has runs open
+forjen self rollback    # back to the version `self update` replaced
+forjen doctor           # what this machine lacks, including how FORJEN is installed
+forjen tools check      # the tools this harness requires ([tools.<name>] in forjen.toml); --online
+forjen update           # then: the files FORJEN manages in this repository (harness: forjen harness update)
+```
 
 macOS and Linux are supported. Windows is not yet: see [docs/limitations.md](docs/limitations.md).
 
@@ -127,7 +145,9 @@ repository's git data, shared by all its worktrees, and the agent files are excl
 | `forjen runs …` | The history: list, show, explain, logs, export, import, observe, cancel, prune, sync, current. `--remote MACHINE` asks another machine |
 | `forjen engine …` | The machine: status, snapshot, profiles, reconcile, pause, resume, maintain, schedule |
 | `forjen resource …` | What a run creates outside its processes, so that it is released with it |
-| `forjen doctor` | What this machine and this repository are missing |
+| `forjen doctor` | What this machine and this repository are missing, and how FORJEN is installed |
+| `forjen self check\|update\|rollback` | The FORJEN binary itself: a newer release, updating it, going back |
+| `forjen tools check` | The tools the harness requires (`[tools.<name>]`): present and recent enough (`--online`, `--json`) |
 | `forjen pack list\|show\|save\|add` | Local packs of reusable knowledge |
 | `forjen schema [NAME]` | The JSON Schema of each document FORJEN reads or writes |
 

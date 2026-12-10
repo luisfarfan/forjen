@@ -72,7 +72,7 @@ class Converter:
         self.normalized: list[str] = []
         self.escaped: list[str] = []
         budgets = self.caps['budgets']
-        self.lines = ['name = "engineering"', 'version = "1.0.0"', 'license = "LicenseRef-private"', 'owner = "proxima-engineering"', '',
+        self.lines = ['name = "engineering"', 'version = "1.0.0"', 'license = "LicenseRef-private"', 'owner = "engineering"', '',
                       '[budgets]', f'rules_bytes = {budgets["rules_bytes_per_session"]}',
                       f'description_chars = {budgets["skill_description_chars_per_session"]}', '']
         self.report: dict = {'skills': 0, 'rules': 0, 'commands': 0, 'skipped_kinds': {}, 'not_found': []}
