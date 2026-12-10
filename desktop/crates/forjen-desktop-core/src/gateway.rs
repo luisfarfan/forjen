@@ -10,11 +10,12 @@ use serde::de::DeserializeOwned;
 use crate::doc;
 use crate::exec::{self, CancelToken, Flow, Spec};
 use crate::model::lab::{ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal};
+use crate::model::org::{BottleneckReport, ExperimentList};
 use crate::model::run::{Explanation, LogRecord, RunDetail, RunList};
 use crate::model::snapshot::Snapshot;
 use crate::model::snapshot::{DoctorCheck, DoctorReport, Reservations};
-use crate::model::{ApprovalState, CheckReport, FlowReport, PipelineMap, VelocityReport, VerifyReport};
-use crate::request::{AdoptionMode, Machine, Request, RunFilter};
+use crate::model::{ApprovalState, CheckReport, FlowReport, HarnessDiscovery, HarnessReport, PipelineMap, VelocityReport, VerifyReport};
+use crate::request::{AdoptionMode, Machine, Org, Request, RunFilter};
 use crate::source::Problem;
 
 /// What `forjen` answered: its exit code and what it printed.
@@ -72,13 +73,19 @@ impl Recording {
         self
     }
 
+    /// Records a refusal: exit `code`, nothing on stdout, `stderr` as FORJEN wrote it.
+    pub fn refuse(mut self, args: &str, code: i32, stderr: &str) -> Self {
+        self.answers.insert(args.to_owned(), Answer { code: Some(code), stdout: Vec::new(), stderr: stderr.as_bytes().to_vec() });
+        self
+    }
+
     /// How many times the request with these arguments was made.
     pub fn asked(&self, args: &str) -> usize {
         self.asked.lock().map_or(0, |asked| asked.get(args).copied().unwrap_or(0))
     }
 
     fn find(&self, request: &Request) -> Result<Answer, Problem> {
-        let args = request.argv().map_err(Problem::Unreadable)?.join(" ");
+        let args = recorded_as(request).map_err(Problem::Unreadable)?;
         if let Ok(mut asked) = self.asked.lock() {
             *asked.entry(args.clone()).or_default() += 1;
         }
@@ -104,6 +111,13 @@ impl Gateway for Recording {
         }
         Ok(answer.code)
     }
+}
+
+/// How a request is recorded: its environment (`FORJEN_ORG=acme `) then its arguments, joined by spaces.
+/// The same arguments for two organizations are two recordings.
+pub fn recorded_as(request: &Request) -> Result<String, String> {
+    let env: Vec<String> = request.env().into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+    Ok(env.into_iter().chain(request.argv()?).collect::<Vec<_>>().join(" "))
 }
 
 /// Where the `forjen` binary is. A desktop app does not inherit the shell's `PATH`, so the usual places
@@ -134,7 +148,9 @@ pub struct Cli {
 impl Cli {
     fn spec(&self, request: &Request) -> Result<Spec, Problem> {
         let args = request.argv().map_err(Problem::Unreadable)?;
-        Ok(Spec { program: self.binary.clone(), args, env: self.env.clone(), timeout: request.timeout(), max_output: request.max_output() })
+        // The request's own environment (the organization it is made for) after the gateway's: it wins.
+        let env = self.env.iter().cloned().chain(request.env()).collect();
+        Ok(Spec { program: self.binary.clone(), args, env, timeout: request.timeout(), max_output: request.max_output() })
     }
 }
 
@@ -193,8 +209,14 @@ impl Capabilities {
         if self.has(schema) {
             Ok(())
         } else {
+            if matches!(schema, "bottleneck-report" | "perf-experiment-list") {
+                return Err(Problem::Unsupported {
+                    needs: format!("a FORJEN newer than 0.7.2, not released yet (schema `{schema}`); installed: {}", self.version),
+                });
+            }
             let since = match schema {
                 "pack-catalog" | "pack-history" | "doctor-report" => "0.4.1",
+                "harness-report" | "harness-discovery" => "0.5.0",
                 "flow-report" | "velocity-report" | "pipeline-map" => "0.6.0",
                 _ => "0.4.0",
             };
@@ -236,6 +258,11 @@ impl<G: Gateway> Client<G> {
     /// The improvement lab, the packs and the fleet: the documents of FORJEN 0.4.
     pub fn lab(&self) -> Lab<'_, G> {
         Lab { client: self }
+    }
+
+    /// What one organization's harness and lab say: every request made with `FORJEN_ORG` set to it.
+    pub fn org<'a>(&'a self, org: &'a Org) -> Organization<'a, G> {
+        Organization { client: self, org }
     }
 
     fn get<T: DeserializeOwned>(&self, request: Request, codes: &[i32], name: &'static str, cancel: &CancelToken) -> Result<T, Problem> {
@@ -510,6 +537,73 @@ impl<G: Gateway> Lab<'_, G> {
     }
 }
 
+/// One organization's documents, read through a [`Client`]. Every request carries the organization in its
+/// own environment; none is made without one.
+pub struct Organization<'a, G: Gateway> {
+    client: &'a Client<G>,
+    org: &'a Org,
+}
+
+impl<G: Gateway> Organization<'_, G> {
+    /// Asks `request` for this organization. A document is read after one of `codes`; a FORJEN that does
+    /// not know the command (`unrecognized subcommand`) is said to not offer `what`, not to have failed.
+    fn get<T: DeserializeOwned>(&self, request: Request, codes: &[i32], name: &'static str, what: &str, cancel: &CancelToken) -> Result<T, Problem> {
+        let request = Request::InOrg { org: self.org.clone(), request: Box::new(request) };
+        let answer = self.client.gateway.ask(&request, cancel)?;
+        if let Some(problem) = not_offered(&answer, what) {
+            return Err(problem);
+        }
+        if answer.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Err(Problem::Refused { code: answer.code, message: answer.message() });
+        }
+        read_doc(&answer, codes, name)
+    }
+
+    /// Where the harness's repositories stand and the conflicts waiting for a decision. Writes nothing.
+    pub fn harness_status(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<HarnessReport, Problem> {
+        caps.require("harness-report")?;
+        self.get(Request::HarnessStatus { root: root.into() }, &[0, 1, 126], "harness-report", "harness status", cancel)
+    }
+
+    /// What `harness update` would change in each repository. Writes nothing, but takes minutes.
+    pub fn harness_plan(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<HarnessReport, Problem> {
+        caps.require("harness-report")?;
+        self.get(Request::HarnessPlan { root: root.into() }, &[0, 1, 126], "harness-report", "harness plan", cancel)
+    }
+
+    /// The repositories under `root`: identity, technologies, agent files and their class. Runs nothing.
+    pub fn discover(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<HarnessDiscovery, Problem> {
+        caps.require("harness-discovery")?;
+        self.get(Request::HarnessDiscover { root: root.into() }, &[0, 1, 126], "harness-discovery", "harness discover", cancel)
+    }
+
+    /// Where verification time went in this organization's lab, as FORJEN ranked it.
+    pub fn bottlenecks(
+        &self,
+        caps: &Capabilities,
+        since_days: u32,
+        experiments: Option<&Path>,
+        cancel: &CancelToken,
+    ) -> Result<BottleneckReport, Problem> {
+        caps.require("bottleneck-report")?;
+        let request = Request::LabBottlenecks { since_days, experiments: experiments.map(Path::to_path_buf) };
+        self.get(request, &[0], "bottleneck-report", "lab bottlenecks", cancel)
+    }
+
+    /// Every experiment of `dir`; a file that is not one exits 126 with the list saying why.
+    pub fn experiments(&self, caps: &Capabilities, dir: &Path, cancel: &CancelToken) -> Result<ExperimentList, Problem> {
+        caps.require("perf-experiment-list")?;
+        self.get(Request::LabExperiments { dir: dir.into() }, &[0, 126], "perf-experiment-list", "lab experiments", cancel)
+    }
+}
+
+/// A refusal that means this FORJEN does not have the command (clap's usage error, exit 2) is said as such.
+fn not_offered(answer: &Answer, what: &str) -> Option<Problem> {
+    let text = String::from_utf8_lossy(&answer.stderr);
+    let usage = text.lines().find(|l| l.contains("unrecognized subcommand") || l.contains("unexpected argument"))?;
+    (answer.code == Some(2)).then(|| Problem::Unsupported { needs: format!("a FORJEN that offers `forjen {what}` ({})", usage.trim()) })
+}
+
 fn parse_log_line(line: &str) -> Option<LogRecord> {
     serde_json::from_str(line.trim()).ok()
 }
@@ -586,4 +680,19 @@ impl OperationAnswer {
 /// When something was read, for the screens.
 pub fn now() -> SystemTime {
     SystemTime::now()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_organization_is_in_the_environment_of_its_request_alone() {
+        let cli = Cli { binary: "/bin/forjen".into(), env: vec![("FORJEN_ISOLATED_ENGINE".into(), "/q".into())] };
+        let root = PathBuf::from("/h");
+        let for_acme = Request::InOrg { org: Org::new("acme").unwrap(), request: Box::new(Request::HarnessStatus { root: root.clone() }) };
+        let spec = cli.spec(&for_acme).unwrap();
+        assert_eq!(spec.env, [("FORJEN_ISOLATED_ENGINE".to_owned(), "/q".to_owned()), ("FORJEN_ORG".to_owned(), "acme".to_owned())]);
+        assert_eq!(cli.spec(&Request::HarnessStatus { root }).unwrap().env, cli.env, "the next request carries none");
+    }
 }

@@ -360,7 +360,8 @@ pub struct ExperimentResult {
     pub experiment: serde_json::Value,
     pub digest: String,
     pub verdict: String,
-    pub evidence: String,
+    /// The runs read, each side (a list since FORJEN 0.4.0's contract; it was read as text before).
+    pub evidence: Vec<String>,
     pub p: Option<f64>,
     pub baseline_runs: u32,
     pub candidate_runs: u32,

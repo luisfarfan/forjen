@@ -47,6 +47,16 @@ screen's "needs 0.6" badge and a banner saying so. The desktop passes no `--rele
 frequency is then absent, with FORJEN's reason) and no `--parallel` (no scenarios): both are a person's
 choice that the screens do not offer yet.
 
+## Read by the desktop for an organization
+
+`harness-report` (`harness status|plan --json`, run in the harness root), `harness-discovery` (`harness
+discover ROOT --json`), and, after 0.7.2, `bottleneck-report` (`lab bottlenecks --json --since-days N
+[--experiments DIR]`) and `perf-experiment-list` (`lab experiments DIR --json`; exit 126 still carries the
+list). Each request is made with `FORJEN_ORG` in its own environment (`Request::InOrg`), never set for the
+process. A FORJEN that does not list the schema, or answers `unrecognized subcommand`, gets "not available
+with the installed FORJEN", never a failure. `harness plan` reads every repository (minutes) and
+`harness discover` a whole workspace: both are asked only when the person asks.
+
 ## Still pending
 
 | # | Extension | Today | Why it waits |
@@ -56,5 +66,6 @@ choice that the screens do not offer yet.
 | 6 | the evaluation fingerprint in `lab proposals ID --json` | the terminal prints it (`forjen lab proposals ID`) | a review is a person's act at a terminal; showing the fingerprint here would not make the desktop a reviewer, so it is low priority |
 | 7 | tokens per run in the run document | tokens come only from the lab's report | the engine does not see an agent's tokens |
 | 8 | coverage in the `verify` document | the coverage trend card is pending | coverage is not a FORJEN measure yet |
+| 10 | a list of the organizations of this machine (`--json`) | the person names each organization and its harness root in Settings | Desktop never reads `$FORJEN_HOME/orgs/`; a CLI listing would be the proper source |
 
 None is needed for the desktop to work; each is a generic, versioned addition for FORJEN to decide on.

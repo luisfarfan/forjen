@@ -1,0 +1,140 @@
+//! How the organization chosen is read: each document on demand, with `FORJEN_ORG` set for that request
+//! alone, and settled only if the organization is still the one chosen (its ticket) when it answers.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use forjen_desktop_core::exec::CancelToken;
+use forjen_desktop_core::gateway::{Organization, Shared};
+use forjen_desktop_core::org::{OrgDoc, OrgDocs, OrgView, Ticket};
+use forjen_desktop_core::source::{Problem, Source};
+use gpui_kit::{AsyncApp, Context, PathPromptOptions, WeakEntity};
+
+use crate::hub::Hub;
+
+/// Where one document lives in `OrgDocs`.
+type Slot<T> = fn(&mut OrgDocs) -> &mut Source<T>;
+
+/// Reads `doc` for the organization chosen. Nothing is asked before FORJEN said what it offers, nor
+/// without an organization (or the harness root, workspace or folder the document needs).
+pub fn read(hub: &mut Hub, doc: OrgDoc, cx: &mut Context<Hub>) {
+    let (Some(ticket), Some(caps)) = (hub.org.ticket(), hub.caps.value().cloned()) else { return };
+    let days = hub.settings.lab_days;
+    let experiments = hub.org.experiments_dir().map(Path::to_path_buf);
+    match doc {
+        OrgDoc::Status | OrgDoc::Plan => {
+            let Some(root) = hub.org.harness_root().map(Path::to_path_buf) else { return };
+            let input = Some(root.clone());
+            if doc == OrgDoc::Status {
+                fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.status, move |o, k| o.harness_status(&caps, &root, k));
+            } else {
+                fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.plan, move |o, k| o.harness_plan(&caps, &root, k));
+            }
+        }
+        OrgDoc::Discovery => {
+            let Some(root) = hub.org.workspace.clone() else { return };
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.discovery, move |o, k| o.discover(&caps, &root, k));
+        }
+        OrgDoc::Bottlenecks => {
+            let dir = experiments.clone();
+            fetch(hub, doc, ticket, (Some(experiments), None), cx, |d| &mut d.bottlenecks, move |o, k| o.bottlenecks(&caps, days, dir.as_deref(), k));
+        }
+        OrgDoc::Experiments => {
+            let Some(dir) = experiments.clone() else { return };
+            fetch(hub, doc, ticket, (Some(experiments), None), cx, |d| &mut d.experiments, move |o, k| o.experiments(&caps, &dir, k));
+        }
+    }
+}
+
+/// What a read depends on besides the organization: its experiments folder (for what reads one), and the
+/// path it reads (a harness root, a workspace). Both are part of the question, so a read of another
+/// workspace is never taken for the one on its way.
+type Inputs = (Option<Option<PathBuf>>, Option<PathBuf>);
+
+/// Starts one read. Its answer is kept only if the organization (and, for what depends on it, its
+/// experiments folder) is still the one it was asked for, and it is still the newest read of its slot.
+fn fetch<T, J>(hub: &mut Hub, doc: OrgDoc, ticket: Ticket, (folder, input): Inputs, cx: &mut Context<Hub>, slot: Slot<T>, job: J)
+where
+    T: Send + 'static,
+    J: FnOnce(&Organization<'_, std::sync::Arc<dyn forjen_desktop_core::gateway::Gateway>>, &CancelToken) -> Result<T, Problem> + Send + 'static,
+{
+    slot(&mut hub.org.docs).begin();
+    let slot_name = format!("org-{doc:?}");
+    let key = format!("{slot_name}:{ticket:?}:{folder:?}:{input:?}");
+    let org = ticket.org.clone();
+    hub.reader.fetch_latest(
+        &slot_name,
+        key,
+        cx,
+        move |c: &Shared, k| job(&c.org(&org), k),
+        move |hub, r| {
+            let same_folder = folder.as_ref().is_none_or(|f| f.as_deref() == hub.org.experiments_dir());
+            if hub.org.accepts(&ticket) && same_folder {
+                slot(&mut hub.org.docs).settle(r, SystemTime::now());
+            }
+        },
+    );
+}
+
+/// What `view` shows: read the first time it opens, or everything it shows again (`again`, ⌘R).
+pub fn refresh(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
+    for doc in hub.org.to_read(hub.org.view, again) {
+        read(hub, doc, cx);
+    }
+}
+
+/// Opens `view` of the organization chosen.
+pub fn show(hub: &mut Hub, view: OrgView, cx: &mut Context<Hub>) {
+    hub.org.view = view;
+    refresh(hub, false, cx);
+    cx.notify();
+}
+
+/// Chooses the organization named `name`: what was read for the one before is forgotten, and the view
+/// open reads what it shows for this one.
+pub fn choose(hub: &mut Hub, name: &str, cx: &mut Context<Hub>) {
+    let entry = hub.settings.organizations.iter().find(|o| o.name == name).cloned();
+    if hub.org.select(entry) {
+        refresh(hub, false, cx);
+    }
+    cx.notify();
+}
+
+/// Asks the person for a folder; `then` gets it on the hub.
+fn pick_folder(prompt: &'static str, cx: &mut Context<Hub>, then: impl FnOnce(&mut Hub, PathBuf, &mut Context<Hub>) + 'static) {
+    let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(prompt.into()) });
+    cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
+        let Ok(Ok(Some(paths))) = picked.await else { return };
+        let Some(dir) = paths.into_iter().next() else { return };
+        let _ = this.update(cx, |hub, cx| then(hub, dir, cx));
+    })
+    .detach();
+}
+
+/// Discovers a workspace the person chooses (`harness discover ROOT`): reads it, runs nothing.
+pub fn pick_workspace(cx: &mut Context<Hub>) {
+    pick_folder("Discover this workspace", cx, |hub, dir, cx| {
+        hub.org.workspace = Some(dir);
+        read(hub, OrgDoc::Discovery, cx);
+        cx.notify();
+    });
+}
+
+/// Chooses the folder of the organization's experiments, kept in the desktop's settings.
+pub fn pick_experiments(cx: &mut Context<Hub>) {
+    pick_folder("Read the experiments of this folder", cx, set_experiments);
+}
+
+/// The organization chosen keeps `dir` as its experiments folder; what depends on it is read again.
+pub fn set_experiments(hub: &mut Hub, dir: PathBuf, cx: &mut Context<Hub>) {
+    let Some(name) = hub.org.selected.as_ref().map(|o| o.name.clone()) else { return };
+    if let Some(entry) = hub.settings.organizations.iter_mut().find(|o| o.name == name) {
+        entry.experiments = Some(dir);
+    }
+    hub.settings_problem = hub.settings.save(&hub.dir).err();
+    let list = hub.settings.organizations.clone();
+    hub.org.reconcile(&list);
+    refresh(hub, false, cx);
+    cx.notify();
+}
