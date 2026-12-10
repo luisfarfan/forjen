@@ -62,8 +62,9 @@ pub fn inventory(dir: &Path, id: &str, stacks: &[StackDef]) -> Result<RepoInvent
         forjen_static::discover::discover(&forjen_static::discover::Input { paths: &paths, read: &read, stacks, languages: &[], skip: &skip })?;
     let pipelines = forjen_static::pipeline::discover(&[dir]).into_iter().next().unwrap_or_default();
     let known = tools::Known::new(stacks)?;
+    let native = super::native::Native::read(&reader, &paths);
     let prefix = script_prefix(stacks, &found.stacks, &paths);
-    let tasks = tools::tasks(&pipelines.tasks, &known, &prefix);
+    let tasks = tools::tasks(&pipelines.tasks, &known, &native, &prefix);
     let suites = tools::suites(&tasks, &found.proposals, &known);
     for file in pipelines.tasks.iter().map(|t| t.file.as_str()).collect::<BTreeSet<_>>() {
         reader.hashed(file);

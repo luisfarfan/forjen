@@ -14,3 +14,4 @@ pub mod projects;
 pub mod quality;
 pub mod settings;
 pub mod skills;
+pub mod workspace;

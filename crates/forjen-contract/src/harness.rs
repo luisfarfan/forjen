@@ -182,6 +182,76 @@ pub struct DiscoveredRepo {
     pub problems: Vec<String>,
 }
 
+/// Every checkout git knows of each repository under a root (`harness checkouts ROOT --json`), inside the
+/// root or not, the main one first. Read, never changed.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutReport {
+    pub schema: u32,
+    pub forjen: String,
+    pub root: String,
+    pub repos: Vec<CheckoutRepo>,
+    /// What could not be read, and what is not known by construction.
+    pub unknowns: Vec<String>,
+}
+
+/// One repository and its checkouts.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutRepo {
+    /// As `harness discover` names it: relative to the root.
+    pub path: String,
+    pub checkouts: Vec<CheckoutState>,
+}
+
+/// One checkout of a repository, as git and this machine's ledger know it. Read, never changed: FORJEN
+/// does not create, move, clean or remove a worktree.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CheckoutState {
+    /// As git lists it: absolute.
+    pub path: String,
+    /// The repository's main checkout (the one that holds its git directory).
+    pub main: bool,
+    /// The branch it is on; empty when its HEAD is detached.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
+    pub head: String,
+    /// Paths with uncommitted changes (`git status --porcelain`, untracked included); absent when the
+    /// checkout could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
+    /// git still lists it, but its directory is gone (`git worktree prune` would forget it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    /// Its `forjen.lock` against the main checkout's.
+    pub harness: HarnessDrift,
+    /// The `rein ship` change whose worktree it is, by the ship state a repository of the root keeps.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rein_change: String,
+    /// Runs this machine's ledger saw start in it in the last 30 days, and when the last was asked for
+    /// (Unix seconds).
+    pub runs: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<i64>,
+}
+
+/// How a checkout's harness compares with its main checkout's, by the bytes of `forjen.lock`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum HarnessDrift {
+    /// The same bytes (or this is the main checkout).
+    Same,
+    /// Other bytes: another FORJEN or another pack wrote it, or a person edited it.
+    Differs,
+    /// Neither has a `forjen.lock`.
+    Absent,
+    /// One has a lock and the other none, or it could not be read.
+    Unknown,
+}
+
 /// Two things that cannot both be the organization's.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

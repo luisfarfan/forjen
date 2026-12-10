@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+pub mod checkouts;
 pub mod classify;
 pub mod discover;
 pub mod identity;

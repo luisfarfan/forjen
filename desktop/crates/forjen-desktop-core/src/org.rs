@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use forjen_contract::harness::{DiscoveredRepo, HarnessState, KnowledgeClass};
 
 use crate::model::org::{Bottleneck, BottleneckReport, ExperimentList, ListedExperiment};
-use crate::model::{HarnessDiscovery, HarnessReport};
+use crate::model::{CheckoutReport, HarnessDiscovery, HarnessReport, InventoryReport, InventoryTasks};
 use crate::overview::Level;
 use crate::request::{Org, run_id_ok};
 use crate::settings::OrgEntry;
@@ -47,6 +47,12 @@ pub enum OrgDoc {
     Plan,
     /// `harness discover ROOT`: reads a whole workspace; read only when asked, for a folder chosen.
     Discovery,
+    /// `harness checkouts ROOT`: every checkout of each repository; read only when asked.
+    Checkouts,
+    /// `harness inventory ROOT`: reads every repository's files; read only when asked, for the workspace
+    /// chosen, with `InventoryTasks` (`--tasks`, FORJEN 0.9.0) beside it.
+    Inventory,
+    InventoryTasks,
     Bottlenecks,
     Experiments,
 }
@@ -57,6 +63,9 @@ pub struct OrgDocs {
     pub status: Source<HarnessReport>,
     pub plan: Source<HarnessReport>,
     pub discovery: Source<HarnessDiscovery>,
+    pub checkouts: Source<CheckoutReport>,
+    pub inventory: Source<InventoryReport>,
+    pub inventory_tasks: Source<InventoryTasks>,
     pub bottlenecks: Source<BottleneckReport>,
     pub experiments: Source<ExperimentList>,
 }
@@ -67,6 +76,9 @@ impl OrgDocs {
             OrgDoc::Status => matches!(self.status, Source::Idle),
             OrgDoc::Plan => matches!(self.plan, Source::Idle),
             OrgDoc::Discovery => matches!(self.discovery, Source::Idle),
+            OrgDoc::Checkouts => matches!(self.checkouts, Source::Idle),
+            OrgDoc::Inventory => matches!(self.inventory, Source::Idle),
+            OrgDoc::InventoryTasks => matches!(self.inventory_tasks, Source::Idle),
             OrgDoc::Bottlenecks => matches!(self.bottlenecks, Source::Idle),
             OrgDoc::Experiments => matches!(self.experiments, Source::Idle),
         }
@@ -136,6 +148,18 @@ impl OrgState {
         self.selected.as_ref().and_then(|o| o.experiments.as_deref())
     }
 
+    /// Chooses the workspace whose repositories are discovered and inventoried. Another one forgets what
+    /// was read of the one before: two workspaces are never shown as one.
+    pub fn choose_workspace(&mut self, dir: PathBuf) {
+        if self.workspace.as_ref() != Some(&dir) {
+            self.docs.discovery = Source::Idle;
+            self.docs.checkouts = Source::Idle;
+            self.docs.inventory = Source::Idle;
+            self.docs.inventory_tasks = Source::Idle;
+            self.workspace = Some(dir);
+        }
+    }
+
     /// The ticket a read made now carries.
     pub fn ticket(&self) -> Option<Ticket> {
         self.org().map(|org| Ticket { org, generation: self.generation })
@@ -150,14 +174,14 @@ impl OrgState {
     /// shows that was read. The costly documents (plan, discovery) are read only once asked for.
     pub fn to_read(&self, view: OrgView, again: bool) -> Vec<OrgDoc> {
         let (opening, asked): (&[OrgDoc], &[OrgDoc]) = match view {
-            OrgView::Harness => (&[OrgDoc::Status], &[OrgDoc::Plan, OrgDoc::Discovery]),
+            OrgView::Harness => (&[OrgDoc::Status], &[OrgDoc::Plan, OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks]),
             OrgView::Bottlenecks => (&[OrgDoc::Bottlenecks], &[]),
             OrgView::Experiments => (&[OrgDoc::Experiments], &[]),
         };
         let possible = |d: &&OrgDoc| match d {
             OrgDoc::Status | OrgDoc::Plan => self.harness_root().is_some(),
             OrgDoc::Experiments => self.experiments_dir().is_some(),
-            OrgDoc::Discovery => self.workspace.is_some(),
+            OrgDoc::Discovery | OrgDoc::Checkouts | OrgDoc::Inventory | OrgDoc::InventoryTasks => self.workspace.is_some(),
             OrgDoc::Bottlenecks => true,
         };
         let first = opening.iter().filter(|d| again || self.docs.idle(**d));
@@ -333,6 +357,21 @@ mod tests {
     }
 
     #[test]
+    fn another_workspace_forgets_what_was_read_of_the_one_before() {
+        let mut state = OrgState::default();
+        state.reconcile(&[entry("acme", Some("/a"))]);
+        state.choose_workspace("/w".into());
+        state.docs.discovery.begin();
+        state.docs.inventory.begin();
+        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Discovery, OrgDoc::Inventory], "read again once read");
+        assert!(state.docs.idle(OrgDoc::Checkouts), "what was not asked for is not read");
+        state.choose_workspace("/w".into());
+        assert!(!state.docs.idle(OrgDoc::Inventory), "the same workspace keeps what was read");
+        state.choose_workspace("/other".into());
+        assert!([OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks].iter().all(|d| state.docs.idle(*d)));
+    }
+
+    #[test]
     fn repositories_are_grouped_by_the_state_forjen_gave_them() {
         let repo = |state| HarnessRepo { path: "r".into(), id: None, state, new_path: None, changes: vec![], problems: vec![] };
         let report = HarnessReport {
@@ -372,6 +411,9 @@ mod tests {
 
         const STATUS: &str = include_str!("../../forjen-desktop/tests/fixtures/harness-status.json");
         const DISCOVERY: &str = include_str!("../../forjen-desktop/tests/fixtures/harness-discovery.json");
+        const INVENTORY: &str = include_str!("../../forjen-desktop/tests/fixtures/inventory.json");
+        const TASKS: &str = include_str!("../../forjen-desktop/tests/fixtures/inventory-tasks.json");
+        const CHECKOUTS: &str = include_str!("../../forjen-desktop/tests/fixtures/checkouts.json");
         const BOTTLENECKS: &str = include_str!("../../forjen-desktop/tests/fixtures/bottlenecks.json");
         const EXPERIMENTS: &str = include_str!("../../forjen-desktop/tests/fixtures/experiments.json");
 
@@ -415,6 +457,36 @@ mod tests {
             assert_eq!(found.repos.len(), 4);
             assert!(by_class(&found.repos[0]).iter().any(|(c, _)| *c == KnowledgeClass::ForjenOwned));
             assert!(found.repos.iter().any(|r| !r.problems.is_empty()), "a repository that could not be judged says why");
+        }
+
+        #[test]
+        fn checkouts_are_read_for_the_organization_and_only_when_offered() {
+            let request = Request::HarnessCheckouts { root: "/work/acme".into() };
+            let client = Client::new(Recording::default().answer(&key("acme", request.clone()), 0, CHECKOUTS));
+            let (acme, cancel, root) = (Org::new("acme").unwrap(), CancelToken::new(), Path::new("/work/acme"));
+            let report = client.org(&acme).checkouts(&caps(&["checkout-report"]), root, &cancel).unwrap();
+            let search = crate::workspace::checkout_summary(&report.repos[0].checkouts);
+            assert_eq!((search.total, search.uncommitted, search.missing, search.harness_differs), (3, 1, 1, 1));
+            assert!(report.repos[1].checkouts.is_empty() && !report.unknowns.is_empty());
+            assert!(matches!(client.org(&acme).checkouts(&caps(&[]), root, &cancel), Err(Problem::Unsupported { .. })));
+            assert_eq!(client.gateway.asked(&key("acme", request)), 1, "a FORJEN without the document is not asked");
+        }
+
+        #[test]
+        fn an_inventory_is_read_for_the_organization_and_only_when_offered() {
+            let request = Request::HarnessInventory { root: "/work/acme".into() };
+            let client = Client::new(Recording::default().answer(&key("acme", request.clone()), 126, INVENTORY));
+            let acme = Org::new("acme").unwrap();
+            let cancel = CancelToken::new();
+            let report = client.org(&acme).inventory(&caps(&["inventory-report"]), Path::new("/work/acme"), &cancel).unwrap();
+            assert_eq!(report.repos.len(), 3, "exit 126 (a repository not judged) still carries the report");
+            assert_eq!(crate::workspace::totals(&report, None).suites, 5, "without the tasks' reading, no suite is a variant of another");
+            let tasks_request = Request::HarnessInventoryTasks { root: "/work/acme".into() };
+            let client = Client::new(Recording::default().answer(&key("acme", tasks_request), 0, TASKS));
+            let tasks = client.org(&acme).inventory_tasks(&caps(&["inventory-tasks"]), Path::new("/work/acme"), &cancel).unwrap();
+            let totals = crate::workspace::totals(&report, Some(&tasks));
+            assert_eq!((totals.tasks, totals.unknown_tools, totals.suites), (11, 2, 4), "{totals:?}");
+            assert!(matches!(client.org(&acme).inventory_tasks(&caps(&[]), Path::new("/work/acme"), &cancel), Err(Problem::Unsupported { .. })));
         }
 
         #[test]

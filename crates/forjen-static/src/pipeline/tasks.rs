@@ -109,7 +109,8 @@ fn make(text: &str, file: &str, runner: &str, out: &mut Vec<Task>) {
 /// their kind.
 pub fn classify(repo: &mut Repo<'_>, tasks: &mut [Task]) {
     for i in 0..tasks.len() {
-        let (kind, resolves) = repo.command(&tasks[i].run, &tasks[i].file, tasks);
+        let text = super::classify::shell_text(&tasks[i].runner, &tasks[i].run);
+        let (kind, resolves) = repo.command(&text, &tasks[i].file, tasks);
         let by_name = name_kind(&tasks[i].name);
         let task = &mut tasks[i];
         task.kind = match (kind, by_name) {

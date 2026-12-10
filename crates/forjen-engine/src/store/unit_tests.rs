@@ -329,3 +329,21 @@ fn a_queue_belongs_to_one_machine() {
     assert_eq!(adopt_machine(conn, "machine-c").unwrap(), 0, "nothing to take over twice");
     bind_machine(conn, "machine-c").unwrap();
 }
+
+#[test]
+fn a_wait_for_room_a_preparation_and_a_run_are_three_spans() {
+    let mut view = row("t1").view;
+    (view.requested, view.admitted, view.started, view.ended) = (100.0, Some(130.0), Some(145.0), Some(200.0));
+    timing(&mut view);
+    assert_eq!((view.queue_seconds, view.setup_seconds, view.run_seconds), (30.0, 15.0, 55.0));
+
+    let mut never = row("t2").view;
+    (never.requested, never.ended) = (100.0, Some(160.0));
+    timing(&mut never);
+    assert_eq!((never.queue_seconds, never.setup_seconds), (60.0, 0.0), "given up while waiting: all of it was the wait");
+
+    let mut reported = row("t3").view;
+    (reported.kind, reported.requested, reported.ended) = (RunKind::Observed, 100.0, Some(5000.0));
+    timing(&mut reported);
+    assert_eq!(reported.queue_seconds, 0.0, "another system said nothing of a wait: its span is not one");
+}

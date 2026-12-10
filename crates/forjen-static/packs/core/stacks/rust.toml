@@ -70,3 +70,8 @@ name = "cargo-deny"
 match = '\bcargo\s+deny\b'
 signature = '(?:advisories|bans|licenses|sources) ok'
 version = "cargo deny --version"
+
+# The toolchain's own build: recognized, never a check of its own.
+[[tool]]
+name = "cargo-build"
+match = '\bcargo\s+(?:build|check|run|doc|bench)\b'

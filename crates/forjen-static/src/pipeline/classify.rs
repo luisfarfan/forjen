@@ -35,26 +35,135 @@ pub fn strongest(kinds: impl IntoIterator<Item = StepKind>) -> StepKind {
 /// A command as the classification reads it: one logical line, its words.
 pub struct Line {
     pub words: Vec<String>,
+    /// The words of a wrapper before `--`: the command it starts is the next line.
+    pub wrapper: bool,
+    /// The assignments before the command (`BASE_URL=x pytest`): the environment it runs in.
+    pub env: Vec<String>,
 }
 
-/// The logical lines of a shell text: continuations joined, comments and blank lines dropped, `&&`,
-/// `||`, `;` and `|` splitting commands.
+impl Line {
+    /// A command as written: its leading assignments kept apart, its launchers dropped.
+    fn read(words: Vec<String>, wrapper: bool) -> Line {
+        let env = words.iter().take_while(|w| assignment(w)).cloned().collect();
+        Line { words: strip_prefixes(words), wrapper, env }
+    }
+}
+
+/// The simple commands of a shell text (`super::shell` splits them: quotes, substitutions, `sh -c`), each
+/// read through its launchers. A wrapper that starts a command after `--` (`forjen run -- <command>`, a
+/// script given as a variable: `python3 "$engine" run -- <command>`) is two lines: itself and the
+/// command it starts.
 pub fn lines(text: &str) -> Vec<Line> {
-    let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
     let mut out = Vec::new();
-    for raw in joined.lines() {
-        let raw = raw.trim();
-        if raw.is_empty() || raw.starts_with('#') {
-            continue;
-        }
-        for part in raw.split("&&").flat_map(|p| p.split("||")).flat_map(|p| p.split(';')).flat_map(|p| p.split('|')) {
-            let words = strip_prefixes(part.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'').to_string()).collect());
-            if !words.is_empty() {
-                out.push(Line { words });
+    for words in super::shell::commands(text) {
+        let line = Line::read(words, false);
+        let words = &line.words;
+        let Some(first) = words.first() else { continue };
+        let wraps = first == "forjen" && words.get(1).is_some_and(|w| w == "run")
+            || matches!(first.as_str(), "python" | "python3" | "node" | "bash" | "sh") && words.get(1).is_some_and(|w| w.starts_with('$'));
+        let inner = wraps.then(|| words.iter().position(|w| w == "--")).flatten().filter(|at| words.get(at + 1).is_some_and(|w| !w.starts_with('-')));
+        match inner {
+            Some(at) => {
+                let wrapped = super::shell::commands(&words[at + 1..].iter().map(|w| quote(w)).collect::<Vec<_>>().join(" "));
+                out.push(Line { words: words[..at].to_vec(), wrapper: true, env: line.env.clone() });
+                out.extend(wrapped.into_iter().map(|w| Line::read(w, false)).filter(|l| !l.words.is_empty()));
             }
+            None => out.push(line),
         }
     }
     out
+}
+
+/// The shell text of a task as its runner hands it to the shell. Make expands its own variables first:
+/// `$(PYTHON)` and `${ARGS}` are values (kept marked by `$`), `$(shell cmd)` is a command, `$$` is `$`.
+pub fn shell_text(runner: &str, run: &str) -> String {
+    if runner != "make" {
+        return run.to_string();
+    }
+    let variable = regex::Regex::new(r"\$[({]([A-Za-z0-9_.-]+(?::[^)}]*)?)[)}]").expect("a valid expression");
+    let shell = regex::Regex::new(r"\$\(shell\s+").expect("a valid expression");
+    let text = run.replace("$$", "\u{0}");
+    let text = shell.replace_all(&text, "$$(");
+    let text = variable.replace_all(&text, |caps: &regex::Captures| format!("${{make:{}}}", &caps[1]));
+    make_functions(&text).replace('\u{0}', "$")
+}
+
+/// Make's own functions (`$(wildcard *.py)`, `$(notdir $(SRC))`) are values make computes, never commands
+/// the shell runs: each becomes `${make:<function>}`. `$(shell …)` was made a command before.
+fn make_functions(text: &str) -> String {
+    const FUNCTIONS: &[&str] = &[
+        "wildcard",
+        "notdir",
+        "dir",
+        "basename",
+        "suffix",
+        "addprefix",
+        "addsuffix",
+        "subst",
+        "patsubst",
+        "strip",
+        "findstring",
+        "filter",
+        "filter-out",
+        "sort",
+        "word",
+        "words",
+        "wordlist",
+        "firstword",
+        "lastword",
+        "join",
+        "foreach",
+        "if",
+        "or",
+        "and",
+        "call",
+        "value",
+        "eval",
+        "origin",
+        "flavor",
+        "error",
+        "warning",
+        "info",
+        "realpath",
+        "abspath",
+        "file",
+        "let",
+    ];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("$(") {
+        let after = &rest[at + 2..];
+        let name: String = after.chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
+        let called = FUNCTIONS.contains(&name.as_str()) && after[name.len()..].starts_with([' ', '\t']);
+        if !called {
+            out.push_str(&rest[..at + 2]);
+            rest = after;
+            continue;
+        }
+        let mut depth = 1usize;
+        let end = after.char_indices().find_map(|(i, c)| {
+            depth = match c {
+                '(' => depth + 1,
+                ')' => depth - 1,
+                _ => depth,
+            };
+            (depth == 0).then_some(i + 1)
+        });
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("${{make:{name}}}"));
+        rest = end.map_or("", |end| &after[end..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A word as the shell would read it back unchanged.
+fn quote(word: &str) -> String {
+    if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c)) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
 }
 
 /// Launchers that run the command after them: the command is what is classified.
@@ -64,13 +173,16 @@ fn strip_prefixes(mut words: Vec<String>) -> Vec<String> {
             return words;
         };
         let skip = match first {
-            w if w.contains('=') && !w.starts_with('-') && !w.contains('/') => 1,
-            "sudo" | "time" | "exec" | "env" | "nice" | "npx" | "bunx" | "command" => 1,
-            "uv" | "poetry" | "pipenv" | "hatch" | "pdm" | "rye" if words.get(1).map(String::as_str) == Some("run") => 2,
+            w if assignment(w) => 1,
+            "sudo" | "time" | "exec" | "env" | "nice" | "nohup" | "setsid" | "npx" | "bunx" | "command" => 1,
+            // Words of the shell's grammar before a command: `if pytest`, `do docker exec`, `! grep`.
+            "!" | "{" | "}" | "if" | "then" | "else" | "elif" | "do" | "while" | "until" => 1,
+            "uv" | "poetry" | "pipenv" | "hatch" | "pdm" | "rye" if words.get(1).map(String::as_str) == Some("run") => {
+                2 + launcher_flags(&words[2..])
+            }
             "pnpm" | "yarn" if words.get(1).map(String::as_str) == Some("exec") => 2,
-            "python" | "python3" if words.get(1).map(String::as_str) == Some("-m") => 2,
             "python" | "python3" | "sh" | "bash" | "zsh" | "node" | "deno" | "bun"
-                if words.get(1).is_some_and(|w| w.starts_with('-') && w != "-m") =>
+                if words.get(1).is_some_and(|w| w.starts_with('-') && w != "-m" && w != "-c" && !(first == "node" && w == "-e")) =>
             {
                 // `python3 -I script.py`, `bash -e scripts/x.sh`: drop the flag, keep the interpreter.
                 words.remove(1);
@@ -84,6 +196,25 @@ fn strip_prefixes(mut words: Vec<String>) -> Vec<String> {
         }
         words.drain(..skip.min(words.len()));
     }
+}
+
+/// `NAME=value` before a command: the environment it runs in, whatever the value holds.
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// How many words of a launcher's own options come first (`uv run --locked --extra x pytest`): the
+/// options that take a value take the next word.
+fn launcher_flags(words: &[String]) -> usize {
+    const VALUED: &[&str] =
+        &["--extra", "--group", "--with", "--package", "--project", "--directory", "--python", "--env-file", "--only-group", "-p"];
+    let mut at = 0;
+    while let Some(word) = words.get(at).filter(|w| w.starts_with('-') && *w != "--") {
+        at += if VALUED.contains(&word.as_str()) { 2 } else { 1 };
+    }
+    at + usize::from(words.get(at).is_some_and(|w| w == "--"))
 }
 
 fn is_script(word: &str) -> bool {
@@ -254,9 +385,12 @@ pub fn line_kind(line: &Line) -> StepKind {
     if first == "forjen" {
         return match line.words.get(1).map(String::as_str) {
             Some("verify" | "check" | "mutate" | "certified") => StepKind::Verify,
-            Some("run") => {
-                line.words.iter().position(|w| w == "--").map(|i| line_kind(&Line { words: line.words[i + 1..].to_vec() })).unwrap_or(StepKind::Other)
-            }
+            Some("run") => line
+                .words
+                .iter()
+                .position(|w| w == "--")
+                .map(|i| line_kind(&Line { words: line.words[i + 1..].to_vec(), wrapper: false, env: Vec::new() }))
+                .unwrap_or(StepKind::Other),
             _ => StepKind::Other,
         };
     }
@@ -362,6 +496,33 @@ mod tests {
         assert_eq!(refs("sh scripts/ci.sh suite"), ["script:scripts/ci.sh"]);
         assert_eq!(refs("bash -e ./scripts/x.sh"), ["script:scripts/x.sh"]);
         assert_eq!(refs("pnpm install --frozen-lockfile"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn make_variables_are_values_and_shell_calls_commands() {
+        let firsts = |t: &str| lines(&shell_text("make", t)).iter().map(|l| l.words[0].clone()).collect::<Vec<_>>();
+        assert_eq!(firsts("$(PYTHON) -m pytest $(PYTEST_ARGS)\nV=$(shell git describe) ./x.sh"), ["${…}", "git", "./x.sh"]);
+        assert_eq!(firsts("for f in *.py; do echo $$f; done"), ["for", "echo", "done"]);
+        assert_eq!(shell_text("mise", "echo $(date)"), "echo $(date)");
+        assert_eq!(firsts("pytest $(wildcard tests/*.py) $(addprefix -k ,$(notdir $(SRC)))"), ["pytest"], "make's functions are values");
+        assert_eq!(shell_text("make", "cp $(wildcard a/*) $(OUT)"), "cp ${make:wildcard} ${make:OUT}");
+    }
+
+    #[test]
+    fn wrappers_are_read_through_to_the_command_they_start() {
+        let all = lines("exec python3 \"$engine\" run --profile x -- sh -c 'pnpm run gen && pnpm exec ng build'");
+        let words: Vec<(String, bool)> = all.iter().map(|l| (l.words.join(" "), l.wrapper)).collect();
+        assert_eq!(words[0], ("python3 $engine run --profile x".to_string(), true));
+        assert_eq!(words[1].0, "pnpm run gen");
+        assert_eq!(words[2].0, "ng build");
+        assert_eq!(lines("uv run --locked --extra db pytest -m x")[0].words[0], "pytest");
+        assert_eq!(lines("pnpm test -- --watch=false").len(), 1, "an argument separator is not a wrapper");
+        assert_eq!(lines("python3 manage.py test -- myapp").len(), 1, "a script's own arguments are not a command");
+        assert!(
+            lines("repo=\"$(git rev-parse --git-common-dir)/../x\"\ndsn=postgresql://u@h/db")
+                .iter()
+                .all(|l| !l.words.is_empty() && l.words[0] == "git")
+        );
     }
 
     #[test]

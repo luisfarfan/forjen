@@ -874,6 +874,11 @@ pub struct ToolDef {
     pub version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary: Option<CanaryTemplate>,
+    /// The kind of command it runs when no `[[command]]` of a stack says so: a test runner a stack does
+    /// not propose as a check (an end-to-end runner that needs services) is still what makes a task a
+    /// suite in `harness inventory`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::profile::CheckKind>,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]

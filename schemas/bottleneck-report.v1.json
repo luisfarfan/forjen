@@ -19,7 +19,7 @@
           "type": "array"
         },
         "hours": {
-          "description": "What it cost in the window, in hours.",
+          "description": "What it cost in the window, in hours: summed over its runs, so runs that overlapped count each.",
           "format": "double",
           "type": "number"
         },

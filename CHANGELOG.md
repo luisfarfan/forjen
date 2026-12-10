@@ -4,6 +4,59 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+Evidence integrity: what the inventory, the lab and the engine say is read more strictly, and nothing
+0.8.0 printed changes shape. New facts come in new documents.
+
+### Added
+
+- `forjen harness checkouts [ROOT] [--json]` (`checkout-report`): every checkout git lists of each
+  repository, inside ROOT or not (agents' and Orca's worktrees included). For each: its branch or
+  detached head, uncommitted paths, a directory git lists that is gone, its `forjen.lock` against the
+  main checkout's, the `rein ship` change that owns it, and the runs this machine saw in it in 30 days.
+  Only git runs, read-only and without locks. No worktree is created, moved, cleaned or removed.
+- `forjen harness inventory --tasks --json` (`inventory-tasks`): what each task is (`shell`, `alias`,
+  `wrapper`, `command`, `pipeline`), whether a program it runs is known only when it runs (`dynamic`),
+  the programs the repository's manifests declare, and each suite's `identity`. Variants of one suite
+  (`test:e2e`, `test:e2e:headed`) share an identity. The text groups them.
+- An experiment can require both sides to share `same = ["command", "machine", "requester"]`. Runs
+  without a counterpart are left out and said in `confounders`.
+- A `[[tool]]` of a stack may say `kind = "test"`: what runs it is a suite, and no check is proposed.
+- Core stacks: `playwright` (a test runner) and its other commands, `cargo build|check|run|doc|bench`,
+  `go build|run|…`.
+- Desktop 0.4.0: Organization → Harness reads a workspace's checkouts and inventory, each when asked.
+
+### Fixed
+
+- The inventory read commands by splitting words, so `break`, `seq`, `echo`'s text, a quoted pattern, a
+  case arm or a here-document were taken for tools. Commands are now split as the shell splits them,
+  without running anything. The shell's builtins, the base system's utilities, version and help probes
+  and modules of Python's standard library are never tools. A wrapper's command (`forjen run -- …`, a
+  `$var` script) is read through. Tools the repository's manifests declare (package.json, pyproject.toml,
+  requirements, mise.toml, `.tool-versions`) and executables it builds are not unknown. On a workspace of
+  24 repositories: unknown tasks 135 → 66, distinct unknown tools 42 → 11, all of them programs no
+  manifest can name. An organization's stacks resolve them.
+- A `verified` inventory entry stopped counting once the tree had uncommitted changes: a pass before an
+  edit is not one of the edited tree. The text says "passed here on this commit", never certified.
+- A run waiting on a twin with the same `--key` reused its pass whatever tree the twin ran on. It now
+  reuses it only on the same content: one commit and the same uncommitted snapshot.
+- The lab's time: a run's wait (`queue_seconds`) ends when it is admitted, and its preparation is
+  counted apart (`setup_seconds`). A run another system reported, never admitted, waited nothing
+  FORJEN saw: 9 "given up" runs of a real ledger were such reports. A bottleneck says elapsed time
+  beside summed time (on a real ledger, 200 h summed were 110 h elapsed) and how many commands share
+  its name. A parent run is not counted beside its children.
+- The flow report says how many of the planner's slots name the engine run they ran as, and how many of
+  those are joined to a run of the ledger.
+- `RepoInventory.truncated` was required on reading though left out when false, so an inventory did not
+  read back.
+
+### Changed
+
+- Every repository's inventory reads differently (fewer unknown tools, manifests among its sources), so
+  the first `harness update` after upgrading records a new version of each: expected once, then
+  `Nothing to do` again.
+
 ## [0.8.0] - 2026-12-10
 
 The engineering system as something to measure and improve: what each repository is made of

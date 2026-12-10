@@ -61,6 +61,39 @@ pub enum Base {
     Nothing,
 }
 
+/// One worktree as `git worktree list --porcelain` gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeRecord {
+    pub path: String,
+    pub head: String,
+    /// Empty when detached.
+    pub branch: String,
+    pub locked: bool,
+    /// Listed, but its directory is gone.
+    pub missing: bool,
+    /// The repository itself, bare: it has no working tree (only the first record can be).
+    pub bare: bool,
+}
+
+/// How many paths of the checkout at `dir` have uncommitted changes, untracked files included; none when
+/// git cannot read it. Takes no lock: reading never writes the index.
+pub fn changed_paths(dir: &Path) -> Option<u32> {
+    let out = command(dir).args(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    // A rename names two paths in one entry: `R  new\0old\0`.
+    let mut count = 0u32;
+    let mut entries = out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty());
+    while let Some(entry) = entries.next() {
+        count += 1;
+        if matches!(entry.first(), Some(b'R' | b'C')) {
+            entries.next();
+        }
+    }
+    Some(count)
+}
+
 fn command(root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root);
@@ -122,6 +155,30 @@ impl Repo {
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
             .collect()
+    }
+
+    /// Every worktree git lists, in git's order (the main one, or the bare repository, first), missing
+    /// directories kept (`missing`).
+    pub fn worktree_records(&self) -> Vec<WorktreeRecord> {
+        let Some(out) = self.run(&["worktree", "list", "--porcelain", "-z"]) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out);
+        let mut records = Vec::new();
+        for record in text.split("\0\0").filter(|r| !r.is_empty()) {
+            let fields: Vec<&str> = record.split('\0').collect();
+            let value = |key: &str| fields.iter().find_map(|f| f.strip_prefix(key)).map(str::to_string);
+            let Some(path) = value("worktree ") else { continue };
+            records.push(WorktreeRecord {
+                missing: !Path::new(&path).is_dir(),
+                head: value("HEAD ").unwrap_or_default(),
+                branch: value("branch ").map(|b| b.trim_start_matches("refs/heads/").to_string()).unwrap_or_default(),
+                locked: fields.iter().any(|f| *f == "locked" || f.starts_with("locked ")),
+                bare: fields.contains(&"bare"),
+                path,
+            });
+        }
+        records
     }
 
     pub fn head(&self) -> Option<String> {

@@ -14,7 +14,10 @@ use crate::model::org::{BottleneckReport, ExperimentList};
 use crate::model::run::{Explanation, LogRecord, RunDetail, RunList};
 use crate::model::snapshot::Snapshot;
 use crate::model::snapshot::{DoctorCheck, DoctorReport, Reservations};
-use crate::model::{ApprovalState, CheckReport, FlowReport, HarnessDiscovery, HarnessReport, PipelineMap, VelocityReport, VerifyReport};
+use crate::model::{
+    ApprovalState, CheckReport, CheckoutReport, FlowReport, HarnessDiscovery, HarnessReport, InventoryReport, InventoryTasks, PipelineMap,
+    VelocityReport, VerifyReport,
+};
 use crate::request::{AdoptionMode, Machine, Org, Request, RunFilter};
 use crate::source::Problem;
 
@@ -213,7 +216,8 @@ impl Capabilities {
                 "pack-catalog" | "pack-history" | "doctor-report" => "0.4.1",
                 "harness-report" | "harness-discovery" => "0.5.0",
                 "flow-report" | "velocity-report" | "pipeline-map" => "0.6.0",
-                "bottleneck-report" | "perf-experiment-list" => "0.8.0",
+                "bottleneck-report" | "perf-experiment-list" | "inventory-report" => "0.8.0",
+                "checkout-report" | "inventory-tasks" => "0.9.0",
                 _ => "0.4.0",
             };
             Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })
@@ -571,6 +575,27 @@ impl<G: Gateway> Organization<'_, G> {
     pub fn discover(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<HarnessDiscovery, Problem> {
         caps.require("harness-discovery")?;
         self.get(Request::HarnessDiscover { root: root.into() }, &[0, 1, 126], "harness-discovery", "harness discover", cancel)
+    }
+
+    /// What each repository under `root` is made of (tasks, suites, tools) and which of its tasks and suites
+    /// a passed run of this machine verified. Runs nothing; a repository that could not be judged exits 126
+    /// with the report saying which.
+    pub fn inventory(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<InventoryReport, Problem> {
+        caps.require("inventory-report")?;
+        self.get(Request::HarnessInventory { root: root.into() }, &[0, 126], "inventory-report", "harness inventory", cancel)
+    }
+
+    /// How each task under `root` is shaped and each suite identified (FORJEN 0.9.0). Runs nothing.
+    pub fn inventory_tasks(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<InventoryTasks, Problem> {
+        caps.require("inventory-tasks")?;
+        let request = Request::HarnessInventoryTasks { root: root.into() };
+        self.get(request, &[0, 126], "inventory-tasks", "harness inventory --tasks", cancel)
+    }
+
+    /// Every checkout of each repository under `root` (FORJEN 0.9.0). Reads; never changes a worktree.
+    pub fn checkouts(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<CheckoutReport, Problem> {
+        caps.require("checkout-report")?;
+        self.get(Request::HarnessCheckouts { root: root.into() }, &[0, 126], "checkout-report", "harness checkouts", cancel)
     }
 
     /// Where verification time went in this organization's lab, as FORJEN ranked it.

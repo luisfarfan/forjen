@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use forjen_contract::inventory::{EntryState, PackageManager, RecordState, RepoInventory};
+use forjen_contract::inventory::{EntryState, PackageManager, RecordState, RepoInventory, TaskShape};
 use forjen_contract::pack::StackDef;
 
 use super::{build, store};
@@ -9,16 +9,16 @@ use super::{build, store};
 /// A stack an organization's pack adds to resolve a tool the core pack does not know.
 const E2E: &str = r#"
 name = "e2e"
-markers = ["playwright.config.ts"]
+markers = ["cypress.config.ts"]
 
 [[command]]
 id = "e2e"
 kind = "test"
-run = "{exec}playwright test"
+run = "{exec}cypress run"
 
 [[tool]]
-name = "playwright"
-match = '\bplaywright\s+test\b'
+name = "cypress"
+match = '\bcypress\s+run\b'
 "#;
 
 fn put(root: &Path, files: &[(&str, &str)]) {
@@ -45,11 +45,11 @@ fn web(root: &Path) {
         &[
             (
                 "package.json",
-                r#"{"scripts": {"test": "vitest run", "test:e2e": "playwright test", "lint": "eslint .", "ci": "pnpm run lint && pnpm run test", "e2e-down": "docker compose down"}}"#,
+                r#"{"scripts": {"test": "vitest run", "test:e2e": "cypress run", "lint": "eslint .", "ci": "pnpm run lint && pnpm run test", "e2e-down": "docker compose down"}}"#,
             ),
             ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
             ("vitest.config.ts", "export default {}\n"),
-            ("playwright.config.ts", "export default {}\n"),
+            ("cypress.config.ts", "export default {}\n"),
         ],
     );
 }
@@ -70,7 +70,7 @@ fn two_test_suites_with_different_runners_in_one_repository() {
     let suites: Vec<(&str, &str, Vec<String>)> = inv.suites.iter().map(|s| (s.name.as_str(), s.run.as_str(), s.tools.clone())).collect();
     assert_eq!(
         suites,
-        [("npm:test", "pnpm run test", vec!["vitest".to_string()]), ("npm:test:e2e", "pnpm run test:e2e", vec!["playwright".to_string()])],
+        [("npm:test", "pnpm run test", vec!["vitest".to_string()]), ("npm:test:e2e", "pnpm run test:e2e", vec!["cypress".to_string()])],
         "a suite is what a test tool runs, never a task's name: not `e2e-down`, not `ci`"
     );
     assert!(inv.suites.iter().all(|s| s.state == EntryState::Resolved));
@@ -85,8 +85,8 @@ fn an_unknown_tool_is_named_with_its_remedy_then_resolved_by_a_pack_stack() {
     web(dir.path());
     let before = of(dir.path(), &core());
     let e2e = task(&before, "test:e2e");
-    assert_eq!((e2e.state, e2e.unknown.as_slice()), (EntryState::Unknown, &["playwright".to_string()][..]));
-    assert!(e2e.hint.contains(r#"[[tool]] name = "playwright-test" match = '\bplaywright\s+test\b'"#), "{}", e2e.hint);
+    assert_eq!((e2e.state, e2e.unknown.as_slice()), (EntryState::Unknown, &["cypress".to_string()][..]));
+    assert!(e2e.hint.contains(r#"[[tool]] name = "cypress-run" match = '\bcypress\s+run\b'"#), "{}", e2e.hint);
     assert!(!before.suites.iter().any(|s| s.name == "npm:test:e2e"), "an unknown tool makes no suite");
     assert_eq!(task(&before, "e2e-down").unknown, ["docker"]);
 
@@ -253,7 +253,7 @@ fn a_wrapped_command_a_member_script_and_a_shift_are_read_for_what_they_run() {
             ("Cargo.lock", ""),
             (
                 "Makefile",
-                "test:\n\tforjen run --profile heavy -- cargo test --workspace\n\nbuild:\n\tcargo build --release\n\nshift:\n\tX=$$((1<<2)); echo $$X\n\tpytest -q\n",
+                "test:\n\tforjen run --profile heavy -- cargo test --workspace\n\nbuild:\n\tcargo build --release\n\nmanifests:\n\tkustomize build overlays/prod\n\nshift:\n\tX=$$((1<<2)); echo $$X\n\tpytest -q\n",
             ),
             ("package.json", r#"{"scripts": {"ci": "pnpm build && yarn workspace web test", "unit": "bun run vitest"}}"#),
             ("pnpm-lock.yaml", ""),
@@ -262,11 +262,127 @@ fn a_wrapped_command_a_member_script_and_a_shift_are_read_for_what_they_run() {
     let inv = of(dir.path(), &core());
     assert_eq!(task(&inv, "test").tools, ["cargo-test"], "`forjen run -- <command>` runs <command>");
     assert!(inv.suites.iter().any(|s| s.name == "make:test"), "{:?}", inv.suites);
-    let build = task(&inv, "build");
-    assert_eq!(build.unknown, ["cargo"]);
-    assert!(build.hint.contains(r#"match = '\bcargo\s+build\b'"#), "a pattern that does not make every cargo a test runner: {}", build.hint);
+    assert_eq!(task(&inv, "build").tools, ["cargo-build"], "the toolchain's own build is recognized");
+    let manifests = task(&inv, "manifests");
+    assert_eq!(manifests.unknown, ["kustomize"]);
+    assert!(manifests.hint.contains(r#"match = '\bkustomize\s+build\b'"#), "a pattern that names the subcommand seen: {}", manifests.hint);
     assert_eq!(task(&inv, "shift").tools, ["pytest"], "a shift opens no here-document");
     let ci = task(&inv, "ci");
     assert_eq!((ci.state, ci.unknown.is_empty()), (EntryState::Discovered, true), "a member's script is a reference, not a tool: {ci:?}");
     assert_eq!(task(&inv, "unit").tools, ["vitest"], "a binary the package manager runs");
+}
+
+/// Task texts in the shapes a real organization writes them: each line once produced an unknown tool
+/// that was the shell's syntax, a value, a utility of the system or a tool the repository declares.
+const MISE: &str = r#"
+[tools]
+fvm = "3"
+
+[tasks.bench]
+run = """
+set -eu
+port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+work="$(cd "$(mktemp -d)" && pwd -P)"  # macOS /var is a link; Catalog refuses links
+dsn=postgresql://u:p@127.0.0.1:$port/db
+for i in $(seq 1 60); do pg_ready -q && break; sleep 1; done
+uv run --locked --extra db pytest -m db
+"""
+
+[tasks.nag]
+run = "npx cdk synth 2>&1 | grep -E 'Solutions-|Error' || echo 'no findings'"
+
+[tasks.static]
+run = "pnpm run --workspace-concurrency=3 \"/^(format:check|lint|typecheck)$/\""
+
+[tasks.build-prepared]
+run = """
+engine="${ENGINE_PATH:-$(git rev-parse --path-format=absolute --git-common-dir)/../tools/engine.py}"
+exec python3 "$engine" run -- sh -c 'pnpm run gen && pnpm exec vitest run'
+"""
+
+[tasks.one]
+run = """
+kind="$1"; shift || true
+case "$kind" in
+  web) exec pnpm exec vitest run "$@" ;;
+  *) echo "Usage: one web <spec>" >&2; exit 2 ;;
+esac
+"""
+
+[tasks.doctor]
+run = "node --version && cargo --version && python3 -m unittest discover -s t && python3 -m app.cli check"
+
+[tasks.gen]
+run = "orval --config orval.config.ts && alembic upgrade head && uvicorn app.main:app && fvm flutter test && own-cli sync"
+
+[tasks.alias]
+run = "mise run gen"
+"#;
+
+#[test]
+fn the_shell_the_system_and_the_repositorys_manifests_are_never_unknown_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        &[
+            ("mise.toml", MISE),
+            ("package.json", r#"{"devDependencies": {"orval": "7", "vitest": "3"}}"#),
+            ("pnpm-lock.yaml", ""),
+            ("pyproject.toml", "[project]\nname = \"app\"\ndependencies = [\"alembic>=1\"]\n[project.scripts]\nown-cli = \"app.cli:main\"\n"),
+            ("requirements.txt", "# runtime\nuvicorn[standard]==0.3\n"),
+            ("app/__init__.py", ""),
+        ],
+    );
+    let inv = of(dir.path(), &core());
+    let unknown: Vec<(&str, &[String])> =
+        inv.tasks.iter().filter(|t| !t.unknown.is_empty()).map(|t| (t.name.as_str(), t.unknown.as_slice())).collect();
+    assert_eq!(unknown, [("bench", &["pg_ready".to_string()][..]), ("nag", &["cdk".to_string()][..])], "only programs nothing declares");
+    assert_eq!(task(&inv, "bench").tools, ["pytest"], "uv run's own options are not the command");
+    assert_eq!(task(&inv, "gen").declared, ["alembic", "fvm", "orval", "uvicorn"]);
+    assert_eq!(task(&inv, "gen").refs, ["bin:own-cli"]);
+    assert_eq!(task(&inv, "doctor").declared, ["app"], "a module of the repository; unittest is the standard library's");
+    assert_eq!(task(&inv, "build-prepared").tools, ["vitest"], "a wrapper is read through to what it starts");
+    assert_eq!(task(&inv, "static").state, EntryState::Discovered, "a pattern in quotes is a value");
+    let shapes: Vec<(&str, Option<TaskShape>, bool)> = inv.tasks.iter().map(|t| (t.name.as_str(), t.shape, t.dynamic)).collect();
+    assert_eq!(
+        shapes,
+        [
+            ("alias", Some(TaskShape::Alias), false),
+            ("bench", Some(TaskShape::Pipeline), false),
+            ("build-prepared", Some(TaskShape::Pipeline), false),
+            ("doctor", Some(TaskShape::Command), false),
+            ("gen", Some(TaskShape::Pipeline), false),
+            ("nag", Some(TaskShape::Command), false),
+            ("one", Some(TaskShape::Command), false),
+            ("static", Some(TaskShape::Command), false),
+        ]
+    );
+}
+
+#[test]
+fn variants_of_one_suite_share_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        &[
+            (
+                "package.json",
+                r#"{"scripts": {"e2e": "playwright test", "e2e:headed": "playwright test --headed --reporter list", "e2e:ui": "playwright test --ui", "e2e:staging": "BASE_URL=https://staging playwright test", "e2e:mobile": "playwright test --project mobile"}}"#,
+            ),
+            ("pnpm-lock.yaml", ""),
+        ],
+    );
+    let inv = of(dir.path(), &core());
+    let ids: Vec<(&str, &str)> = inv.suites.iter().map(|s| (s.name.as_str(), s.identity.as_str())).collect();
+    assert_eq!(
+        ids,
+        [
+            ("npm:e2e", ".: playwright test"),
+            ("npm:e2e:headed", ".: playwright test"),
+            ("npm:e2e:mobile", ".: playwright test --project mobile"),
+            ("npm:e2e:staging", ".: BASE_URL=https://staging playwright test"),
+            ("npm:e2e:ui", ".: playwright test"),
+        ],
+        "how a run is shown is not what it tests; its project and its environment are"
+    );
 }

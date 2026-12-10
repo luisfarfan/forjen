@@ -66,6 +66,16 @@ pub fn parse_cursor(text: &str) -> Result<Cursor, String> {
 }
 
 /// The runs that match, newest first.
+/// Per worktree (the path a run's code state names), the runs asked for since `since` and when the last
+/// was: one grouped read, for views that need only how active each checkout is.
+pub fn worktree_activity(conn: &Connection, since: f64) -> Result<Vec<(String, u32, f64)>, String> {
+    let sql = "SELECT json_extract(code, '$.worktree') AS tree, count(*), max(requested) FROM runs \
+               WHERE requested >= ?1 AND tree IS NOT NULL AND tree != '' GROUP BY tree";
+    let mut statement = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = statement.query_map([since], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?, row.get::<_, f64>(2)?)));
+    rows.map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 pub fn list(conn: &Connection, filter: &Filter) -> Result<Vec<RunView>, String> {
     let state = filter.state.map(RunState::as_str);
     let class = filter.class.map(FailureClass::as_str);

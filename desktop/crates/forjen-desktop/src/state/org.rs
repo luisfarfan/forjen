@@ -36,6 +36,21 @@ pub fn read(hub: &mut Hub, doc: OrgDoc, cx: &mut Context<Hub>) {
             let input = Some(root.clone());
             fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.discovery, move |o, k| o.discover(&caps, &root, k));
         }
+        OrgDoc::Checkouts => {
+            let Some(root) = hub.org.workspace.clone() else { return };
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.checkouts, move |o, k| o.checkouts(&caps, &root, k));
+        }
+        OrgDoc::Inventory => {
+            let Some(root) = hub.org.workspace.clone() else { return };
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.inventory, move |o, k| o.inventory(&caps, &root, k));
+        }
+        OrgDoc::InventoryTasks => {
+            let Some(root) = hub.org.workspace.clone() else { return };
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.inventory_tasks, move |o, k| o.inventory_tasks(&caps, &root, k));
+        }
         OrgDoc::Bottlenecks => {
             let dir = experiments.clone();
             fetch(hub, doc, ticket, (Some(experiments), None), cx, |d| &mut d.bottlenecks, move |o, k| o.bottlenecks(&caps, days, dir.as_deref(), k));
@@ -52,8 +67,9 @@ pub fn read(hub: &mut Hub, doc: OrgDoc, cx: &mut Context<Hub>) {
 /// workspace is never taken for the one on its way.
 type Inputs = (Option<Option<PathBuf>>, Option<PathBuf>);
 
-/// Starts one read. Its answer is kept only if the organization (and, for what depends on it, its
-/// experiments folder) is still the one it was asked for, and it is still the newest read of its slot.
+/// Starts one read. Its answer is kept only if the organization (and, for what depends on them, its
+/// experiments folder or the workspace chosen) is still the one it was asked for, and it is still the
+/// newest read of its slot.
 fn fetch<T, J>(hub: &mut Hub, doc: OrgDoc, ticket: Ticket, (folder, input): Inputs, cx: &mut Context<Hub>, slot: Slot<T>, job: J)
 where
     T: Send + 'static,
@@ -70,7 +86,9 @@ where
         move |c: &Shared, k| job(&c.org(&org), k),
         move |hub, r| {
             let same_folder = folder.as_ref().is_none_or(|f| f.as_deref() == hub.org.experiments_dir());
-            if hub.org.accepts(&ticket) && same_folder {
+            let of_workspace = matches!(doc, OrgDoc::Discovery | OrgDoc::Checkouts | OrgDoc::Inventory | OrgDoc::InventoryTasks);
+            let same_workspace = !of_workspace || hub.org.workspace == input;
+            if hub.org.accepts(&ticket) && same_folder && same_workspace {
                 slot(&mut hub.org.docs).settle(r, SystemTime::now());
             }
         },
@@ -112,13 +130,21 @@ fn pick_folder(prompt: &'static str, cx: &mut Context<Hub>, then: impl FnOnce(&m
     .detach();
 }
 
-/// Discovers a workspace the person chooses (`harness discover ROOT`): reads it, runs nothing.
-pub fn pick_workspace(cx: &mut Context<Hub>) {
-    pick_folder("Discover this workspace", cx, |hub, dir, cx| {
-        hub.org.workspace = Some(dir);
-        read(hub, OrgDoc::Discovery, cx);
-        cx.notify();
+/// Reads `docs` (`harness discover`, `checkouts` or `inventory` of ROOT) of a workspace the person
+/// chooses: reads it, runs nothing. Another workspace than the one before forgets what was read of that one.
+pub fn pick_workspace(docs: &'static [OrgDoc], cx: &mut Context<Hub>) {
+    pick_folder("Read this workspace", cx, move |hub, dir, cx| {
+        hub.org.choose_workspace(dir);
+        read_all(hub, docs, cx);
     });
+}
+
+/// Reads `docs` of the workspace chosen.
+pub fn read_all(hub: &mut Hub, docs: &[OrgDoc], cx: &mut Context<Hub>) {
+    for doc in docs {
+        read(hub, *doc, cx);
+    }
+    cx.notify();
 }
 
 /// Chooses the folder of the organization's experiments, kept in the desktop's settings.

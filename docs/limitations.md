@@ -159,6 +159,19 @@ Stated plainly, so that nobody has to discover them.
   clone keeps delivery. In local mode a tracked
   file is never adopted.
 - The engine queue is machine-wide, not per organization.
+- `harness discover` says how active a checkout is from this machine's ledger only (runs in 30 days by
+  the path they ran in); a worktree used on another machine, or by work not run under FORJEN, reads as
+  idle. It reads Orca's worktrees as git worktrees: Orca publishes no record FORJEN reads, so which Orca
+  workspace or agent owns one is not said. The owning `rein ship` change is read from the ship states of
+  the repositories under the root given.
+- `harness inventory` reads commands without running them. A program named by a variable, by `eval` or
+  by a script the task generates is `dynamic`, not resolved: what it runs is known only when it runs.
+  Tools whose program name differs from their package's (`ng` of `@angular/cli`) need a stack.
+  Variants of one suite are grouped by an identity that drops only display flags; two tasks that differ
+  in a flag FORJEN does not know to be display-only are two identities. A `case` inside `$(…)` closes the
+  substitution at its first pattern's `)`: what follows is read as a command of its own.
+- A run's pass is reused for a twin (`--key`) on the same commit and the same uncommitted changes, as
+  `git status` sees them: files git ignores (`.env`, `node_modules`, build output) are not compared.
 - A `harness.toml` with top-level `schema` and `org` keys is taken to be FORJEN's: if it then does not
   parse as the manifest, every command in that repository exits 126 naming the file. Another tool's
   `harness.toml` without both keys is ignored.
@@ -268,7 +281,9 @@ Stated plainly, so that nobody has to discover them.
   so its repeats are candidates; a local gate written by an older REIN records none either. No record ties
   a change to the commit it was integrated as, so CI, release and production are `unknown` for every change.
 - Engine and CI runs are counted apart from the planner's gates and never added: a gate's check run under
-  `forjen run` is in both and nothing joins them unless the planner records the engine's run id.
+  `forjen run` is in both and nothing joins them unless the planner records the engine's run id (REIN 3.2
+  does). The report counts the slots that name one and those joined to a run of the ledger read; a run
+  recorded on another machine is named but not joined.
 - A shipped gate's echo in the local log of its tree is recognised by the tree and the exact durations of
   its slots; a gate whose slots all lasted the same as another's in the same tree would be taken for it.
 - A local log can be placed in an organization only when it is the log of a root given, of one of its

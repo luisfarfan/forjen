@@ -336,6 +336,21 @@ pub enum Request {
     HarnessDiscover {
         root: PathBuf,
     },
+    /// What each repository under `root` is made of: tasks, suites, tools (`inventory-report`). Reads its
+    /// files, runs nothing and records nothing.
+    HarnessInventory {
+        root: PathBuf,
+    },
+    /// How each task under `root` is shaped and each suite identified (`harness inventory --tasks`,
+    /// `inventory-tasks`). Reads files, runs nothing.
+    HarnessInventoryTasks {
+        root: PathBuf,
+    },
+    /// Every checkout git knows of each repository under `root` (`checkout-report`): what it is at, its
+    /// uncommitted work, its harness against the main checkout's. Reads, never changes a worktree.
+    HarnessCheckouts {
+        root: PathBuf,
+    },
     /// Where verification time went, ranked by FORJEN (`bottleneck-report`), with the experiments of a
     /// directory that answer each when one is given.
     LabBottlenecks {
@@ -403,6 +418,9 @@ impl Request {
             Request::HarnessStatus { .. }
             | Request::HarnessPlan { .. }
             | Request::HarnessDiscover { .. }
+            | Request::HarnessInventory { .. }
+            | Request::HarnessInventoryTasks { .. }
+            | Request::HarnessCheckouts { .. }
             | Request::LabBottlenecks { .. }
             | Request::LabExperiments { .. }
             | Request::InOrg { .. } => self.org_argv(),
@@ -513,6 +531,11 @@ impl Request {
             Request::HarnessStatus { root } => harness_args(root, "status")?,
             Request::HarnessPlan { root } => harness_args(root, "plan")?,
             Request::HarnessDiscover { root } => [words(&["harness", "discover"]), vec![absolute(root)?], words(&["--json"])].concat(),
+            Request::HarnessInventory { root } => [words(&["harness", "inventory"]), vec![absolute(root)?], words(&["--json"])].concat(),
+            Request::HarnessInventoryTasks { root } => {
+                [words(&["harness", "inventory"]), vec![absolute(root)?], words(&["--tasks", "--json"])].concat()
+            }
+            Request::HarnessCheckouts { root } => [words(&["harness", "checkouts"]), vec![absolute(root)?], words(&["--json"])].concat(),
             Request::LabBottlenecks { since_days, experiments } => {
                 let dir = experiments.as_deref().map(|d| absolute(d).map(|d| vec!["--experiments".to_owned(), d])).transpose()?.unwrap_or_default();
                 [words(&["lab", "bottlenecks", "--json", "--since-days"]), vec![since_days.to_string()], dir].concat()
@@ -658,7 +681,11 @@ impl Request {
             Request::InOrg { request, .. } => Some(request.timeout()),
             // `harness plan` computes every repository's update: minutes on a fleet of twenty.
             Request::HarnessPlan { .. } => Some(Duration::from_secs(900)),
-            Request::HarnessStatus { .. } | Request::HarnessDiscover { .. } => Some(Duration::from_secs(300)),
+            Request::HarnessStatus { .. }
+            | Request::HarnessDiscover { .. }
+            | Request::HarnessInventory { .. }
+            | Request::HarnessInventoryTasks { .. }
+            | Request::HarnessCheckouts { .. } => Some(Duration::from_secs(300)),
             Request::LabBottlenecks { .. } | Request::LabExperiments { .. } => Some(Duration::from_secs(300)),
             _ => None,
         }
@@ -667,8 +694,9 @@ impl Request {
     pub fn max_output(&self) -> usize {
         match self {
             Request::InOrg { request, .. } => request.max_output(),
-            // Every agent file of every repository, with its digest: megabytes on a large workspace.
-            Request::HarnessDiscover { .. } => LARGE,
+            // Every agent file (or every file read) of every repository, with its digest: megabytes on a
+            // large workspace.
+            Request::HarnessDiscover { .. } | Request::HarnessInventory { .. } | Request::HarnessInventoryTasks { .. } => LARGE,
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
             Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
             Request::LabFlow { .. } | Request::PipelineDiscover { .. } => LARGE,
@@ -803,6 +831,15 @@ mod tests {
         assert_eq!(plan.argv().unwrap(), ["-C", "/h", "harness", "plan", "--json"]);
         assert_eq!(Request::HarnessDiscover { root: "/w".into() }.argv().unwrap(), ["harness", "discover", "/w", "--json"]);
         assert!(Request::HarnessDiscover { root: "w".into() }.argv().is_err());
+        let inventory = Request::HarnessInventory { root: "/w".into() };
+        assert_eq!(inventory.argv().unwrap(), ["harness", "inventory", "/w", "--json"]);
+        assert!(Request::HarnessInventory { root: "--json".into() }.argv().is_err());
+        let tasks = Request::HarnessInventoryTasks { root: "/w".into() };
+        assert_eq!(tasks.argv().unwrap(), ["harness", "inventory", "/w", "--tasks", "--json"]);
+        let checkouts = Request::HarnessCheckouts { root: "/w".into() };
+        assert_eq!(checkouts.argv().unwrap(), ["harness", "checkouts", "/w", "--json"]);
+        assert!(!tasks.writes() && !checkouts.writes() && Request::HarnessCheckouts { root: "w".into() }.argv().is_err());
+        assert!(!inventory.writes() && inventory.max_output() > Request::HarnessStatus { root: "/h".into() }.max_output());
         let ranked = Request::LabBottlenecks { since_days: 14, experiments: Some("/e".into()) };
         assert_eq!(ranked.argv().unwrap(), ["lab", "bottlenecks", "--json", "--since-days", "14", "--experiments", "/e"]);
         let plain = Request::LabBottlenecks { since_days: 30, experiments: None };

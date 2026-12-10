@@ -181,7 +181,8 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
                 ExperimentVerdict::Higher => format!("higher with the candidate (p = {:.3})", result.p.unwrap_or(1.0)),
             }
         );
-        let rate = |failed: u32, passed: u32| format!("{failed} of {}", failed + passed);
+        // `*_runs` counts the passes that have the measure; failures count every selected run that failed.
+        let rate = |failed: u32, passed: u32| format!("{failed} failed beside {passed} measured pass(es)");
         println!(
             "  failures: baseline {}, candidate {}: {}",
             rate(result.baseline_failed, result.baseline_runs),

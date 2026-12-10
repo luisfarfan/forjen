@@ -13,7 +13,8 @@ use std::process::Command;
 use forjen_desktop_core::exec::CancelToken;
 use forjen_desktop_core::gateway::{Cli, Client, locate_binary};
 use forjen_desktop_core::ops::{plan_for_queue, plan_for_run};
-use forjen_desktop_core::request::{Action, Machine, RunFilter};
+use forjen_desktop_core::request::{Action, Machine, Org, RunFilter};
+use forjen_desktop_core::source::Problem;
 
 struct Fixture {
     client: Client<Cli>,
@@ -382,4 +383,62 @@ fn a_pack_rollback_planned_here_brings_back_the_version_kept() {
     let done = f.client.execute(&plan, &cancel).unwrap();
     assert!(done.answer.done(), "{:?}", done.answer);
     assert_eq!(f.client.lab().pack_history(&caps, "house", &cancel).unwrap().installed.version, "1.0.0");
+}
+
+/// A workspace of one repository with a linked worktree and an unknown tool: what Organization → Harness
+/// reads of it (discover, checkouts, inventory and its tasks), each only when this FORJEN offers it.
+#[test]
+fn a_workspace_reads_as_forjen_writes_it_for_an_organization() {
+    let Some(f) = fixture() else { return };
+    let cancel = CancelToken::new();
+    let caps = f.client.capabilities(&cancel).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&app)
+            .args(["-c", "user.name=demo", "-c", "user.email=demo@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    std::fs::write(app.join("package.json"), r#"{"name":"app","scripts":{"test":"vitest run","gen":"weirdtool --go"}}"#).unwrap();
+    std::fs::write(app.join("package-lock.json"), "{}").unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "init"]);
+    git(&["worktree", "add", "-q", "../app-wt", "-b", "feature"]);
+    let acme = Org::new("acme").unwrap();
+    let org = f.client.org(&acme);
+    if caps.has("harness-discovery") {
+        let found = org.discover(&caps, root.path(), &cancel).unwrap();
+        assert!(found.repos.iter().any(|r| r.path == "app"), "{found:?}");
+    }
+    if caps.has("checkout-report") {
+        let report = org.checkouts(&caps, root.path(), &cancel).unwrap();
+        let app = report.repos.iter().find(|r| r.path == "app").expect("app listed");
+        assert_eq!(app.checkouts.len(), 2, "the main checkout and its worktree: {app:?}");
+        assert!(app.checkouts[0].main && app.checkouts.iter().all(|c| c.changes.is_some()), "{app:?}");
+    } else {
+        assert!(matches!(org.checkouts(&caps, root.path(), &cancel), Err(Problem::Unsupported { .. })));
+    }
+    if !caps.has("inventory-report") {
+        assert!(!required() || version(&caps) < (0, 8, 0), "0.8.0 offers the inventory");
+        return;
+    }
+    let inventory = org.inventory(&caps, root.path(), &cancel).unwrap();
+    let entry = inventory.repos.iter().find(|r| r.path == "app").expect("app inventoried");
+    let unknown = forjen_desktop_core::workspace::unknown_tools(&entry.inventory);
+    assert!(unknown.iter().any(|u| u.tool == "weirdtool" && u.task == "npm:gen" && !u.hint.is_empty()), "{unknown:?}");
+    if caps.has("inventory-tasks") {
+        let tasks = org.inventory_tasks(&caps, root.path(), &cancel).unwrap();
+        let reading = forjen_desktop_core::workspace::tasks_of(&tasks, "app").expect("app's tasks read");
+        assert_eq!(reading.tasks.len(), entry.inventory.tasks.len(), "one reading per task");
+        let groups = forjen_desktop_core::workspace::suite_groups(entry, Some(reading));
+        assert!(groups.iter().map(|g| g.names.len()).sum::<usize>() == entry.inventory.suites.len(), "every suite in one group: {groups:?}");
+    } else {
+        assert!(matches!(org.inventory_tasks(&caps, root.path(), &cancel), Err(Problem::Unsupported { .. })));
+    }
 }

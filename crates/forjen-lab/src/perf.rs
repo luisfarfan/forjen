@@ -329,10 +329,17 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
     if !METRICS.contains(&e.metric.as_str()) {
         return Err(format!("metric {:?}: one of {}", e.metric, METRICS.join(", ")));
     }
+    if let Some(unknown) = e.same.iter().find(|d| !SAME.contains(&d.as_str())) {
+        return Err(format!("same {unknown:?}: one of {}", SAME.join(", ")));
+    }
     let read: Vec<&RunView> = runs.iter().filter(|r| r.state == RunState::Passed || failed(r)).collect();
     if let Some(both) = read.iter().find(|r| selects(&e.baseline, r) && selects(&e.candidate, r)) {
         return Err(format!("run {} is in both sides: the selectors overlap", both.id));
     }
+    let chosen = |s: &Selector| -> Vec<&RunView> { read.iter().copied().filter(|r| selects(s, r)).collect() };
+    let comparable = comparable(&e.same, &chosen(&e.baseline), &chosen(&e.candidate));
+    let not_comparable = read.iter().filter(|r| (selects(&e.baseline, r) || selects(&e.candidate, r)) && !comparable(r)).count() as u32;
+    let read: Vec<&RunView> = read.into_iter().filter(|r| comparable(r)).collect();
     let passed: Vec<&RunView> = read.iter().copied().filter(|r| r.state == RunState::Passed).collect();
     let selected = |s: &Selector| -> Vec<&RunView> { read.iter().copied().filter(|r| selects(s, r)).collect() };
     let (all_base, all_cand) = (selected(&e.baseline), selected(&e.candidate));
@@ -371,9 +378,39 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         candidate_failed,
         failure_p,
         failure_verdict,
-        confounders: confounders(&all_base, &all_cand),
+        confounders: {
+            let mut found = confounders(&all_base, &all_cand);
+            if not_comparable > 0 {
+                found.push(format!("{not_comparable} selected run(s) left out, not compared: their {} is not on the other side", e.same.join(", ")));
+            }
+            found
+        },
+        not_comparable,
         evidence,
     })
+}
+
+/// What an experiment can require both sides to share (`Experiment::same`).
+pub const SAME: &[&str] = &["command", "machine", "requester"];
+
+fn shared_value(dimension: &str, run: &RunView) -> String {
+    match dimension {
+        "command" => run.command.clone(),
+        "machine" => machine(&run.origin),
+        "requester" => run.requester.kind.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Whether a run is comparable: its values of the dimensions the experiment names, taken together, are
+/// a combination both sides had (the same command on the same machine, not the command on one machine
+/// and the machine for another command). A run without a value (an observed run records no command)
+/// cannot be paired.
+fn comparable<'a>(same: &'a [String], baseline: &[&RunView], candidate: &[&RunView]) -> impl Fn(&RunView) -> bool + 'a {
+    let key = move |run: &RunView| -> Option<Vec<String>> { same.iter().map(|d| Some(shared_value(d, run)).filter(|v| !v.is_empty())).collect() };
+    let keys = |list: &[&RunView]| -> BTreeSet<Vec<String>> { list.iter().filter_map(|r| key(r)).collect() };
+    let both: BTreeSet<Vec<String>> = keys(baseline).intersection(&keys(candidate)).cloned().collect();
+    move |run: &RunView| key(run).is_some_and(|k| both.contains(&k))
 }
 
 /// After adoption: the runs `after` selects, read against the baseline as the candidate was.

@@ -167,6 +167,15 @@ fn a_supervised_run_of_the_planner_is_not_counted_twice() {
     let report = super::report(&input(&gates, &[change()], &[], &[own_run()]), "test");
     assert_eq!(report.totals.supervised, 0, "{:?}", report.verifications);
     assert_eq!(report.sources.iter().find(|s| s.source == "engine (rein)").map(|s| s.duplicates), Some(1));
+    assert!(
+        report.unknowns.iter().any(|u| u.contains("1 of 8 gate slot(s) are joined") && u.contains("(1 name one, 0 of those")),
+        "{:?}",
+        report.unknowns
+    );
+    gates[0].slots[0].run = "not-in-this-ledger".into();
+    let report = super::report(&input(&gates, &[change()], &[], &[own_run()]), "test");
+    let joined = report.unknowns.iter().find(|u| u.contains("joined to the engine run")).expect("the fraction is said");
+    assert!(joined.contains("2 name one, 1 of those are not in the ledger read"), "{joined}");
 }
 
 fn own_run() -> RunView {

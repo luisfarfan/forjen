@@ -154,6 +154,13 @@
       ],
       "description": "Where the experiment stands, as the people who run it write it down."
     },
+    "same": {
+      "description": "What both sides must share for a run to be compared: `command` (the same command line, by its\ndigest), `machine`, `requester` (its kind). A run whose value the other side never had is left out,\ncounted in the result's `confounders`. Empty: every selected run is compared, as before 0.9.0.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "schema": {
       "format": "uint32",
       "minimum": 0,

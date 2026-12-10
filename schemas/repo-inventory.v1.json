@@ -52,12 +52,12 @@
         },
         {
           "const": "resolved",
-          "description": "Every tool it runs is one a stack declares.",
+          "description": "Every tool it runs is one a stack recognizes or a manifest of the repository declares.",
           "type": "string"
         },
         {
           "const": "unknown",
-          "description": "It runs a tool no stack declares: see `unknown` and `hint`.",
+          "description": "It runs a tool no stack recognizes and no manifest declares: see `unknown` and `hint`.",
           "type": "string"
         }
       ]
@@ -196,7 +196,7 @@
           "type": "string"
         },
         "refs": {
-          "description": "The tasks and scripts it calls (`npm:build`, `script:scripts/ci.sh`).",
+          "description": "The tasks, scripts and executables of the repository it calls (`npm:build`, `script:scripts/ci.sh`,\n`bin:<name>` for one a manifest of the repository builds: pyproject `[project.scripts]`,\npackage.json `bin`).",
           "items": {
             "type": "string"
           },
@@ -213,14 +213,14 @@
           "$ref": "#/$defs/EntryState"
         },
         "tools": {
-          "description": "The stack tools it runs, by name.",
+          "description": "The stack tools it runs, by name: tools a stack of a pack recognizes.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "unknown": {
-          "description": "The first words of commands no stack recognizes.",
+          "description": "The first words of commands neither a stack nor a manifest accounts for. The shell, its builtins,\nthe base system's utilities, a version or help probe (`cargo --version`) and a module of the\ninterpreter's standard library are never unknown.",
           "items": {
             "type": "string"
           },
@@ -352,8 +352,7 @@
     "suites",
     "ci",
     "services",
-    "policies",
-    "truncated"
+    "policies"
   ],
   "title": "RepoInventory",
   "type": "object"

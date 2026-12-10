@@ -137,6 +137,11 @@ Failures are read too: each side's failed runs (failed, interrupted, out of memo
 its passed ones, with Fisher's exact test (`failure_verdict`, `failure_p`). A candidate that is faster
 when it passes and fails more often is not an improvement, and the result says both.
 
+`same = ["command", "machine"]` (any of `command`, `machine`, `requester`) keeps the comparison to runs
+whose value is one both sides have: a label shared by different commands, or one side run on a faster
+machine, is otherwise a confounder posing as an effect. What it leaves out is counted (`not_comparable`),
+and with too few runs left the verdict is *insufficient evidence*, never a guess.
+
 It is an observation of runs that happened, not a controlled trial. What it can see that differs between
 the sides besides the change is listed as `confounders`: the machines (counted, never named), FORJEN's
 versions, the repositories, the requesters, and sides that ran one after the other (whatever else changed
@@ -177,6 +182,15 @@ runs and none a cause:
 | `failing` | failed runs of a proof that never passed in the window |
 | `flaky` | failed runs of a proof that also passed on the same machine: the same evidence key, or the same clean commit and the same command. Where to look for a check that is not deterministic, not proof of one (the environment may have changed) |
 | `repeated` | passing runs of a proof an earlier run on the same machine had already passed. With an evidence key the engine could have reused it; without one (`forjen run` with no `--key`) it could not, and a key is the remedy |
+
+Hours are the runs' own durations added up; `wall_hours` beside them is the time at least one of them was
+running (runs that overlap counted once), so a slow check that runs in parallel is not read as days lost.
+`commands` says how many different command lines share the name: a label is not an identity, and a
+bottleneck of many commands is a family to split before it is a cause. A run that started others (a
+parent) is left out where its children are counted, so no time is counted twice. The wait for room
+(`queue_seconds`) ends when the engine admits the run; the preparation between admission and start
+(`setup_seconds`, a run's own setup) is counted apart; a run another system reported, with no admission
+and no start, waited nothing FORJEN saw.
 
 Each has a stable `id` (`<kind>:<repo>:<check>`, a `:` in the repository written `%3A`), the hours, the runs behind it, a confidence by their
 number (low under 10, medium under 30, high from 30) and the runs to check by hand. The order is the hours

@@ -31,7 +31,7 @@ pub struct RepoInventory {
     pub policies: Vec<Source>,
     /// The repository has more files than are read (20 000, five directories down): what is above was
     /// found among the first in name order and may be incomplete.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
 
@@ -81,9 +81,9 @@ pub enum EntryState {
     /// Read; nothing to resolve (it only calls other tasks, scripts or the shell).
     #[default]
     Discovered,
-    /// Every tool it runs is one a stack declares.
+    /// Every tool it runs is one a stack recognizes or a manifest of the repository declares.
     Resolved,
-    /// It runs a tool no stack declares: see `unknown` and `hint`.
+    /// It runs a tool no stack recognizes and no manifest declares: see `unknown` and `hint`.
     Unknown,
 }
 
@@ -99,16 +99,49 @@ pub struct TaskEntry {
     pub run: String,
     /// How it is started from the repository's root (`pnpm run test`, `make lint`).
     pub invocation: String,
-    /// The stack tools it runs, by name.
+    /// The stack tools it runs, by name: tools a stack of a pack recognizes.
     pub tools: Vec<String>,
-    /// The tasks and scripts it calls (`npm:build`, `script:scripts/ci.sh`).
+    /// The tasks, scripts and executables of the repository it calls (`npm:build`, `script:scripts/ci.sh`,
+    /// `bin:<name>` for one a manifest of the repository builds: pyproject `[project.scripts]`,
+    /// package.json `bin`).
     pub refs: Vec<String>,
-    /// The first words of commands no stack recognizes.
+    /// Programs no stack recognizes but a manifest of the repository declares as a dependency or a tool
+    /// (package.json, pyproject.toml, mise.toml `[tools]`, `.tool-versions`), by the name it runs as.
+    /// Printed in `inventory-tasks`, never here: `inventory-report` objects are read closed since 0.8.0.
+    #[serde(skip)]
+    pub declared: Vec<String>,
+    /// The first words of commands neither a stack nor a manifest accounts for. The shell, its builtins,
+    /// the base system's utilities, a version or help probe (`cargo --version`) and a module of the
+    /// interpreter's standard library are never unknown.
     pub unknown: Vec<String>,
     pub state: EntryState,
     /// How to resolve what is unknown, when something is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hint: String,
+    /// What the task is, by its commands. Absent when it was not read (inventories of 0.8.0).
+    #[serde(skip)]
+    pub shape: Option<TaskShape>,
+    /// A program it runs is known only when it runs (`"$engine"`, `sh -c "$command"`, `eval`): what it
+    /// reaches may be more than is listed.
+    #[serde(skip)]
+    pub dynamic: bool,
+}
+
+/// What a task is, by the commands it runs (the shell and the system's utilities not counted).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskShape {
+    /// Only the shell and the system's utilities.
+    Shell,
+    /// One call of another task or script, nothing else: another name for it.
+    Alias,
+    /// One command started through a launcher that runs it (`forjen run -- …`, an execution script given
+    /// as a variable, `sh -c '…'`).
+    Wrapper,
+    /// One command.
+    Command,
+    /// Several commands or calls, in sequence or piped.
+    Pipeline,
 }
 
 /// A test suite: a task that runs a tool some stack declares a `test` command for, or a stack's `test`
@@ -126,6 +159,13 @@ pub struct Suite {
     /// Its test tools.
     pub tools: Vec<String>,
     pub state: EntryState,
+    /// What it tests, as one canonical text: the directory and the test commands it runs, with what
+    /// changes only how a run is shown or watched (`--headed`, `--ui`, `--reporter`, `-v`) left out and
+    /// configuration, projects and filters kept. Suites with one identity are variants of one suite
+    /// (`test:e2e` and `test:e2e:headed`). Empty when no test command was read (inventories of 0.8.0).
+    /// Printed in `inventory-tasks`, never here.
+    #[serde(skip)]
+    pub identity: String,
 }
 
 /// What the CI of the repository declares, from `pipeline discover`.
@@ -195,4 +235,69 @@ pub struct HistoryLine {
     pub digest: String,
     pub at: String,
     pub forjen: String,
+}
+
+/// How each task of each repository was read (`harness inventory --tasks --json`): what it is, whether
+/// what it runs is known only when it runs, the programs the repository's manifests declare, and the
+/// identity of each suite. Printed apart from `inventory-report`, whose objects a 0.8.0 reader reads
+/// closed; joined to it by the repository's `path` and the task's `runner` and `name`.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InventoryTasks {
+    pub schema: u32,
+    pub forjen: String,
+    pub root: String,
+    pub repos: Vec<TasksOfRepo>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TasksOfRepo {
+    /// As in `inventory-report`.
+    pub path: String,
+    pub tasks: Vec<TaskReading>,
+    pub suites: Vec<SuiteReading>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskReading {
+    pub runner: String,
+    pub name: String,
+    pub file: String,
+    /// What the task is, by its commands; absent when it was not read.
+    #[serde(default)]
+    pub shape: Option<TaskShape>,
+    /// A program it runs is known only when it runs (`"$engine"`, `sh -c "$command"`, `eval`): what it
+    /// reaches may be more than is listed.
+    #[serde(default)]
+    pub dynamic: bool,
+    /// Programs no stack recognizes but a manifest of the repository declares (package.json,
+    /// pyproject.toml, requirements, mise.toml `[tools]`, `.tool-versions`), by the name they run as.
+    #[serde(default)]
+    pub declared: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteReading {
+    pub name: String,
+    pub cwd: String,
+    /// Its directory and test commands without the words that only change how a run is shown or watched
+    /// (`--headed`, `--ui`, `--reporter`, `-v`); configuration, projects, filters and environment kept.
+    /// Suites with one identity are variants of one suite. Empty when no test command was read.
+    pub identity: String,
+}
+
+#[cfg(test)]
+mod tests {
+    /// A document reads back as it is printed: `truncated` is left out when false.
+    #[test]
+    fn an_inventory_that_was_not_truncated_reads_back() {
+        let inventory = super::RepoInventory { schema: crate::SCHEMA, id: "git:x".into(), ..Default::default() };
+        let text = serde_json::to_string(&inventory).unwrap();
+        assert!(!text.contains("truncated"), "{text}");
+        let back: super::RepoInventory = serde_json::from_str(&text).expect("it reads back");
+        assert_eq!(back, inventory);
+    }
 }

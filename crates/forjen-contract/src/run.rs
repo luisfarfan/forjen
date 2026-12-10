@@ -257,8 +257,13 @@ pub struct RunView {
     pub started: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<f64>,
+    /// From asked for to admitted: waiting for room (to started when it was never admitted).
     pub queue_seconds: f64,
     pub run_seconds: f64,
+    /// From admitted to started: preparing the run (resources, its process), apart from the wait for
+    /// room. Absent from runs read by a FORJEN before 0.9.0, whose `queue_seconds` includes it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub setup_seconds: f64,
     pub priority: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u32>,
@@ -694,4 +699,8 @@ pub struct LogRecord {
     /// `stdout`, `stderr`, or `gap`: lines that were not kept, and `text` says why.
     pub stream: String,
     pub text: String,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }

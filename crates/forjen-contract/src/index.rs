@@ -44,7 +44,9 @@ pub struct FeatureList {
 /// - `self-lifecycle`: `self check|update|rollback`, and the `self-check` document;
 /// - `harness-tools`: `[tools.<name>]` in a profile, `tools check`, and the `tools-report` document;
 /// - `repo-inventory`: `harness inventory --json` and the `inventory-report` document, and the
-///   `repo-inventory` documents `harness update` records in the organization's namespace.
+///   `repo-inventory` documents `harness update` records in the organization's namespace;
+/// - `inventory-tasks`: `harness inventory --tasks --json` and the `inventory-tasks` document;
+/// - `harness-checkouts`: `harness checkouts [ROOT] --json` and the `checkout-report` document.
 pub const FEATURES: &[&str] = &[
     "runs-list-cursor",
     "runs-logs-after",
@@ -57,6 +59,8 @@ pub const FEATURES: &[&str] = &[
     "self-lifecycle",
     "harness-tools",
     "repo-inventory",
+    "inventory-tasks",
+    "harness-checkouts",
 ];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -103,6 +107,8 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("harness validate --json", "harness-report"),
     ("harness status --json", "harness-report"),
     ("harness inventory --json", "inventory-report"),
+    ("harness inventory --tasks", "inventory-tasks"),
+    ("harness checkouts --json", "checkout-report"),
     ("pipeline discover --json", "pipeline-map"),
     ("lab flow --json", "flow-report"),
     ("lab velocity --json", "velocity-report"),

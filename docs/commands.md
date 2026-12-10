@@ -210,7 +210,7 @@ as they are.
 | `--label NAME` | How the run is named in the history. Default: the command's first word |
 | `--priority low\|normal\|high\|urgent` | Its place in the queue |
 | `--exclusive GROUP` | Runs that name the same group never overlap |
-| `--key KEY` | What a pass proves: a second run with the same key waits for the first and reuses it |
+| `--key KEY` | What a pass proves: a second run with the same key, on the same content (one commit and the same uncommitted changes), waits for the first and reuses its pass. A run on other content runs; outside a repository the key alone decides |
 | `--queue-timeout S` | Give up when there is no room after this long (exit `75`) |
 | `--timeout S` | Stop the command after this long (exit `124`) |
 | `--stall-timeout S` | Stop it after this long without using the CPU (exit `124`) |

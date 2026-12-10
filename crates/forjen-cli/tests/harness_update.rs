@@ -823,21 +823,21 @@ fn inventories(w: &World) -> BTreeMap<String, Vec<String>> {
 fn update_records_each_inventory_once_and_again_only_when_it_changed() {
     let Scene { w, .. } = scene();
     let b = w.ws().join("b");
-    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"playwright test\"}}\n");
+    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"cypress run\"}}\n");
     let ws = w.ws().to_string_lossy().into_owned();
     let before = w.at_harness(&["harness", "inventory", &ws, "--json"]);
     assert_eq!(before.code, 0, "{}{}", before.out, before.err);
     let report: serde_json::Value = serde_json::from_str(&before.out).unwrap();
     let b_now = report["repos"].as_array().unwrap().iter().find(|r| r["path"] == "b").unwrap();
     let e2e = b_now["inventory"]["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "test:e2e").unwrap();
-    assert_eq!((&e2e["state"], &e2e["unknown"]), (&serde_json::json!("unknown"), &serde_json::json!(["playwright"])), "{e2e}");
+    assert_eq!((&e2e["state"], &e2e["unknown"]), (&serde_json::json!("unknown"), &serde_json::json!(["cypress"])), "{e2e}");
     assert!(!w.home().join("orgs/acme/inventory").exists(), "inventory reads only");
 
     // The organization's pack declares the tool: once installed, the suite is resolved.
     put(
         &w.harness(),
         "packs/acme/stacks/e2e.toml",
-        "name = \"e2e\"\nmarkers = [\"playwright.config.ts\"]\n\n[[command]]\nid = \"e2e\"\nkind = \"test\"\nrun = \"{exec}playwright test\"\n\n[[tool]]\nname = \"playwright\"\nmatch = '\\bplaywright\\s+test\\b'\n",
+        "name = \"e2e\"\nmarkers = [\"cypress.config.ts\"]\n\n[[command]]\nid = \"e2e\"\nkind = \"test\"\nrun = \"{exec}cypress run\"\n\n[[tool]]\nname = \"cypress\"\nmatch = '\\bcypress\\s+run\\b'\n",
     );
     let dry = w.at_harness(&["harness", "update", "--dry-run"]);
     assert!(dry.out.contains("inventory  record     ../ws/b (new)"), "{}", dry.out);
@@ -871,7 +871,7 @@ fn update_records_each_inventory_once_and_again_only_when_it_changed() {
     assert_eq!((history.code, history.out.lines().count()), (0, 2), "{}{}", history.out, history.err);
 
     // Derived and rebuildable: gone, then written again from the files, byte for byte.
-    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"playwright test\"}}\n");
+    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"cypress run\"}}\n");
     fs::remove_file(b.join("docker-compose.yml")).unwrap();
     fs::remove_dir_all(w.home().join("orgs/acme/inventory")).unwrap();
     assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);

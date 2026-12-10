@@ -560,6 +560,7 @@
           "type": "string"
         },
         "queue_seconds": {
+          "description": "From asked for to admitted: waiting for room (to started when it was never admitted).",
           "format": "double",
           "type": "number"
         },
@@ -588,6 +589,11 @@
           ]
         },
         "run_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "setup_seconds": {
+          "description": "From admitted to started: preparing the run (resources, its process), apart from the wait for\nroom. Absent from runs read by a FORJEN before 0.9.0, whose `queue_seconds` includes it.",
           "format": "double",
           "type": "number"
         },
