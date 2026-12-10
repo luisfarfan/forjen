@@ -304,10 +304,23 @@ fn smoke(binary: &Path, version: &str) -> Result<(), String> {
 }
 
 /// Puts the tried binary at `<root>/<version>/forjen` by renames: a copy already there is replaced whole.
+/// The mark `self update` leaves in each version directory it writes: only those are ever pruned. A
+/// version another installer put in the same layout (an organization's pinned one) is never removed.
+const MARK: &str = ".installed-by-forjen-self";
+
+fn ours(dir: &Path) -> bool {
+    dir.join(MARK).is_file()
+}
+
 fn place(root: &Path, version: &str, binary: &Path) -> Result<PathBuf, String> {
+    let dir = root.join(version);
+    // Another installer's copy of this version is used as it is, never replaced: it may be pinned.
+    if dir.exists() && !ours(&dir) && smoke(&dir.join("forjen"), version).is_ok() {
+        return Ok(dir.join("forjen"));
+    }
     let staged = tempdir_in(root, &format!(".{version}.new"))?;
     std::fs::rename(binary, staged.join("forjen")).map_err(|e| format!("{}: {e}", staged.display()))?;
-    let dir = root.join(version);
+    std::fs::write(staged.join(MARK), b"").map_err(|e| format!("{}: {e}", staged.display()))?;
     let aside = root.join(format!(".{version}.old.{}", std::process::id()));
     if dir.exists() {
         std::fs::rename(&dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -329,14 +342,15 @@ fn swap_link(link: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
-/// Keeps the current and the previous version under `root`, and removes the other version directories.
+/// Keeps the current and the previous version under `root`, and removes the other version directories that
+/// `self update` itself installed. One it did not install is left where it is.
 fn prune(root: &Path, keep: &[&Path]) {
     let kept: Vec<PathBuf> = keep.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         let a_version = name.contains('.') && !name.starts_with('.') && Version::parse(&name).is_some();
-        if a_version && path.join("forjen").is_file() && !kept.contains(&path) {
+        if a_version && path.join("forjen").is_file() && ours(&path) && !kept.contains(&path) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
