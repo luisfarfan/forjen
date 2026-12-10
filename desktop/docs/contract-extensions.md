@@ -52,7 +52,9 @@ choice that the screens do not offer yet.
 `harness-report` (`harness status|plan --json`, run in the harness root), `harness-discovery` (`harness
 discover ROOT --json`), and, since 0.8.0, `bottleneck-report` (`lab bottlenecks --json --since-days N
 [--experiments DIR]`) and `perf-experiment-list` (`lab experiments DIR --json`; exit 126 still carries the
-list). Each request is made with `FORJEN_ORG` in its own environment (`Request::InOrg`), never set for the
+list); since 0.8.0 `inventory-report` (`harness inventory ROOT --json`), and since 0.9.0 `inventory-tasks`
+(`harness inventory ROOT --tasks --json`) and `checkout-report` (`harness checkouts ROOT --json`), each
+read only when the person asks, with exit 126 still carrying the document. Each request is made with `FORJEN_ORG` in its own environment (`Request::InOrg`), never set for the
 process. A FORJEN that does not list the schema, or answers `unrecognized subcommand`, gets "not available
 with the installed FORJEN", never a failure. `harness plan` reads every repository (minutes) and
 `harness discover` a whole workspace: both are asked only when the person asks.

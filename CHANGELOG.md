@@ -4,10 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-10
 
 Evidence integrity: what the inventory, the lab and the engine say is read more strictly, and nothing
-0.8.0 printed changes shape. New facts come in new documents.
+0.8.0 printed changes shape. New facts come in new documents. Additive over 0.8.0 by the released-contract
+test; schemas frozen in `schemas/baseline/0.9.0/` (0.8.0's 54 plus `checkout-report` and `inventory-tasks`).
 
 ### Added
 
@@ -25,7 +26,9 @@ Evidence integrity: what the inventory, the lab and the engine say is read more 
 - A `[[tool]]` of a stack may say `kind = "test"`: what runs it is a suite, and no check is proposed.
 - Core stacks: `playwright` (a test runner) and its other commands, `cargo build|check|run|doc|bench`,
   `go build|run|…`.
-- Desktop 0.4.0: Organization → Harness reads a workspace's checkouts and inventory, each when asked.
+- **FORJEN Desktop 0.4.0** (released apart on `desktop-v0.4.0`): Organization → Harness reads a
+  workspace's checkouts and inventory, each when asked and gated on the schemas the binary lists; with a
+  0.8.0 FORJEN the inventory still shows and the rest is said to be unavailable.
 
 ### Fixed
 

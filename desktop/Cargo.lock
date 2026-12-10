@@ -1951,7 +1951,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forjen-contract"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "forjen-contract",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-desktop-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "forjen-contract",
  "getrandom 0.4.4",
