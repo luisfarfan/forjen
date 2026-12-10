@@ -86,7 +86,7 @@ fn an_unknown_tool_is_named_with_its_remedy_then_resolved_by_a_pack_stack() {
     let before = of(dir.path(), &core());
     let e2e = task(&before, "test:e2e");
     assert_eq!((e2e.state, e2e.unknown.as_slice()), (EntryState::Unknown, &["playwright".to_string()][..]));
-    assert!(e2e.hint.contains("[[tool]] name = \"playwright\""), "{}", e2e.hint);
+    assert!(e2e.hint.contains(r#"[[tool]] name = "playwright-test" match = '\bplaywright\s+test\b'"#), "{}", e2e.hint);
     assert!(!before.suites.iter().any(|s| s.name == "npm:test:e2e"), "an unknown tool makes no suite");
     assert_eq!(task(&before, "e2e-down").unknown, ["docker"]);
 
@@ -241,4 +241,32 @@ fn shell_syntax_and_inline_code_are_not_tools_and_a_wrapper_names_its_runner() {
     assert_eq!((test.refs.as_slice(), test.tools.as_slice()), (&["script:scripts/with_db.sh".to_string()][..], &["pytest".to_string()][..]));
     let suites: Vec<&str> = inv.suites.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(suites, ["make:unit", "mise:test"]);
+}
+
+#[test]
+fn a_wrapped_command_a_member_script_and_a_shift_are_read_for_what_they_run() {
+    let dir = tempfile::tempdir().unwrap();
+    put(
+        dir.path(),
+        &[
+            ("Cargo.toml", "[package]\nname = \"x\"\n"),
+            ("Cargo.lock", ""),
+            (
+                "Makefile",
+                "test:\n\tforjen run --profile heavy -- cargo test --workspace\n\nbuild:\n\tcargo build --release\n\nshift:\n\tX=$$((1<<2)); echo $$X\n\tpytest -q\n",
+            ),
+            ("package.json", r#"{"scripts": {"ci": "pnpm build && yarn workspace web test", "unit": "bun run vitest"}}"#),
+            ("pnpm-lock.yaml", ""),
+        ],
+    );
+    let inv = of(dir.path(), &core());
+    assert_eq!(task(&inv, "test").tools, ["cargo-test"], "`forjen run -- <command>` runs <command>");
+    assert!(inv.suites.iter().any(|s| s.name == "make:test"), "{:?}", inv.suites);
+    let build = task(&inv, "build");
+    assert_eq!(build.unknown, ["cargo"]);
+    assert!(build.hint.contains(r#"match = '\bcargo\s+build\b'"#), "a pattern that does not make every cargo a test runner: {}", build.hint);
+    assert_eq!(task(&inv, "shift").tools, ["pytest"], "a shift opens no here-document");
+    let ci = task(&inv, "ci");
+    assert_eq!((ci.state, ci.unknown.is_empty()), (EntryState::Discovered, true), "a member's script is a reference, not a tool: {ci:?}");
+    assert_eq!(task(&inv, "unit").tools, ["vitest"], "a binary the package manager runs");
 }

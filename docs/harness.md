@@ -218,10 +218,18 @@ what it is made of, from its own files and the stacks of the core pack and the o
 A task or suite is `resolved` when every tool it runs is one a stack declares, `unknown` when not, and
 `discovered` when there is nothing to resolve. An unknown tool is named with its remedy: a stack in the
 organization's pack (`packs/<org>/stacks/<name>.toml`) with a `[[tool]]` that matches it, and a
-`[[command]]` of its kind when it is a test runner. No other configuration exists for it, and nothing is
-guessed from a framework or a name. `verified` is said when this machine's ledger holds a passed run, in
-the repository, whose command is the entry's invocation or text (the ledger keeps a digest of each command
-line, and the join compares digests); it is never recorded, because it changes with every run.
+`[[command]]` of its kind when it is a test runner. The remedy's pattern names the subcommand it saw
+(`\bcargo\s+build\b`): a tool takes the kind of every stack command its pattern matches, so `\bcargo\b`
+would make every `cargo` a test runner. No other configuration exists for it, and nothing is guessed from
+a framework or a name. A command run through `forjen run [options] -- <command>` is read as `<command>`;
+a script that is not a task of the file (`pnpm build` of a workspace member) is a reference, not an
+unknown tool. `verified` is said when this machine's ledger holds a passed run in the entry's own
+directory, on the commit the repository is at now with nothing uncommitted, whose command is the entry's
+invocation or text (the ledger keeps a digest of each command line, and the join compares digests); it is
+never recorded, because it changes with every run.
+
+A repository is read up to 20 000 files, five directories down, each directory in name order: past that
+the inventory says `truncated` (and the text, `partial`), and what it found is the same on every machine.
 
 The command reads only. It says, per repository, whether the inventory is `new`, `changed` or
 `unchanged` against the last version recorded, or `unrecorded` without an organization or an identity.
@@ -230,7 +238,8 @@ repository could not be judged.
 
 `forjen harness update` records: for each fleet repository it found, the `repo-inventory` document under
 `$FORJEN_HOME/orgs/<org>/inventory/<identity>/<digest>.json` and a line `{digest, at, forjen}` in
-`history.jsonl` there, only when the digest differs from the last line. Its plan shows
+`history.jsonl` there, only when the digest differs from the last line, under the store's own lock (every
+checkout of the harness root shares it). Its plan shows
 `inventory  record  <repo> (new|changed)`; with nothing changed it records nothing and says `Nothing to do.`. The
 repository's files are the source of truth: removing the directory and running `update` again rebuilds
 the latest document byte for byte.

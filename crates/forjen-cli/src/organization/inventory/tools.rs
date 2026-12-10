@@ -4,7 +4,7 @@
 //! A tool's kind is the kind of the stack commands it recognizes: a tool is a test runner because a
 //! stack runs it as a `test` command, never because of the name of the task that runs it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::inventory::{EntryState, Suite, TaskEntry};
 use forjen_contract::pack::StackDef;
@@ -80,18 +80,24 @@ fn without_heredocs(text: &str) -> String {
             continue;
         }
         out.push(line);
-        if let Some((_, rest)) = line.split_once("<<") {
-            let word: String = rest
-                .trim_start_matches(['-', '~'])
-                .trim()
-                .trim_matches(['\'', '"'])
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            until = (!word.is_empty()).then_some(word);
-        }
+        until = heredoc_word(line);
     }
     out.join("\n")
+}
+
+/// The word that ends a here-document a line opens (`<<EOF`, `<<-'END'`). A shift (`$((1<<2))`) and a
+/// here-string (`<<<`) open none: the word must start as a name does.
+fn heredoc_word(line: &str) -> Option<String> {
+    let at = line.find("<<")?;
+    let rest = &line[at + 2..];
+    if rest.starts_with('<') {
+        return None;
+    }
+    let rest = rest.trim_start_matches(['-', '~']).trim_start().trim_start_matches(['\'', '"', '\\']);
+    if !rest.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') {
+        return None;
+    }
+    Some(rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect())
 }
 
 /// The tools the stacks declare, each with the kinds of the stack commands it recognizes, and the
@@ -151,25 +157,22 @@ fn invocation(task: &Task, script_prefix: &str) -> String {
 struct Reached {
     tools: BTreeSet<String>,
     refs: BTreeSet<String>,
-    unknown: BTreeSet<String>,
+    /// Each unknown program, with the subcommand it was first seen with (`cargo` → `build`).
+    unknown: BTreeMap<String, Option<String>>,
 }
 
 impl Reached {
     fn line(&mut self, line: &classify::Line, all: &[Task], known: &Known) {
-        let mut words = line.words.clone();
-        if let Some(reference) = classify::reference(line) {
-            // `pnpm vitest`: the package manager runs a binary when no script has that name.
-            let shorthand = matches!(words[0].as_str(), "pnpm" | "yarn") && words.get(1).is_some_and(|w| w != "run");
-            let declared = |r: &str| r.split_once(':').is_some_and(|(runner, name)| all.iter().any(|t| t.runner == runner && t.name == name));
-            if !shorthand || declared(&reference) {
-                // A script of the repository is not opened; a tool its arguments name (`ci.sh --pytest`) is said.
-                if reference.starts_with("script:") {
-                    self.tools.extend(known.matching(&words[1..].join(" ")));
-                }
-                self.refs.insert(reference);
-                return;
+        if let Some(inner) = wrapped(line) {
+            if !inner.words.is_empty() {
+                self.line(&inner, all, known);
             }
-            words.remove(0);
+            return;
+        }
+        let words = &line.words;
+        if let Some(reference) = classify::reference(line) {
+            self.reference(reference, words, all, known);
+            return;
         }
         let matched = known.matching(&words.join(" "));
         if !matched.is_empty() {
@@ -178,9 +181,35 @@ impl Reached {
         }
         let first = words[0].rsplit('/').next().unwrap_or(&words[0]).to_string();
         if program_name(&first) && !SHELL.contains(&first.as_str()) && !known.launchers.contains(&first) {
-            self.unknown.insert(first);
+            let sub = words.get(1).filter(|w| !w.is_empty() && !w.starts_with('-') && w.chars().all(|c| c.is_ascii_lowercase() || c == '-'));
+            self.unknown.entry(first).or_insert_with(|| sub.cloned());
         }
     }
+}
+
+impl Reached {
+    /// A call of a task or a script. One of this file is a reference. Any other is a script of the
+    /// repository (not opened), a script of a workspace member, or a binary the package manager runs
+    /// (`pnpm vitest`, `bun run vitest`): a tool its words name is said; otherwise it stays a reference,
+    /// never an unknown tool.
+    fn reference(&mut self, reference: String, words: &[String], all: &[Task], known: &Known) {
+        let declared = reference.split_once(':').is_some_and(|(runner, name)| all.iter().any(|t| t.runner == runner && t.name == name));
+        let matched = if declared { Vec::new() } else { known.matching(&words[1..].join(" ")) };
+        if matched.is_empty() || reference.starts_with("script:") {
+            self.refs.insert(reference);
+        }
+        self.tools.extend(matched);
+    }
+}
+
+/// `forjen run [options] -- <command>` runs <command>: what it reaches is what the command reaches.
+fn wrapped(line: &classify::Line) -> Option<classify::Line> {
+    let w = &line.words;
+    if w.len() < 3 || w[0] != "forjen" || w[1] != "run" {
+        return None;
+    }
+    let at = w.iter().position(|x| x == "--")?;
+    Some(classify::Line { words: w[at + 1..].to_vec() })
 }
 
 fn entry(task: &Task, all: &[Task], known: &Known, script_prefix: &str) -> TaskEntry {
@@ -189,7 +218,8 @@ fn entry(task: &Task, all: &[Task], known: &Known, script_prefix: &str) -> TaskE
         reached.line(&line, all, known);
     }
     let Reached { tools, refs, unknown } = reached;
-    let unknown: Vec<String> = unknown.into_iter().collect();
+    let hint = hint(&unknown);
+    let unknown: Vec<String> = unknown.into_keys().collect();
     let state = if !unknown.is_empty() {
         EntryState::Unknown
     } else if tools.is_empty() {
@@ -205,21 +235,28 @@ fn entry(task: &Task, all: &[Task], known: &Known, script_prefix: &str) -> TaskE
         invocation: invocation(task, script_prefix),
         tools: tools.into_iter().collect(),
         refs: refs.into_iter().collect(),
-        hint: hint(&unknown),
+        hint,
         unknown,
         state,
     }
 }
 
-/// How an unknown tool becomes known: a stack of the organization's pack that declares it.
-pub fn hint(unknown: &[String]) -> String {
-    let Some(first) = unknown.first() else {
+/// How an unknown tool becomes known: a stack of the organization's pack that declares it. The pattern
+/// names the subcommand it was seen with (`\bcargo\s+build\b`): a tool takes the kind of every stack
+/// command its pattern recognizes, and `\bcargo\b` would also recognize `cargo test` and make every
+/// `cargo` a test runner.
+fn hint(unknown: &BTreeMap<String, Option<String>>) -> String {
+    let Some((first, sub)) = unknown.iter().next() else {
         return String::new();
     };
+    let (name, pattern) = match sub {
+        Some(sub) => (format!("{first}-{sub}"), format!("{}\\s+{}", regex::escape(first), regex::escape(sub))),
+        None => (first.clone(), regex::escape(first)),
+    };
     format!(
-        "no stack declares {}: add a stack to the organization's pack (stacks/<name>.toml) with [[tool]] name = \"{first}\" match = '\\b{first}\\b', \
+        "no stack declares {}: add a stack to the organization's pack (stacks/<name>.toml) with [[tool]] name = \"{name}\" match = '\\b{pattern}\\b', \
          and a [[command]] of its kind (kind = \"test\" makes what runs it a suite)",
-        unknown.join(", ")
+        unknown.keys().cloned().collect::<Vec<_>>().join(", ")
     )
 }
 

@@ -811,6 +811,7 @@ fn inventories(w: &World) -> BTreeMap<String, Vec<String>> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| e.path().is_dir())
         .map(|e| {
             let lines = fs::read_to_string(e.path().join("history.jsonl")).unwrap_or_default();
             (e.file_name().to_string_lossy().into_owned(), lines.lines().map(str::to_string).collect())

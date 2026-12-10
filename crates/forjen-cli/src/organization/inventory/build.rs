@@ -55,7 +55,7 @@ impl<'a> Reader<'a> {
 /// The inventory of the repository at `dir`, its digest made.
 pub fn inventory(dir: &Path, id: &str, stacks: &[StackDef]) -> Result<RepoInventory, String> {
     let reader = Reader::new(dir);
-    let paths = listing(dir);
+    let (paths, truncated) = listing(dir);
     let read = |path: &str| reader.read(path);
     let skip = |path: &str| path.split('/').any(|s| NOT_PROJECTS.contains(&s));
     let found =
@@ -91,6 +91,7 @@ pub fn inventory(dir: &Path, id: &str, stacks: &[StackDef]) -> Result<RepoInvent
         services: services(&reader, dir, &pipelines),
         policies: POLICIES.iter().filter_map(|p| reader.hashed(p)).collect(),
         sources: Vec::new(),
+        truncated,
     };
     inventory.sources = reader.sources();
     inventory.digest = digest(&inventory);
@@ -104,29 +105,40 @@ pub fn digest(inventory: &RepoInventory) -> String {
     forjen_static::packs::sha256_hex(serde_json::to_string(&bare).expect("an inventory always serializes").as_bytes())
 }
 
-/// The files of the repository, a bounded number of directories down, sorted. Hidden directories,
-/// dependencies and build output are not entered; links are not followed.
-fn listing(root: &Path) -> Vec<String> {
+/// The files of the repository, a bounded number of directories down, sorted, and whether there were more
+/// than are listed. Each directory is read in name order, so which files a bound keeps depends on the
+/// files alone, never on the order a file system returns them. Hidden directories, dependencies and build
+/// output are not entered; links are not followed.
+fn listing(root: &Path) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut pending = vec![(String::new(), 1usize)];
     while let Some((dir, depth)) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(if dir.is_empty() { root.to_path_buf() } else { root.join(&dir) }) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let (Some(name), Ok(kind)) = (entry.file_name().to_str().map(str::to_string), entry.file_type()) else {
-                continue;
-            };
+        let mut entries: Vec<(String, std::fs::FileType)> =
+            entries.flatten().filter_map(|e| Some((e.file_name().to_str()?.to_string(), e.file_type().ok()?))).collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut dirs = Vec::new();
+        for (name, kind) in entries {
             let rel = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
-            if kind.is_file() && out.len() < MAX_LISTED {
+            if kind.is_file() {
+                if out.len() == MAX_LISTED {
+                    return (sorted(out), true);
+                }
                 out.push(rel);
             } else if kind.is_dir() && depth < MAX_SEGMENTS && !name.starts_with('.') && !NOT_PROJECTS.contains(&name.as_str()) {
-                pending.push((rel, depth + 1));
+                dirs.push((rel, depth + 1));
             }
         }
+        pending.extend(dirs.into_iter().rev());
     }
-    out.sort();
-    out
+    (sorted(out), false)
+}
+
+fn sorted(mut paths: Vec<String>) -> Vec<String> {
+    paths.sort();
+    paths
 }
 
 /// What starts a script of `package.json` at the root: the scripts launcher of the runner whose lockfile

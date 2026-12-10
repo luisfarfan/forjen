@@ -224,6 +224,10 @@
           },
           "type": "array"
         },
+        "truncated": {
+          "description": "The repository has more files than are read (20 000, five directories down): what is above was\nfound among the first in name order and may be incomplete.",
+          "type": "boolean"
+        },
         "workspaces": {
           "items": {
             "$ref": "#/$defs/Workspace"
@@ -243,7 +247,8 @@
         "suites",
         "ci",
         "services",
-        "policies"
+        "policies",
+        "truncated"
       ],
       "type": "object"
     },

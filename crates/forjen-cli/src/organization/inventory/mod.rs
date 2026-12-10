@@ -46,7 +46,7 @@ pub struct Args<'a> {
 
 pub fn run(args: &Args) -> Result<i32, String> {
     if let Some(which) = args.history {
-        return history(args.root, which);
+        return history(which);
     }
     let found = discover::run(args.root, args.shown)?;
     let stacks = discover::stacks()?;
@@ -76,12 +76,12 @@ pub fn run(args: &Args) -> Result<i32, String> {
 }
 
 /// The recorded versions of one repository, oldest first.
-fn history(dir: &Path, which: &str) -> Result<i32, String> {
+fn history(which: &str) -> Result<i32, String> {
     let base = store::base().ok_or("no organization is active here: inventories are recorded only in an organization's namespace")?;
     let id = if which.starts_with("git:") {
         which.to_string()
     } else {
-        match identity::of(&dir.join(which)) {
+        match identity::of(Path::new(which)) {
             Identity::Known(id) => id,
             Identity::Unable(why) => return Err(format!("{which}: {why}")),
         }
@@ -103,6 +103,12 @@ fn record_name(state: RecordState) -> &'static str {
         RecordState::Unchanged => "unchanged",
         RecordState::Unrecorded => "unrecorded",
     }
+}
+
+/// The counts and the digest, and whether the repository was read only in part.
+fn totals(inv: &RepoInventory) -> String {
+    let partial = if inv.truncated { "  partial: more files than are read; what is above may be incomplete\n" } else { "" };
+    format!("  tasks: {}, sources: {}, digest {}\n{partial}", inv.tasks.len(), inv.sources.len(), &inv.digest[..16.min(inv.digest.len())])
 }
 
 fn to_text(report: &InventoryReport) -> String {
@@ -129,7 +135,7 @@ fn to_text(report: &InventoryReport) -> String {
             inv.services.iter().map(|s| if s.image.is_empty() { s.name.clone() } else { format!("{} ({})", s.name, s.image) }).collect(),
         );
         line("policies", inv.policies.iter().map(|p| p.path.clone()).collect());
-        out.push_str(&format!("  tasks: {}, sources: {}, digest {}\n", inv.tasks.len(), inv.sources.len(), &inv.digest[..16.min(inv.digest.len())]));
+        out.push_str(&totals(inv));
         if let Some(task) = unknown.clone().next() {
             out.push_str(&format!("  hint: {}\n", task.hint));
         }
@@ -176,9 +182,12 @@ pub fn pending(repos: &[(String, &Path)]) -> Result<Vec<Pending>, String> {
     Ok(out)
 }
 
-/// Records what `pending` found. The caller holds the harness root's turn.
+/// Records what `pending` found, under the store's own turn: every checkout of the harness root shares
+/// the organization's store, so the harness root's turn alone does not keep two records apart.
 pub fn record(pending: &[Pending]) -> Result<(), String> {
     let base = store::base().ok_or("no organization is active: there is nowhere to record an inventory")?;
+    std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let _turn = crate::harness::exclusive(&base.join(".lock"), "recording the inventories of this organization")?;
     for item in pending {
         store::record(&base, &item.inventory).map_err(|e| format!("{}: {e}", item.path))?;
         println!("  inventory  recorded   {}", item.path);

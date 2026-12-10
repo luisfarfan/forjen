@@ -29,6 +29,10 @@ pub struct RepoInventory {
     pub ci: Ci,
     pub services: Vec<Service>,
     pub policies: Vec<Source>,
+    /// The repository has more files than are read (20 000, five directories down): what is above was
+    /// found among the first in name order and may be incomplete.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
