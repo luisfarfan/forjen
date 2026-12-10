@@ -41,37 +41,8 @@ fn read(chars: &[char], depth: usize, out: &mut Vec<Vec<String>>) {
             '"' => r.double_quoted(out),
             '`' => r.backquoted(out),
             '$' => r.dollar(out),
-            '#' if !r.in_word => r.skip_comment(),
-            ' ' | '\t' | '\r' => {
-                r.end_word();
-                r.at += 1;
-            }
-            '\n' => {
-                r.end_command(out);
-                r.at += 1;
-                r.skip_heredoc_bodies();
-            }
-            ';' | '&' | '|' => {
-                r.end_command(out);
-                r.at += 1;
-            }
-            '(' if !r.in_word => {
-                r.end_command(out);
-                r.parens += 1;
-                r.at += 1;
-            }
-            ')' => {
-                r.end_word();
-                if r.parens > 0 {
-                    r.parens -= 1;
-                    r.end_command(out);
-                } else {
-                    // `web)` of a case arm: a pattern, not a command.
-                    r.command.clear();
-                }
-                r.at += 1;
-            }
             '<' | '>' => r.redirection(out),
+            _ if r.separator(c, out) => r.at += 1,
             _ => r.push(c),
         }
     }
@@ -79,6 +50,42 @@ fn read(chars: &[char], depth: usize, out: &mut Vec<Vec<String>>) {
 }
 
 impl Reader<'_> {
+    /// A character that ends a word or a command (a comment is skipped whole). False for any other.
+    fn separator(&mut self, c: char, out: &mut Vec<Vec<String>>) -> bool {
+        match c {
+            '#' if !self.in_word => {
+                self.skip_comment();
+                self.at -= 1;
+            }
+            ' ' | '\t' | '\r' => self.end_word(),
+            '\n' => {
+                self.end_command(out);
+                self.at += 1;
+                self.skip_heredoc_bodies();
+                self.at -= 1;
+            }
+            ';' | '&' | '|' => self.end_command(out),
+            '(' if !self.in_word => {
+                self.end_command(out);
+                self.parens += 1;
+            }
+            ')' => self.close_paren(out),
+            _ => return false,
+        }
+        true
+    }
+
+    fn close_paren(&mut self, out: &mut Vec<Vec<String>>) {
+        self.end_word();
+        if self.parens > 0 {
+            self.parens -= 1;
+            self.end_command(out);
+        } else {
+            // `web)` of a case arm: a pattern, not a command.
+            self.command.clear();
+        }
+    }
+
     fn peek(&self, ahead: usize) -> Option<char> {
         self.chars.get(self.at + ahead).copied()
     }
@@ -214,13 +221,17 @@ impl Reader<'_> {
         }
         self.end_word();
         let heredoc = self.peek(0) == Some('<') && self.peek(1) == Some('<') && self.peek(2) != Some('<');
-        while self.peek(0).is_some_and(|c| matches!(c, '<' | '>' | '&' | '-' | '|')) {
+        while self.peek(0).is_some_and(|c| matches!(c, '<' | '>' | '&' | '-' | '|' | ' ' | '\t')) {
             self.at += 1;
         }
-        while self.peek(0).is_some_and(|c| c == ' ' || c == '\t') {
-            self.at += 1;
+        let target = self.target(out);
+        if heredoc && !target.is_empty() {
+            self.heredocs.push(target);
         }
-        // The target: one word, quotes included.
+    }
+
+    /// The word a redirection names, quotes included; the reader moves past it.
+    fn target(&mut self, out: &mut Vec<Vec<String>>) -> String {
         let mut target = Reader { chars: self.chars, at: self.at, depth: self.depth, ..Reader::empty(self.chars) };
         while let Some(c) = target.peek(0) {
             match c {
@@ -233,9 +244,7 @@ impl Reader<'_> {
             }
         }
         self.at = target.at;
-        if heredoc && !target.word.is_empty() {
-            self.heredocs.push(target.word);
-        }
+        target.word
     }
 
     fn skip_heredoc_bodies(&mut self) {

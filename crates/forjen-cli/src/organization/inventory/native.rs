@@ -41,38 +41,47 @@ impl Native {
             }
         }
         for path in paths.iter().filter(|p| requirements(p)).take(MAX_MANIFESTS) {
-            for line in reader.read(path).unwrap_or_default().lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with(['#', '-']) {
-                    continue;
-                }
-                let name: String = line.chars().take_while(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
-                native.modules.insert(normalized(&name));
-                native.declare(&name, path);
-            }
+            native.requirements(path, &reader.read(path).unwrap_or_default());
         }
+        native.machine_tools(reader);
+        for path in paths.iter().filter(|p| p.ends_with("/__init__.py")) {
+            native.package(path);
+        }
+        native
+    }
+
+    /// A pip requirements file: each requirement is a declared program and an importable module.
+    fn requirements(&mut self, path: &str, text: &str) {
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(['#', '-'])) {
+            let name: String = line.chars().take_while(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).collect();
+            self.modules.insert(normalized(&name));
+            self.declare(&name, path);
+        }
+    }
+
+    /// The tools a repository pins for the machine: mise.toml `[tools]` and `.tool-versions`.
+    fn machine_tools(&mut self, reader: &Reader<'_>) {
         for path in ["mise.toml", ".mise.toml", "mise/config.toml", ".config/mise.toml"] {
             let tools = reader.read(path).and_then(|t| toml::from_str::<toml::Value>(&t).ok());
             for key in tools.as_ref().and_then(|t| t.get("tools")).and_then(|t| t.as_table()).into_iter().flat_map(|t| t.keys()) {
                 // `aqua:aws/aws-cli`, `npm:@angular/cli`, `cargo:cargo-nextest`: the tool's own name is last.
-                let name = key.rsplit([':', '/']).next().unwrap_or(key);
-                native.declare(name, path);
+                self.declare(key.rsplit([':', '/']).next().unwrap_or(key), path);
             }
         }
         for line in reader.read(".tool-versions").unwrap_or_default().lines() {
             if let Some(name) = line.split_whitespace().next().filter(|w| !w.starts_with('#')) {
-                native.declare(name, ".tool-versions");
+                self.declare(name, ".tool-versions");
             }
         }
-        for path in paths.iter().filter(|p| p.ends_with("/__init__.py")) {
-            // A package of the repository (`tests/`, `src/app/`): `python -m tests.x` runs its own code.
-            let dir = path.trim_end_matches("/__init__.py");
-            let top = dir.strip_prefix("src/").unwrap_or(dir);
-            if !top.contains('/') {
-                native.modules.insert(normalized(top));
-            }
+    }
+
+    /// A package of the repository (`tests/`, `src/app/`): `python -m tests.x` runs its own code.
+    fn package(&mut self, init: &str) {
+        let dir = init.trim_end_matches("/__init__.py");
+        let top = dir.strip_prefix("src/").unwrap_or(dir);
+        if !top.contains('/') {
+            self.modules.insert(normalized(top));
         }
-        native
     }
 }
 

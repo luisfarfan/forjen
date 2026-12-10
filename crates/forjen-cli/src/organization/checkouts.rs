@@ -81,8 +81,19 @@ fn is_link(path: &Path) -> bool {
 /// latency without crowding the machine.
 const READERS: usize = 8;
 
-/// `forjen harness checkouts ROOT`: exit 0, or 126 when a repository could not be judged.
-pub fn command(root: &Path, shown: &str, json: bool) -> Result<i32, String> {
+/// What `harness checkouts` takes.
+#[derive(clap::Args)]
+pub struct Given {
+    #[arg(default_value = ".")]
+    root: PathBuf,
+    #[arg(long)]
+    json: bool,
+}
+
+/// `forjen harness checkouts ROOT`, run in `dir`: exit 0, or 126 when a repository could not be judged.
+pub fn command(dir: &Path, given: &Given) -> Result<i32, String> {
+    let (root, shown, json) = (dir.join(&given.root), given.root.display().to_string(), given.json);
+    let (root, shown) = (root.as_path(), shown.as_str());
     let found = super::discover::run(root, shown)?;
     let report = report(root, shown, &found.repos);
     if json {

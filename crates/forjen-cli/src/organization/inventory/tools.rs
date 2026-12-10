@@ -233,6 +233,18 @@ struct Reached {
     dynamic: bool,
 }
 
+/// `python -m x`, or `$PYTHON -m x` of a make recipe: a module, not a program.
+fn module_call(first: &str, words: &[String]) -> bool {
+    let python = matches!(first, "python" | "python3") || words[0].starts_with('$');
+    python && words.get(1).is_some_and(|w| w == "-m")
+}
+
+/// Not a program to resolve: not a name, the shell's grammar or builtins, the base system's utilities,
+/// or a version or help probe.
+fn nothing_to_resolve(first: &str, words: &[String]) -> bool {
+    !program_name(first) || SHELL.contains(&first) || SYSTEM.contains(&first) || probe(words)
+}
+
 impl Reached {
     fn line(&mut self, line: &classify::Line, all: &[Task], known: &Known, native: &Native) {
         let words = &line.words;
@@ -246,8 +258,7 @@ impl Reached {
             return;
         }
         let first = words[0].rsplit('/').next().unwrap_or(&words[0]).to_string();
-        let python_module = matches!(first.as_str(), "python" | "python3") || words[0].starts_with('$');
-        if python_module && words.get(1).is_some_and(|w| w == "-m") {
+        if module_call(&first, words) {
             return self.module(words, known, native);
         }
         let matched = known.matching(&words.join(" "));
@@ -260,15 +271,18 @@ impl Reached {
             self.dynamic = true;
             return;
         }
-        if !program_name(&first) || SHELL.contains(&first.as_str()) || SYSTEM.contains(&first.as_str()) || probe(words) {
+        if nothing_to_resolve(&first, words) {
             return;
         }
-        if known.launchers.contains(&first) {
-            // `pnpm install`, `pnpm -F web test`: the package manager runs something of the repository.
-            self.commands += 1;
-            return;
-        }
+        // A launcher (`pnpm install`, `pnpm -F web test`) runs something of the repository: it counts.
         self.commands += 1;
+        if !known.launchers.contains(&first) {
+            self.program(first, words, native);
+        }
+    }
+
+    /// A program no stack recognizes: one the repository builds, one its manifests declare, or unknown.
+    fn program(&mut self, first: String, words: &[String], native: &Native) {
         if native.builds(&first) {
             self.refs.insert(format!("bin:{first}"));
         } else if native.declares(&first) {
