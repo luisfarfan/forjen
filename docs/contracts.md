@@ -37,9 +37,16 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `lab-opportunities` | `forjen lab opportunities --json` | panels, `forjen lab propose` |
 | `lab-proposal`, `lab-proposal-list`, `lab-evaluation`, `lab-review` | `forjen lab propose\|proposals --json\|evaluate\|review` | panels |
 | `perf-report` | `forjen lab perf --json` | panels |
+| `pipeline-map` | `forjen pipeline discover --json` | panels, the lab |
+| `lab-gate`, `lab-change` | `forjen lab ingest --source rein` | the lab |
+| `flow-report` | `forjen lab flow --json` | panels |
+| `velocity-report` | `forjen lab velocity --json` | panels |
 | `perf-experiment`, `perf-experiment-result` | a person · `forjen lab experiment --json` | panels |
 | `schema-index` | `forjen schema --json` | every program that reads the others |
 | `feature-list` | `forjen schema --features` (0.4.1) | programs that use what 0.4.1 added |
+
+`pipeline-map`, `lab-gate`, `lab-change`, `flow-report` and `velocity-report` are new after 0.5.0
+(features `pipeline-map` and `engineering-flow`).
 
 ### The index, for programs built against FORJEN
 

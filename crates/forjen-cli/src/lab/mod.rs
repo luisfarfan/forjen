@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
+use forjen_contract::exit;
 use forjen_contract::lab::Session;
 use forjen_engine::redact::Redactor;
 use forjen_lab::evaluate::suite::Suite;
@@ -21,6 +22,7 @@ use crate::context;
 mod analyze;
 pub(crate) mod available;
 mod extend;
+mod flow;
 mod ingest;
 mod perf;
 mod proposals;
@@ -70,7 +72,7 @@ pub enum LabCommand {
     /// Read the transcripts of the agents of this machine into sessions: numbers and the shapes of
     /// commands, never prompts, answers or the values in a command.
     Ingest {
-        /// Sources to read: claude, codex. Default: both.
+        /// Sources to read: claude, codex, rein. Default: claude and codex.
         #[arg(long, value_delimiter = ',')]
         source: Option<Vec<String>>,
         /// Only files changed in the last days.
@@ -94,6 +96,41 @@ pub enum LabCommand {
         /// Sessions that ended longer ago than this are no longer kept.
         #[arg(long, default_value_t = 180.0)]
         keep_days: f64,
+        /// With `--source rein`: a repository holding plans (`.rein/ship/`), repeatable.
+        #[arg(long)]
+        rein_root: Vec<PathBuf>,
+        /// With `--source rein`: the log of `rein gate` (default: $REIN_GATE_LOG_DIR or
+        /// ~/.claude/rein/verify/log).
+        #[arg(long)]
+        rein_log_dir: Option<PathBuf>,
+    },
+    /// How verification is spent from a plan to an integrated change: each check's executions, why they
+    /// ran, what they took, which proved again what was proven; each change traced by identifiers.
+    Flow {
+        #[arg(long, default_value_t = 30.0)]
+        since_days: f64,
+        /// Estimate N changes at once in each repository: as recorded, and certifying the integrated
+        /// candidate once.
+        #[arg(long)]
+        parallel: Option<u32>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delivery measured from a repository's history: lead time, throughput, releases, reverts, and what
+    /// verification and agents spent per change. A measure without evidence is absent, with its reason.
+    Velocity {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The branch changes land on (default: the integration branch).
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long, default_value_t = 30.0)]
+        since_days: f64,
+        /// Tags that mark a release (`v*`); without it, deployment frequency is absent.
+        #[arg(long)]
+        release_tags: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// What the sessions and the runs of this machine say: where time goes, what is repeated, what fails.
     Analyze {
@@ -244,16 +281,11 @@ pub enum LabCommand {
 
 pub fn command(command: LabCommand) -> Result<i32, String> {
     match command {
-        LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log, keep_days } => ingest::run(&ingest::Args {
-            sources: source.unwrap_or_else(|| vec!["claude".into(), "codex".into()]),
-            since_days,
-            max_files,
-            max_bytes: max_mib * 1024 * 1024,
-            claude_dir: claude_dir.unwrap_or_else(|| env_dir("CLAUDE_CONFIG_DIR", ".claude")),
-            codex_dir: codex_dir.unwrap_or_else(|| env_dir("CODEX_HOME", ".codex")),
-            skill_log,
-            keep_days,
-        }),
+        ingest @ LabCommand::Ingest { .. } => ingest_sources(ingest),
+        LabCommand::Flow { since_days, parallel, json } => flow::flow(since_days, parallel, json),
+        LabCommand::Velocity { dir, branch, since_days, release_tags, json } => {
+            flow::velocity(&flow::VelocityArgs { dir, branch, since_days, release_tags, json })
+        }
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
         LabCommand::Perf { since_days, json } => perf::report(since_days, json),
         LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
@@ -272,6 +304,35 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
         change => life(change),
     }
+}
+
+/// `lab ingest`: the agents' transcripts, and a planner's records when `rein` is among the sources.
+fn ingest_sources(asked: LabCommand) -> Result<i32, String> {
+    let LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log, keep_days, rein_root, rein_log_dir } = asked
+    else {
+        return Err("not lab ingest".into());
+    };
+    let sources = source.unwrap_or_else(|| vec!["claude".into(), "codex".into()]);
+    let claude_dir = claude_dir.unwrap_or_else(|| env_dir("CLAUDE_CONFIG_DIR", ".claude"));
+    let mut code = exit::PASS;
+    if sources.iter().any(|s| s != "rein") || skill_log.is_some() {
+        code = ingest::run(&ingest::Args {
+            sources: sources.clone(),
+            since_days,
+            max_files,
+            max_bytes: max_mib * 1024 * 1024,
+            claude_dir: claude_dir.clone(),
+            codex_dir: codex_dir.unwrap_or_else(|| env_dir("CODEX_HOME", ".codex")),
+            skill_log,
+            keep_days,
+        })?;
+    }
+    if sources.iter().any(|s| s == "rein") {
+        let found = flow::Sources { roots: rein_root, log_dir: rein_log_dir.unwrap_or_else(|| flow::default_log_dir(&claude_dir)) };
+        let budget = flow::Budget { since_days, max_files, max_bytes: max_mib * 1024 * 1024, keep_days };
+        code = code.max(flow::ingest(&found, &budget)?);
+    }
+    Ok(code)
 }
 
 /// The commands of a proposal's life: proposed, judged, reviewed, published; and what feeds them.

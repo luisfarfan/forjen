@@ -325,6 +325,13 @@ What an extension proposes is a proposal like any other: judged again by FORJEN'
 person. Its own score is recorded in the summary and decides nothing. SkillOpt's trainer is not used:
 it needs a training loop over a model, and the lab's evaluation already covers what it would judge.
 
+## The engineering flow
+
+`forjen lab ingest --source rein`, `forjen lab flow` and `forjen lab velocity` extend the lab from the
+agents' sessions to the way a change is verified and delivered: every execution of every check and why it
+ran, the passes proven again, each change traced by identifiers, and delivery measured from the history.
+See [engineering-flow.md](engineering-flow.md).
+
 ## What it does not do
 
 - It does not replay cases with an agent: answers to replayed cases are given (`--answers`). Producing

@@ -372,7 +372,15 @@ An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
 The active organization is `FORJEN_ORG`, else the repository's `[harness] org`, else the harness root's;
 two that differ are exit `126`. See [harness-spec-v1.md](harness-spec-v1.md#namespaces).
 
-## `forjen lab ingest|snapshot|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen pipeline discover [DIR]… [--json]`
+
+What the CI/CD of one or more repositories declares, read as text: GitHub Actions and GitLab CI
+pipelines, their triggers, jobs, order, matrices and steps, and what each step runs (a task of
+`mise`/`make`/`npm`/`just`, a script, an action), each reference resolved or listed as unknown with its
+reason. Repositories read together resolve each other's actions and workflows. Nothing is run or fetched.
+`--json` prints the `pipeline-map` document. See [engineering-flow.md](engineering-flow.md).
+
+## `forjen lab ingest|snapshot|analyze|perf|flow|velocity|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
 See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,
 `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
@@ -383,6 +391,11 @@ gets on stdin (FORJEN's own hook already does it); it never fails and does nothi
 in use. `evaluate` exits
 `0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs, and
 `extend` when the program waits for answers (`--resume DIR` goes on).
+
+`ingest --source rein [--rein-root DIR]… [--rein-log-dir DIR]` reads a planner's records (REIN's gate
+logs and ship states) into the lab; `flow [--since-days N] [--parallel N] [--json]` prints the
+`flow-report` and `velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` the `velocity-report`. See
+[engineering-flow.md](engineering-flow.md).
 
 ## `forjen schema [NAME] [--json]`
 

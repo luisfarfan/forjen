@@ -251,6 +251,27 @@ Stated plainly, so that nobody has to discover them.
 - Transcripts are read whole into memory, one at a time: a very large transcript costs as much memory
   as its size (a pilot over 1 GiB of transcripts peaked under 500 MiB).
 
+## Engineering flow
+
+- `pipeline discover` reads GitHub Actions and GitLab CI only (no Jenkins, CircleCI, Buildkite, Azure
+  Pipelines). A remote `include`, another project's workflow, a template or a component is unknown, never
+  fetched. GitLab CI is certified on synthetic repositories only. What a job's `if:` or `rules:` would
+  decide is not evaluated.
+- The flow reads one planner, REIN, through the files it writes today. A shipped gate records no commit,
+  so its repeats are candidates; a local gate written by an older REIN records none either. No record ties
+  a change to the commit it was integrated as, so CI, release and production are `unknown` for every change.
+- Engine and CI runs are counted apart from the planner's gates and never added: a gate's check run under
+  `forjen run` is in both and nothing joins them unless the planner records the engine's run id.
+- A shipped gate's echo in the local log of its tree is recognised by the tree and the exact durations of
+  its slots; a gate whose slots all lasted the same as another's in the same tree would be taken for it.
+- A local log can be placed in an organization only when it is the log of a root given, of one of its
+  worktrees, or of a tree a shipped plan names; under an organization the rest are left out and counted.
+- `--parallel N` is an estimate from medians, not a run; contention is not modelled.
+- `velocity` reads first-parent history and tags: a deployment without a tag, a failure fixed forward and
+  an incident without a revert are not seen. Verification and tokens per change divide totals; they are not
+  joined change by change.
+- FORJEN Desktop does not show these documents yet; they are versioned so it can, in its own change.
+
 ## Execution engine
 
 The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short:
