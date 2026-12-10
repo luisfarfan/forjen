@@ -48,6 +48,13 @@ not fit is left for the next run, and said so. Sessions that ended more than `--
 let go, with the memory of the files they came from. A use of a skill that both the transcript and the
 skill log recorded (within five seconds) counts once; two uses apart in time are two.
 
+With an organization active, the skill log obeys the same isolation as the transcripts. A log line names a
+repository, not its working directory, so whether that repository is the organization's cannot be decided
+from it: a use joins only a session this organization's lab already keeps (read from a transcript that
+passed the filter, or kept by an earlier run), and a use that would start a session of its own is left
+out and counted (`N use(s) of skills from the log left out: not this organization's`). With none active,
+every use is folded as before.
+
 **One redaction.** Everything the lab keeps or shows from outside passes through the same redaction, the
 engine's: sessions from any source on their way to the disk (transcripts, the skill log, another
 machine's import), the answers kept as an evaluation's evidence, what an extension printed, and every

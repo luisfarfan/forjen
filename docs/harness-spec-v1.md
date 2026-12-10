@@ -177,10 +177,13 @@ init ─▶ discover ─▶ import ─▶ (resolve) ─▶ validate ─▶ plan 
 | `forjen harness validate` | nothing | whether the harness agrees with itself. Exit 1 for an unresolved conflict, a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags contradict, a pack outside the organization's namespace or a credential in a pack; 126 when `harness.toml` cannot be read |
 | `forjen harness plan` | nothing | each fleet repository and what `update` would change; a repository not at its path is looked for by `id` and reported `moved`. Exit 0 current, 1 a change, 126 not judged |
 | `forjen harness status` | nothing | the repositories by state and the conflicts waiting for a decision |
-| `forjen harness update` | root and repositories | composes what exists: template refresh in the root, `forjen pack add` of the organization's packs into its namespace, `forjen init` for a fleet entry with `adopt` and no profile, `forjen fleet apply` for repositories that lag, the new path of a moved repository in `fleet.toml` |
+| `forjen harness update` | root and repositories | composes what exists: refresh of the templates `harness.lock` records (it creates none: that is `init`), `forjen pack add` of the organization's packs into its namespace (never one older than the installed version, nor one with the installed version and other contents), `forjen init` for a fleet entry with `adopt` and no profile, `forjen fleet apply` for repositories that lag, the new path of a moved repository in `fleet.toml` |
 
 Each repository is updated in its own turn: one that fails is reported and the others go on (exit 1), and
-a rerun converges. `update` never commits, pushes or fetches, and runs no script. `--worktrees` reaches
+a rerun converges. A pack source in `packs/` that is older than the installed pack of that name, or has the
+same version and other contents, is not installed: it is reported as `kept` and counts as a part that was not
+brought up to date (exit 1), and the repositories keep the installed pack. Going back is
+`forjen pack rollback NAME`; a changed pack needs a new version. `update` never commits, pushes or fetches, and runs no script. `--worktrees` reaches
 every working tree of each repository.
 
 ### Writes
@@ -188,7 +191,9 @@ every working tree of each repository.
 Every write reuses the planner of `forjen init`: plan first, `--dry-run` stops there, `--yes` applies,
 ownership is by hash, each file is written atomically and the change is journaled. In the harness root
 the record of ownership is `harness.lock`. A file a person edited, or one that exists and is not owned,
-is kept and reported. `forjen rollback` in the harness root, or in a repository, undoes the last change.
+is kept and reported. `update` refreshes only the template files `harness.lock` records, so a root `init`
+never ran in (for instance one whose pack is built elsewhere and installed with `forjen pack add`) gets no
+`packs/<org>/` scaffold and no `harness.lock` from it. `forjen rollback` in the harness root, or in a repository, undoes the last change.
 
 ### Discovery
 

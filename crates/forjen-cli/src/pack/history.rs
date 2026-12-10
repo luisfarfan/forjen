@@ -30,7 +30,7 @@ pub fn identity(files: &BTreeMap<String, String>) -> String {
     packs::sha256_hex(content.as_bytes())
 }
 
-fn version_of(files: &BTreeMap<String, String>) -> String {
+pub(crate) fn version_of(files: &BTreeMap<String, String>) -> String {
     files.get("pack.toml").and_then(|text| toml::from_str::<forjen_contract::pack::PackManifest>(text).ok()).map(|m| m.version).unwrap_or_default()
 }
 
