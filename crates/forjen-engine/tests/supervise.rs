@@ -701,7 +701,10 @@ fn eventually(what: &str, seen: impl Fn() -> bool) {
 #[test]
 fn critical_pressure_while_a_run_is_going_is_on_its_record_and_stops_nothing_unless_asked() {
     let bench = Arc::new(Bench::new(""));
-    let request = bench.request("sleep 7");
+    // The run lasts until the test has seen the episode end: a fixed sleep could end first on a busy
+    // machine, before the next look saw the pressure go.
+    let gate = bench.home.path().join("pressure-over-seen");
+    let request = bench.request(&format!("while [ ! -f {} ]; do sleep 0.05; done", gate.display()));
     let id = request.id.clone();
     let run = bench.start(request);
     bench.until(&id, RunState::Running);
@@ -709,6 +712,8 @@ fn critical_pressure_while_a_run_is_going_is_on_its_record_and_stops_nothing_unl
     eventually("the pressure is seen", || bench.events(&id).contains(&"pressure".to_string()));
     eventually("the time under it is counted while it lasts", || bench.view(&id).is_some_and(|view| view.usage.pressure_seconds.is_some()));
     bench.machine.pressure.store(0, Ordering::Relaxed);
+    eventually("the end of the episode is seen", || bench.events(&id).contains(&"pressure-over".to_string()));
+    std::fs::write(&gate, "").unwrap();
     let (code, view) = run.join().unwrap();
     assert_eq!((code, view.state), (0, RunState::Passed), "{}", view.reason);
     assert!(view.usage.pressure_seconds.is_some_and(|secs| secs > 0.0), "{:?}", view.usage);
