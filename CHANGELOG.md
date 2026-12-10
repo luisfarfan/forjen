@@ -4,10 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-09
 
 The engineering flow (what CI declares, what verifying a change costs from plan to integration, and how
-delivery goes) and `lab export --repo`. Additive: no existing command, default or document changes.
+delivery goes) and `lab export --repo`. Additive over 0.5.0: no existing command, default or document
+changes; every document keeps `schema = 1`, and `pipeline-map`, `lab-gate`, `lab-change`, `flow-report`
+and `velocity-report` are new.
 
 ### Added
 
