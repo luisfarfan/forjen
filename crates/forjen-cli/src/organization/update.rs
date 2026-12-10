@@ -170,6 +170,11 @@ fn pack_plans(loaded: &Loaded) -> Vec<PackPlan> {
                 return failed(format!("the pack {:?} is outside the namespace of {org} (its packs are named {org} or {org}-…)", manifest.name));
             }
             let doing = judge_pack(&manifest.name, &manifest.version, &files);
+            // Only what would be installed is judged for emptiness: an older source is kept apart already.
+            let installed = matches!(doing, PackDo::Install).then(|| pack::installed(&manifest.name).ok()).flatten();
+            if let Some(why) = installed.and_then(|now| emptied(&shown, &manifest.name, &files, &now)) {
+                return failed(why);
+            }
             PackPlan { dir, name: manifest.name, version: manifest.version, doing }
         })
         .collect()
@@ -206,6 +211,24 @@ fn judge_pack(name: &str, version: &str, files: &std::collections::BTreeMap<Stri
         }
         _ => PackDo::Install,
     }
+}
+
+/// Why a pack source with no item may not replace an installed pack that has some: installing it would take
+/// every file the pack gave out of every repository. `None` when it may.
+fn emptied(
+    shown: &str,
+    name: &str,
+    source: &std::collections::BTreeMap<String, String>,
+    installed: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let items = |files: &std::collections::BTreeMap<String, String>| files.keys().filter(|p| pack::items::agent_file(p).is_some()).count();
+    let held = items(installed);
+    (items(source) == 0 && held > 0).then(|| {
+        format!(
+            "packs/{shown} holds no skill, rule or command, and the installed pack {name} holds {held} file(s) of them: installing it would remove them \
+             from every repository, so it was not installed. Put the pack's items in packs/{shown}, or remove packs/{shown} if the pack is built elsewhere"
+        )
+    })
 }
 
 // --- the repositories --------------------------------------------------------------------------------------

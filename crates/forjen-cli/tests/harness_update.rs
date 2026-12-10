@@ -74,15 +74,21 @@ impl World {
     }
 
     fn run_in(&self, cwd: &Path, args: &[&str]) -> Ran {
-        let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+        self.run_env(cwd, args, &[])
+    }
+
+    fn run_env(&self, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Ran {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_forjen"));
+        command.env_remove("FORJEN_ORG");
+        let out = command
             .current_dir(cwd)
             .args(args)
+            .envs(envs.iter().copied())
             .env("FORJEN_HOME", self.home())
             .env("FORJEN_ISOLATED_ENGINE", self.home())
             .env("FORJEN_CACHE_DIR", self.home().join("cache"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env_remove("FORJEN_ORG")
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -611,4 +617,86 @@ fn a_root_made_by_init_keeps_refreshing_its_templates_and_its_pack() {
     assert!(w.harness().join("README.md").is_file(), "the owned template is recreated");
     assert!(w.harness().join("harness.lock").is_file());
     assert!(w.home().join("orgs/acme/packs/acme/pack.toml").is_file(), "its own scaffold pack installs on a machine without it");
+}
+
+// --- a pack that resolves empty never takes files away -------------------------------------------------------
+
+const SKILL: &str = ".claude/skills/rev/SKILL.md";
+
+/// The organization's pack, built and kept outside the harness root (as a team that generates it does),
+/// installed into the namespace of `acme`; `svc` receives its skill. The harness root has no harness.lock
+/// and no `packs/`: FORJEN did not scaffold it.
+fn pack_kept_elsewhere() -> (World, PathBuf) {
+    let w = World::new();
+    let svc = w.repo("svc");
+    w.init();
+    fs::remove_file(w.harness().join("harness.lock")).unwrap();
+    fs::remove_dir_all(w.harness().join("packs")).unwrap();
+    let source = w.dir.path().join("work/built-pack");
+    put(&source, "pack.toml", "name = \"acme\"\nversion = \"1.0.0\"\ndescription = \"built elsewhere\"\nlicense = \"LicenseRef-Internal\"\n");
+    put(&source, "skills/rev/SKILL.md", "---\nname: rev\ndescription: Review a change.\n---\nRead the diff.\n");
+    let added = w.at_harness(&["pack", "add", source.to_str().unwrap()]);
+    assert_eq!(added.code, 0, "{}{}", added.out, added.err);
+    let init = w.run_env(&svc, &["init", "--yes", "--mode", "local", "--pack", "acme"], &[("FORJEN_ORG", "acme")]);
+    assert_eq!(init.code, 0, "{}{}", init.out, init.err);
+    let profile = svc.join(".git/forjen/forjen.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    if !text.contains("org = ") {
+        fs::write(&profile, text.replace("[harness]\n", "[harness]\norg = \"acme\"\n")).unwrap();
+    }
+    w.fleet("\n[[repo]]\npath = \"../ws/svc\"\n");
+    assert!(svc.join(SKILL).is_file(), "the skill of the pack was installed: {}", init.out);
+    (w, svc)
+}
+
+fn installed_skill(w: &World) -> PathBuf {
+    w.home().join("orgs/acme/packs/acme/skills/rev/SKILL.md")
+}
+
+#[test]
+fn update_never_creates_an_empty_pack_source_over_a_pack_kept_elsewhere() {
+    // The defect of 0.5.0: the first run wrote packs/acme/pack.toml from the template (empty, 0.1.0), the
+    // second installed it over the built pack and removed its files from every repository.
+    let (w, svc) = pack_kept_elsewhere();
+    for run in 1..=2 {
+        let ran = w.at_harness(&["harness", "update", "--yes"]);
+        assert_eq!(ran.code, 0, "run {run}: {}{}", ran.out, ran.err);
+        assert!(!w.harness().join("packs/acme/pack.toml").exists(), "run {run} wrote a pack source: {}", ran.out);
+        assert!(installed_skill(&w).is_file(), "run {run} replaced the installed pack: {}", ran.out);
+        assert!(svc.join(SKILL).is_file(), "run {run} removed a managed file: {}", ran.out);
+    }
+}
+
+#[test]
+fn an_empty_pack_source_is_refused_over_an_installed_pack_that_holds_items() {
+    let (w, svc) = pack_kept_elsewhere();
+    // An emptied source with a newer version (an older one, as 0.5.0's first run left, is kept apart already).
+    put(
+        &w.harness(),
+        "packs/acme/pack.toml",
+        "name = \"acme\"\nversion = \"2.0.0\"\ndescription = \"template\"\nlicense = \"LicenseRef-Internal\"\n",
+    );
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("holds no skill, rule or command") || ran.err.contains("holds no skill, rule or command"), "{}{}", ran.out, ran.err);
+    assert!(installed_skill(&w).is_file(), "the installed pack was replaced: {}", ran.out);
+    assert!(svc.join(SKILL).is_file(), "a managed file was removed: {}", ran.out);
+}
+
+#[test]
+fn a_repository_update_refuses_to_remove_what_a_pack_that_resolved_empty_gave() {
+    let (w, svc) = pack_kept_elsewhere();
+    let empty = w.dir.path().join("work/empty-pack");
+    put(&empty, "pack.toml", "name = \"acme\"\nversion = \"2.0.0\"\ndescription = \"emptied\"\nlicense = \"LicenseRef-Internal\"\n");
+    let added = w.at_harness(&["pack", "add", empty.to_str().unwrap()]);
+    assert_eq!(added.code, 0, "{}{}", added.out, added.err);
+    for args in [&["update", "--yes"][..], &["update", "--dry-run"][..]] {
+        let ran = w.run_in(&svc, args);
+        assert_ne!(ran.code, 0, "{args:?}: {}{}", ran.out, ran.err);
+        assert!(ran.err.contains("pack acme") && ran.err.contains("no skill, rule or command"), "{args:?}: {}", ran.err);
+        assert!(svc.join(SKILL).is_file(), "{args:?} removed a managed file: {}", ran.out);
+    }
+    let fleet = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(fleet.code, 1, "{}{}", fleet.out, fleet.err);
+    assert!(svc.join(SKILL).is_file(), "harness update removed a managed file: {}", fleet.out);
 }

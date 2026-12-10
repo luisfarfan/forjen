@@ -146,6 +146,39 @@ pub fn plan(ctx: &Ctx, items: &[Item], mode: Mode) -> Result<Plan, String> {
     Ok(Planner { root: &ctx.root, lock: lock.as_ref(), mode, tracked: &is_tracked, pending: Default::default() }.plan(items))
 }
 
+/// A pack the profile still lists that resolves to no item at all on this machine, while files it gave are
+/// here: they are not removed because a pack came out empty (a replaced or half-written pack is not a decision
+/// to take them away). Taking the pack out of `[harness] packs` is.
+fn refuse_emptied_packs(profile: &Profile, lock: Option<&Lock>, plan: &Plan) -> Result<(), String> {
+    let Some(lock) = lock else {
+        return Ok(());
+    };
+    for name in profile.harness.packs.iter().filter(|n| n.as_str() != "core") {
+        let Ok(files) = crate::pack::local_pack(name) else {
+            continue; // a pack that is not there fails the update on its own
+        };
+        if files.keys().any(|path| crate::pack::items::agent_file(path).is_some()) {
+            continue;
+        }
+        let from = format!("{name}/");
+        let lost: Vec<&str> = plan
+            .steps
+            .iter()
+            .filter(|s| matches!(s.action, Action::Remove) && lock.entry(&s.path).is_some_and(|m| m.source.starts_with(&from)))
+            .map(|s| s.path.as_str())
+            .collect();
+        if let Some(first) = lost.first() {
+            return Err(format!(
+                "pack {name} has no skill, rule or command on this machine, and {} file(s) here came from it ({first}…): FORJEN does not remove them \
+                 because a pack came out empty. Nothing was changed. Bring the pack back (`forjen pack history {name}`, `forjen pack rollback {name}`), \
+                 or take it out of [harness] packs to remove its files",
+                lost.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn print_plan(plan: &Plan, extra: &[(String, String)]) {
     for (path, _) in extra {
         println!("  create     {path}");
@@ -314,6 +347,7 @@ impl Apply<'_> {
         let items = desired(self.ctx, &profile, &pack)?;
         let mode = profile.harness.mode;
         let plan = plan(self.ctx, &items, mode)?;
+        refuse_emptied_packs(&profile, self.ctx.lock()?.as_ref(), &plan)?;
         self.run("update", &plan, lock_for(&profile, &pack)?, &[], mode).map(|_| ())
     }
 
