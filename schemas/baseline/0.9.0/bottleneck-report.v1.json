@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "Bottleneck": {
+      "additionalProperties": false,
+      "description": "One place where verification time goes, measured from the runs. Facts only: what it would cost to\nfix and what could break are not measured, and are left to whoever investigates.",
+      "properties": {
+        "check": {
+          "description": "The check, else the label, of the runs.",
+          "type": "string"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "evidence": {
+          "description": "Some of the runs behind it, at most ten: enough to check by hand.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hours": {
+          "description": "What it cost in the window, in hours: summed over its runs, so runs that overlapped count each.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "description": "Stable across reports: `<kind>:<repo>:<check>`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/BottleneckKind"
+        },
+        "measure": {
+          "description": "The measure, as a sentence.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repository the runs were of: where a fix would live.",
+          "type": "string"
+        },
+        "runs": {
+          "description": "The runs behind the number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "score": {
+          "description": "`hours` weighted by confidence (1, 0.6, 0.3): the order of the list.",
+          "format": "double",
+          "type": "number"
+        },
+        "tried": {
+          "default": [],
+          "description": "Experiments of `--experiments DIR` that answer it: by `record.opportunity`, else (`slow` and\n`waiting` only) by a baseline that selects the same repository and check with a metric of that kind.",
+          "items": {
+            "$ref": "#/$defs/Tried"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "repo",
+        "check",
+        "hours",
+        "runs",
+        "confidence",
+        "score",
+        "measure",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "BottleneckKind": {
+      "description": "What a bottleneck costs.",
+      "oneOf": [
+        {
+          "const": "slow",
+          "description": "Time the check's runs took.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Time the check's runs waited for room, those given up on in the queue included.",
+          "type": "string"
+        },
+        {
+          "const": "failing",
+          "description": "Time spent on failed runs of a proof that never passed in the window, or that cannot be told\napart (no evidence key, no command, a dirty tree).",
+          "type": "string"
+        },
+        {
+          "const": "flaky",
+          "description": "Time spent on failed runs of a proof that also passed: the same evidence key, or the same clean\ncommit and command, both failed and passed. Not proof of a flaky check (the environment may have\nchanged), but where to look.",
+          "type": "string"
+        },
+        {
+          "const": "repeated",
+          "description": "Time spent proving again what was proven: a passing run of the same proof as an earlier pass\n(same evidence key, or same clean commit and command), that ran instead of reusing it.",
+          "type": "string"
+        }
+      ]
+    },
+    "Confidence": {
+      "description": "How much the evidence behind a number can carry.",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "Fewer than 10 runs.",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "description": "10 to 29.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "30 or more.",
+          "type": "string"
+        }
+      ]
+    },
+    "ExperimentStatus": {
+      "description": "Where an experiment stands.",
+      "oneOf": [
+        {
+          "const": "proposed",
+          "description": "Written down, nothing run yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The candidate is being run.",
+          "type": "string"
+        },
+        {
+          "const": "adopted",
+          "description": "A person adopted the candidate.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "A person decided against it: the result, the reasons and the file stay.",
+          "type": "string"
+        },
+        {
+          "const": "rolled-back",
+          "description": "Adopted, then undone.",
+          "type": "string"
+        }
+      ]
+    },
+    "Tried": {
+      "additionalProperties": false,
+      "description": "An experiment already written down for a bottleneck.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExperimentStatus"
+        }
+      },
+      "required": [
+        "file",
+        "name",
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab bottlenecks --json`.",
+  "properties": {
+    "bottlenecks": {
+      "items": {
+        "$ref": "#/$defs/Bottleneck"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "from": {
+      "format": "double",
+      "type": "number"
+    },
+    "runs": {
+      "description": "Runs read in the window.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "to": {
+      "format": "double",
+      "type": "number"
+    },
+    "unknowns": {
+      "default": [],
+      "description": "What the runs cannot say, and why.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "from",
+    "to",
+    "runs",
+    "bottlenecks"
+  ],
+  "title": "BottleneckReport",
+  "type": "object"
+}

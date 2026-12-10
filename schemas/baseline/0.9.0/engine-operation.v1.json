@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One request an operator made, and what came of it.",
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "actor": {
+      "type": "string"
+    },
+    "code": {
+      "description": "For a rejection, a stable code: `unknown`, `ended`, `started`, `waiting`, `invalid`, `conflict`…",
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "message": {
+      "type": "string"
+    },
+    "params": true,
+    "requested": {
+      "format": "double",
+      "type": "number"
+    },
+    "state": {
+      "description": "`applied`, `rejected` or `stopping`.",
+      "type": "string"
+    },
+    "target": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "action",
+    "actor",
+    "requested",
+    "state"
+  ],
+  "title": "Operation",
+  "type": "object"
+}
