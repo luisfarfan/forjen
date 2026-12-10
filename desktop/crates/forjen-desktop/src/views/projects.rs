@@ -9,11 +9,11 @@ use forjen_desktop_core::onboarding::{self, Stage};
 use forjen_desktop_core::ops::{plan_adoption, plan_rollback};
 use forjen_desktop_core::projects::Project;
 use forjen_desktop_core::request::AdoptionMode;
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{Button, ControlSize, IconButton, IconName};
 
 use crate::hub::{Hub, Repo};
 use crate::ui::{self, Tone};
@@ -86,15 +86,13 @@ impl ProjectsView {
             .overflow_y_scroll()
             .gap_1()
             .child(
-                h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(
-                    Button::new("project-pick")
-                        .small()
-                        .ghost()
-                        .icon(IconName::FolderOpen)
-                        .tooltip("Choose a folder")
-                        .accessibility_label("Choose a folder to add as a project")
+                h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(ui::tip(
+                    "project-pick",
+                    "Choose a folder",
+                    IconButton::new("project-pick", IconName::FolderOpen, "Choose a folder to add as a project")
+                        .size(ControlSize::Small)
                         .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
-                ),
+                )),
             )
             .when(projects.is_empty(), |this| this.child(ui::muted("No project yet: none in the history read, none added.", cx)))
             .children(projects.iter().map(|p| {
@@ -105,9 +103,9 @@ impl ProjectsView {
                     .id(SharedString::from(format!("project-{}", p.name)))
                     .p_2()
                     .gap_0p5()
-                    .rounded(cx.theme().radius)
-                    .when(active, |this| this.bg(cx.theme().list_active))
-                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .rounded(ui::radius(cx))
+                    .when(active, |this| this.bg(ui::selected_fill(cx)))
+                    .hover(|s| s.bg(ui::hover_fill(cx)))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = target.clone() {
@@ -117,22 +115,19 @@ impl ProjectsView {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(div().text_sm().font_semibold().child(p.name.clone()))
+                            .child(ui::strong_child(cx).child(p.name.clone()))
                             .when(p.failed > 0, |this| this.child(ui::pill(format!("{} failed", p.failed), Tone::Bad, cx))),
                     )
-                    .child(
-                        ui::muted(
-                            format!(
-                                "{} runs · {} · {}",
-                                p.runs,
-                                p.machines.join(", "),
-                                p.last_activity.map_or("added by hand".to_owned(), |t| fmt::ago(t, now()))
-                            ),
-                            cx,
-                        )
-                        .text_xs(),
-                    )
-                    .when(root.is_none(), |this| this.child(ui::muted("No working tree on this machine", cx).text_xs()))
+                    .child(ui::caption(
+                        format!(
+                            "{} runs · {} · {}",
+                            p.runs,
+                            p.machines.join(", "),
+                            p.last_activity.map_or("added by hand".to_owned(), |t| fmt::ago(t, now()))
+                        ),
+                        cx,
+                    ))
+                    .when(root.is_none(), |this| this.child(ui::caption("No working tree on this machine", cx)))
             }))
     }
 }
@@ -158,10 +153,8 @@ impl Render for ProjectsView {
             )
             .into_any_element(),
         };
-        v_flex()
+        ui::screen(cx)
             .size_full()
-            .p_6()
-            .gap_4()
             .child(ui::header("Projects", "Discovered from the history of runs, or added by path. Reading a project runs none of its commands.", cx))
             .child(h_flex().gap_6().items_start().flex_1().child(list).child(div().flex_1().min_w_0().child(detail)))
     }
@@ -178,15 +171,14 @@ fn project(entity: &Entity<Hub>, hub: &Hub, path: &Path, cx: &App) -> impl IntoE
                 .justify_between()
                 .child(
                     v_flex()
-                        .child(div().text_lg().font_semibold().child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
-                        .child(ui::mono(path.display().to_string(), cx).text_color(cx.theme().muted_foreground)),
+                        .child(ui::title_child(cx).child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
+                        .child(ui::mono_muted(path.display().to_string(), cx)),
                 )
                 .child(
-                    Button::new("read-project")
+                    Button::new("read-project", "Read again")
                         .small()
                         .outline()
                         .icon(IconName::RefreshCw)
-                        .label("Read again")
                         .on_click(move |_, _, cx| h1.update(cx, |hub, cx| hub.repos.refresh(&p1, &mut hub.reader, cx))),
                 ),
         )
@@ -235,7 +227,7 @@ fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
                 )),
         )
         .child(
-            ui::card(cx)
+            ui::card("projects-1", cx)
                 .child(ui::card_title("Commands FORJEN found (none was run)", cx))
                 .children(c.proposals.iter().map(|p| ui::kv(format!("{} ({:?})", p.id, p.kind).to_lowercase(), p.run.clone(), cx)))
                 .when(!c.absent.is_empty(), |this| this.child(ui::kv("Missing kinds of verification", c.absent.join(", "), cx))),
@@ -248,15 +240,14 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
     let stage = Stage::of(repo.check.value(), repo.approval.value().map(|a| a.approved));
     let show = |id: &'static str, label: &'static str, mode: AdoptionMode| {
         let (hub, path) = (entity.clone(), path.to_path_buf());
-        Button::new(id)
+        Button::new(id, label)
             .small()
             .outline()
-            .label(label)
             .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.repos.refresh_plan(&path, mode, &mut hub.reader, cx)))
     };
     let (h_back, p_back) = (entity.clone(), path.to_path_buf());
     let plan_text = repo.plan.value().cloned();
-    ui::card(cx)
+    ui::card("projects-2", cx)
         .child(ui::card_title("Adoption", cx))
         .child(stepper(stage, cx))
         .when_some(repo.check.value().map(|c| c.harness.clone()), |this, h| {
@@ -270,11 +261,10 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
                 .child(show("plan-versioned", "What versioned mode would write", AdoptionMode::Versioned))
                 .when(installed == Some(true), |this| {
                     this.child(
-                        Button::new("rollback")
+                        Button::new("rollback", "Roll back FORJEN's last change")
                             .small()
                             .outline()
                             .icon(IconName::Undo2)
-                            .label("Roll back FORJEN's last change")
                             .on_click(move |_, window, cx| crate::confirm::ask(&h_back, plan_rollback(&p_back), window, cx)),
                     )
                 }),
@@ -291,10 +281,9 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
             };
             this.child(
                 h_flex().child(
-                    Button::new("adopt")
+                    Button::new("adopt", label)
                         .small()
                         .primary()
-                        .label(label)
                         .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan_adoption(&path, mode, &text), window, cx)),
                 ),
             )
@@ -318,15 +307,17 @@ fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
         };
         v_flex()
             .flex_1()
+            .min_w_0()
             .gap_0p5()
             .child(
                 h_flex()
                     .gap_2()
+                    .flex_wrap()
                     .child(ui::pill(if done { "done".to_owned() } else { (i + 1).to_string() }, tone, cx))
-                    .child(div().text_sm().font_semibold().child(title))
+                    .child(ui::strong_child(cx).child(title))
                     .when(next, |this| this.child(ui::pill("next", Tone::Info, cx))),
             )
-            .child(ui::muted(what, cx).text_xs())
+            .child(ui::caption(what, cx))
     }))
 }
 
@@ -334,7 +325,7 @@ fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
 fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
     let steps = onboarding::plan(c);
     let dir = fmt::shell_word(&path.display().to_string());
-    ui::card(cx)
+    ui::card("projects-3", cx)
         .gap_2()
         .child(ui::card_title("Improvement plan", cx))
         .when(steps.is_empty(), |this| {
@@ -343,9 +334,9 @@ fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
         .children(steps.into_iter().take(8).enumerate().map(|(i, s)| {
             v_flex()
                 .gap_0p5()
-                .child(h_flex().gap_2().child(ui::pill((i + 1).to_string(), Tone::Muted, cx)).child(div().text_sm().font_semibold().child(s.title)))
+                .child(h_flex().gap_2().child(ui::pill((i + 1).to_string(), Tone::Muted, cx)).child(ui::strong_child(cx).child(s.title)))
                 .when(!s.why.is_empty(), |this| this.child(ui::muted(s.why, cx)))
-                .when_some(s.command, |this, c| this.child(ui::mono(format!("cd {dir} && {c}"), cx).text_color(cx.theme().muted_foreground)))
+                .when_some(s.command, |this, c| this.child(ui::mono_muted(format!("cd {dir} && {c}"), cx)))
         }))
         .child(ui::muted("Each step is a change of its own, judged by `forjen verify` like any other; no limit is raised to get there.", cx))
 }

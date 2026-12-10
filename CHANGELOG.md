@@ -6,6 +6,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- **`forjen lab export --repo NAME`** (repeatable) exports only the sessions of the repositories named, matched
+  exactly against a session's `repo`; with any `--repo`, sessions that name no repository are left out. stderr
+  says how many the filter left out. It lets an existing global lab move into an organization's namespace one
+  repository at a time. Without `--repo` nothing changes. Feature `lab-export-repo`.
+
 ### Fixed
 
 - `forjen lab ingest --skill-log` with an organization active no longer creates sessions in the

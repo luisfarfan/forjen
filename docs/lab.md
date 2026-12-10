@@ -106,7 +106,9 @@ Several machines: runs travel with `forjen runs export` / `forjen runs import` (
 sessions with `forjen lab export` / `forjen lab import` (a session already here is kept; one that does not
 say its machine is refused; the export names this machine for a session kept without one, which was read
 here). An import passes the lab's redaction and waits for an ingest under way. Each machine's data stays
-told apart by its digest.
+told apart by its digest. `lab export --repo NAME` (repeatable) writes only the sessions of the repositories
+named, which is how a global lab is split into an organization's namespace
+([harness-spec-v1.md](harness-spec-v1.md#namespaces)).
 
 **Experiments.** An experiment is written down before it is read, in a file:
 

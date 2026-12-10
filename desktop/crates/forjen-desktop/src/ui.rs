@@ -1,5 +1,8 @@
-//! The desktop's own building blocks on top of GPUI Kit: cards, figures, states of a source. Colours come
-//! from the theme only, so light and dark stay consistent.
+//! The screens' vocabulary, drawn with PRISM UI: what a figure means (a tone), how a source is said
+//! (fresh, stale, failed), and the few compositions the screens repeat. Nothing here chooses a colour, a
+//! size or a radius: they are PRISM's tokens, so the visual language, light or dark, density and the
+//! accessibility preferences reach every screen. A control PRISM lacks is added to PRISM, not drawn
+//! here (docs/prism-upstream.md).
 
 use std::time::{Duration, SystemTime};
 
@@ -7,9 +10,9 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::run::{Outcome, Provenance, Run};
 use forjen_desktop_core::overview::Level;
 use forjen_desktop_core::source::{Freshness, Problem, Source};
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{ActivePrism as _, Badge, Banner, Card, EmptyState, Icon, IconName, Status, Text, TextRole, ToHsla as _, Tone as Ink};
 
 /// A tone the screens colour by: what a figure means, not a colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,15 +24,32 @@ pub enum Tone {
     Muted,
 }
 
-pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match tone {
-        Tone::Good => theme.green,
-        Tone::Warn => theme.yellow,
-        Tone::Bad => theme.red,
-        Tone::Info => theme.blue,
-        Tone::Muted => theme.muted_foreground,
+impl Tone {
+    /// PRISM's semantic status for this meaning.
+    pub fn status(self) -> Status {
+        match self {
+            Tone::Good => Status::Success,
+            Tone::Warn => Status::Warning,
+            Tone::Bad => Status::Danger,
+            Tone::Info => Status::Info,
+            Tone::Muted => Status::Neutral,
+        }
     }
+
+    /// The tone of text that carries this meaning.
+    pub fn ink(self) -> Ink {
+        match self {
+            Tone::Good => Ink::Success,
+            Tone::Warn => Ink::Warning,
+            Tone::Bad => Ink::Danger,
+            Tone::Info => Ink::Accent,
+            Tone::Muted => Ink::Secondary,
+        }
+    }
+}
+
+pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
+    tone.status().colors(cx).base.hsla()
 }
 
 pub fn level_tone(level: Level) -> Tone {
@@ -60,19 +80,17 @@ pub fn outcome_tone(outcome: Outcome) -> Tone {
     }
 }
 
-/// A small rounded label.
-pub fn pill(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
-    let color = tone_color(tone, cx);
-    div().px_2().py(px(1.)).rounded_full().text_xs().text_color(color).bg(color.opacity(0.12)).child(text.into())
+/// A small label with a meaning.
+pub fn pill(text: impl Into<SharedString>, tone: Tone, _: &App) -> Badge {
+    Badge::new(text).status(tone.status())
 }
 
 /// A dot and a word.
-pub fn status(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
-    let color = tone_color(tone, cx);
-    h_flex().gap_1p5().items_center().child(div().size_2().rounded_full().bg(color)).child(div().text_sm().child(text.into()))
+pub fn status(text: impl Into<SharedString>, tone: Tone, _: &App) -> Badge {
+    Badge::new(text).status(tone.status()).dot()
 }
 
-pub fn run_state(run: &Run, cx: &App) -> Div {
+pub fn run_state(run: &Run, cx: &App) -> Badge {
     let mut text = run.state_text().to_owned();
     if let Some(class) = run.class_text().filter(|_| run.outcome() != Outcome::Passed) {
         text = format!("{text} · {class}");
@@ -81,7 +99,7 @@ pub fn run_state(run: &Run, cx: &App) -> Div {
 }
 
 /// Supervised or observed: an observed run was not measured by FORJEN.
-pub fn provenance(run: &Run, cx: &App) -> Div {
+pub fn provenance(run: &Run, cx: &App) -> Badge {
     match run.provenance {
         Provenance::Supervised => pill("supervised", Tone::Muted, cx),
         Provenance::Observed => pill("observed", Tone::Info, cx),
@@ -89,45 +107,83 @@ pub fn provenance(run: &Run, cx: &App) -> Div {
     }
 }
 
-pub fn card(cx: &App) -> Div {
-    v_flex().gap_3().p_4().rounded(cx.theme().radius_lg).border_1().border_color(cx.theme().border).bg(cx.theme().background)
+/// A content card. Its material is PRISM's for cards: never native glass under the Balanced policy,
+/// because cards repeat.
+pub fn card(id: impl Into<ElementId>, _: &App) -> Card {
+    Card::new(id)
 }
 
-pub fn card_title(title: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_sm().font_semibold().text_color(cx.theme().foreground).child(title.into())
+pub fn card_title(title: impl Into<SharedString>, _: &App) -> Text {
+    Text::headline(title)
 }
 
+/// Text in PRISM's secondary ink, a div so a screen can still size or align it.
 pub fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_sm().text_color(cx.theme().muted_foreground).child(text.into())
+    let prism = cx.prism();
+    let ty = prism.tokens().typography.callout;
+    div().text_size(px(ty.size)).line_height(px(ty.line_height)).text_color(prism.colors().text_secondary.hsla()).child(text.into())
+}
+
+/// Small print: secondary ink at caption size.
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    let prism = cx.prism();
+    let ty = prism.tokens().typography.caption;
+    div().text_size(px(ty.size)).line_height(px(ty.line_height)).text_color(prism.colors().text_secondary.hsla()).child(text.into())
+}
+
+/// An empty emphasised line to put children in (see [`strong`]).
+pub fn strong_child(cx: &App) -> Div {
+    let ty = cx.prism().tokens().typography.callout;
+    div().text_size(px(ty.size)).line_height(px(ty.line_height)).font_weight(FontWeight::SEMIBOLD)
+}
+
+/// An empty line at body size to put children in.
+pub fn body_child(cx: &App) -> Div {
+    let ty = cx.prism().tokens().typography.callout;
+    div().text_size(px(ty.size)).line_height(px(ty.line_height))
+}
+
+/// An empty line at the size of a heading inside a screen (a machine, a run, a project).
+pub fn title_child(cx: &App) -> Div {
+    let ty = cx.prism().tokens().typography.title3;
+    div().text_size(px(ty.size)).line_height(px(ty.line_height)).font_weight(FontWeight::SEMIBOLD)
 }
 
 pub fn mono(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().font_family(cx.theme().mono_font_family.clone()).text_xs().child(text.into())
+    let prism = cx.prism();
+    let ty = prism.tokens().typography.mono;
+    div().font_family(prism.mono_font()).text_size(px(ty.size)).line_height(px(ty.line_height)).child(text.into())
 }
 
-/// A figure with its label and a line of context.
-pub fn stat(label: &str, value: impl Into<SharedString>, hint: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
-    card(cx)
-        .gap_1()
+/// A figure with its label and a line of context; the figure takes the colour of what it means.
+pub fn stat(label: &str, value: impl Into<SharedString>, hint: impl Into<SharedString>, tone: Tone, cx: &App) -> Card {
+    stat_in("", label, value, hint, tone, cx)
+}
+
+/// A [`stat`] of one of several things on a screen (a machine): `scope` keeps its surface its own.
+pub fn stat_in(scope: &str, label: &str, value: impl Into<SharedString>, hint: impl Into<SharedString>, tone: Tone, cx: &App) -> Card {
+    let spacing = cx.prism().tokens().spacing;
+    Card::new(SharedString::from(format!("stat-{scope}-{label}")))
+        .padding(spacing.md)
+        .gap(px(spacing.xxs))
         .min_w(px(150.))
         .flex_1()
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label.to_owned()))
-        .child(
-            div()
-                .text_2xl()
-                .font_semibold()
-                .text_color(if tone == Tone::Muted { cx.theme().foreground } else { tone_color(tone, cx) })
-                .child(value.into()),
-        )
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(hint.into()))
+        .child(Text::new(label.to_owned()).role(TextRole::Footnote).tone(Ink::Secondary))
+        .child(Text::new(value).role(TextRole::Title2).tone(if tone == Tone::Muted { Ink::Primary } else { tone.ink() }))
+        .child(Text::caption(hint))
 }
 
-/// A horizontal bar for a share from 0 to 1; unknown draws an empty track and says so.
-pub fn meter(share: Option<f64>, cx: &App) -> Div {
-    let track = div().h(px(6.)).w_full().rounded_full().bg(cx.theme().muted);
-    match share {
+/// A bar for a share from 0 to 1, coloured by how full it is; unknown draws an empty track (the
+/// caller says it is unknown). Drawn from PRISM's tokens rather than its `ProgressBar`, which animates
+/// every change: live figures move a little on every snapshot, and each animation redraws the window
+/// for its whole duration, under native glass too (docs/prism-upstream.md). Its value is in its label.
+pub fn meter(id: impl Into<ElementId>, share: Option<f64>, label: Option<SharedString>, cx: &App) -> Stateful<Div> {
+    let prism = cx.prism();
+    let (c, t) = (prism.colors(), prism.tokens());
+    let height = px(t.spacing.xxs + t.geometry.stroke);
+    let track = div().relative().w_full().h(height).rounded(height / 2.).bg(c.control_pressed.hsla()).overflow_hidden();
+    let track = match share.map(|s| s.clamp(0.0, 1.0)) {
         Some(s) => {
-            let s = s.clamp(0.0, 1.0);
             let tone = if s > 0.9 {
                 Tone::Bad
             } else if s > 0.75 {
@@ -135,19 +191,23 @@ pub fn meter(share: Option<f64>, cx: &App) -> Div {
             } else {
                 Tone::Good
             };
-            track.child(div().h_full().rounded_full().bg(tone_color(tone, cx)).w(relative(s as f32)))
+            track.child(div().absolute().left_0().top_0().bottom_0().w(relative(s as f32)).rounded(height / 2.).bg(tone_color(tone, cx)))
         }
         None => track,
-    }
+    };
+    div().id(id).flex().flex_col().gap(px(prism.tokens().spacing.xxs)).when_some(label, |this, l| this.child(muted(l, cx))).child(track)
 }
 
 /// A label and a value, side by side.
 pub fn kv(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex()
-        .gap_3()
+    let prism = cx.prism();
+    let ty = prism.tokens().typography.callout;
+    h_row(cx)
         .justify_between()
-        .child(div().flex_shrink_0().text_sm().text_color(cx.theme().muted_foreground).child(label.into()))
-        .child(div().min_w_0().text_sm().text_right().truncate().child(value.into()))
+        .text_size(px(ty.size))
+        .line_height(px(ty.line_height))
+        .child(div().flex_shrink_0().text_color(prism.colors().text_secondary.hsla()).child(label.into()))
+        .child(div().min_w_0().text_right().truncate().child(value.into()))
 }
 
 fn age(at: SystemTime) -> String {
@@ -158,7 +218,7 @@ fn age(at: SystemTime) -> String {
 }
 
 /// How old a source's value is, in a word.
-pub fn freshness<T>(source: &Source<T>, max_age: Duration, cx: &App) -> Div {
+pub fn freshness<T>(source: &Source<T>, max_age: Duration, cx: &App) -> Badge {
     let (text, tone) = match (source.freshness(SystemTime::now(), max_age), source.at()) {
         (Freshness::Fresh, Some(at)) => (format!("Updated {}", age(at)), Tone::Good),
         (Freshness::Old, Some(at)) => (format!("Updated {}", age(at)), Tone::Warn),
@@ -170,95 +230,139 @@ pub fn freshness<T>(source: &Source<T>, max_age: Duration, cx: &App) -> Div {
 }
 
 /// An empty state: what is missing and what to do about it.
-pub fn empty(icon: IconName, title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
-    v_flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .py_10()
-        .px_6()
-        .child(Icon::new(icon).large().text_color(cx.theme().muted_foreground))
-        .child(div().text_base().font_semibold().child(title.into()))
-        .child(div().text_sm().text_center().max_w(px(520.)).text_color(cx.theme().muted_foreground).child(body.into()))
+pub fn empty(icon: IconName, title: impl Into<SharedString>, body: impl Into<SharedString>, _: &App) -> EmptyState {
+    EmptyState::new(icon, title).message(body)
 }
 
 /// Why a source has nothing to show.
-pub fn problem(problem: &Problem, cx: &App) -> Div {
-    let (icon, title, tone) = match problem {
-        Problem::Unsupported { .. } => (IconName::Info, "Not available with the installed FORJEN", Tone::Info),
-        Problem::Unreachable(_) => (IconName::CircleX, "FORJEN did not answer", Tone::Bad),
-        Problem::Unreadable(_) => (IconName::TriangleAlert, "The answer could not be read", Tone::Bad),
-        Problem::Refused { .. } => (IconName::CircleAlert, "FORJEN refused", Tone::Warn),
+pub fn problem(problem: &Problem, _: &App) -> Banner {
+    let (title, tone) = match problem {
+        Problem::Unsupported { .. } => ("Not available with the installed FORJEN", Tone::Info),
+        Problem::Unreachable(_) => ("FORJEN did not answer", Tone::Bad),
+        Problem::Unreadable(_) => ("The answer could not be read", Tone::Bad),
+        Problem::Refused { .. } => ("FORJEN refused", Tone::Warn),
     };
-    let color = tone_color(tone, cx);
-    h_flex()
-        .gap_3()
-        .items_start()
-        .p_3()
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(color.opacity(0.4))
-        .bg(color.opacity(0.06))
-        .child(Icon::new(icon).text_color(color))
-        .child(v_flex().gap_1().flex_1().child(div().text_sm().font_semibold().child(title)).child(muted(problem.message(), cx)))
+    Banner::new(tone.status(), title).message(problem.message())
+}
+
+/// A line while a source is read for the first time.
+pub fn reading(cx: &App) -> Div {
+    h_row(cx).child(prism_ui::prelude::Spinner::new()).child(muted("Reading…", cx))
 }
 
 /// Renders a source: its problem, a loading line, or the value through `body`.
 pub fn source<T>(source: &Source<T>, cx: &App, body: impl FnOnce(&T) -> AnyElement) -> AnyElement {
     match source {
         Source::Ready(r) => body(&r.value),
-        Source::Stale { last, problem: p } => v_flex().gap_3().child(problem(p, cx)).child(body(&last.value)).into_any_element(),
+        Source::Stale { last, problem: p } => stack(cx).child(problem(p, cx)).child(body(&last.value)).into_any_element(),
         Source::Failed(p) => problem(p, cx).into_any_element(),
-        Source::Loading => muted("Reading…", cx).into_any_element(),
+        Source::Loading => reading(cx).into_any_element(),
         Source::Idle => muted("Not read yet.", cx).into_any_element(),
     }
 }
 
 /// The heading of a screen.
 pub fn header(title: &str, subtitle: impl Into<SharedString>, cx: &App) -> Div {
-    v_flex()
-        .gap_1()
-        .child(div().text_xl().font_semibold().child(title.to_owned()))
-        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(subtitle.into()))
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(cx.prism().tokens().spacing.xxs))
+        .child(Text::title(title.to_owned()))
+        .child(Text::secondary(subtitle).role(TextRole::Callout))
 }
 
 /// A section title inside a screen.
 pub fn section(title: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_xs().font_semibold().text_color(cx.theme().muted_foreground).pt_2().child(title.into().to_uppercase())
+    let prism = cx.prism();
+    let ty = prism.tokens().typography.caption;
+    div()
+        .pt(px(prism.tokens().spacing.xs))
+        .text_size(px(ty.size))
+        .line_height(px(ty.line_height))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(prism.colors().text_tertiary.hsla())
+        .child(title.into().to_uppercase())
 }
 
 /// A line that says what is not known, never hidden.
 pub fn unknowns(list: &[String], cx: &App) -> Option<Div> {
     (!list.is_empty()).then(|| {
-        v_flex().gap_1().child(section("Not known", cx)).children(
-            list.iter().map(|u| {
-                h_flex().gap_2().child(Icon::new(IconName::Info).small().text_color(cx.theme().muted_foreground)).child(muted(u.clone(), cx))
-            }),
-        )
+        let tertiary = cx.prism().colors().text_tertiary;
+        div().flex().flex_col().gap(px(cx.prism().tokens().spacing.xxs)).child(section("Not known", cx)).children(list.iter().map(|u| {
+            h_row(cx).items_start().child(Icon::new(IconName::Info).size(14.).color(tertiary)).child(muted(u.clone(), cx).flex_1().min_w_0())
+        }))
     })
 }
 
 /// A capability the engine does not offer yet, said plainly.
-pub fn pending(title: &str, body: &str, cx: &App) -> Div {
-    h_flex()
-        .gap_3()
-        .p_3()
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_dashed()
-        .border_color(cx.theme().border)
-        .child(Icon::new(IconName::Frame).text_color(cx.theme().muted_foreground))
-        .child(v_flex().flex_1().min_w_0().gap_0p5().child(div().text_sm().font_semibold().child(title.to_owned())).child(muted(body.to_owned(), cx)))
+pub fn pending(title: &str, body: &str, _: &App) -> Banner {
+    Banner::new(Status::Neutral, title.to_owned()).message(body.to_owned())
 }
 
 /// A command a person runs at a terminal (an approval that must be theirs).
 pub fn terminal_command(command: impl Into<SharedString>, cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded(cx.theme().radius)
-        .bg(cx.theme().muted)
-        .child(Icon::new(IconName::SquareTerminal).small().text_color(cx.theme().muted_foreground))
+    let prism = cx.prism();
+    let (c, t) = (prism.colors(), prism.tokens());
+    h_row(cx)
+        .px(px(t.spacing.sm))
+        .py(px(t.spacing.xs))
+        .rounded(px(t.geometry.radius_sm))
+        .bg(c.code_background.hsla())
+        .child(Icon::new(IconName::SquareTerminal).size(14.).color(c.text_tertiary))
         .child(mono(command, cx))
+}
+
+/// Mono text in secondary ink: ids, paths, commands quoted in passing.
+pub fn mono_muted(text: impl Into<SharedString>, cx: &App) -> Div {
+    mono(text, cx).text_color(cx.prism().colors().text_secondary.hsla())
+}
+
+/// PRISM's radius for a row or a small block.
+pub fn radius(cx: &App) -> Pixels {
+    px(cx.prism().tokens().geometry.radius_sm)
+}
+
+/// The background of code, logs and quoted output.
+pub fn code_fill(cx: &App) -> Hsla {
+    cx.prism().colors().code_background.hsla()
+}
+
+/// A control with a tooltip. PRISM's buttons have none yet (docs/prism-upstream.md); GPUI Kit's tooltip,
+/// themed by PRISM, is attached around them.
+pub fn tip(id: &'static str, text: &'static str, child: impl IntoElement) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("tip-{id}")))
+        .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(text).build(window, cx))
+        .child(child)
+}
+
+/// A column of blocks at PRISM's standard gap.
+pub fn stack(cx: &App) -> Div {
+    div().flex().flex_col().gap(px(cx.prism().tokens().spacing.md))
+}
+
+/// A row of inline items at PRISM's small gap, centred.
+pub fn h_row(cx: &App) -> Div {
+    div().flex().flex_row().items_center().gap(px(cx.prism().tokens().spacing.xs))
+}
+
+/// The body of a screen: its padding and the space between its blocks, from PRISM's density.
+pub fn screen(cx: &App) -> Div {
+    let s = cx.prism().tokens().spacing;
+    div().flex().flex_col().gap(px(s.xl)).p(px(s.xxl))
+}
+
+/// What a hover over a row lights it with.
+pub fn hover_fill(cx: &App) -> Hsla {
+    cx.prism().colors().hover_layer.hsla()
+}
+
+/// The background of a row that is selected.
+pub fn selected_fill(cx: &App) -> Hsla {
+    cx.prism().colors().selection.hsla()
+}
+
+/// Lines that separate.
+pub fn separator_color(cx: &App) -> Hsla {
+    cx.prism().colors().separator.hsla()
 }

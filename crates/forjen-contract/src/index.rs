@@ -36,8 +36,10 @@ pub struct FeatureList {
 /// - `lab-propose-expect`: `lab propose NUMBER --expect OPPORTUNITY` drafts only the opportunity shown,
 ///   and `--pack` must name the pack of the last list;
 /// - `organizational-harness`: the `harness`, `harness-discovery` and `harness-report` documents, `id`,
-///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`.
-pub const FEATURES: &[&str] = &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness"];
+///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`;
+/// - `lab-export-repo`: `lab export --repo NAME` (repeatable) exports only the sessions of those repositories.
+pub const FEATURES: &[&str] =
+    &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness", "lab-export-repo"];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
