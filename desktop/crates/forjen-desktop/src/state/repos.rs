@@ -6,8 +6,9 @@ use std::time::SystemTime;
 
 use forjen_contract::mutation::MutationReport;
 use forjen_desktop_core::exec::CancelToken;
+use forjen_desktop_core::gateway::Capabilities;
 use forjen_desktop_core::gateway::Shared;
-use forjen_desktop_core::model::{ApprovalState, CheckReport, VerifyReport};
+use forjen_desktop_core::model::{ApprovalState, CheckReport, PipelineMap, VelocityReport, VerifyReport};
 use forjen_desktop_core::request::AdoptionMode;
 use forjen_desktop_core::source::{Problem, Source};
 use gpui_kit::Context;
@@ -24,6 +25,10 @@ pub struct Repo {
     pub plan: Source<(AdoptionMode, String)>,
     pub verdict: Source<VerifyReport>,
     pub mutation: Source<MutationReport>,
+    /// Delivery measured from its history (`velocity-report`, 0.6.0).
+    pub velocity: Source<VelocityReport>,
+    /// What its CI/CD declares (`pipeline-map`, 0.6.0).
+    pub pipelines: Source<PipelineMap>,
 }
 
 #[derive(Default)]
@@ -75,6 +80,19 @@ impl Repos {
         self.read(path, "check", reader, cx, |r| &mut r.check, |c, p, k| c.check(p, false, k));
         self.read(path, "lint", reader, cx, |r| &mut r.lint, |c, p, k| c.verify_static(p, k));
         self.read(path, "approval", reader, cx, |r| &mut r.approval, |c, p, k| c.approval(p, k));
+    }
+
+    /// Delivery over the last `days`, from the repository's history. Nothing is asked before FORJEN said
+    /// what it offers.
+    pub fn refresh_velocity(&mut self, path: &Path, caps: Option<Capabilities>, days: u32, reader: &mut Reader, cx: &mut Context<Hub>) {
+        let Some(caps) = caps else { return };
+        self.read(path, "velocity", reader, cx, |r| &mut r.velocity, move |c, p, k| c.lab().velocity(&caps, p, days, k));
+    }
+
+    /// The repository's pipelines, read from its files; nothing runs.
+    pub fn refresh_pipelines(&mut self, path: &Path, caps: Option<Capabilities>, reader: &mut Reader, cx: &mut Context<Hub>) {
+        let Some(caps) = caps else { return };
+        self.read(path, "pipelines", reader, cx, |r| &mut r.pipelines, move |c, p, k| c.lab().pipelines(&caps, p, k));
     }
 
     /// What `forjen init` would write, without writing it.

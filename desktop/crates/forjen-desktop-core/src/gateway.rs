@@ -13,7 +13,7 @@ use crate::model::lab::{ExperimentResult, FleetReport, LabReport, Opportunities,
 use crate::model::run::{Explanation, LogRecord, RunDetail, RunList};
 use crate::model::snapshot::Snapshot;
 use crate::model::snapshot::{DoctorCheck, DoctorReport, Reservations};
-use crate::model::{ApprovalState, CheckReport, VerifyReport};
+use crate::model::{ApprovalState, CheckReport, FlowReport, PipelineMap, VelocityReport, VerifyReport};
 use crate::request::{AdoptionMode, Machine, Request, RunFilter};
 use crate::source::Problem;
 
@@ -163,7 +163,7 @@ pub struct Capabilities {
 }
 
 /// The newest FORJEN this desktop was built against, and what it calls it.
-pub const BUILT_FOR: &str = "0.4.1";
+pub const BUILT_FOR: &str = "0.7.1";
 
 impl Capabilities {
     pub fn has(&self, schema: &str) -> bool {
@@ -193,7 +193,11 @@ impl Capabilities {
         if self.has(schema) {
             Ok(())
         } else {
-            let since = if matches!(schema, "pack-catalog" | "pack-history" | "doctor-report") { "0.4.1" } else { "0.4.0" };
+            let since = match schema {
+                "pack-catalog" | "pack-history" | "doctor-report" => "0.4.1",
+                "flow-report" | "velocity-report" | "pipeline-map" => "0.6.0",
+                _ => "0.4.0",
+            };
             Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })
         }
     }
@@ -485,6 +489,24 @@ impl<G: Gateway> Lab<'_, G> {
     pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
         caps.require("fleet-report")?;
         self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1], "fleet-report", cancel)
+    }
+
+    /// How verification is spent on this machine, from a plan to an integrated change (0.6.0).
+    pub fn flow(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<FlowReport, Problem> {
+        caps.require("flow-report")?;
+        self.client.get(Request::LabFlow { since_days }, &[0], "flow-report", cancel)
+    }
+
+    /// Delivery measured from a repository's history: a measure without evidence is absent, with why.
+    pub fn velocity(&self, caps: &Capabilities, repo: &Path, since_days: u32, cancel: &CancelToken) -> Result<VelocityReport, Problem> {
+        caps.require("velocity-report")?;
+        self.client.get(Request::LabVelocity { repo: repo.into(), since_days }, &[0], "velocity-report", cancel)
+    }
+
+    /// What a repository's CI/CD declares, read without running anything.
+    pub fn pipelines(&self, caps: &Capabilities, repo: &Path, cancel: &CancelToken) -> Result<PipelineMap, Problem> {
+        caps.require("pipeline-map")?;
+        self.client.get(Request::PipelineDiscover { repo: repo.into() }, &[0], "pipeline-map", cancel)
     }
 }
 

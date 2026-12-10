@@ -5,9 +5,11 @@
 //! - [`model`] holds what the screens show; [`source`] how old it is and why it may be missing.
 //! - [`ops`] plans operations for confirmation; [`audit`] records what a person confirmed.
 //! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
+//! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
 
 pub mod audit;
 pub mod cadence;
+pub mod delivery;
 pub mod doc;
 pub mod exec;
 pub mod fmt;

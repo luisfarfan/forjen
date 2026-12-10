@@ -15,13 +15,16 @@ pub enum Module {
     Agents,
     Skills,
     Governance,
+    Pipelines,
     Performance,
     Evolution,
+    Flow,
+    Delivery,
     Settings,
 }
 
 impl Module {
-    pub const ALL: [Module; 11] = [
+    pub const ALL: [Module; 14] = [
         Module::Overview,
         Module::Projects,
         Module::Executions,
@@ -30,8 +33,11 @@ impl Module {
         Module::Agents,
         Module::Skills,
         Module::Governance,
+        Module::Pipelines,
         Module::Performance,
         Module::Evolution,
+        Module::Flow,
+        Module::Delivery,
         Module::Settings,
     ];
 
@@ -45,6 +51,9 @@ impl Module {
             Module::Agents => "Agents",
             Module::Skills => "Skills",
             Module::Governance => "Governance",
+            Module::Pipelines => "Pipelines",
+            Module::Flow => "Verification Flow",
+            Module::Delivery => "Delivery",
             Module::Performance => "Performance Lab",
             Module::Evolution => "Skill Evolution",
             Module::Settings => "Settings",
@@ -61,22 +70,31 @@ impl Module {
             Module::Agents => IconName::Bot,
             Module::Skills => IconName::BookOpen,
             Module::Governance => IconName::Building2,
+            Module::Pipelines => IconName::GalleryVerticalEnd,
+            Module::Flow => IconName::Map,
+            Module::Delivery => IconName::Calendar,
             Module::Performance => IconName::Network,
             Module::Evolution => IconName::RefreshCw,
             Module::Settings => IconName::Settings,
         }
     }
 
-    /// Which FORJEN offers it: the improvement lab's screens need 0.4.0's documents.
-    pub fn needs_lab(self) -> bool {
-        matches!(self, Module::Performance | Module::Evolution)
+    /// The document a screen is drawn from when not every FORJEN offers it, and the version that does.
+    pub fn needs(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Module::Performance | Module::Evolution => Some(("lab-report", "0.4")),
+            Module::Flow => Some(("flow-report", "0.6")),
+            Module::Delivery => Some(("velocity-report", "0.6")),
+            Module::Pipelines => Some(("pipeline-map", "0.6")),
+            _ => None,
+        }
     }
 
     pub fn group(self) -> &'static str {
         match self {
             Module::Overview | Module::Projects | Module::Executions | Module::Machines => "Operate",
-            Module::Quality | Module::Agents | Module::Skills | Module::Governance => "Understand",
-            Module::Performance | Module::Evolution => "Improve",
+            Module::Quality | Module::Agents | Module::Skills | Module::Governance | Module::Pipelines => "Understand",
+            Module::Performance | Module::Evolution | Module::Flow | Module::Delivery => "Improve",
             Module::Settings => "",
         }
     }

@@ -1,0 +1,183 @@
+//! Projections for Flow, Delivery and Pipelines, from `flow-report`, `velocity-report` and
+//! `pipeline-map` (FORJEN 0.6.0). Nothing is computed that FORJEN did not: the documents are ordered,
+//! cut and worded. The planner's gates are kept apart from the runs the engine supervised and the runs CI
+//! reported (FORJEN never adds them: they may be the same executions); a measure FORJEN left absent stays
+//! absent, with its reason, never 0; a repeat is proven only when FORJEN says it was measured.
+
+use forjen_contract::flow::{ChangeTrace, FlowReport, FlowTotals, Link, Measure, Verification};
+use forjen_contract::pipeline::{RepoPipelines, StepKind};
+
+/// The planner's gates (REIN, shipped or local): the executions the flow's totals count.
+pub fn planned(v: &Verification) -> bool {
+    v.source.starts_with("rein")
+}
+
+/// The costliest verifications, most seconds first: the planner's gates, or (`planner` false) the runs
+/// counted apart (engine, CI).
+pub fn costliest(report: &FlowReport, planner: bool, n: usize) -> Vec<&Verification> {
+    let mut list: Vec<&Verification> = report.verifications.iter().filter(|v| planned(v) == planner).collect();
+    list.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    list.truncate(n);
+    list
+}
+
+/// The share of the planner's verification time spent proving again what was proven; unknown when
+/// nothing ran.
+pub fn repeated_share(t: &FlowTotals) -> Option<f64> {
+    (t.seconds > 0.0).then(|| t.repeated_seconds / t.seconds)
+}
+
+/// How a repeat is known, in words, and whether it is proven (the records name the same code).
+pub fn repeat_basis(basis: &str) -> (&'static str, bool) {
+    match basis {
+        "same-code" => ("same code, measured", true),
+        "no-task-between" => ("likely the same code, not proven", false),
+        _ => ("basis unknown", false),
+    }
+}
+
+/// How much of a change's chain (organization → … → production) is joined by identifiers.
+#[derive(Debug, PartialEq)]
+pub struct Chain<'a> {
+    pub known: usize,
+    pub total: usize,
+    /// The first link that is not known, with FORJEN's reason.
+    pub gap: Option<&'a Link>,
+}
+
+pub fn chain(c: &ChangeTrace) -> Chain<'_> {
+    let known = c.links.iter().filter(|l| l.state == "known").count();
+    Chain { known, total: c.links.len(), gap: c.links.iter().find(|l| l.state != "known") }
+}
+
+/// The changes that spent most on gates first.
+pub fn changes_by_cost(report: &FlowReport) -> Vec<&ChangeTrace> {
+    let mut list: Vec<&ChangeTrace> = report.changes.iter().collect();
+    list.sort_by(|a, b| b.gate_seconds.total_cmp(&a.gate_seconds));
+    list
+}
+
+/// A measure's name for people. One FORJEN adds later is shown by its own name.
+pub fn measure_title(name: &str) -> String {
+    let known = match name {
+        "lead-time" => "Lead time",
+        "throughput" => "Throughput",
+        "deployment-frequency" => "Deployment frequency",
+        "change-failure-rate" => "Change failure rate",
+        "recovery-time" => "Recovery time",
+        "verification-minutes-per-change" => "Verification per change",
+        "tokens-per-change" => "Tokens per change",
+        other => return other.replace('-', " "),
+    };
+    known.to_owned()
+}
+
+/// A number as FORJEN rounded it, without a trailing `.0`.
+pub fn number(value: f64) -> String {
+    let text = format!("{value:.1}");
+    text.strip_suffix(".0").map(str::to_owned).unwrap_or(text)
+}
+
+/// A measure's figure with its unit; `None` when FORJEN left it absent (shown as absent, never 0).
+pub fn figure(m: &Measure) -> Option<String> {
+    m.value.filter(|v| v.is_finite()).map(|v| format!("{} {}", number(v), m.unit))
+}
+
+/// Its quantiles, when it has them.
+pub fn spread(m: &Measure) -> Option<String> {
+    match (m.p50, m.p90) {
+        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {}", number(p50), number(p90))),
+        _ => None,
+    }
+}
+
+/// The steps of a repository's pipelines by what they do, most first, then by kind.
+pub fn step_kinds(repo: &RepoPipelines) -> Vec<(StepKind, u32)> {
+    let mut counts = std::collections::BTreeMap::<StepKind, u32>::new();
+    for step in repo.pipelines.iter().flat_map(|p| &p.jobs).flat_map(|j| &j.steps) {
+        *counts.entry(step.kind).or_default() += 1;
+    }
+    let mut list: Vec<(StepKind, u32)> = counts.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forjen_contract::flow::Repeat;
+    use forjen_contract::pipeline::{Job, Pipeline, Step};
+
+    fn verification(source: &str, seconds: f64) -> Verification {
+        Verification { repo: "api".into(), source: source.into(), seconds, ..Default::default() }
+    }
+
+    #[test]
+    fn the_planners_gates_are_ranked_apart_from_runs_counted_elsewhere() {
+        let report = FlowReport {
+            verifications: vec![
+                verification("rein-ship", 10.0),
+                verification("engine", 900.0),
+                verification("rein-local", 30.0),
+                verification("ci", 50.0),
+            ],
+            ..Default::default()
+        };
+        let planner: Vec<f64> = costliest(&report, true, 5).iter().map(|v| v.seconds).collect();
+        assert_eq!(planner, [30.0, 10.0], "an engine run, however long, is not a gate");
+        let apart: Vec<&str> = costliest(&report, false, 1).iter().map(|v| v.source.as_str()).collect();
+        assert_eq!(apart, ["engine"]);
+    }
+
+    #[test]
+    fn a_repeat_is_proven_only_when_measured() {
+        assert!(repeat_basis("same-code").1);
+        assert!(!repeat_basis("no-task-between").1);
+        assert!(!repeat_basis("later-basis").1);
+        let r = Repeat { basis: "no-task-between".into(), ..Default::default() };
+        assert_eq!(repeat_basis(&r.basis).0, "likely the same code, not proven");
+    }
+
+    #[test]
+    fn nothing_ran_is_unknown_not_zero() {
+        assert_eq!(repeated_share(&FlowTotals::default()), None);
+        let t = FlowTotals { seconds: 200.0, repeated_seconds: 50.0, ..Default::default() };
+        assert_eq!(repeated_share(&t), Some(0.25));
+    }
+
+    #[test]
+    fn a_chain_says_where_it_stops_being_known() {
+        let link = |step: &str, state: &str| Link { step: step.into(), state: state.into(), detail: format!("{step} detail") };
+        let c = ChangeTrace {
+            links: vec![link("plan", "known"), link("commit", "known"), link("integration", "unknown"), link("ci", "unknown")],
+            ..Default::default()
+        };
+        let chain = chain(&c);
+        assert_eq!((chain.known, chain.total), (2, 4));
+        assert_eq!(chain.gap.map(|l| l.step.as_str()), Some("integration"));
+    }
+
+    #[test]
+    fn an_absent_measure_has_no_figure() {
+        let absent = Measure { name: "recovery-time".into(), unit: "hours".into(), basis: "no revert".into(), ..Default::default() };
+        assert_eq!(figure(&absent), None);
+        assert_eq!(spread(&absent), None);
+        let zero = Measure { value: Some(0.0), unit: "percent".into(), ..Default::default() };
+        assert_eq!(figure(&zero).as_deref(), Some("0 percent"), "a measured zero is a figure");
+        let lead = Measure { value: Some(15.3), p50: Some(10.2), p90: Some(31.7), unit: "hours".into(), ..Default::default() };
+        assert_eq!(figure(&lead).as_deref(), Some("15.3 hours"));
+        assert_eq!(spread(&lead).as_deref(), Some("p50 10.2 · p90 31.7"));
+        assert_eq!(measure_title("lead-time"), "Lead time");
+        assert_eq!(measure_title("queue-depth"), "queue depth");
+    }
+
+    #[test]
+    fn steps_are_counted_by_what_they_do() {
+        let step = |kind| Step { kind, ..Default::default() };
+        let job =
+            Job { id: "verify".into(), steps: vec![step(StepKind::Checkout), step(StepKind::Test), step(StepKind::Test)], ..Default::default() };
+        let pipeline = Pipeline { jobs: vec![job], ..Default::default() };
+        let repo = RepoPipelines { pipelines: vec![pipeline], ..Default::default() };
+        assert_eq!(step_kinds(&repo), [(StepKind::Test, 2), (StepKind::Checkout, 1)]);
+    }
+}

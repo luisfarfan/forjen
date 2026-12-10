@@ -166,13 +166,15 @@ impl Shell {
     }
 
     fn sidebar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let lab = hub.caps.value().is_some_and(|c| c.lab());
         let item = |module: Module| {
             let item = SidebarItem::new(SharedString::from(format!("nav-{module:?}")), module.title(), module.icon())
                 .selected(hub.module == module)
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(module)), cx));
             // A screen the installed FORJEN cannot feed says from which version it can.
-            if module.needs_lab() && !lab { item.badge("0.4") } else { item }
+            match module.needs() {
+                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => item.badge(since),
+                _ => item,
+            }
         };
         let sections = ["Operate", "Understand", "Improve"]
             .map(|group| SidebarSection::new(group).items(Module::ALL.iter().filter(|m| m.group() == group).map(|m| item(*m))));
@@ -278,6 +280,9 @@ impl Shell {
             Module::Governance => views::lab::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
+            Module::Flow => views::flow::render(&self.hub, hub, cx).into_any_element(),
+            Module::Delivery => views::delivery::render(&self.hub, hub, cx).into_any_element(),
+            Module::Pipelines => views::pipelines::render(&self.hub, hub, cx).into_any_element(),
             Module::Settings => self.settings.clone().into_any_element(),
         }
     }

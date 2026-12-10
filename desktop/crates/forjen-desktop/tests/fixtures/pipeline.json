@@ -1,0 +1,236 @@
+{
+  "schema": 1,
+  "forjen": "0.7.1",
+  "repos": [
+    {
+      "repo": "demo-api",
+      "id": "git:07e04e9566ea2bda873c7ecd5d121f5270330b3a",
+      "remote": "",
+      "systems": [
+        "github-actions"
+      ],
+      "pipelines": [
+        {
+          "system": "github-actions",
+          "file": ".github/workflows/ci.yml",
+          "name": "CI",
+          "triggers": [
+            {
+              "event": "pull_request",
+              "filters": []
+            },
+            {
+              "event": "push",
+              "filters": [
+                "branches: main"
+              ]
+            }
+          ],
+          "reusable": false,
+          "concurrency": "ci-${{ github.ref }}",
+          "cancel_in_progress": true,
+          "stages": [],
+          "jobs": [
+            {
+              "id": "deploy",
+              "name": "",
+              "stage": "",
+              "needs": [
+                "test"
+              ],
+              "runner": [
+                "ubuntu-latest"
+              ],
+              "condition": "",
+              "matrix": [],
+              "matrix_size": null,
+              "environment": "production",
+              "services": [],
+              "timeout_minutes": null,
+              "continue_on_error": false,
+              "calls": null,
+              "caches": [],
+              "steps": [
+                {
+                  "name": "",
+                  "uses": {
+                    "target": "./.github/actions/ship",
+                    "kind": "local-action",
+                    "pinned": "",
+                    "resolved": ""
+                  },
+                  "run": "",
+                  "kind": "other",
+                  "resolves": [],
+                  "continue_on_error": false,
+                  "condition": ""
+                },
+                {
+                  "name": "",
+                  "uses": null,
+                  "run": "./scripts/deploy.sh",
+                  "kind": "deploy",
+                  "resolves": [
+                    "script:scripts/deploy.sh"
+                  ],
+                  "continue_on_error": false,
+                  "condition": ""
+                }
+              ],
+              "kinds": [
+                "deploy",
+                "other"
+              ],
+              "deploys": true
+            },
+            {
+              "id": "lint",
+              "name": "",
+              "stage": "",
+              "needs": [],
+              "runner": [
+                "ubuntu-latest"
+              ],
+              "condition": "",
+              "matrix": [],
+              "matrix_size": null,
+              "environment": "",
+              "services": [],
+              "timeout_minutes": null,
+              "continue_on_error": false,
+              "calls": null,
+              "caches": [],
+              "steps": [
+                {
+                  "name": "",
+                  "uses": {
+                    "target": "actions/checkout@v4",
+                    "kind": "remote-action",
+                    "pinned": "tag",
+                    "resolved": "by-name"
+                  },
+                  "run": "",
+                  "kind": "checkout",
+                  "resolves": [],
+                  "continue_on_error": false,
+                  "condition": ""
+                },
+                {
+                  "name": "",
+                  "uses": null,
+                  "run": "make lint",
+                  "kind": "lint",
+                  "resolves": [
+                    "make:lint"
+                  ],
+                  "continue_on_error": false,
+                  "condition": ""
+                }
+              ],
+              "kinds": [
+                "checkout",
+                "lint"
+              ],
+              "deploys": false
+            },
+            {
+              "id": "test",
+              "name": "",
+              "stage": "",
+              "needs": [
+                "lint"
+              ],
+              "runner": [
+                "ubuntu-latest"
+              ],
+              "condition": "",
+              "matrix": [],
+              "matrix_size": null,
+              "environment": "",
+              "services": [],
+              "timeout_minutes": 20.0,
+              "continue_on_error": false,
+              "calls": null,
+              "caches": [],
+              "steps": [
+                {
+                  "name": "",
+                  "uses": {
+                    "target": "actions/checkout@v4",
+                    "kind": "remote-action",
+                    "pinned": "tag",
+                    "resolved": "by-name"
+                  },
+                  "run": "",
+                  "kind": "checkout",
+                  "resolves": [],
+                  "continue_on_error": false,
+                  "condition": ""
+                },
+                {
+                  "name": "",
+                  "uses": null,
+                  "run": "make test",
+                  "kind": "test",
+                  "resolves": [
+                    "make:test"
+                  ],
+                  "continue_on_error": false,
+                  "condition": ""
+                }
+              ],
+              "kinds": [
+                "checkout",
+                "test"
+              ],
+              "deploys": false
+            }
+          ],
+          "depth": 3
+        }
+      ],
+      "actions": [],
+      "tasks": [
+        {
+          "runner": "make",
+          "name": "lint",
+          "file": "Makefile",
+          "run": "echo lint",
+          "depends": [],
+          "kind": "lint",
+          "resolves": []
+        },
+        {
+          "runner": "make",
+          "name": "test",
+          "file": "Makefile",
+          "run": "echo test",
+          "depends": [],
+          "kind": "test",
+          "resolves": []
+        }
+      ],
+      "unknowns": [
+        {
+          "what": "./.github/actions/ship",
+          "file": "",
+          "reason": "a local reference to a file that is not in the repository"
+        },
+        {
+          "what": "scripts/deploy.sh",
+          "file": ".github/workflows/ci.yml",
+          "reason": "no such file in the repository (it may be created by an earlier step, or live in another directory)"
+        }
+      ],
+      "summary": {
+        "pipelines": 1,
+        "jobs": 3,
+        "steps": 6,
+        "verifying_jobs": 2,
+        "deploying_jobs": 1,
+        "resolved": 2,
+        "unknown": 2
+      }
+    }
+  ]
+}

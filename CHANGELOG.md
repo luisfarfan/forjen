@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+### Added
+
+- **FORJEN Desktop 0.2.0** (`desktop/`, released apart on `desktop-v0.2.0`): three screens on the 0.6.0
+  documents. *Verification Flow* (`lab flow`): where the planner's gates go, with why each ran; the runs
+  the engine supervised and CI reported counted apart and never added; proofs made again, "measured" only
+  where FORJEN says so; each change traced link by link to the first that is not known. *Delivery* (`lab
+  velocity`, per project): lead time, throughput, releases, change failure and recovery, verification and
+  tokens per change, each with its basis; a measure FORJEN could not take is shown absent with its reason,
+  never 0. *Pipelines* (`pipeline discover`, per project): pipelines, triggers, jobs and their order, steps
+  by what they do, and every reference not resolved. A FORJEN before 0.6.0 is told, not guessed around.
+
 ## [0.7.2] - 2026-12-09
 
 Fixes to the life cycle of packs and of the binary, fleet commands about ten times faster, and the REIN

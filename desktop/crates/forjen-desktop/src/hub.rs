@@ -179,7 +179,7 @@ impl Hub {
         self.ensure_history(&Machine::Local, false, cx);
         match self.module {
             Module::Executions => self.ensure_history(&self.selected_machine.clone(), true, cx),
-            Module::Agents | Module::Skills | Module::Performance | Module::Evolution | Module::Governance => {
+            Module::Agents | Module::Skills | Module::Performance | Module::Evolution | Module::Governance | Module::Flow => {
                 for doc in docs_of(self.module) {
                     self.refresh_lab(doc, cx);
                 }
@@ -191,6 +191,7 @@ impl Hub {
                 }
             }
             Module::Machines => self.refresh_reservations(cx),
+            Module::Delivery | Module::Pipelines => refresh_repo_doc(self, true, cx),
             Module::Overview => {}
         }
     }
@@ -366,6 +367,10 @@ impl Hub {
         match self.module {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
             Module::Overview | Module::Projects | Module::Quality => return self.ensure_history(&Machine::Local, false, cx),
+            Module::Delivery | Module::Pipelines => {
+                self.ensure_history(&Machine::Local, false, cx);
+                return refresh_repo_doc(self, false, cx);
+            }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
             Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),
@@ -426,6 +431,19 @@ impl Hub {
     }
 }
 
+/// What Delivery or Pipelines shows of the project open: read when it was never read, or `again`. A
+/// function of the hub rather than a method: the repository's documents are owned by `Repos`.
+pub fn refresh_repo_doc(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
+    let Some(path) = hub.selected_project.clone() else { return };
+    let caps = hub.caps.value().cloned();
+    let read = hub.repos.get(&path).map_or((false, false), |r| (r.velocity.value().is_some(), r.pipelines.value().is_some()));
+    match hub.module {
+        Module::Delivery if again || !read.0 => hub.repos.refresh_velocity(&path, caps, hub.settings.lab_days, &mut hub.reader, cx),
+        Module::Pipelines if again || !read.1 => hub.repos.refresh_pipelines(&path, caps, &mut hub.reader, cx),
+        _ => {}
+    }
+}
+
 /// The lab's documents a screen shows.
 pub fn docs_of(module: Module) -> Vec<LabDoc> {
     match module {
@@ -434,6 +452,7 @@ pub fn docs_of(module: Module) -> Vec<LabDoc> {
         Module::Performance => vec![LabDoc::Perf, LabDoc::Report],
         Module::Evolution => vec![LabDoc::Proposals, LabDoc::Opportunities],
         Module::Governance => vec![LabDoc::Fleet, LabDoc::Packs],
+        Module::Flow => vec![LabDoc::Flow],
         _ => vec![],
     }
 }

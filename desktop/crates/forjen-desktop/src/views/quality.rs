@@ -17,7 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{Button, IconName};
 
-use crate::actions::OpenProject;
+use crate::actions::{Module, OpenProject};
 use crate::hub::{Hub, Repo};
 use crate::ui::{self, Tone};
 
@@ -25,7 +25,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header =
         ui::header("Code Quality", "Debt over the limits, hotspots, the static verdict of the working tree, the gate and mutation testing.", cx);
     let Some(path) = hub.selected_project.clone() else {
-        return choose_project(hub, header, cx);
+        return choose_project(hub, header, Module::Quality, "q", cx);
     };
     let empty = Repo::default();
     let repo = hub.repos.get(&path).unwrap_or(&empty);
@@ -59,28 +59,29 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(trend(hub, &path, cx))
 }
 
-/// Quality is read per project: the projects to choose from when none is.
-fn choose_project(hub: &Hub, header: impl IntoElement, cx: &App) -> Div {
+/// A screen read per project (Quality, Delivery, Pipelines): the projects to choose from when none is.
+/// `prefix` keeps each screen's buttons apart.
+pub fn choose_project(hub: &Hub, header: impl IntoElement, module: Module, prefix: &str, cx: &App) -> Div {
     let projects = hub.projects();
     let choices = projects.into_iter().filter_map(|p| p.root().cloned()).take(12).map(|root| {
         let action = OpenProject(root.display().to_string());
         Button::new(
-            SharedString::from(format!("q-{}", root.display())),
+            SharedString::from(format!("{prefix}-{}", root.display())),
             root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         )
         .small()
         .outline()
         .on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(action.clone()), cx);
-            window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Quality)), cx);
+            window.dispatch_action(Box::new(crate::actions::Navigate(module)), cx);
         })
     });
     ui::screen(cx)
         .child(header)
         .child(ui::empty(
-            IconName::ChartPie,
+            module.icon(),
             "Choose a project",
-            "Quality is read per project. Pick one discovered from the history, or add one in Projects.",
+            format!("{} is read per project. Pick one discovered from the history, or add one in Projects.", module.title()),
             cx,
         ))
         .child(h_flex().gap_2().flex_wrap().children(choices))

@@ -218,6 +218,65 @@ fn the_lab_documents_parse_as_forjen_writes_them() {
     assert!(f.client.resources(&cancel).unwrap().is_empty(), "nothing registered in a fresh queue");
 }
 
+/// A repository with one merge on `main` and a workflow: what Delivery and Pipelines read.
+fn demo_repository() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(repo.path())
+            .args(["-c", "user.name=demo", "-c", "user.email=demo@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    std::fs::create_dir_all(repo.path().join(".github/workflows")).unwrap();
+    std::fs::write(
+        repo.path().join(".github/workflows/ci.yml"),
+        "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
+    )
+    .unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "init"]);
+    git(&["checkout", "-qb", "feature"]);
+    std::fs::write(repo.path().join("a"), "a").unwrap();
+    git(&["add", "a"]);
+    git(&["commit", "-qm", "feature"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--no-ff", "feature", "-m", "merge feature"]);
+    repo
+}
+
+/// Flow, Delivery and Pipelines (FORJEN 0.6.0), with a `FORJEN_HOME` and a queue of their own.
+#[test]
+fn flow_velocity_and_pipelines_parse_as_forjen_writes_them() {
+    let Some(f) = fixture() else { return };
+    let cancel = CancelToken::new();
+    let caps = f.client.capabilities(&cancel).unwrap();
+    if !caps.has("flow-report") {
+        assert!(version(&caps) < (0, 6, 0), "0.6.0 offers the flow report");
+        assert!(matches!(f.client.lab().flow(&caps, 7, &cancel), Err(forjen_desktop_core::source::Problem::Unsupported { .. })));
+        return;
+    }
+    let flow = f.client.lab().flow(&caps, 7, &cancel).unwrap();
+    assert!(flow.since <= flow.until);
+    assert_eq!(flow.totals.executions, 0, "a fresh FORJEN_HOME has no gate: {:?}", flow.totals);
+    assert!(!flow.unknowns.is_empty(), "and says why nothing is known");
+
+    let repo = demo_repository();
+    let velocity = f.client.lab().velocity(&caps, repo.path(), 7, &cancel).unwrap();
+    assert_eq!(velocity.branch, "main");
+    let measure = |name: &str| velocity.measures.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("{name} listed"));
+    assert!(measure("lead-time").value.is_some(), "a merge landed: its lead time is measured");
+    let tokens = measure("tokens-per-change");
+    assert!(tokens.value.is_none() && !tokens.basis.is_empty(), "no session: absent with its reason, never 0: {tokens:?}");
+
+    let map = f.client.lab().pipelines(&caps, repo.path(), &cancel).unwrap();
+    let summary = &map.repos.first().expect("the repository").summary;
+    assert_eq!((summary.pipelines, summary.jobs, summary.verifying_jobs), (1, 1, 1), "{summary:?}");
+}
+
 #[test]
 fn the_doctor_reads_as_checks_whatever_the_version() {
     let Some(f) = fixture() else { return };

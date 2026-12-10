@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use forjen_desktop_core::gateway::Capabilities;
+use forjen_desktop_core::model::FlowReport;
 use forjen_desktop_core::model::lab::{
     ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal,
 };
@@ -26,6 +27,8 @@ pub enum LabDoc {
     Fleet,
     Opportunities,
     Packs,
+    /// How verification is spent on this machine (`flow-report`, 0.6.0).
+    Flow,
 }
 
 /// What a lab document is read for: what FORJEN offers, the period, the fleet manifest, the pack.
@@ -45,6 +48,7 @@ pub struct Lab {
     pub lint: Source<PackLint>,
     pub opportunities: Source<Opportunities>,
     pub packs: Source<PackCatalog>,
+    pub flow: Source<FlowReport>,
     /// The versions kept of each pack, read when the pack is opened.
     pub pack_history: BTreeMap<String, Source<PackHistory>>,
     /// What `fleet apply` would do (its dry run), before the person confirms it.
@@ -68,6 +72,7 @@ impl Lab {
             LabDoc::Fleet => self.fleet.value().is_some(),
             LabDoc::Opportunities => self.opportunities.value().is_some(),
             LabDoc::Packs => self.packs.value().is_some(),
+            LabDoc::Flow => self.flow.value().is_some(),
         }
     }
 
@@ -123,6 +128,11 @@ impl Lab {
                         hub.lab.want_opportunities = matches!(hub.lab.opportunities, Source::Idle);
                     },
                 );
+            }
+            LabDoc::Flow => {
+                self.flow.begin();
+                let key = format!("flow:{days}");
+                reader.fetch_latest("flow", key, cx, move |c, k| c.lab().flow(&caps, days, k), move |hub, r| hub.lab.flow.settle(r, now()));
             }
             LabDoc::Fleet => self.refresh_fleet(caps, manifest, reader, cx),
         }

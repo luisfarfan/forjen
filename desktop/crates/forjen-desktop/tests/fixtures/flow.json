@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "forjen": "0.7.1",
+  "since": 1794283446.0,
+  "until": 1796875446.0,
+  "sources": [
+    {"source": "engine", "records": 40, "duplicates": 0},
+    {"source": "rein-local", "records": 12, "duplicates": 3},
+    {"source": "rein-ship", "records": 9}
+  ],
+  "verifications": [
+    {"repo": "demo-api", "slot": "test", "tier": "full", "source": "rein-ship", "executions": 6, "cached": 2, "failed": 1, "seconds": 540.0, "p50": 80.0, "p95": 140.0,
+     "reasons": [{"reason": "full-gate", "executions": 4, "seconds": 380.0}, {"reason": "full-again-after-green", "executions": 2, "seconds": 160.0}]},
+    {"repo": "demo-api", "slot": "lint", "tier": "task", "source": "rein-local", "executions": 9, "cached": 3, "failed": 0, "seconds": 45.0, "p50": 5.0, "p95": 7.0,
+     "reasons": [{"reason": "task-gate", "executions": 9, "seconds": 45.0}]},
+    {"repo": "demo-api", "slot": "", "tier": "demo-api test", "source": "engine", "executions": 40, "cached": 0, "failed": 4, "seconds": 3600.0, "p50": 80.0, "p95": 150.0,
+     "reasons": [{"reason": "supervised", "executions": 40, "seconds": 3600.0}]}
+  ],
+  "repeats": [
+    {"basis": "same-code", "repo": "demo-api", "change": "add-search", "slot": "test", "executions": 2, "seconds": 160.0, "next_step": "reuse the pass: the commit, the tree, the policy and the environment are the same"},
+    {"basis": "no-task-between", "repo": "demo-api", "slot": "lint", "executions": 1, "seconds": 5.0, "next_step": "the planner records the commit and tree of each gate, so the repeat can be proven and skipped"}
+  ],
+  "changes": [
+    {"change": "add-search", "run": "run_0001", "root": "/work/demo-api", "phase": "done", "repos": ["demo-api"],
+     "tasks": [{"id": "t1", "repo": "demo-api", "agent": "claude", "status": "done", "attempts": 1, "gates": 3, "red_gates": 1, "gate_seconds": 300.0}],
+     "gates": 4, "gate_seconds": 585.0, "test_seconds": 540.0, "span_seconds": 7200.0, "sessions": 0, "session_seconds": 0.0, "tokens": 0, "runs": 0,
+     "links": [
+       {"step": "organization", "state": "known", "detail": "demo"},
+       {"step": "repository", "state": "known", "detail": "demo-api"},
+       {"step": "plan", "state": "known", "detail": "add-search (run run_0001)"},
+       {"step": "task", "state": "known", "detail": "1 task(s)"},
+       {"step": "integration", "state": "unknown", "detail": "the planner does not record the commit the change was integrated as"},
+       {"step": "ci", "state": "unknown", "detail": "without the integrated commit no CI run can be joined"}
+     ]}
+  ],
+  "concurrency": {"max_changes": 1, "by_repo": [{"repo": "demo-api", "max_changes": 1}]},
+  "totals": {"gates": 4, "executions": 15, "cached": 5, "failed": 1, "seconds": 585.0, "repeated_seconds": 165.0, "changes": 1, "supervised": 40, "supervised_seconds": 3600.0, "ci": 0, "ci_seconds": 0.0},
+  "scenarios": [
+    {"repo": "demo-api", "changes": 3, "sample": 1, "task_seconds": 45.0, "full_gates": 2.0, "full_seconds": 90.0, "recorded_seconds": 675.0, "candidate_seconds": 225.0, "candidate_with_failure_seconds": 405.0,
+     "conditions": ["the candidate is the integration of the changes, verified as one tree"]}
+  ],
+  "unknowns": ["no agent session in the lab: time and tokens per change are absent (`forjen lab ingest`)"]
+}

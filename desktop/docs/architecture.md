@@ -7,7 +7,7 @@ forjen-desktop (PRISM UI, GPUI Kit)   forjen-desktop-core (no GUI)            fo
                                         projections: overview, projects,
                                         ops (plans, risk, guard), audit,
                                         cadence, history, perf, governance,
-                                        onboarding
+                                        onboarding, delivery
 ```
 
 **One port.** `gateway::Gateway` is the only way to FORJEN: `Cli` runs the binary (timeouts, output
@@ -46,7 +46,8 @@ followed by a thread reading `runs logs --follow`, resumed after the last positi
 a growing pause, records already held dropped, capped), `Repos`, `Lab`, `Operations`. A snapshot older
 than the one shown is dropped. Reads run on the background executor; only their results touch the state.
 
-**Versions.** The desktop is built for FORJEN 0.4.1 and reads 0.4.0: `schema --features` names the features a
+**Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: Verification Flow, Delivery and
+Pipelines need 0.6.0's documents and say so on an older binary. `schema --features` names the features a
 binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-propose-expect`), and each
 is used only where offered. A remote may run another FORJEN than this machine; its answers say so (no
 `next`, no `seq`), and log positions are used there when its records carry them.
