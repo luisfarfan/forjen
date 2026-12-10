@@ -18,6 +18,8 @@ FORJEN verifies itself: `forjen verify` must pass on your change.
 
 ## Ground rules
 
+- **The constitution comes first.** [PRODUCT_CONSTITUTION.md](PRODUCT_CONSTITUTION.md) decides what belongs
+  in FORJEN; the pull request template asks its admission test.
 - **Behaviour is specified by cases.** A change to what the ratchet reports comes with a conformance
   case (`conformance/README.md`). A bug report is best expressed as a failing case.
 - **Languages are data.** Do not add per-language branches to the analyzer. Extend the language

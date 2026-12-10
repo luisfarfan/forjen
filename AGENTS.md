@@ -15,3 +15,9 @@ This repository is verified by `forjen`. The CLI verifies; you investigate; the 
 - Heavy commands (test suites, builds): `forjen run -- <command>`, so they take turns with other work
   on this machine.
 <!-- forjen:end -->
+
+## Product constitution
+
+`PRODUCT_CONSTITUTION.md` is canonical: what FORJEN is, its four pillars and the admission test every
+capability passes. Apply it to every plan and review; cite the section a change conflicts with. Agents
+never edit it and never widen FORJEN's scope: that is a person's decision, in its own pull request.
