@@ -280,11 +280,18 @@ impl Shell {
             Module::Governance => views::lab::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
+            Module::Flow | Module::Delivery | Module::Pipelines | Module::Organization => self.engineering(hub, cx),
+            Module::Settings => self.settings.clone().into_any_element(),
+        }
+    }
+
+    /// The screens of the engineering flow and the organization: drawn from the hub alone.
+    fn engineering(&self, hub: &Hub, cx: &App) -> AnyElement {
+        match hub.module {
             Module::Flow => views::flow::render(&self.hub, hub, cx).into_any_element(),
             Module::Delivery => views::delivery::render(&self.hub, hub, cx).into_any_element(),
             Module::Pipelines => views::pipelines::render(&self.hub, hub, cx).into_any_element(),
-            Module::Organization => views::organization::render(&self.hub, hub, cx).into_any_element(),
-            Module::Settings => self.settings.clone().into_any_element(),
+            _ => views::organization::render(&self.hub, hub, cx).into_any_element(),
         }
     }
 }

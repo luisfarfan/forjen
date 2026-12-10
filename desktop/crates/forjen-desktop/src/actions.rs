@@ -43,44 +43,31 @@ impl Module {
         Module::Settings,
     ];
 
+    /// Each screen's title and icon, in the order of [`Module::ALL`] (the order the enum declares).
+    const LOOK: [(&'static str, IconName); 15] = [
+        ("Overview", IconName::LayoutDashboard),
+        ("Projects", IconName::Folder),
+        ("Executions", IconName::SquareTerminal),
+        ("Machines", IconName::Cpu),
+        ("Code Quality", IconName::ChartPie),
+        ("Agents", IconName::Bot),
+        ("Skills", IconName::BookOpen),
+        ("Governance", IconName::Building2),
+        ("Pipelines", IconName::GalleryVerticalEnd),
+        ("Performance Lab", IconName::Network),
+        ("Skill Evolution", IconName::RefreshCw),
+        ("Verification Flow", IconName::Map),
+        ("Delivery", IconName::Calendar),
+        ("Organization", IconName::Users),
+        ("Settings", IconName::Settings),
+    ];
+
     pub fn title(self) -> &'static str {
-        match self {
-            Module::Overview => "Overview",
-            Module::Projects => "Projects",
-            Module::Executions => "Executions",
-            Module::Machines => "Machines",
-            Module::Quality => "Code Quality",
-            Module::Agents => "Agents",
-            Module::Skills => "Skills",
-            Module::Governance => "Governance",
-            Module::Pipelines => "Pipelines",
-            Module::Flow => "Verification Flow",
-            Module::Delivery => "Delivery",
-            Module::Performance => "Performance Lab",
-            Module::Evolution => "Skill Evolution",
-            Module::Organization => "Organization",
-            Module::Settings => "Settings",
-        }
+        Self::LOOK[self as usize].0
     }
 
     pub fn icon(self) -> IconName {
-        match self {
-            Module::Overview => IconName::LayoutDashboard,
-            Module::Projects => IconName::Folder,
-            Module::Executions => IconName::SquareTerminal,
-            Module::Machines => IconName::Cpu,
-            Module::Quality => IconName::ChartPie,
-            Module::Agents => IconName::Bot,
-            Module::Skills => IconName::BookOpen,
-            Module::Governance => IconName::Building2,
-            Module::Pipelines => IconName::GalleryVerticalEnd,
-            Module::Flow => IconName::Map,
-            Module::Delivery => IconName::Calendar,
-            Module::Performance => IconName::Network,
-            Module::Evolution => IconName::RefreshCw,
-            Module::Organization => IconName::Users,
-            Module::Settings => IconName::Settings,
-        }
+        Self::LOOK[self as usize].1
     }
 
     /// The document a screen is drawn from when not every FORJEN offers it, and the version that does.
@@ -168,4 +155,18 @@ pub fn bind_keys(cx: &mut App) {
         bindings.push(KeyBinding::new(key, Navigate(*module), None));
     }
     cx.bind_keys(bindings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Module;
+
+    #[test]
+    fn every_screen_has_its_own_title_in_the_order_it_is_declared() {
+        for (i, module) in Module::ALL.iter().enumerate() {
+            assert_eq!(*module as usize, i, "{module:?}: ALL follows the declaration, the titles follow ALL");
+        }
+        assert_eq!(Module::Organization.title(), "Organization");
+        assert_eq!(Module::Settings.title(), "Settings");
+    }
 }

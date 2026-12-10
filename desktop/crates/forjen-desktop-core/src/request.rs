@@ -399,16 +399,13 @@ impl Request {
             | Request::LabExperiment { .. }
             | Request::LabFlow { .. }
             | Request::LabVelocity { .. }
-            | Request::PipelineDiscover { .. }
+            | Request::PipelineDiscover { .. } => self.lab_argv(),
+            Request::HarnessStatus { .. }
+            | Request::HarnessPlan { .. }
+            | Request::HarnessDiscover { .. }
             | Request::LabBottlenecks { .. }
-            | Request::LabExperiments { .. } => self.lab_argv(),
-            Request::HarnessStatus { root } => harness_args(root, "status"),
-            Request::HarnessPlan { root } => harness_args(root, "plan"),
-            Request::HarnessDiscover { root } => Ok(vec!["harness".into(), "discover".into(), absolute(root)?, "--json".into()]),
-            Request::InOrg { request, .. } if request.writes() || matches!(**request, Request::InOrg { .. }) => {
-                Err("only a read is made for an organization".into())
-            }
-            Request::InOrg { request, .. } => request.argv(),
+            | Request::LabExperiments { .. }
+            | Request::InOrg { .. } => self.org_argv(),
             Request::PackCatalog
             | Request::PackHistory(_)
             | Request::PackRollback { .. }
@@ -505,12 +502,27 @@ impl Request {
                 [words(&["lab", "velocity"]), vec![absolute(repo)?], words(&["--json", "--since-days"]), vec![since_days.to_string()]].concat()
             }
             Request::PipelineDiscover { repo } => [words(&["pipeline", "discover"]), vec![absolute(repo)?], words(&["--json"])].concat(),
+            _ => return Err("not a lab request".into()),
+        })
+    }
+
+    /// An organization's harness and lab, and the wrapper that makes a read for one.
+    fn org_argv(&self) -> Result<Vec<String>, String> {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        Ok(match self {
+            Request::HarnessStatus { root } => harness_args(root, "status")?,
+            Request::HarnessPlan { root } => harness_args(root, "plan")?,
+            Request::HarnessDiscover { root } => [words(&["harness", "discover"]), vec![absolute(root)?], words(&["--json"])].concat(),
             Request::LabBottlenecks { since_days, experiments } => {
                 let dir = experiments.as_deref().map(|d| absolute(d).map(|d| vec!["--experiments".to_owned(), d])).transpose()?.unwrap_or_default();
                 [words(&["lab", "bottlenecks", "--json", "--since-days"]), vec![since_days.to_string()], dir].concat()
             }
             Request::LabExperiments { dir } => [words(&["lab", "experiments"]), vec![absolute(dir)?], words(&["--json"])].concat(),
-            _ => return Err("not a lab request".into()),
+            Request::InOrg { request, .. } if request.writes() || matches!(**request, Request::InOrg { .. }) => {
+                return Err("only a read is made for an organization".into());
+            }
+            Request::InOrg { request, .. } => request.argv()?,
+            _ => return Err("not an organization's request".into()),
         })
     }
 
@@ -619,8 +631,8 @@ impl Request {
     }
 
     pub fn timeout(&self) -> Duration {
-        if let Request::InOrg { request, .. } = self {
-            return request.timeout();
+        if let Some(limit) = self.org_timeout() {
+            return limit;
         }
         let remote = match self {
             Request::Snapshot(m) | Request::Runs(m, _) | Request::RunShow(m, _) | Request::RunExplain(m, _) => *m != Machine::Local,
@@ -632,15 +644,23 @@ impl Request {
             Request::LabOpportunities { .. } | Request::LabExperiment { .. } | Request::FleetApply { .. } => Duration::from_secs(300),
             Request::LabFlow { .. } | Request::LabVelocity { .. } => Duration::from_secs(300),
             Request::PipelineDiscover { .. } => Duration::from_secs(120),
-            // `harness plan` computes every repository's update: minutes on a fleet of twenty.
-            Request::HarnessPlan { .. } => Duration::from_secs(900),
-            Request::HarnessStatus { .. } | Request::HarnessDiscover { .. } => Duration::from_secs(300),
-            Request::LabBottlenecks { .. } | Request::LabExperiments { .. } => Duration::from_secs(300),
             Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => Duration::from_secs(300),
             Request::Init { .. } | Request::Rollback { .. } => Duration::from_secs(120),
             Request::FleetStatus { .. } | Request::Doctor { .. } => Duration::from_secs(120),
             _ if remote => Duration::from_secs(30),
             _ => Duration::from_secs(15),
+        }
+    }
+
+    /// The time an organization's read may take; `None` for every other request.
+    fn org_timeout(&self) -> Option<Duration> {
+        match self {
+            Request::InOrg { request, .. } => Some(request.timeout()),
+            // `harness plan` computes every repository's update: minutes on a fleet of twenty.
+            Request::HarnessPlan { .. } => Some(Duration::from_secs(900)),
+            Request::HarnessStatus { .. } | Request::HarnessDiscover { .. } => Some(Duration::from_secs(300)),
+            Request::LabBottlenecks { .. } | Request::LabExperiments { .. } => Some(Duration::from_secs(300)),
+            _ => None,
         }
     }
 
