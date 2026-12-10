@@ -83,12 +83,13 @@ These hold for every command that changes files or state:
 - **Safe under concurrency.** Each repository and each pack store is changed under its own turn; two
   runs at once never interleave writes.
 - **Reversible.** Each change is journaled and undone by `forjen rollback`; a pack by
-  `forjen pack rollback`; the binary by `forjen self rollback`. A person's deliberate rollback is
-  respected: nothing automatic moves it forward again.
+  `forjen pack rollback`; the binary by `forjen self rollback`. A person's deliberate rollback of a pack
+  is respected: nothing automatic moves it forward again. (A repository's `forjen rollback` is not yet:
+  the next `update` or `fleet apply` reapplies; see `docs/limitations.md`.)
 - **A person's work wins.** A file a person edited is kept and reported, never overwritten. Active
   worktrees and uncommitted work are never touched without being named.
-- **No hidden reach.** Nothing is committed, pushed or fetched. The network is reached only by
-  `forjen self`, when a person asks.
+- **No hidden reach.** Nothing is committed, pushed or fetched. The network is reached only when a
+  person asks for it: `forjen self` and `forjen tools check --online`.
 
 ## Certification vocabulary
 

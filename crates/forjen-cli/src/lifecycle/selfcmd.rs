@@ -314,9 +314,18 @@ fn ours(dir: &Path) -> bool {
 
 fn place(root: &Path, version: &str, binary: &Path) -> Result<PathBuf, String> {
     let dir = root.join(version);
-    // Another installer's copy of this version is used as it is, never replaced: it may be pinned.
-    if dir.exists() && !ours(&dir) && smoke(&dir.join("forjen"), version).is_ok() {
-        return Ok(dir.join("forjen"));
+    // Another installer's copy of this version is never replaced or removed: it may be pinned. It is used
+    // only when it is the very binary just downloaded and checked.
+    if dir.exists() && !ours(&dir) {
+        let same = std::fs::read(dir.join("forjen")).ok().is_some_and(|there| std::fs::read(binary).ok().as_deref() == Some(&there[..]));
+        return if same {
+            Ok(dir.join("forjen"))
+        } else {
+            Err(format!(
+                "{} was put there by another installer and is not the binary of the {version} release: it was not replaced. Remove it, or install {version} with that installer",
+                dir.display()
+            ))
+        };
     }
     let staged = tempdir_in(root, &format!(".{version}.new"))?;
     std::fs::rename(binary, staged.join("forjen")).map_err(|e| format!("{}: {e}", staged.display()))?;
@@ -378,7 +387,7 @@ pub fn rollback(dry_run: bool, yes: bool) -> Result<i32, String> {
     }
     let history = match read_history() {
         // The history describes the version the link leads to: it was written by the last move of the link.
-        Some(h) if h.link.canonicalize().ok().as_deref() == Some(h.current_path.as_path()) => h,
+        Some(h) if h.link.canonicalize().ok().is_some_and(|to| Some(to) == h.current_path.canonicalize().ok()) => h,
         _ => from_layout(&install)?,
     };
     if !history.previous_path.is_file() {
@@ -427,7 +436,9 @@ fn from_layout(install: &Install) -> Result<History, String> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let version = Version::parse(&name).filter(|v| name.contains('.') && !name.starts_with('.') && *v < running)?;
+            // A pre-release is never chosen on its own: going back means the last release before this one.
+            let version =
+                Version::parse(&name).filter(|v| name.contains('.') && !name.contains(['-', '+']) && !name.starts_with('.') && *v < running)?;
             e.path().join("forjen").is_file().then_some((version, name))
         })
         .max_by(|a, b| a.0.cmp(&b.0))

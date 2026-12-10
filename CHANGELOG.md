@@ -21,8 +21,10 @@ over 0.7.1: no document, command or default changes.
 - `forjen self update` no longer removes version directories it did not install. 0.7.0 kept the current
   and previous version under the layout's root and removed every other one, including a version another
   installer had placed there (an organization that pins its own FORJEN in `<root>/<version>/forjen`).
-  Each directory `self update` writes now carries a mark, and only marked ones are pruned; a version
-  already there from another installer is used as it is, never replaced.
+  Each directory `self update` writes now carries a mark, and only marked ones are pruned. A version
+  another installer put there is used only when it is byte for byte the binary just downloaded and
+  checked; otherwise the update is refused and that directory is left as it is. Directories 0.7.0 and
+  0.7.1 installed carry no mark and are no longer pruned.
 - `forjen harness update` no longer installs again the pack contents a person went back from with
   `forjen pack rollback`. A source in `packs/` whose exact contents this machine's pack history last
   records as rolled back from is reported as `held` (not a failure, exit 0) and the installed pack stays;
@@ -30,8 +32,8 @@ over 0.7.1: no document, command or default changes.
   back on purpose. Before, the next `update` reinstalled the newer source and every repository followed.
 - `forjen self rollback` goes back after an upgrade made with `scripts/install.sh`, which keeps every
   version but records no history: when `self/history.json` does not describe the version the link leads
-  to, the newest older version kept beside it in the layout is the one restored. Before, it said there
-  was nothing to roll back to.
+  to, the newest older release (not a pre-release) kept beside it in the layout is the one restored.
+  Before, it said there was nothing to roll back to.
 
 ## [0.7.1] - 2026-12-09
 

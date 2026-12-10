@@ -355,3 +355,10 @@ The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short
 - `forjen self update` replaces only a standalone installation (`<root>/<version>/forjen` behind a link);
   Homebrew and cargo installations are left to their manager, and a binary copied anywhere else is
   `unknown` and left alone. It refuses while the engine has runs open; it does not wait for them.
+
+- **A repository's `forjen rollback` is not held.** It undoes FORJEN's last change in that working tree,
+  but the next `forjen update`, `forjen fleet apply` or `forjen harness update` brings the files back to
+  what the profile and the installed packs say. To stay back, roll back the pack (`forjen pack rollback`,
+  which is held) or change the profile.
+- **Version directories that `forjen self update` 0.7.0 and 0.7.1 installed carry no mark,** so later
+  updates never prune them: remove them by hand once no link leads to them.

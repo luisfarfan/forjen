@@ -691,6 +691,12 @@ fn a_pack_a_person_rolled_back_is_not_installed_again_until_a_new_version_comes(
         }
     }
     assert_eq!(w.installed_version(), "version = \"1.0.0\"");
+    // A source older than what is installed is still a person's to decide, rolled back from or not.
+    fs::remove_dir_all(w.harness().join("packs/acme")).unwrap();
+    fs::rename(w.built_pack("old", "0.9.0", "Invoice within a month."), w.harness().join("packs/acme")).unwrap();
+    let older = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(older.code, 1, "{}{}", older.out, older.err);
+    assert!(format!("{}{}", older.out, older.err).contains("is 0.9.0, the installed acme is 1.0.0"), "{}", older.out);
     // A new version is a new decision: it installs.
     fs::remove_dir_all(w.harness().join("packs/acme")).unwrap();
     fs::rename(w.built_pack("fixed", "1.1.1", "Invoice within two hours."), w.harness().join("packs/acme")).unwrap();

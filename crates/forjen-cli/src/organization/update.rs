@@ -201,12 +201,6 @@ fn judge_pack(name: &str, version: &str, files: &std::collections::BTreeMap<Stri
         return if current.is_empty() { PackDo::Install } else { PackDo::Current };
     }
     let has = pack::history::version_of(&current);
-    if let Some(at) = pack::history::rolled_back_from(name, &pack::history::identity(files)) {
-        return PackDo::Held(format!(
-            "is {version}, which was rolled back from on {at}: the installed {name} {has} stays; a new version installs, \
-             or `forjen pack add <this directory>` takes {version} back"
-        ));
-    }
     let back = format!("to go back use `forjen pack rollback {name}`");
     if has == version {
         return PackDo::Kept(format!(
@@ -217,7 +211,14 @@ fn judge_pack(name: &str, version: &str, files: &std::collections::BTreeMap<Stri
         (Some(source), Some(installed)) if source < installed => {
             PackDo::Kept(format!("is {version}, the installed {name} is {has}: not installed; {back}"))
         }
-        _ => PackDo::Install,
+        // Only a source that would move the pack forward can be one a person went back from.
+        _ => match pack::history::rolled_back_from(name, &pack::history::identity(files)) {
+            Some(at) => PackDo::Held(format!(
+                "is {version}, which was rolled back from on {at}: the installed {name} {has} stays; a new version installs, \
+                 or `forjen pack add <this directory>` takes {version} back"
+            )),
+            None => PackDo::Install,
+        },
     }
 }
 

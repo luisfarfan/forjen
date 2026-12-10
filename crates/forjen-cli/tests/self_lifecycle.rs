@@ -327,6 +327,25 @@ fn update_never_removes_a_version_another_installer_put_in_the_layout() {
 }
 
 #[test]
+fn another_installers_copy_of_the_target_version_is_never_replaced() {
+    if target().is_none() {
+        return;
+    }
+    let w = World::new();
+    let theirs = w.version_dir(NEXT);
+    fs::create_dir_all(&theirs).unwrap();
+    let body = format!("#!/bin/sh\n# theirs\necho \"forjen {NEXT}\"\n");
+    fs::write(theirs.join("forjen"), &body).unwrap();
+    fs::set_permissions(theirs.join("forjen"), fs::Permissions::from_mode(0o755)).unwrap();
+    let before = w.points_to();
+    let ran = w.forjen(&["self", "update", "--yes"]);
+    assert_ne!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.err.contains("another installer"), "{}", ran.err);
+    assert_eq!(fs::read_to_string(theirs.join("forjen")).unwrap(), body, "their copy is untouched");
+    assert_eq!(w.points_to(), before, "the link did not move");
+}
+
+#[test]
 fn a_package_manager_installation_is_left_to_the_manager() {
     let w = World::new();
     let cellar = w.path("homebrew/Cellar/forjen/0.6.0/bin");
