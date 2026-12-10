@@ -278,6 +278,12 @@ fn attest(archive: &Path, version: &str) -> Result<(), String> {
         println!("  note       releases before 0.6.0 carry no attestation: checked by SHA-256 only");
         return Ok(());
     }
+    // `gh` installed but signed in nowhere cannot ask for the attestation: that is not a refusal of the archive.
+    let signed_in = super::run_within(&gh, &["auth", "status"], Duration::from_secs(20)).is_ok_and(|ran| ran.code == Some(0));
+    if !signed_in && !required {
+        println!("  note       `gh` is not signed in (gh auth login): the attestation was not checked, the SHA-256 was");
+        return Ok(());
+    }
     let archive_arg = archive.to_string_lossy();
     let ran = super::run_within(&gh, &["attestation", "verify", &archive_arg, "--repo", release::REPO], Duration::from_secs(120))?;
     if ran.code == Some(0) {

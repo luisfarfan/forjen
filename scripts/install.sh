@@ -70,11 +70,13 @@ fi
 
 attested=yes
 case "$version" in 0.[0-5].* | 0.[0-5]) attested=no ;; esac
-if command -v gh >/dev/null 2>&1 && { [ "$attested" = yes ] || [ "${FORJEN_REQUIRE_ATTESTATION:-}" = 1 ]; }; then
+# `gh` must be signed in to fetch an attestation; one that is not cannot check it (that refuses nothing).
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 \
+  && { [ "$attested" = yes ] || [ "${FORJEN_REQUIRE_ATTESTATION:-}" = 1 ]; }; then
   gh attestation verify "$work/$name.tar.gz" --repo "$repo" >/dev/null || fail "gh attestation verify refused $name.tar.gz"
   echo "forjen: build provenance verified (gh attestation verify)"
 elif [ "${FORJEN_REQUIRE_ATTESTATION:-}" = 1 ]; then
-  fail "FORJEN_REQUIRE_ATTESTATION=1 and gh is not on PATH"
+  fail "FORJEN_REQUIRE_ATTESTATION=1 and gh is not on PATH or not signed in"
 fi
 
 tar -xzf "$work/$name.tar.gz" -C "$work"

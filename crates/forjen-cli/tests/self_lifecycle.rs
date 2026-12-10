@@ -200,6 +200,26 @@ fn update_downloads_checks_tries_and_links_the_new_version_and_rollback_goes_bac
 }
 
 #[test]
+fn a_gh_that_is_not_signed_in_checks_nothing_and_refuses_nothing() {
+    if target().is_none() {
+        return;
+    }
+    let w = World::new();
+    // What a CI runner has: `gh` installed, no token.
+    let gh = w.bin().join("gh");
+    fs::write(&gh, "#!/bin/sh\necho 'gh auth login' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = w.forjen(&["self", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("not signed in"), "{}", ran.out);
+    let old = w.version_dir(env!("CARGO_PKG_VERSION")).join("forjen");
+    let back = w.run_with(&old, &["self", "rollback", "--yes"], &[]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    let refused = w.run_with(&w.link(), &["self", "update", "--yes"], &[("FORJEN_REQUIRE_ATTESTATION", "1".into())]);
+    assert_eq!(refused.code, 126, "required, it refuses: {}{}", refused.out, refused.err);
+}
+
+#[test]
 fn update_to_the_installed_version_changes_nothing() {
     if target().is_none() {
         return;

@@ -353,7 +353,7 @@ The FORJEN binary, apart from the files it manages (`forjen update`, `forjen har
   (`<root>/<version>/forjen` behind a symbolic link in `FORJEN_BIN_DIR`, `~/.local/bin` or on `PATH`)
   downloads the release archive and `SHA256SUMS` (the archive's own `.sha256` for releases before 0.6.0),
   refuses an archive whose SHA-256 differs, checks its build provenance with `gh attestation verify` when
-  `gh` is on `PATH` (required with `FORJEN_REQUIRE_ATTESTATION=1`), unpacks it beside the current version,
+  `gh` is on `PATH` and signed in (required with `FORJEN_REQUIRE_ATTESTATION=1`), unpacks it beside the current version,
   runs `<new> --version`, and moves the link in one rename. The current and previous versions are kept;
   older version directories under `<root>` are removed. Recorded in `$FORJEN_HOME/self/history.json`.
   Already at the version: nothing to do, exit `0`. Refused with exit `3` while the engine has runs open.
