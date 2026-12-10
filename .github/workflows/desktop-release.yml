@@ -1,0 +1,125 @@
+# Publishes FORJEN Desktop when a `desktop-v<version>` tag is pushed: a release of its own, apart from the
+# CLI's, never marked latest (the latest release of this repository is the CLI's, which `forjen self check`
+# and the installers read).
+#
+# Asset: FORJEN-Desktop-<version>-aarch64-apple-darwin.app.zip (ditto -c -k --keepParent), its SHA256SUMS
+# and a build provenance attestation. macOS on Apple Silicon only, for now.
+#
+# Signing: ad hoc only (`codesign --sign -`, done by desktop/scripts/package.sh). There is no Apple
+# Developer ID for this project, so the app is neither signed with one nor notarised: Gatekeeper asks the
+# person to allow it the first time it is opened (System Settings, Privacy & Security).
+# The step "Developer ID and notarisation" below is the hook for when an identity exists: it is disabled,
+# and reads only the APPLE_* secrets.
+#
+# Every action is pinned to a full commit SHA; each job gets only the permissions it uses.
+name: desktop-release
+on:
+  push:
+    tags: ["desktop-v*.*.*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: version matches the tag
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' desktop/Cargo.toml | head -n 1)"
+          test "desktop-v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match desktop version $version"; exit 1; }
+          echo "DESKTOP_VERSION=$version" >> "$GITHUB_ENV"
+      - name: toolchain (desktop/rust-toolchain.toml)
+        working-directory: desktop
+        run: for i in 1 2 3 4 5; do rustup toolchain install && break; echo "retry $i"; sleep $((i * 10)); done
+      - name: tests
+        working-directory: desktop
+        run: cargo test --locked --workspace
+      - name: package (FORJEN.app, ad hoc signed, zipped)
+        working-directory: desktop
+        run: scripts/package.sh
+      # Disabled: no Apple Developer ID exists for this project. To enable, add the secrets
+      # APPLE_DEVELOPER_ID (the "Developer ID Application: …" identity), APPLE_CERTIFICATE_P12 (base64) and
+      # APPLE_CERTIFICATE_PASSWORD, APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD (app-specific), then set
+      # the repository variable APPLE_NOTARIZE to `true` and try it on a test tag. Unset, the step never runs.
+      - name: Developer ID and notarisation (disabled until APPLE_NOTARIZE is true)
+        if: vars.APPLE_NOTARIZE == 'true'
+        working-directory: desktop
+        env:
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$APPLE_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security list-keychains -d user -s "$keychain"
+          codesign --force --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID" dist/FORJEN.app
+          zip="dist/FORJEN-Desktop-$DESKTOP_VERSION-aarch64-apple-darwin.app.zip"
+          rm -f "$zip" && ditto -c -k --keepParent dist/FORJEN.app "$zip"
+          xcrun notarytool submit "$zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple dist/FORJEN.app
+          rm -f "$zip" && ditto -c -k --keepParent dist/FORJEN.app "$zip"
+      - name: SHA256SUMS
+        working-directory: desktop/dist
+        run: |
+          shasum -a 256 FORJEN-Desktop-*-aarch64-apple-darwin.app.zip > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forjen-desktop
+          path: |
+            desktop/dist/FORJEN-Desktop-*-aarch64-apple-darwin.app.zip
+            desktop/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation (Sigstore)
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: forjen-desktop
+          path: dist
+      - name: the checksums hold
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/FORJEN-Desktop-*-aarch64-apple-darwin.app.zip
+            dist/SHA256SUMS
+      - name: publish (once, not latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in *-*-*) kind="--prerelease" ;; *) kind="" ;; esac
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists: its assets are immutable, publish a new tag instead"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false $kind \
+            --title "FORJEN Desktop ${GITHUB_REF_NAME#desktop-v}" \
+            --notes "FORJEN Desktop, macOS on Apple Silicon. Ad hoc signed, not notarised (no Apple Developer ID). Verify: shasum -a 256 -c SHA256SUMS; gh attestation verify <zip> --repo $GITHUB_REPOSITORY" \
+            dist/FORJEN-Desktop-*-aarch64-apple-darwin.app.zip dist/SHA256SUMS

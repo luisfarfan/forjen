@@ -73,7 +73,12 @@ fn curl(url: &str, out: Option<&Path>, limit: Duration) -> Result<Vec<u8>, Fetch
         let _ = stdin.write_all(headers.as_bytes());
     }
     let done = child.wait_with_output().map_err(|e| Fetch::Failed(format!("curl: {e}")))?;
-    let why = || format!("{url}: {}", String::from_utf8_lossy(&done.stderr).trim());
+    let said = String::from_utf8_lossy(&done.stderr).trim().to_string();
+    let why = || format!("{url}: {said}");
+    // curl reports an HTTP 404 as 22, or as 56 over HTTP/2 after a redirect: the status it prints decides.
+    if done.status.code() != Some(0) && (said.contains("returned error: 404") || said.contains("returned error: 410")) {
+        return Err(Fetch::Missing(why()));
+    }
     match done.status.code() {
         Some(0) => Ok(done.stdout),
         Some(5 | 6 | 7 | 28 | 35 | 56) => Err(Fetch::Offline(why())),

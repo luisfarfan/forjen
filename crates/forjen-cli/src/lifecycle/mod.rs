@@ -11,6 +11,68 @@ pub mod release;
 pub mod selfcmd;
 pub mod tools;
 
+#[derive(clap::Subcommand)]
+pub enum SelfCommand {
+    /// Whether a newer release is published, and how this binary is installed. One request, cached for an
+    /// hour. Exit 0 when the check worked (even with an update available), 2 when offline.
+    Check {
+        #[arg(long)]
+        json: bool,
+        /// Ask again instead of using the answer of the last hour.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Install the latest release (or `--version`). Homebrew and cargo installations are left to their
+    /// manager: its command is printed, and run with `--yes`. A standalone installation is downloaded,
+    /// checked against its SHA-256 (and its attestation, with `gh`), tried and then linked. Refused (exit 3)
+    /// while the engine has work open.
+    Update {
+        /// The version to install instead of the latest (`0.6.0`).
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+        /// Show what it would do and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Go back to the version `self update` replaced, when it is still there.
+    Rollback {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum ToolsCommand {
+    /// Each tool the harness requires: on PATH, and its version against the requirement. Exit 0 when all
+    /// are met, 1 when one is missing or does not meet it.
+    Check {
+        /// Also ask each tool whether a newer release is out (`<tool> self check --json`).
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+pub fn self_command(command: SelfCommand) -> Result<i32, String> {
+    match command {
+        SelfCommand::Check { json, refresh } => selfcmd::check(json, refresh),
+        SelfCommand::Update { version, dry_run, yes } => selfcmd::update(&selfcmd::UpdateArgs { version, dry_run, yes }),
+        SelfCommand::Rollback { dry_run, yes } => selfcmd::rollback(dry_run, yes),
+    }
+}
+
+pub fn tools_command(ctx: &crate::context::Ctx, command: ToolsCommand) -> Result<i32, String> {
+    match command {
+        ToolsCommand::Check { online, json } => tools::check(ctx, online, json),
+    }
+}
+
 /// How this binary came to be where it is, read from its resolved path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Method {
