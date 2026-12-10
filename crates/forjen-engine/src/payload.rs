@@ -339,14 +339,22 @@ mod tests {
 
     #[test]
     fn a_run_is_held_in_place_and_goes_on() {
-        let mut payload = launch("i=0; while [ $i -lt 400 ]; do i=$((i+1)); sleep 0.01; done; echo done");
+        // Held means no progress. The leader's state alone does not say it: on Linux a shell that is
+        // waiting in vfork for a child stopped before its exec shows `D`, not `T`.
+        let dir = tempfile::tempdir().unwrap();
+        let ticks = dir.path().join("ticks");
+        let script = format!("i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo $i >> {}; sleep 0.01; done; echo done", ticks.display());
+        let mut payload = launch(&script);
         payload.release();
         let mut meter = Meter::new(payload.group, None);
+        let progress = || std::fs::read_to_string(&ticks).map(|t| t.lines().count()).unwrap_or(0);
         std::thread::sleep(Duration::from_millis(200));
+        assert!(progress() > 0, "it was running before it was held");
         hold(&mut payload, &mut meter, true);
+        std::thread::sleep(Duration::from_millis(100));
+        let held = progress();
         std::thread::sleep(Duration::from_millis(300));
-        let state = procs::table().unwrap().into_iter().find(|p| p.pid == payload.group).unwrap().state;
-        assert_eq!(state, 'T', "stopped in place");
+        assert_eq!(progress(), held, "stopped in place");
         hold(&mut payload, &mut meter, false);
         let (exit, text) = finish(&mut payload);
         assert_eq!((exit.code, text.trim()), (Some(0), "done"));
