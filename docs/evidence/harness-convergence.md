@@ -8,43 +8,51 @@ Synthetic fixtures name no real company, path or content.
 
 ```sh
 cargo build --release -p forjen-cli
-sh scripts/evidence/harness/convergence.sh "$PWD/target/release/forjen" target/harness-convergence 20
+sh scripts/evidence/harness/convergence.sh "$PWD/target/release/forjen" "$(mktemp -d)/run" 20
 ```
+
+The output directory must be new or empty: the script deletes nothing, and refuses one that holds files.
 
 The script sets up two organizations, `acme` and `globex`, on one machine, each with 20 repositories.
 Every repository's fleet entry has `adopt = "local"` and tags that differ between repositories. The pack
 has one skill and two rules, one of them only for `python`. On macOS every command runs under
-`sandbox-exec` with the network denied.
+`sandbox-exec` with the network denied and every write outside the output directory denied, so the
+isolation is enforced: a write elsewhere would fail the command and be reported.
 
 For each scenario the script reports:
 
 - the exit code and the wall time;
-- the files written under the workspaces and `FORJEN_HOME`, not counting git objects and lock files;
+- the files written and the files removed under the workspaces and `FORJEN_HOME`, not counting git
+  objects and lock files;
 - the lock files touched;
 - the `git` and `forjen` processes started.
 
 ## Measured
 
-One run on an Apple-silicon Mac, release build, 20 repositories per organization, with other work on
-the machine:
+One run on an Apple-silicon Mac, release build of 0.10.0, 20 repositories per organization, with other
+work on the machine:
 
-| scenario | exit | s | files written | locks | processes |
-|---|---|---|---|---|---|
-| first adoption of the whole fleet | 0 | 2.43 | 394 | 42 | 265 |
-| rerun with nothing to do (`Nothing to do.`) | 0 | 1.30 | 0 | 0 | 183 |
-| `--dry-run` with nothing to do | 0 | 1.24 | 0 | 0 | 183 |
-| `harness plan` | 0 | 1.13 | 0 | 0 | 163 |
-| `harness validate` | 0 | 0.69 | 0 | 0 | 103 |
-| one skill changed (new pack version) | 0 | 3.00 | 109 | 20 | 405 |
-| rerun after it | 0 | 1.36 | 0 | 0 | 183 |
-| one repository's tags changed in `fleet.toml` | 0 | 2.39 | 7 | 1 | 290 |
-| new worktree: `forjen update` inside it | 0 | 0.12 | 14 | 1 | 10 |
-| new worktree: rerun | 0 | 0.09 | 0 | 0 | 8 |
-| one repository lags (a file FORJEN wrote is gone) | 0 | 2.93 | 2 | 1 | 300 |
-| old checkout of the pack source (0.1.0 under 0.1.1) | 1 | 1.80 | 0 | 0 | 191 |
-| second organization, first adoption | 0 | 2.54 | 394 | 42 | 265 |
-| second organization, rerun | 0 | 1.43 | 0 | 0 | 183 |
-| first organization, rerun after the second | 0 | 1.42 | 0 | 0 | 191 |
+| scenario | exit | s | files written | files removed | locks | processes |
+|---|---|---|---|---|---|---|
+| first adoption of the whole fleet | 0 | 2.44 | 394 | 0 | 42 | 267 |
+| rerun with nothing to do (`Nothing to do.`) | 0 | 1.38 | 0 | 0 | 0 | 183 |
+| `--dry-run` with nothing to do | 0 | 1.40 | 0 | 0 | 0 | 183 |
+| `harness plan` | 0 | 1.26 | 0 | 0 | 0 | 163 |
+| `harness validate` | 0 | 0.85 | 0 | 0 | 0 | 103 |
+| one skill changed (new pack version) | 0 | 3.31 | 109 | 0 | 20 | 407 |
+| rerun after it | 0 | 1.56 | 0 | 0 | 0 | 183 |
+| one repository's tags changed in `fleet.toml` | 0 | 2.63 | 7 | 0 | 1 | 292 |
+| new worktree: `forjen update` inside it | 0 | 0.13 | 14 | 0 | 1 | 10 |
+| new worktree: rerun | 0 | 0.11 | 0 | 0 | 0 | 8 |
+| one repository lags (a file FORJEN wrote is gone) | 0 | 2.63 | 2 | 0 | 1 | 302 |
+| old checkout of the pack source (0.1.0 under 0.1.1) | 1 | 1.64 | 0 | 0 | 0 | 191 |
+| second organization, first adoption | 0 | 2.55 | 394 | 0 | 42 | 267 |
+| second organization, rerun | 0 | 1.61 | 0 | 0 | 0 | 183 |
+| first organization, rerun after the second | 0 | 1.71 | 0 | 0 | 0 | 191 |
+
+No write or connection was refused by the sandbox in the run. A write outside the output directory and a
+connection were each checked to fail under the same sandbox profile (`Operation not permitted`, `Could
+not resolve host`).
 
 The isolation checks also passed:
 
@@ -82,5 +90,18 @@ them over (see `PRODUCT_CONSTITUTION.md`, "What FORJEN is not").
   - a person's edit of the profile being overwritten;
   - the pack check skipped while another pack was being installed;
   - a worktree left ahead of a restored profile.
+- Hardening before release, each reproduced by a test that failed first:
+  - an older checkout of the harness (a stale working tree of it) took a restated profile back; the record
+    now names the harness commit, and git's history decides;
+  - a run that waited for the packs' turn put an older pack over the newer one another run had installed,
+    and a pack source changed after the plan was installed unseen; the planned files are now judged again
+    under the turn and installed exactly;
+  - a run stopped between writing the profile and its record left it to a person; the record now names
+    both texts while a restate is under way;
+  - a profile a person edited while the update waited was recorded as FORJEN's;
+  - `consumers = ["*"]` was accepted and distributed nothing; it is refused, naming `_all`;
+  - this script deleted its output directory, whatever it was given.
+- A third independent review found the older-checkout guard bypassed by a copy without git history, by a
+  checkout moved during the run, and by a claim racing a newer run; all three reproduced and fixed.
 
 Each defect has a test in `crates/forjen-cli/tests/harness_update.rs`.
