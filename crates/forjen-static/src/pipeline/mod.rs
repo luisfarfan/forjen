@@ -13,6 +13,7 @@ use crate::safe;
 pub mod classify;
 mod github;
 mod gitlab;
+mod shell;
 mod tasks;
 
 /// The most files one repository's discovery reads.

@@ -85,6 +85,17 @@ content = "test('forjen canary: this test must fail', () => {\n  throw new Error
 expect = "forjen-canary"
 
 [[tool]]
+name = "playwright"
+match = '\bplaywright\s+test\b'
+signature = '(\d+) passed'
+version = "playwright --version"
+kind = "test"
+
+[[tool]]
+name = "playwright-cli"
+match = '\bplaywright\s+(?:install|show-report|show-trace|codegen|merge-reports)\b'
+
+[[tool]]
 name = "tsc"
 match = '\b(?:tsc|vue-tsc|astro\s+check)\b'
 version = "tsc --version"

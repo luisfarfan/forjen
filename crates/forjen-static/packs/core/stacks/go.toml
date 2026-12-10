@@ -41,3 +41,8 @@ version = "go version"
 name = "golangci-lint"
 match = '\bgolangci-lint\b'
 version = "golangci-lint --version"
+
+# The toolchain's own build: recognized, never a check of its own.
+[[tool]]
+name = "go-build"
+match = '\bgo\s+(?:build|run|generate|install)\b'

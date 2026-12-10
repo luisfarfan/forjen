@@ -116,6 +116,17 @@
             }
           ]
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The kind of command it runs when no `[[command]]` of a stack says so: a test runner a stack does\nnot propose as a check (an end-to-end runner that needs services) is still what makes a task a\nsuite in `harness inventory`."
+        },
         "match": {
           "description": "Expression that recognizes the tool in a command line or a script body.",
           "type": "string"

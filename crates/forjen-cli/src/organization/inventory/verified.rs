@@ -1,8 +1,10 @@
 //! Which tasks and suites this machine has seen pass on the content they now have, joined at reading time
-//! and never recorded. A run of the engine's ledger verifies an entry when it passed, ran in the entry's
-//! own directory (the repository, or a suite's `cwd` in it: a run in a member or a nested repository is
-//! another project), on the commit the repository is at now with nothing uncommitted (an older commit may
-//! have defined the task otherwise), and its command is the entry's invocation or its text. The ledger
+//! and never recorded. This is an observed passing run, not a certification (`forjen verify` certifies:
+//! effectiveness, the exact tree). A run of the engine's ledger counts for an entry when it passed, ran in
+//! the entry's own directory (the repository, or a suite's `cwd` in it: a run in a member or a nested
+//! repository is another project), on the commit the repository is at now, with nothing uncommitted then
+//! and nothing uncommitted now (an edit after the run is content it never saw), and its command is the
+//! entry's invocation or its text. The ledger
 //! keeps only a digest of each command line, so the join compares digests: the line as `forjen run --
 //! "<text>"` and `forjen verify` launch it (`/bin/sh -c <text>`), and as separate words (`forjen run --
 //! pnpm run test`). A machine with no ledger verifies nothing; that is not an error.
@@ -45,10 +47,16 @@ fn digests(text: &str) -> [String; 2] {
     [argv(vec!["/bin/sh", "-c", text]), argv(text.split_whitespace().collect())]
 }
 
-/// The commit the repository at `dir` is at; read only when a run there could verify something.
+/// The commit the repository at `dir` is at, when nothing in it is uncommitted; read only when a run there
+/// could verify something. A tree with changes, or one git cannot read, has no commit a run could prove.
 fn head(dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success());
+    let status = git(&["status", "--porcelain"])?;
+    if !status.stdout.is_empty() {
+        return None;
+    }
+    let out = git(&["rev-parse", "HEAD"])?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// The tasks (`runner:name`) and suites of `inventory` that a passed run in `dir` verified, sorted.

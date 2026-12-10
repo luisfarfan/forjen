@@ -81,9 +81,9 @@ pub enum EntryState {
     /// Read; nothing to resolve (it only calls other tasks, scripts or the shell).
     #[default]
     Discovered,
-    /// Every tool it runs is one a stack declares.
+    /// Every tool it runs is one a stack recognizes or a manifest of the repository declares.
     Resolved,
-    /// It runs a tool no stack declares: see `unknown` and `hint`.
+    /// It runs a tool no stack recognizes and no manifest declares: see `unknown` and `hint`.
     Unknown,
 }
 
@@ -99,16 +99,48 @@ pub struct TaskEntry {
     pub run: String,
     /// How it is started from the repository's root (`pnpm run test`, `make lint`).
     pub invocation: String,
-    /// The stack tools it runs, by name.
+    /// The stack tools it runs, by name: tools a stack of a pack recognizes.
     pub tools: Vec<String>,
-    /// The tasks and scripts it calls (`npm:build`, `script:scripts/ci.sh`).
+    /// The tasks, scripts and executables of the repository it calls (`npm:build`, `script:scripts/ci.sh`,
+    /// `bin:<name>` for one a manifest of the repository builds: pyproject `[project.scripts]`,
+    /// package.json `bin`).
     pub refs: Vec<String>,
-    /// The first words of commands no stack recognizes.
+    /// Programs no stack recognizes but a manifest of the repository declares as a dependency or a tool
+    /// (package.json, pyproject.toml, mise.toml `[tools]`, `.tool-versions`), by the name it runs as.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared: Vec<String>,
+    /// The first words of commands neither a stack nor a manifest accounts for. The shell, its builtins,
+    /// the base system's utilities, a version or help probe (`cargo --version`) and a module of the
+    /// interpreter's standard library are never unknown.
     pub unknown: Vec<String>,
     pub state: EntryState,
     /// How to resolve what is unknown, when something is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hint: String,
+    /// What the task is, by its commands. Absent when it was not read (inventories of 0.8.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<TaskShape>,
+    /// A program it runs is known only when it runs (`"$engine"`, `sh -c "$command"`, `eval`): what it
+    /// reaches may be more than is listed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic: bool,
+}
+
+/// What a task is, by the commands it runs (the shell and the system's utilities not counted).
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskShape {
+    /// Only the shell and the system's utilities.
+    Shell,
+    /// One call of another task or script, nothing else: another name for it.
+    Alias,
+    /// One command started through a launcher that runs it (`forjen run -- …`, an execution script given
+    /// as a variable, `sh -c '…'`).
+    Wrapper,
+    /// One command.
+    Command,
+    /// Several commands or calls, in sequence or piped.
+    Pipeline,
 }
 
 /// A test suite: a task that runs a tool some stack declares a `test` command for, or a stack's `test`
@@ -126,6 +158,12 @@ pub struct Suite {
     /// Its test tools.
     pub tools: Vec<String>,
     pub state: EntryState,
+    /// What it tests, as one canonical text: the directory and the test commands it runs, with what
+    /// changes only how a run is shown or watched (`--headed`, `--ui`, `--reporter`, `-v`) left out and
+    /// configuration, projects and filters kept. Suites with one identity are variants of one suite
+    /// (`test:e2e` and `test:e2e:headed`). Empty when no test command was read (inventories of 0.8.0).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identity: String,
 }
 
 /// What the CI of the repository declares, from `pipeline discover`.
