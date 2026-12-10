@@ -6,9 +6,10 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::lab::{Basis, ExperimentResult, FleetReport, Group, Insight, PerfReport, Proposal};
 use forjen_desktop_core::source::Source;
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, IconButton, IconName, ToHsla as _};
 
 use crate::hub::{Hub, LabDoc, Repo};
 use crate::ui::{self, Tone};
@@ -20,30 +21,29 @@ pub fn insight_row(i: &Insight, cx: &App) -> impl IntoElement {
         Basis::Association => ui::pill("association, not a cause", Tone::Warn, cx),
         Basis::Other => ui::pill("basis unknown", Tone::Muted, cx),
     };
-    ui::card(cx)
+    ui::card(SharedString::from(format!("insight-{}-{}", i.kind, i.subject)), cx)
         .gap_1()
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().text_sm().font_semibold().child(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }))
+                .child(ui::strong_child(cx).child(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }))
                 .child(basis)
                 .child(div().flex_1())
                 .child(ui::muted(format!("{:.1} {}", i.measure, i.unit), cx)),
         )
         .when(!i.subject.is_empty(), |this| this.child(ui::muted(i.subject.clone(), cx)))
-        .when(!i.next.is_empty(), |this| this.child(div().text_sm().child(format!("Next: {}", i.next))))
-        .children(i.evidence.iter().take(4).map(|e| ui::mono(e.clone(), cx).text_color(cx.theme().muted_foreground)))
+        .when(!i.next.is_empty(), |this| this.child(ui::body_child(cx).child(format!("Next: {}", i.next))))
+        .children(i.evidence.iter().take(4).map(|e| ui::mono_muted(e.clone(), cx)))
 }
 
 pub fn refresh_button(id: &'static str, entity: &Entity<Hub>, busy: bool, doc: LabDoc) -> Button {
     let hub = entity.clone();
-    Button::new(id)
+    Button::new(id, "Read again")
         .small()
         .ghost()
         .icon(IconName::RefreshCw)
         .loading(busy)
-        .label("Read again")
         .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.refresh_lab(doc, cx)))
 }
 
@@ -67,9 +67,7 @@ pub fn lab_missing(hub: &Hub, what: &str, cx: &App) -> Option<AnyElement> {
 
 pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let h_pick = entity.clone();
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
@@ -90,11 +88,10 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
         })
         .child(
             h_flex().justify_between().items_center().child(ui::section("Controlled experiments", cx)).child(
-                Button::new("experiment-pick")
+                Button::new("experiment-pick", "Compare an experiment…")
                     .small()
                     .outline()
                     .icon(IconName::FolderOpen)
-                    .label("Compare an experiment…")
                     .on_click(move |_, _, cx| h_pick.update(cx, |_, cx| crate::state::lab::Lab::pick_experiment(cx))),
             ),
         )
@@ -113,23 +110,29 @@ fn trend(hub: &Hub, cx: &App) -> AnyElement {
     };
     let days = forjen_desktop_core::perf::daily(h.history.runs(), 14, now());
     let most = days.iter().map(|d| d.runs).max().unwrap_or(0).max(1);
-    let theme = cx.theme();
+    let radius = px(cx.prism().tokens().geometry.radius_xs);
+    let (neutral, danger, accent, caption) = (
+        ui::tone_color(Tone::Muted, cx).opacity(0.4),
+        ui::tone_color(Tone::Bad, cx),
+        cx.prism().colors().accent.hsla(),
+        cx.prism().colors().text_tertiary.hsla(),
+    );
     let bars = days.iter().rev().map(|d| {
         let height = 4.0 + 60.0 * f32::from(u16::try_from(d.runs).unwrap_or(u16::MAX)) / f32::from(u16::try_from(most).unwrap_or(u16::MAX));
         let failed = d.failure_share().unwrap_or(0.0);
         let color = if !d.enough() {
-            theme.muted_foreground.opacity(0.4)
+            neutral
         } else if failed > 0.2 {
-            theme.danger
+            danger
         } else {
-            theme.primary
+            accent
         };
         v_flex()
             .items_center()
             .gap_1()
             .flex_1()
-            .child(div().h(px(64.)).flex().items_end().child(div().w(px(14.)).h(px(height)).rounded_sm().bg(color)))
-            .child(div().text_xs().text_color(theme.muted_foreground).child(if d.ago == 0 { "today".to_owned() } else { format!("-{}d", d.ago) }))
+            .child(div().h(px(64.)).flex().items_end().child(div().w(px(14.)).h(px(height)).rounded(radius).bg(color)))
+            .child(ui::caption("", cx).text_color(caption).child(if d.ago == 0 { "today".to_owned() } else { format!("-{}d", d.ago) }))
     });
     let today = days.first().cloned().unwrap_or_default();
     let others: Vec<_> = days.iter().skip(1).filter(|d| d.enough()).filter_map(|d| d.median_run).collect();
@@ -139,7 +142,7 @@ fn trend(hub: &Hub, cx: &App) -> AnyElement {
         (true, Some(t), Some(u)) => format!("Today's median run {} against {} on the other days.", fmt::seconds(t), fmt::seconds(u)),
         _ => "Not enough days with runs to compare.".to_owned(),
     };
-    ui::card(cx)
+    ui::card("lab-2", cx)
         .child(h_flex().gap_1().items_end().children(bars))
         .child(ui::muted(compare, cx))
         .child(ui::muted("Grey: fewer runs than a percentile needs. Red: more than one run in five failed.", cx))
@@ -158,7 +161,7 @@ fn group_row(g: &Group, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_3()
-                .child(div().text_sm().w(px(220.)).truncate().child(g.key.clone()))
+                .child(ui::body_child(cx).w(px(220.)).truncate().child(g.key.clone()))
                 .child(ui::muted(format!("{} runs", g.runs), cx).w(px(70.)))
                 .child(ui::muted(format!("{} failed · {} oom · {} timed out", g.failed, g.oom, g.timed_out), cx).w(px(220.)))
                 .child(ui::muted(format!("queue p50/p95 {}", p(g.queue_p50, g.queue_p95)), cx).w(px(200.)))
@@ -202,7 +205,7 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
                 .children(rank_buttons(entity, hub)),
         )
         .child(
-            ui::card(cx)
+            ui::card("lab-3", cx)
                 .child(ui::card_title(format!("Runs by {}", by.clone().unwrap_or_default()), cx))
                 .when(groups.is_empty(), |this| this.child(ui::muted("No runs in the period.", cx)))
                 .children(groups.into_iter().take(25).map(|g| group_row(g, cx))),
@@ -217,10 +220,9 @@ fn grouping_buttons<'a>(entity: &'a Entity<Hub>, p: &'a PerfReport, by: Option<&
     p.runs.keys().map(move |key| {
         let (h, k) = (entity.clone(), key.clone());
         let on = by == Some(key.as_str());
-        Button::new(SharedString::from(format!("perf-by-{key}")))
-            .xsmall()
+        Button::new(SharedString::from(format!("perf-by-{key}")), format!("by {key}"))
+            .small()
             .map(|b| if on { b.primary() } else { b.ghost() })
-            .label(format!("by {key}"))
             .on_click(move |_, _, cx| {
                 h.update(cx, |hub, cx| {
                     hub.perf_by = Some(k.clone());
@@ -236,10 +238,9 @@ fn rank_buttons<'a>(entity: &'a Entity<Hub>, hub: &'a Hub) -> impl Iterator<Item
     Rank::ALL.into_iter().map(|rank| {
         let h = entity.clone();
         let on = hub.perf_rank == rank;
-        Button::new(SharedString::from(format!("perf-rank-{}", rank.label())))
-            .xsmall()
+        Button::new(SharedString::from(format!("perf-rank-{}", rank.label())), rank.label())
+            .small()
             .map(|b| if on { b.primary() } else { b.ghost() })
-            .label(rank.label())
             .on_click(move |_, _, cx| {
                 h.update(cx, |hub, cx| {
                     hub.perf_rank = rank;
@@ -254,7 +255,7 @@ fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
     if p.correlated.is_empty() {
         return None;
     }
-    Some(v_flex().gap_3().child(ui::section("Across agents, REIN and CI", cx)).child(ui::card(cx).children(p.correlated.iter().take(20).map(|c| {
+    Some(v_flex().gap_3().child(ui::section("Across agents, REIN and CI", cx)).child(ui::card("lab-4", cx).children(p.correlated.iter().take(20).map(|c| {
                 ui::kv(
                     format!("{} · {}", c.repo, if c.branch.is_empty() { fmt::UNKNOWN } else { &c.branch }),
                     format!(
@@ -277,23 +278,25 @@ fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
             }))))
 }
 
-fn sessions<'a>(p: &'a PerfReport, cx: &'a App) -> impl Iterator<Item = Div> + 'a {
+fn sessions<'a>(p: &'a PerfReport, cx: &'a App) -> impl Iterator<Item = Card> + 'a {
     p.sessions.iter().map(|(by, groups)| {
-        ui::card(cx).child(ui::card_title(format!("Sessions by {by}"), cx)).children(groups.iter().take(15).map(|g| {
-            ui::kv(
-                g.key.clone(),
-                format!(
-                    "{} sessions · {} · {} verifications · {} rebases ({}) · {} oom",
-                    g.sessions,
-                    fmt::seconds(g.seconds),
-                    g.verifications,
-                    g.rebases,
-                    fmt::seconds(g.rebase_seconds),
-                    g.oom
-                ),
-                cx,
-            )
-        }))
+        ui::card(SharedString::from(format!("sessions-{by}")), cx).child(ui::card_title(format!("Sessions by {by}"), cx)).children(
+            groups.iter().take(15).map(|g| {
+                ui::kv(
+                    g.key.clone(),
+                    format!(
+                        "{} sessions · {} · {} verifications · {} rebases ({}) · {} oom",
+                        g.sessions,
+                        fmt::seconds(g.seconds),
+                        g.verifications,
+                        g.rebases,
+                        fmt::seconds(g.rebase_seconds),
+                        g.oom
+                    ),
+                    cx,
+                )
+            }),
+        )
     })
 }
 
@@ -302,7 +305,7 @@ fn critical_paths(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
         return None;
     }
     Some(v_flex().gap_3().child(ui::section("Critical paths", cx)).children(p.critical.iter().take(5).map(|c| {
-        ui::card(cx)
+        ui::card("lab-6", cx)
             .gap_1()
             .child(ui::kv(c.label.clone(), format!("{} total · {} waiting", fmt::seconds(c.seconds), fmt::seconds(c.queued)), cx))
             .children(
@@ -315,13 +318,10 @@ fn critical_paths(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
 
 fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<ExperimentResult>, cx: &App) -> AnyElement {
     let (h, f) = (entity.clone(), file.to_path_buf());
-    let again = Button::new(SharedString::from(format!("experiment-{}", file.display())))
-        .xsmall()
-        .ghost()
-        .icon(IconName::RefreshCw)
-        .tooltip("Compare again")
-        .accessibility_label("Compare this experiment again")
-        .loading(source.is_loading())
+    let comparing = source.is_loading();
+    let again = IconButton::new(SharedString::from(format!("experiment-{}", file.display())), IconName::RefreshCw, "Compare this experiment again")
+        .size(ControlSize::Small)
+        .disabled(comparing)
         .on_click(move |_, _, cx| {
             h.update(cx, |hub, cx| {
                 let caps = hub.caps.value().cloned();
@@ -329,9 +329,17 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
                 cx.notify();
             })
         });
-    ui::card(cx)
+    ui::card(SharedString::from(format!("experiment-card-{}", file.display())), cx)
         .gap_2()
-        .child(h_flex().gap_2().items_center().child(ui::mono(file.display().to_string(), cx)).child(div().flex_1()).child(again))
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(ui::mono(file.display().to_string(), cx))
+                .child(div().flex_1())
+                .when(comparing, |this| this.child(prism_ui::prelude::Spinner::new()))
+                .child(ui::tip("experiment-again", "Compare again", again)),
+        )
         .child(ui::source(source, cx, |e| {
             let (word, tone) = if e.insufficient() {
                 ("insufficient evidence".to_owned(), Tone::Warn)
@@ -381,9 +389,7 @@ fn opt_p(p: Option<f64>) -> String {
 }
 
 pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
@@ -398,7 +404,7 @@ pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement 
         .child(steps(cx))
         .child(ui::source(&hub.lab.proposals, cx, |list| proposals(entity, hub, list, cx).into_any_element()))
         .child(
-            ui::card(cx)
+            ui::card("lab-8", cx)
                 .child(ui::card_title("SkillLens and SkillOpt-Sleep", cx))
                 .child(ui::muted(
                     "They run as lab extensions under the engine (`forjen lab extend NAME`, declared in $FORJEN_HOME/lab/extensions.toml). What they find arrives here as opportunities in Skills and as proposals above, with the same evaluation and review as any other; their own reports are not a versioned contract, so nothing is shown in their name.",
@@ -413,13 +419,15 @@ fn steps(cx: &App) -> impl IntoElement {
     let step = |n: &str, title: &str, who: &str, tone: Tone| {
         v_flex()
             .flex_1()
+            .min_w_0()
             .gap_0p5()
-            .child(h_flex().gap_2().child(ui::pill(n.to_owned(), tone, cx)).child(div().text_sm().font_semibold().child(title.to_owned())))
+            .child(h_flex().gap_2().child(ui::pill(n.to_owned(), tone, cx)).child(ui::strong_child(cx).child(title.to_owned())))
             .child(ui::muted(who.to_owned(), cx))
     };
-    ui::card(cx).child(
+    ui::card("lab-9", cx).child(
         h_flex()
             .gap_3()
+            .items_start()
             .child(step("1", "Draft", "From an opportunity in Skills; confirmed here.", Tone::Info))
             .child(step("2", "Evaluate", "Against recorded sessions, under the engine; confirmed here.", Tone::Info))
             .child(step(
@@ -451,26 +459,24 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
     let next: AnyElement = match p.next_step() {
         Some(NextStep::Evaluate) => {
             let (h, plan) = (entity.clone(), forjen_desktop_core::ops::plan_evaluate(&p.id));
-            Button::new(SharedString::from(format!("evaluate-{}", p.id)))
+            Button::new(SharedString::from(format!("evaluate-{}", p.id)), "Evaluate…")
                 .small()
                 .primary()
-                .label("Evaluate…")
                 .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx))
                 .into_any_element()
         }
         Some(NextStep::Review) => review(entity, hub, p, cx).into_any_element(),
         Some(NextStep::Publish) => {
             let (h, plan) = (entity.clone(), forjen_desktop_core::ops::plan_publish(&p.id, None));
-            Button::new(SharedString::from(format!("publish-{}", p.id)))
+            Button::new(SharedString::from(format!("publish-{}", p.id)), "Publish…")
                 .small()
                 .primary()
-                .label("Publish…")
                 .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx))
                 .into_any_element()
         }
         None => ui::muted(if p.state == "published" { "Published." } else { "Closed." }, cx).into_any_element(),
     };
-    ui::card(cx)
+    ui::card(SharedString::from(format!("proposal-{}", p.id)), cx)
         .gap_2()
         .child(
             h_flex()
@@ -480,7 +486,7 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
                 .child(ui::pill(p.state.clone(), tone, cx))
                 .child(ui::pill(p.kind.clone(), Tone::Muted, cx))
                 .child(div().flex_1())
-                .child(ui::mono(fmt::short_id(&p.id).to_owned(), cx).text_color(cx.theme().muted_foreground)),
+                .child(ui::mono_muted(fmt::short_id(&p.id).to_owned(), cx)),
         )
         .child(ui::kv(
             "Pack · skills",
@@ -517,11 +523,10 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new(SharedString::from(format!("proposal-read-{}", p.id)))
-                        .xsmall()
+                    Button::new(SharedString::from(format!("proposal-read-{}", p.id)), "Read again")
+                        .small()
                         .ghost()
                         .loading(detail.is_some_and(Source::is_loading))
-                        .label("Read again")
                         .on_click(move |_, _, cx| {
                             h.update(cx, |hub, cx| {
                                 let caps = hub.caps.value().cloned();
@@ -531,11 +536,10 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
                         }),
                 )
                 .child(
-                    Button::new(SharedString::from(format!("terminal-{}", p.id)))
-                        .xsmall()
+                    Button::new(SharedString::from(format!("terminal-{}", p.id)), "Open a terminal")
+                        .small()
                         .outline()
                         .icon(IconName::SquareTerminal)
-                        .label("Open a terminal")
                         .on_click(move |_, window, cx| {
                             if let Err(e) = crate::system::open_terminal(&where_) {
                                 use gpui_kit::component::WindowExt as _;
@@ -549,9 +553,7 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
 
 pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let repo_path = hub.settings.governance_repo.clone().or_else(|| hub.selected_project.clone());
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
@@ -587,16 +589,15 @@ fn fleet_plan(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Option<AnyElement> {
     Some(ui::source(&hub.lab.fleet_plan, cx, |text| {
         let plan = hub.settings.fleet_manifest.as_ref().map(|m| forjen_desktop_core::ops::plan_fleet_apply(m, text));
         let h = entity.clone();
-        ui::card(cx)
+        ui::card("lab-11", cx)
             .child(ui::card_title("What applying the manifest would change (dry run)", cx))
-            .child(div().p_2().rounded(cx.theme().radius).bg(cx.theme().muted).child(ui::mono(text.clone(), cx)))
+            .child(div().p_2().rounded(ui::radius(cx)).bg(ui::code_fill(cx)).child(ui::mono(text.clone(), cx)))
             .when_some(plan, |this, plan| {
                 this.child(
                     h_flex().justify_end().child(
-                        Button::new("fleet-apply")
+                        Button::new("fleet-apply", "Apply to the fleet…")
                             .small()
                             .primary()
-                            .label("Apply to the fleet…")
                             .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx)),
                     ),
                 )
@@ -625,7 +626,7 @@ fn pack_lint(hub: &Hub, cx: &App) -> Option<impl IntoElement> {
         return None;
     }
     Some(v_flex().gap_3().child(ui::section("Pack lint", cx)).child(ui::source(&hub.lab.lint, cx, |l| {
-        ui::card(cx)
+        ui::card("lab-12", cx)
             .child(ui::card_title(format!("{} {}", l.pack, l.version), cx))
             .children(l.findings.iter().map(|f| {
                 h_flex()
@@ -647,7 +648,7 @@ fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -
             .gap_3()
             .child(ui::mono(path.display().to_string(), cx))
             .child(ui::source(&repo.approval, cx, |a| {
-                ui::card(cx)
+                ui::card("lab-13", cx)
                     .child(ui::kv("Commands approved", if a.approved { "yes" } else { "no" }, cx))
                     .child(ui::kv("How", if a.how.is_empty() { fmt::UNKNOWN } else { &a.how }, cx))
                     .child(ui::kv("Fingerprint", fmt::short_id(&a.fingerprint).to_owned(), cx))
@@ -655,7 +656,7 @@ fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -
                     .into_any_element()
             }))
             .child(ui::source(&repo.lint, cx, |r| {
-                ui::card(cx)
+                ui::card("lab-14", cx)
                     .child(ui::card_title("Rule changes in the working tree", cx))
                     .when(r.policy.is_empty(), |this| this.child(ui::muted("None: the rules are as committed.", cx)))
                     .children(r.policy.iter().map(|p| {
@@ -682,16 +683,14 @@ fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -
 fn fleet_actions(entity: &Entity<Hub>, hub: &Hub) -> Option<Button> {
     hub.settings.fleet_manifest.as_ref()?;
     let h = entity.clone();
-    Some(Button::new("fleet-preview").small().outline().loading(hub.lab.fleet_plan.is_loading()).label("Preview distribution").on_click(
-        move |_, _, cx| {
-            h.update(cx, |hub, cx| {
-                if let Some(manifest) = hub.settings.fleet_manifest.clone() {
-                    hub.lab.refresh_fleet_plan(&manifest, &mut hub.reader, cx);
-                    cx.notify();
-                }
-            })
-        },
-    ))
+    Some(Button::new("fleet-preview", "Preview distribution").small().outline().loading(hub.lab.fleet_plan.is_loading()).on_click(move |_, _, cx| {
+        h.update(cx, |hub, cx| {
+            if let Some(manifest) = hub.settings.fleet_manifest.clone() {
+                hub.lab.refresh_fleet_plan(&manifest, &mut hub.reader, cx);
+                cx.notify();
+            }
+        })
+    }))
 }
 
 /// The packs of this machine; the one open shows its versions, who consumes it and what a rollback
@@ -701,10 +700,9 @@ fn packs(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
         let tabs = catalog.packs.iter().map(|p| {
             let (h, name) = (entity.clone(), p.name.clone());
             let on = hub.lab.selected_pack.as_deref() == Some(p.name.as_str());
-            Button::new(SharedString::from(format!("gov-pack-{}", p.name)))
+            Button::new(SharedString::from(format!("gov-pack-{}", p.name)), format!("{} {}", p.name, p.version))
                 .small()
                 .map(|b| if on { b.primary() } else { b.outline() })
-                .label(format!("{} {}", p.name, p.version))
                 .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.select_pack(name.clone(), cx)))
         });
         let open = hub.lab.selected_pack.as_ref().and_then(|name| catalog.packs.iter().find(|p| &p.name == name));
@@ -727,7 +725,7 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
             None => ui::muted("Not read yet.", cx).into_any_element(),
             Some(source) => ui::source(source, cx, |h| {
                 let restorable: Vec<_> = h.restorable().into_iter().map(|e| e.version.clone()).collect();
-                ui::card(cx)
+                ui::card("lab-15", cx)
                     .child(ui::kv("Installed", format!("{} · {}", h.installed.version, fmt::short_id(&h.installed.sha256)), cx))
                     .children(h.entries.iter().rev().take(15).map(|e| {
                         let (hub_e, plan) =
@@ -736,15 +734,14 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
                         h_flex()
                             .gap_2()
                             .child(ui::pill(e.event.clone(), Tone::Muted, cx))
-                            .child(div().text_sm().child(e.version.clone()))
+                            .child(ui::body_child(cx).child(e.version.clone()))
                             .child(ui::muted(format!("{} · {}", e.at, fmt::short_id(&e.sha256)), cx))
                             .child(div().flex_1())
                             .when(can, |this| {
                                 this.child(
-                                    Button::new(SharedString::from(format!("rollback-{}-{}", pack.name, e.version)))
-                                        .xsmall()
+                                    Button::new(SharedString::from(format!("rollback-{}-{}", pack.name, e.version)), "Roll back to this…")
+                                        .small()
                                         .outline()
-                                        .label("Roll back to this…")
                                         .on_click(move |_, window, cx| crate::confirm::ask(&hub_e, plan.clone(), window, cx)),
                                 )
                             })
@@ -757,11 +754,11 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
             v_flex().flex_1().min_w_0().gap_2().child(ui::card_title("Consumers in the fleet", cx)).child(match consumers {
                 None => ui::muted("Name a fleet manifest in Settings to see which repositories receive this pack.", cx).into_any_element(),
                 Some(list) if list.is_empty() => ui::muted("No repository of the fleet lists this pack.", cx).into_any_element(),
-                Some(list) => ui::card(cx)
+                Some(list) => ui::card("lab-16", cx)
                     .children(list.into_iter().map(|c| {
                         h_flex()
                             .gap_2()
-                            .child(div().text_sm().flex_1().child(c.repo.clone()))
+                            .child(ui::body_child(cx).flex_1().child(c.repo.clone()))
                             .child(ui::muted(format!("installed {} · locked {}", or_unknown(&c.installed), or_unknown(&c.locked)), cx))
                             .child(if c.behind { ui::pill("behind", Tone::Warn, cx) } else { ui::pill(c.state.clone(), Tone::Good, cx) })
                     }))
@@ -777,7 +774,7 @@ fn fleet(f: &FleetReport, cx: &App) -> impl IntoElement {
             "missing" | "error" => Tone::Bad,
             _ => Tone::Warn,
         };
-        ui::card(cx)
+        ui::card("lab-17", cx)
             .gap_1()
             .child(
                 h_flex()

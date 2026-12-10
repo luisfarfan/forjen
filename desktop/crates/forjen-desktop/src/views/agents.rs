@@ -16,9 +16,7 @@ use crate::hub::Hub;
 use crate::ui::{self, Tone};
 
 pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(ui::header("Agents", "Sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.", cx))
         .child(match hub.lab.report.value() {
             Some(r) => lab(r, cx).into_any_element(),
@@ -53,7 +51,7 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
 }
 
 pub fn usage_table(title: &str, rows: &[Usage], cx: &App) -> impl IntoElement {
-    ui::card(cx)
+    ui::card(SharedString::from(format!("usage-{title}")), cx)
         .child(ui::card_title(title.to_owned(), cx))
         .when(rows.is_empty(), |this| this.child(ui::muted("None seen in the period.", cx)))
         .children(rows.iter().map(|u| {
@@ -95,7 +93,7 @@ fn requesters(hub: &Hub, cx: &App) -> AnyElement {
     }
     let mut rows: Vec<_> = by.into_iter().collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1.runs));
-    ui::card(cx)
+    ui::card("agents-2", cx)
         .child(ui::muted(format!("Over the {} runs read. Tokens are not in the run history.", fmt::count(h.history.len() as u64)), cx))
         .children(rows.iter().take(25).map(|(name, t)| {
             ui::kv(

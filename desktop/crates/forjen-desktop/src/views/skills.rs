@@ -5,18 +5,17 @@
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::lab::{Basis, Opportunity, PackEntry};
 use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::Button, button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::Button;
 
 use crate::hub::{Hub, LabDoc};
 use crate::ui::{self, Tone};
 use crate::views::lab::{insight_row, lab_missing, refresh_button};
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_5()
-        .p_6()
+    ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
@@ -52,7 +51,7 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
     let open = hub.lab.opportunity_pack().as_deref() == Some(p.name.as_str());
     let (h, name) = (entity.clone(), p.name.clone());
     let (h2, name2) = (entity.clone(), p.name.clone());
-    ui::card(cx)
+    ui::card(SharedString::from(format!("pack-card-{}", p.name)), cx)
         .gap_1()
         .child(
             h_flex()
@@ -69,14 +68,13 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
                 .child(ui::muted(format!("{} skills · {} rules · {} commands", p.skills.len(), p.rules.len(), p.commands.len()), cx))
                 .when(!p.skills.is_empty(), |this| {
                     this.child(
-                        Button::new(SharedString::from(format!("pack-opps-{}", p.name)))
-                            .xsmall()
+                        Button::new(SharedString::from(format!("pack-opps-{}", p.name)), "Opportunities")
+                            .small()
                             .map(|b| if open { b.primary() } else { b.ghost() })
-                            .label("Opportunities")
                             .on_click(move |_, _, cx| h2.update(cx, |hub, cx| hub.select_pack(name2.clone(), cx))),
                     )
                 })
-                .child(Button::new(SharedString::from(format!("pack-{}", p.name))).xsmall().ghost().label("Versions and consumers").on_click(
+                .child(Button::new(SharedString::from(format!("pack-{}", p.name)), "Versions and consumers").small().ghost().on_click(
                     move |_, window, cx| {
                         h.update(cx, |hub, cx| hub.select_pack(name.clone(), cx));
                         window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Governance)), cx);
@@ -108,26 +106,25 @@ fn opportunities(entity: &Entity<Hub>, pack: &str, list: &[Opportunity], checked
             let expect = (checked && !o.printed.is_empty()).then(|| o.printed.clone());
             let plan = forjen_desktop_core::ops::plan_propose(number, (!pack.is_empty()).then_some(pack), &o.summary, expect);
             let hub = entity.clone();
-            ui::card(cx)
+            ui::card(SharedString::from(format!("opportunities-{pack}")), cx)
                 .gap_1()
                 .child(
                     h_flex()
                         .gap_2()
                         .items_center()
                         .child(ui::pill(o.kind.clone(), Tone::Info, cx))
-                        .child(div().text_sm().font_semibold().flex_1().child(o.summary.clone()))
+                        .child(ui::strong_child(cx).flex_1().child(o.summary.clone()))
                         .child(basis)
                         .child(ui::muted(format!("seen {}×", o.support), cx))
                         .child(
-                            Button::new(SharedString::from(format!("propose-{number}")))
-                                .xsmall()
+                            Button::new(SharedString::from(format!("propose-{number}")), "Draft a proposal…")
+                                .small()
                                 .outline()
-                                .label("Draft a proposal…")
                                 .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)),
                         ),
                 )
                 .when(!o.skills.is_empty(), |this| this.child(ui::muted(format!("Skills: {}", o.skills.join(", ")), cx)))
-                .children(o.evidence.iter().take(3).map(|e| ui::mono(e.clone(), cx).text_color(cx.theme().muted_foreground)))
+                .children(o.evidence.iter().take(3).map(|e| ui::mono_muted(e.clone(), cx)))
         }))
         .into_any_element()
 }

@@ -113,6 +113,14 @@ The organization is `FORJEN_ORG`, else the repository's `[harness] org`, else th
 packs, approvals and lab data live in `$FORJEN_HOME/orgs/<org>/`, apart from every other organization's.
 Two sources naming different organizations stop the command with exit 126 rather than choose.
 
+To bring the sessions of an existing global lab into an organization, export them by repository and import
+them with the organization active, once for each repository of the fleet (the global lab is left as it is):
+
+```sh
+forjen lab export --repo web --out web.jsonl
+FORJEN_ORG=acme forjen lab import web.jsonl
+```
+
 ## Notes by host
 
 **GitHub.** `--with github` writes `.github/workflows/forjen-harness.yml`: it runs

@@ -61,6 +61,20 @@ jobs:
       - name: lint
         working-directory: desktop
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The other GPUI backend PRISM UI supports: it must keep building, so it can be chosen by evidence.
+      - name: lint (gpui-fast backend)
+        working-directory: desktop
+        run: cargo clippy --locked -p forjen-desktop --all-targets --no-default-features --features gpui-fast -- -D warnings
+      # PRISM UI is the only visual source: no literal colour in the views, only the brand seed it is given.
+      - name: no hard-coded colours
+        working-directory: desktop
+        run: |
+          # A colour built from numbers (gpui's rgb/rgba/hsla or an Hsla literal, PRISM's Rgba); `.hsla()` only
+          # converts a token. The one exception is the brand seed's own line.
+          if grep -rnE '(^|[^.a-z_])(rgb|rgba|hsla)\(|Hsla \{ *h:|Rgba::(hexa?|new)\(|Rgba \{ *r:' crates/forjen-desktop/src \
+            | grep -vE '^crates/forjen-desktop/src/appearance\.rs:[0-9]+:pub const BRAND: Rgba = Rgba::hex\(0x[0-9A-Fa-f]{6}\);$'; then
+            echo "a colour is named outside PRISM UI's tokens"; exit 1
+          fi
       - name: tests (core, contract against the built forjen, headless UI)
         working-directory: desktop
         env:
