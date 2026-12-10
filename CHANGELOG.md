@@ -8,6 +8,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 A fix to `lab velocity`. Additive over 0.7.0: no document, command or default changes.
 
+### Changed
+
+- `forjen harness plan|status|update`, `forjen fleet status|apply` and `forjen update` judge an installed
+  pack once per process instead of once per repository and worktree, and the redactor compiles its fixed
+  patterns once per process instead of once per file. On an organization of 20 repositories and 76
+  working trees, `harness plan` went from about 70 s to about 6.5 s, with the same report byte for byte.
+
 ### Fixed
 
 - `forjen lab velocity` no longer counts a commit made on the branch itself as a lead time of zero. git

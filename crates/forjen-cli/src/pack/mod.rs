@@ -192,6 +192,23 @@ pub fn agent_files(names: &[String]) -> Result<Vec<PackFile>, String> {
 /// A pack FORJEN may install, update from, keep or publish: its form, and no credential in any file. Every
 /// way a pack reaches this machine or a repository passes here; nobody has to remember to run the lint.
 pub(crate) fn validate_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
+    // The same installed pack is judged for every repository and worktree a fleet command visits: its
+    // verdict is kept per process, by the identity of its contents, so a pack that changes is judged again.
+    type Verdicts = std::sync::Mutex<std::collections::HashMap<String, Result<forjen_contract::pack::PackManifest, String>>>;
+    static JUDGED: std::sync::OnceLock<Verdicts> = std::sync::OnceLock::new();
+    let key = history::identity(files);
+    let judged = JUDGED.get_or_init(Default::default);
+    if let Some(verdict) = judged.lock().ok().and_then(|seen| seen.get(&key).cloned()) {
+        return verdict;
+    }
+    let verdict = judge_pack(files);
+    if let Ok(mut seen) = judged.lock() {
+        seen.insert(key, verdict.clone());
+    }
+    verdict
+}
+
+fn judge_pack(files: &BTreeMap<String, String>) -> Result<forjen_contract::pack::PackManifest, String> {
     let manifest = validate_form(files)?;
     let held = credentials(files, &|| forjen_engine::redact::Redactor::new(&[], std::iter::empty()));
     if !held.is_empty() {
@@ -399,6 +416,21 @@ pub fn save(ctx: &Ctx, name: &str) -> Result<i32, String> {
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+
+    #[test]
+    fn a_verdict_is_kept_for_the_same_contents_only() {
+        let pack = |guide: &str| {
+            BTreeMap::from([
+                ("pack.toml".to_string(), "name = \"memo\"\nversion = \"1.0.0\"\nlicense = \"x\"\n".to_string()),
+                ("guides/a.md".to_string(), guide.to_string()),
+            ])
+        };
+        assert!(validate_pack(&pack("Read the diff.\n")).is_ok());
+        assert!(validate_pack(&pack("Read the diff.\n")).is_ok(), "the kept verdict");
+        let token = concat!("sk_", "live_", "0123456789abcdefghijklmnop");
+        let leaked = validate_pack(&pack(&format!("Set the key:\n\napi_key = \"{token}\"\n")));
+        assert!(leaked.unwrap_err().contains("credential"), "other contents under the same name are judged again");
+    }
 
     #[test]
     fn a_skill_is_listed_by_its_file_or_its_entry_once() {
