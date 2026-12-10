@@ -4,7 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-10
+
+The engineering system as something to measure and improve: what each repository is made of
+(`harness inventory`), where verification time goes (`lab bottlenecks`), experiments that keep their
+record (`lab experiments`), and the Organization screen in Desktop. Additive over 0.7.2: new documents
+and commands, no document, command or default changes.
 
 ### Added
 
@@ -28,7 +33,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 - The `forjen-improve` skill and `forjen guide improve` cover the engineering system too: rank with
   `lab bottlenecks`, find the owner, write the experiment first, build the candidate in its own worktree,
   read it with `lab experiment`, propose it in the owner's repository and record the decision.
-- **Scope change, needs the owner's approval** (a new kind of document, per the product constitution):
+- **Scope change, approved by the owner** (a new kind of document, per the product constitution):
   `forjen harness inventory [ROOT] [--json] [--history REPO]` says what each repository is made of,
   derived from its own files: stacks, package managers, monorepo workspaces, tasks and the tools each
   runs, every test suite (several per repository, each from a tool a stack runs as a `test` command,
@@ -39,6 +44,17 @@ behaviour; the `schema` number of each document is the compatibility contract.
   (`repo-inventory`) in `$FORJEN_HOME/orgs/<org>/inventory/<identity>/` with an append-only
   `history.jsonl`, only when it changed; a rerun with nothing changed writes nothing. New documents
   `repo-inventory` and `inventory-report`, feature `repo-inventory`.
+- **FORJEN Desktop 0.3.0** (released apart on `desktop-v0.3.0`): an *Organization* screen, one
+  organization at a time with `FORJEN_ORG` set per request: its harness (repositories by state, conflicts,
+  an update's plan and a workspace's discovery when asked), bottlenecks in FORJEN's order and the
+  experiments of a folder with their record and verdict. Long lists are virtual or show 50 with the count
+  of the rest.
+
+### Fixed
+
+- The engine's test of a held run no longer reads the process state, which on Linux can be `D` (waiting
+  on a vfork) instead of `T`: it checks that a held run makes no progress and goes on once released. This
+  test failed the first 0.7.2 release build on x86_64 Linux.
 
 ## [0.7.2] - 2026-12-09
 

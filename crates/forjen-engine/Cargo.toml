@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 flate2 = "1"
-forjen-contract = { version = "0.7.2", path = "../forjen-contract" }
+forjen-contract = { version = "0.8.0", path = "../forjen-contract" }
 nix = { version = "0.32.0", features = ["dir", "fs", "process", "signal", "feature", "hostname", "user"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

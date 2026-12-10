@@ -100,7 +100,7 @@ an object that a released version prints closed (`additionalProperties: false`):
 that version, FORJEN's own included, refuse fields they do not know, so such an addition goes in a new
 document (as `feature-list` did in 0.4.1). A file FORJEN reads (a pack, a profile) may take new fields:
 an older FORJEN refusing them is expected. 0.4.0 is additive over 0.3.0, 0.4.1 over 0.4.0, 0.5.0 over 0.4.1,
-0.6.0 over 0.5.0, 0.7.0 over 0.6.0, 0.7.1 over 0.7.0 and 0.7.2 over 0.7.1 by that test; their schemas are frozen in
+0.6.0 over 0.5.0, 0.7.0 over 0.6.0, 0.7.1 over 0.7.0, 0.7.2 over 0.7.1 and 0.8.0 over 0.7.2 by that test; their schemas are frozen in
 `schemas/baseline/<version>/`.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a
