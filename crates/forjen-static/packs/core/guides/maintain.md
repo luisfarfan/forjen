@@ -18,7 +18,16 @@ known and not growing.
    why (`[[policy_change]]`). Tightening needs no ceremony. Review the exceptions when they expire.
 6. **The harness.** `forjen update` brings the files FORJEN manages up to date and keeps the ones you
    edited; `forjen rollback` undoes the last change it made; `forjen doctor` says what is missing on
-   this machine.
-7. **Shared machines.** Run heavy commands through `forjen run -- <command>` (or let `forjen verify`
+   this machine. In an organization's harness root, `forjen harness update` does the same for every
+   repository of the fleet.
+7. **The binary, apart from the harness.** `forjen self check` says whether a newer FORJEN is out and how
+   this one is installed; `forjen self update` installs it (Homebrew and cargo: it prints their command;
+   standalone: download, checksum, try, link) and `forjen self rollback` goes back. They never touch a
+   repository: run `forjen update` afterwards to bring its files to the new version. An update is refused
+   while the engine has runs open.
+8. **The tools the harness requires.** `[tools.<name>]` in `forjen.toml` declares them (`version`,
+   `update`, `install`); `forjen tools check` (`--online` to ask each for its latest release) and
+   `forjen doctor` report what is missing or too old. FORJEN installs nothing: run the command they print.
+9. **Shared machines.** Run heavy commands through `forjen run -- <command>` (or let `forjen verify`
    do it): they take turns across every repository and worktree on the machine instead of starving
    each other.

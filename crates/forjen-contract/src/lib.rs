@@ -14,6 +14,7 @@ pub mod flow;
 pub mod harness;
 pub mod index;
 pub mod lab;
+pub mod lifecycle;
 pub mod lock;
 pub mod mutation;
 pub mod pack;
@@ -119,6 +120,8 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("doctor-report", text::<evidence::DoctorReport>()),
         ("schema-index", text::<index::SchemaIndex>()),
         ("feature-list", text::<index::FeatureList>()),
+        ("self-check", text::<lifecycle::SelfCheck>()),
+        ("tools-report", text::<lifecycle::ToolsReport>()),
     ]
 }
 

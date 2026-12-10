@@ -15,6 +15,7 @@ mod evidence;
 mod fleet;
 mod harness;
 mod lab;
+mod lifecycle;
 mod materialize;
 mod mutate;
 mod organization;
@@ -232,10 +233,22 @@ enum Command {
         #[command(subcommand)]
         command: ResourceCommand,
     },
-    /// What this machine and this repository are missing.
+    /// What this machine and this repository are missing, and how this FORJEN is installed.
     Doctor {
         #[arg(long)]
         json: bool,
+    },
+    /// The FORJEN binary itself: whether a newer release is out, updating it and going back. Not the files
+    /// FORJEN manages in a repository (`forjen update`) or a harness (`forjen harness update`).
+    #[command(name = "self")]
+    SelfBinary {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
+    /// The other tools this harness requires (`[tools.<name>]` in forjen.toml): checked, never installed.
+    Tools {
+        #[command(subcommand)]
+        command: ToolsCommand,
     },
     /// Local packs: reusable knowledge that stays on this machine.
     Pack {
@@ -293,6 +306,54 @@ enum Command {
     Payload {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SelfCommand {
+    /// Whether a newer release is published, and how this binary is installed. One request, cached for an
+    /// hour. Exit 0 when the check worked (even with an update available), 2 when offline.
+    Check {
+        #[arg(long)]
+        json: bool,
+        /// Ask again instead of using the answer of the last hour.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Install the latest release (or `--version`). Homebrew and cargo installations are left to their
+    /// manager: its command is printed, and run with `--yes`. A standalone installation is downloaded,
+    /// checked against its SHA-256 (and its attestation, with `gh`), tried and then linked. Refused (exit 3)
+    /// while the engine has work open.
+    Update {
+        /// The version to install instead of the latest (`0.6.0`).
+        #[arg(long, value_name = "VERSION")]
+        version: Option<String>,
+        /// Show what it would do and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Apply without asking.
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Go back to the version `self update` replaced, when it is still there.
+    Rollback {
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ToolsCommand {
+    /// Each tool the harness requires: on PATH, and its version against the requirement. Exit 0 when all
+    /// are met, 1 when one is missing or does not meet it.
+    Check {
+        /// Also ask each tool whether a newer release is out (`<tool> self check --json`).
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -833,6 +894,10 @@ fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
 }
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
+    // The binary's own life cycle reads no repository and works for no organization.
+    if let Command::SelfBinary { command } = cli.command {
+        return self_command(command);
+    }
     let ctx = context::Ctx::locate(dir)?;
     context::activate(&ctx)?;
     match cli.command {
@@ -857,12 +922,22 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         }
         Command::Certified { rev, json } => commands::certified(&ctx, rev.as_deref(), json),
         Command::Doctor { json } => commands::doctor(&ctx, json),
+        Command::Tools { command: ToolsCommand::Check { online, json } } => lifecycle::tools::check(&ctx, online, json),
         Command::Pack { command } => pack_command(&ctx, command),
         Command::Lab { command } => lab::command(command),
         Command::Harness { command } => organization_command(dir, command),
         Command::Pipeline { command } => pipeline::command(dir, command),
         Command::Fleet { command } => fleet_command(&ctx, command),
         machine => machine_command(&ctx, machine),
+    }
+}
+
+fn self_command(command: SelfCommand) -> Result<i32, String> {
+    use lifecycle::selfcmd;
+    match command {
+        SelfCommand::Check { json, refresh } => selfcmd::check(json, refresh),
+        SelfCommand::Update { version, dry_run, yes } => selfcmd::update(&selfcmd::UpdateArgs { version, dry_run, yes }),
+        SelfCommand::Rollback { dry_run, yes } => selfcmd::rollback(dry_run, yes),
     }
 }
 

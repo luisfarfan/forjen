@@ -40,7 +40,9 @@ pub struct FeatureList {
 /// - `pipeline-map`: `pipeline discover --json` and the `pipeline-map` document;
 /// - `engineering-flow`: `lab ingest --source rein`, `lab flow --json` and `lab velocity --json`, and the
 ///   `lab-gate`, `lab-change`, `flow-report` and `velocity-report` documents;
-/// - `lab-export-repo`: `lab export --repo NAME` (repeatable) exports only the sessions of those repositories.
+/// - `lab-export-repo`: `lab export --repo NAME` (repeatable) exports only the sessions of those repositories;
+/// - `self-lifecycle`: `self check|update|rollback`, and the `self-check` document;
+/// - `harness-tools`: `[tools.<name>]` in a profile, `tools check`, and the `tools-report` document.
 pub const FEATURES: &[&str] = &[
     "runs-list-cursor",
     "runs-logs-after",
@@ -50,6 +52,8 @@ pub const FEATURES: &[&str] = &[
     "lab-export-repo",
     "pipeline-map",
     "engineering-flow",
+    "self-lifecycle",
+    "harness-tools",
 ];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -108,6 +112,8 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("lab experiment --json", "perf-experiment-result"),
     ("schema --json", "schema-index"),
     ("schema --features", "feature-list"),
+    ("self check --json", "self-check"),
+    ("tools check --json", "tools-report"),
 ];
 
 /// Outputs for inspection and operation by a person, not for programs: their shape may change in any

@@ -44,6 +44,10 @@ pub struct Profile {
     /// Critical functions whose tests must kill the mutants of their code (`forjen mutate`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutation: Option<Mutation>,
+    /// Other tools this harness needs, by command name (`[tools.<name>]`): checked by `forjen doctor` and
+    /// `forjen tools check`, never installed or updated by FORJEN.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, crate::lifecycle::ToolRequirement>,
 }
 
 impl Profile {
@@ -78,6 +82,7 @@ impl Profile {
         for exc in &self.exceptions {
             exc.validate()?;
         }
+        crate::lifecycle::validate_tools(&self.tools)?;
         self.mutation.as_ref().map_or(Ok(()), Mutation::validate)
     }
 

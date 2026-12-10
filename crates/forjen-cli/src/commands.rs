@@ -485,6 +485,20 @@ impl Doctor<'_> {
         }
     }
 
+    /// How this binary is installed. Reads no network.
+    fn installation(&mut self) {
+        for (ok, text) in crate::lifecycle::selfcmd::installation() {
+            self.say(ok, text);
+        }
+    }
+
+    /// The tools the profile requires, as `forjen tools check` judges them without the network.
+    fn tools(&mut self, profile: &Profile) {
+        for status in crate::lifecycle::tools::report(&profile.tools, false).tools {
+            self.say(status.state == "ok", crate::lifecycle::tools::line(&status));
+        }
+    }
+
     fn machine(&mut self) {
         let home = context::home();
         self.say(std::fs::create_dir_all(&home).is_ok(), format!("state directory {}", home.display()));
@@ -588,8 +602,13 @@ pub fn doctor(ctx: &Ctx, json: bool) -> Result<i32, String> {
     if !json {
         println!("forjen {VERSION} ({} {})", std::env::consts::OS, std::env::consts::ARCH);
     }
+    doctor.installation();
     doctor.say(on_path("git"), "git on PATH");
     doctor.repository();
+    // The tools a profile requires are judged with or without git history.
+    if let Ok(Some(profile)) = ctx.profile() {
+        doctor.tools(&profile);
+    }
     doctor.machine();
     if let Some(checks) = doctor.kept.take() {
         let report = forjen_contract::evidence::DoctorReport {
