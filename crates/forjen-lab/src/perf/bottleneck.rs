@@ -153,8 +153,10 @@ fn repeated<'a>(ran: &[&'a RunView]) -> Measure<'a> {
     Measure { kind: BottleneckKind::Repeated, seconds: total(&again), runs: again, sentence }
 }
 
-fn measures<'a>(runs: &[&'a RunView]) -> Vec<Measure<'a>> {
-    let all: Vec<&RunView> = runs.iter().copied().filter(|r| measured(r)).collect();
+/// The measures of one repository and check. A run that started other runs read in the window (a
+/// supervised parent) is left out: its time is theirs, and they are counted under their own names.
+fn measures<'a>(runs: &[&'a RunView], parents: &BTreeSet<&str>) -> Vec<Measure<'a>> {
+    let all: Vec<&RunView> = runs.iter().copied().filter(|r| measured(r) && !parents.contains(r.id.as_str())).collect();
     let ran: Vec<&RunView> = all.iter().copied().filter(|r| r.started.is_some()).collect();
     let [flaky, failing] = failures(&ran);
     vec![slow(&ran), waiting(&all), flaky, failing, repeated(&ran)]
@@ -200,6 +202,8 @@ fn listed(repo: &str, check: &str, m: Measure, experiments: &[(String, Experimen
         repo: repo.into(),
         check: check.into(),
         hours: (hours * 100.0).round() / 100.0,
+        wall_hours: Some((self::hours(wall(m.kind, &m.runs)) * 100.0).round() / 100.0),
+        commands: Some(m.runs.iter().map(|r| r.command.as_str()).filter(|c| !c.is_empty()).collect::<BTreeSet<_>>().len() as u32).filter(|n| *n > 0),
         runs: m.runs.len() as u32,
         confidence,
         score: (hours * weight(confidence) * 100.0).round() / 100.0,
@@ -213,6 +217,32 @@ fn listed(repo: &str, check: &str, m: Measure, experiments: &[(String, Experimen
         .map(|(file, e)| Tried { file: file.clone(), name: e.name.clone(), status: e.record.as_ref().map(|r| r.status).unwrap_or_default() })
         .collect();
     Some(b)
+}
+
+/// The elapsed hours of a measure's runs, in seconds: the union of the spans they ran (or waited, for
+/// `waiting`), so runs that overlapped count once.
+fn wall(kind: BottleneckKind, runs: &[&RunView]) -> f64 {
+    let mut spans: Vec<(f64, f64)> = runs
+        .iter()
+        .filter_map(|r| match kind {
+            BottleneckKind::Waiting => Some((r.requested, r.requested + r.queue_seconds)),
+            _ => r.started.map(|s| (s, s + r.run_seconds)),
+        })
+        .filter(|(a, b)| b > a)
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut total, mut open): (f64, Option<(f64, f64)>) = (0.0, None);
+    for (start, end) in spans {
+        open = match open {
+            Some((a, b)) if start <= b => Some((a, b.max(end))),
+            Some((a, b)) => {
+                total += b - a;
+                Some((start, end))
+            }
+            None => Some((start, end)),
+        };
+    }
+    total + open.map_or(0.0, |(a, b)| b - a)
 }
 
 /// What the runs cannot say: whose some runs are, which proof others were, and what a fix would cost.
@@ -238,6 +268,12 @@ fn unknowns(all: &[RunView], unread: &[String]) -> Vec<String> {
     if nameless > 0 {
         out.push(format!("{nameless} run(s) name no repository: whose fix they would be cannot be told, and they are left out"));
     }
+    let parents: BTreeSet<&str> = all.iter().filter_map(|r| r.parent.as_deref()).collect();
+    let started_others = all.iter().filter(|r| parents.contains(r.id.as_str())).count();
+    if started_others > 0 {
+        out.push(format!("{started_others} run(s) started other runs read here: their time is counted under the runs they started, not twice"));
+    }
+    out.push("hours are summed over runs, so runs that overlapped count each; wall_hours is the elapsed time they covered".into());
     out.push("what a fix would cost and what it could break are not measured: estimate them, and say they are estimates".into());
     out
 }
@@ -250,8 +286,11 @@ pub fn bottlenecks(all: &[RunView], experiments: &[(String, ExperimentFile)], un
     for run in all.iter().filter(|r| !r.code.repo.is_empty()) {
         groups.entry((run.code.repo.as_str(), check(run))).or_default().push(run);
     }
-    let mut list: Vec<Bottleneck> =
-        groups.iter().flat_map(|((repo, name), runs)| measures(runs).into_iter().filter_map(|m| listed(repo, name, m, experiments))).collect();
+    let parents: BTreeSet<&str> = all.iter().filter_map(|r| r.parent.as_deref()).collect();
+    let mut list: Vec<Bottleneck> = groups
+        .iter()
+        .flat_map(|((repo, name), runs)| measures(runs, &parents).into_iter().filter_map(|m| listed(repo, name, m, experiments)))
+        .collect();
     list.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
     list.truncate(LIMIT);
     let (from, to) = all.iter().map(|r| r.requested).fold((f64::MAX, 0.0_f64), |(lo, hi), t| (lo.min(t), hi.max(t)));

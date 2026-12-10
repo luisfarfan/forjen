@@ -185,6 +185,11 @@ pub struct Experiment {
     pub candidate: Selector,
     #[serde(default = "min_runs")]
     pub min_runs: u32,
+    /// What both sides must share for a run to be compared: `command` (the same command line, by its
+    /// digest), `machine`, `requester` (its kind). A run whose value the other side never had is left out
+    /// and counted in `not_comparable`. Empty: every selected run is compared, as before 0.9.0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<String>,
 }
 
 /// An experiment's file: the experiment, and what it led to. The file, in the repository that owns the
@@ -201,6 +206,9 @@ pub struct ExperimentFile {
     pub candidate: Selector,
     #[serde(default = "min_runs")]
     pub min_runs: u32,
+    /// See `Experiment::same`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub same: Vec<String>,
     /// The runs after the candidate was adopted, read against the baseline the same way: whether the
     /// gain held once it was the rule. Absent until there is something adopted to measure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +229,7 @@ impl ExperimentFile {
             baseline: self.baseline.clone(),
             candidate: self.candidate.clone(),
             min_runs: self.min_runs,
+            same: self.same.clone(),
         }
     }
 }
@@ -328,8 +337,16 @@ pub struct ExperimentResult {
     /// repositories, requesters, when they ran. A result with any is to be read with them.
     #[serde(default)]
     pub confounders: Vec<String>,
+    /// Selected runs left out because the other side shares none of their `same` values: they are not
+    /// compared, and the verdict is read without them.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub not_comparable: u32,
     /// The runs read, each side, at most twenty: enough to check by hand.
     pub evidence: Vec<String>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// What the runs after adoption say against the baseline.
@@ -440,8 +457,15 @@ pub struct Bottleneck {
     pub repo: String,
     /// The check, else the label, of the runs.
     pub check: String,
-    /// What it cost in the window, in hours.
+    /// What it cost in the window, in hours: summed over its runs, so runs that overlapped count each.
     pub hours: f64,
+    /// The same runs as elapsed time: the hours in which at least one of them was running (or waiting,
+    /// for `waiting`). Below `hours` when they overlapped. Absent from reports before 0.9.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_hours: Option<f64>,
+    /// How many different commands (by digest) its runs ran: above one, the label groups different work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<u32>,
     /// The runs behind the number.
     pub runs: u32,
     pub confidence: Confidence,

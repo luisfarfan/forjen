@@ -154,6 +154,13 @@
       ],
       "description": "Where the experiment stands, as the people who run it write it down."
     },
+    "same": {
+      "description": "See `Experiment::same`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "schema": {
       "format": "uint32",
       "minimum": 0,

@@ -69,6 +69,13 @@
         "name": {
           "type": "string"
         },
+        "same": {
+          "description": "What both sides must share for a run to be compared: `command` (the same command line, by its\ndigest), `machine`, `requester` (its kind). A run whose value the other side never had is left out\nand counted in `not_comparable`. Empty: every selected run is compared, as before 0.9.0.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "schema": {
           "format": "uint32",
           "minimum": 0,
@@ -193,6 +200,12 @@
         },
         "forjen": {
           "type": "string"
+        },
+        "not_comparable": {
+          "description": "Selected runs left out because the other side shares none of their `same` values: they are not\ncompared, and the verdict is read without them.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         },
         "p": {
           "description": "Two-sided, by the rank-sum test (normal approximation, ties corrected).",

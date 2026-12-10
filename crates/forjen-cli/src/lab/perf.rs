@@ -181,7 +181,8 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
                 ExperimentVerdict::Higher => format!("higher with the candidate (p = {:.3})", result.p.unwrap_or(1.0)),
             }
         );
-        let rate = |failed: u32, passed: u32| format!("{failed} of {}", failed + passed);
+        // `*_runs` counts the passes that have the measure; failures count every selected run that failed.
+        let rate = |failed: u32, passed: u32| format!("{failed} failed beside {passed} measured pass(es)");
         println!(
             "  failures: baseline {}, candidate {}: {}",
             rate(result.baseline_failed, result.baseline_runs),
@@ -191,6 +192,9 @@ pub fn experiment(file: &Path, since_days: f64, json: bool) -> Result<i32, Strin
                 (verdict, Some(p)) => format!("{} (p = {p:.3}, Fisher)", verdict_text(verdict)),
             }
         );
+        if result.not_comparable > 0 {
+            println!("  left out: {} run(s) whose {} the other side never had: not comparable", result.not_comparable, experiment.same.join(", "));
+        }
         for confounder in &result.confounders {
             println!("  confounded by {confounder}");
         }
@@ -295,6 +299,12 @@ pub fn bottlenecks(since_days: f64, experiments: Option<&Path>, json: bool) -> R
         let confidence = serde_json::to_value(b.confidence).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         println!("\n{:>2}. {}  score {:.2} ({confidence} confidence)", n + 1, b.id, b.score);
         println!("    {}", b.measure);
+        if let Some(wall) = b.wall_hours.filter(|w| (b.hours - w).abs() >= 0.01) {
+            println!("    elapsed: {wall:.1} h (the runs overlapped: {:.1} h summed)", b.hours);
+        }
+        if let Some(commands) = b.commands.filter(|n| *n > 1) {
+            println!("    {commands} different commands share this name: it groups different work");
+        }
         for t in &b.tried {
             println!("    tried: {} ({}) [{}]", t.name, t.file, t.status.name());
         }

@@ -329,10 +329,17 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
     if !METRICS.contains(&e.metric.as_str()) {
         return Err(format!("metric {:?}: one of {}", e.metric, METRICS.join(", ")));
     }
+    if let Some(unknown) = e.same.iter().find(|d| !SAME.contains(&d.as_str())) {
+        return Err(format!("same {unknown:?}: one of {}", SAME.join(", ")));
+    }
     let read: Vec<&RunView> = runs.iter().filter(|r| r.state == RunState::Passed || failed(r)).collect();
     if let Some(both) = read.iter().find(|r| selects(&e.baseline, r) && selects(&e.candidate, r)) {
         return Err(format!("run {} is in both sides: the selectors overlap", both.id));
     }
+    let chosen = |s: &Selector| -> Vec<&RunView> { read.iter().copied().filter(|r| selects(s, r)).collect() };
+    let comparable = comparable(&e.same, &chosen(&e.baseline), &chosen(&e.candidate));
+    let not_comparable = read.iter().filter(|r| (selects(&e.baseline, r) || selects(&e.candidate, r)) && !comparable(r)).count() as u32;
+    let read: Vec<&RunView> = read.into_iter().filter(|r| comparable(r)).collect();
     let passed: Vec<&RunView> = read.iter().copied().filter(|r| r.state == RunState::Passed).collect();
     let selected = |s: &Selector| -> Vec<&RunView> { read.iter().copied().filter(|r| selects(s, r)).collect() };
     let (all_base, all_cand) = (selected(&e.baseline), selected(&e.candidate));
@@ -372,8 +379,30 @@ pub fn experiment(e: &Experiment, runs: &[RunView], forjen: &str, digest: &str) 
         failure_p,
         failure_verdict,
         confounders: confounders(&all_base, &all_cand),
+        not_comparable,
         evidence,
     })
+}
+
+/// What an experiment can require both sides to share (`Experiment::same`).
+pub const SAME: &[&str] = &["command", "machine", "requester"];
+
+fn shared_value(dimension: &str, run: &RunView) -> String {
+    match dimension {
+        "command" => run.command.clone(),
+        "machine" => machine(&run.origin),
+        "requester" => run.requester.kind.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Whether a run is comparable: for each dimension the experiment names, its value is one both sides
+/// had. A run without the value (an observed run records no command) cannot be paired.
+fn comparable<'a>(same: &'a [String], baseline: &[&RunView], candidate: &[&RunView]) -> impl Fn(&RunView) -> bool + 'a {
+    let values = |list: &[&RunView], d: &str| -> BTreeSet<String> { list.iter().map(|r| shared_value(d, r)).filter(|v| !v.is_empty()).collect() };
+    let shared: Vec<(&'a str, BTreeSet<String>)> =
+        same.iter().map(|d| (d.as_str(), values(baseline, d).intersection(&values(candidate, d)).cloned().collect())).collect();
+    move |run: &RunView| shared.iter().all(|(d, both)| both.contains(&shared_value(d, run)))
 }
 
 /// After adoption: the runs `after` selects, read against the baseline as the candidate was.

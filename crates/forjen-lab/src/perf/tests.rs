@@ -89,6 +89,7 @@ fn exp(min_runs: u32) -> Experiment {
         baseline: Selector { label: "test".into(), ..Selector::default() },
         candidate: Selector { label: "test-split".into(), ..Selector::default() },
         min_runs,
+        same: Vec::new(),
     }
 }
 
@@ -304,6 +305,7 @@ fn bottlenecks_rank_the_time_spent_by_repository_and_check_and_tell_their_kinds_
         baseline: Selector { repo: "api".into(), check: "pytest".into(), ..Selector::default() },
         candidate: e.candidate,
         min_runs: 10,
+        same: Vec::new(),
         after: None,
         record: Some(forjen_contract::perf::ExperimentRecord { status: forjen_contract::perf::ExperimentStatus::Rejected, ..Default::default() }),
     };
@@ -340,4 +342,58 @@ fn one_machine_does_not_repeat_another_machines_proof() {
     }
     let ids: Vec<String> = bottlenecks(&runs, &[], &[], "0.8.0").bottlenecks.into_iter().map(|b| b.id).collect();
     assert!(!ids.iter().any(|i| i.starts_with("repeated")), "{ids:?}");
+}
+
+#[test]
+fn an_experiment_compares_only_what_both_sides_share() {
+    // The baseline mixes two commands on two machines; the candidate ran one of them, on one machine.
+    let mut runs = Vec::new();
+    for i in 0..12 {
+        let mut a = run(&format!("b{i}"), "python3", RunState::Passed, f64::from(i), 100.0 + f64::from(i % 3));
+        a.command = if i % 2 == 0 { "affected".into() } else { "one-test".into() };
+        a.origin = if i % 3 == 0 { "host-b".into() } else { "host-a".into() };
+        runs.push(a);
+        let mut c = run(&format!("c{i}"), "test:affected", RunState::Passed, 100.0 + f64::from(i), 100.0 + f64::from(i % 3));
+        c.command = "affected".into();
+        runs.push(c);
+    }
+    let mut e = exp(3);
+    e.baseline = Selector { label: "python3".into(), ..Selector::default() };
+    e.candidate = Selector { label: "test:affected".into(), ..Selector::default() };
+    let all = experiment(&e, &runs, "0.9.0", "d").unwrap();
+    assert_eq!((all.baseline_runs, all.not_comparable), (12, 0), "without `same`, every selected run is compared");
+    e.same = vec!["command".into(), "machine".into()];
+    let paired = experiment(&e, &runs, "0.9.0", "d").unwrap();
+    // Baseline runs of `affected` on host-a: i in {2, 4, 8, 10}.
+    assert_eq!((paired.baseline_runs, paired.candidate_runs, paired.not_comparable), (4, 12, 8));
+    e.same = vec!["branch".into()];
+    assert!(experiment(&e, &runs, "0.9.0", "d").unwrap_err().contains("one of command, machine, requester"));
+}
+
+#[test]
+fn bottlenecks_say_elapsed_time_beside_summed_time_and_count_a_parent_once() {
+    let mut runs = Vec::new();
+    // Ten runs of 100 s, two at a time: 1000 s summed, 500 s elapsed.
+    for i in 0..10 {
+        let mut r = on(&format!("s{i}"), "suite", RunState::Passed, f64::from(i / 2) * 100.0, 100.0, &format!("c{i}"));
+        r.started = Some(r.requested);
+        r.ended = Some(r.requested + 100.0);
+        r.command = format!("cmd{}", i % 2);
+        runs.push(r);
+    }
+    // A parent that started three children: its time is theirs.
+    for i in 0..3 {
+        let mut parent = on(&format!("p{i}"), "door", RunState::Passed, 5000.0 + f64::from(i) * 400.0, 300.0, &format!("d{i}"));
+        parent.started = Some(parent.requested);
+        let mut child = on(&format!("k{i}"), "door", RunState::Passed, parent.requested + 1.0, 290.0, &format!("e{i}"));
+        child.parent = Some(parent.id.clone());
+        runs.push(parent);
+        runs.push(child);
+    }
+    let report = bottlenecks(&runs, &[], &[], "0.9.0");
+    let suite = report.bottlenecks.iter().find(|b| b.id == "slow:api:suite").unwrap();
+    assert_eq!((suite.hours, suite.wall_hours, suite.commands), (0.28, Some(0.14), Some(2)));
+    let door = report.bottlenecks.iter().find(|b| b.id == "slow:api:door").unwrap();
+    assert_eq!(door.runs, 3, "only the children: a parent is not counted twice");
+    assert!(report.unknowns.iter().any(|u| u.starts_with("3 run(s) started other runs")), "{:?}", report.unknowns);
 }

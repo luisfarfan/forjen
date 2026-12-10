@@ -139,6 +139,7 @@ impl RunRow {
                 started: None,
                 ended: None,
                 queue_seconds: 0.0,
+                setup_seconds: 0.0,
                 run_seconds: 0.0,
                 priority: 0,
                 position: None,
@@ -188,10 +189,18 @@ fn size(row: &Row<'_>, column: &str) -> rusqlite::Result<Option<u64>> {
     Ok(row.get::<_, Option<i64>>(column)?.map(|value| value.max(0) as u64))
 }
 
+/// The wait for room (asked for → admitted), the preparation (admitted → started) and the run (started →
+/// ended). A run never admitted waited until it started or ended. A run another system reported without
+/// saying when it started waited for nothing FORJEN saw: its span is unknown, not a wait.
 fn timing(view: &mut RunView) {
     let end = view.ended.unwrap_or_else(now);
-    let began = view.started.or(view.admitted);
-    view.queue_seconds = (began.unwrap_or(end) - view.requested).max(0.0);
+    let observed = view.kind == RunKind::Observed && view.started.is_none();
+    let admitted = view.admitted.or(view.started);
+    view.queue_seconds = if observed { 0.0 } else { (admitted.unwrap_or(end) - view.requested).max(0.0) };
+    view.setup_seconds = match (view.admitted, view.started) {
+        (Some(admitted), Some(started)) => (started - admitted).max(0.0),
+        _ => 0.0,
+    };
     view.run_seconds = view.started.map_or(0.0, |started| (end - started).max(0.0));
 }
 
@@ -218,6 +227,7 @@ fn read(row: &Row<'_>) -> rusqlite::Result<RunRow> {
         started: row.get("started")?,
         ended: row.get("ended")?,
         queue_seconds: 0.0,
+        setup_seconds: 0.0,
         run_seconds: 0.0,
         priority: row.get("priority")?,
         position: None,
