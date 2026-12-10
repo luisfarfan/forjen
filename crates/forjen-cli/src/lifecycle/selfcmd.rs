@@ -362,7 +362,11 @@ pub fn rollback(dry_run: bool, yes: bool) -> Result<i32, String> {
         }
         Method::Unknown => return Err(format!("{} was not installed by `self update`: there is nothing to roll back", install.exe.display())),
     }
-    let history = read_history().ok_or("no update is recorded (self/history.json): there is nothing to roll back to")?;
+    let history = match read_history() {
+        // The history describes the version the link leads to: it was written by the last move of the link.
+        Some(h) if h.link.canonicalize().ok().as_deref() == Some(h.current_path.as_path()) => h,
+        _ => from_layout(&install)?,
+    };
     if !history.previous_path.is_file() {
         return Err(format!("forjen {} is no longer at {}: there is nothing to roll back to", history.previous, history.previous_path.display()));
     }
@@ -391,6 +395,37 @@ pub fn rollback(dry_run: bool, yes: bool) -> Result<i32, String> {
     })?;
     println!("forjen {} is back: {} -> {}", history.previous, history.link.display(), history.previous_path.display());
     Ok(exit::PASS)
+}
+
+/// What `self rollback` goes back to when the link was last moved by something other than `self update`
+/// (scripts/install.sh keeps every version in the layout and writes no history): the newest version older
+/// than the one that runs, kept beside it under the same root.
+fn from_layout(install: &Install) -> Result<History, String> {
+    let nothing = "no update is recorded (self/history.json) and no older version is kept beside this one: there is nothing to roll back to";
+    let Method::Standalone { root } = &install.method else {
+        return Err(nothing.into());
+    };
+    let link = bin_link(&install.exe).ok_or(nothing)?;
+    let running = Version::parse(VERSION).ok_or(nothing)?;
+    let previous = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let version = Version::parse(&name).filter(|v| name.contains('.') && !name.starts_with('.') && *v < running)?;
+            e.path().join("forjen").is_file().then_some((version, name))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .ok_or(nothing)?;
+    Ok(History {
+        previous: previous.1.clone(),
+        current: VERSION.into(),
+        at: context::now(),
+        link,
+        previous_path: root.join(&previous.1).join("forjen"),
+        current_path: install.exe.clone(),
+    })
 }
 
 // --- doctor ------------------------------------------------------------------------------------------------

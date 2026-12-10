@@ -278,6 +278,29 @@ fn rollback_without_an_update_has_nothing_to_go_back_to() {
 }
 
 #[test]
+fn rollback_after_an_install_script_upgrade_goes_back_to_the_version_it_left_in_place() {
+    // scripts/install.sh moves the link and keeps every version, but writes no self/history.json.
+    let w = World::new();
+    let current = env!("CARGO_PKG_VERSION");
+    let older = w.version_dir("0.0.1");
+    fs::create_dir_all(&older).unwrap();
+    let script = older.join("forjen");
+    fs::write(&script, "#!/bin/sh\necho \"forjen 0.0.1\"\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let dry = w.forjen(&["self", "rollback", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains(&format!("{current} -> 0.0.1")), "{}", dry.out);
+    assert_eq!(w.points_to(), w.version_dir(current).join("forjen"), "a dry run moves nothing");
+    let back = w.forjen(&["self", "rollback", "--yes"]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    assert_eq!(w.points_to(), script);
+    // The way forward again is recorded: the version left is rolled back to from the one it went to.
+    let again = w.run_with(&w.version_dir(current).join("forjen"), &["self", "rollback", "--yes"], &[]);
+    assert_eq!(again.code, 0, "{}{}", again.out, again.err);
+    assert_eq!(w.points_to(), w.version_dir(current).join("forjen"));
+}
+
+#[test]
 fn a_package_manager_installation_is_left_to_the_manager() {
     let w = World::new();
     let cellar = w.path("homebrew/Cellar/forjen/0.6.0/bin");
