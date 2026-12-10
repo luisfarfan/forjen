@@ -174,11 +174,18 @@ which every profile holds: a fleet entry that does not list it agrees with a pro
 `forjen harness update` is the one exception: for an entry with `adopt = "local"` the fleet is where a
 person declares the repository's tags and packs, and its profile is the local copy FORJEN wrote outside
 the repository (`<git common dir>/forjen/forjen.toml`) when it adopted it. There `update` restates the
-profile's `tags` and `packs` lines with the fleet's, under the repository's turn and only if the file is
-still what was planned on, then brings the repository up to date. Every other line stays; a list written
-over several lines is refused. `--dry-run` says `profile <path>: tags [...] -> [...]` and writes nothing.
-A profile the repository holds (`forjen.toml`) is a person's and is still left. To go back, revert the
-fleet entry and rerun `update`.
+profile's `tags` and `packs` lines that differ from the fleet's, under the repository's turn and only if
+the file is still what was planned on, then brings the repository up to date; if that fails, the profile
+is put back. Every other line stays; a list written over several lines is left to a person. `--dry-run`
+says `profile <path>: tags [...] -> [...]` and writes nothing.
+
+Only the profile FORJEN last wrote is restated: `update` records its hash beside it
+(`<git common dir>/forjen/profile.sha256`) when it adopts the repository or restates the profile. One a
+person edited since is left to them and said. A local profile written by other tooling, with no hash
+recorded, is recorded once, on the first run where it agrees with its entry (`profile <path>: recorded`).
+A pack the fleet names that this machine does not hold and this update does not install leaves the
+profile as it is, and the plan says so. A profile the repository holds (`forjen.toml`) is a person's and is
+still left. To go back, revert the fleet entry and rerun `update`.
 
 To use one, name it: `forjen init --pack NAME` (recorded under `[harness] packs` and, with its hash, in
 the lock). From then on its stacks take part in discovery, and its remedies and guides are what

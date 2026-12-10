@@ -21,8 +21,10 @@ No document changes shape.
 
 - `forjen harness update` restates the `tags` and `packs` of a repository's local profile when its fleet
   entry says `adopt = "local"`, then brings it up to date (`--dry-run`: `profile <path>: tags … -> …`).
-  Before, a change of tags in `fleet.toml` left that repository to a person forever. A profile the
-  repository holds (`forjen.toml`) is still left. Every other line of the profile stays as it was.
+  Before, a change of tags in `fleet.toml` left that repository to a person forever. Only the profile
+  FORJEN last wrote is restated, by the hash it records in `<git common dir>/forjen/profile.sha256`;
+  one a person edited, or one the repository holds (`forjen.toml`), is still left. A pack this machine
+  cannot use is said by the plan and leaves the profile as it was; a failed update puts it back.
 
 ## [0.9.0] - 2026-12-10
 

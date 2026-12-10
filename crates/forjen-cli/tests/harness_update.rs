@@ -951,3 +951,66 @@ fn a_profile_the_repository_holds_is_left_to_a_person_even_when_the_fleet_adopts
     assert!(ran.out.contains("left       ../ws/a: the fleet gives it the tags"), "{}", ran.out);
     assert_eq!(fs::read(a.join("forjen.toml")).unwrap(), before, "the person's profile is not rewritten");
 }
+
+/// Gives the fleet entry of `a` other tags or packs, the rest of fleet.toml as it was.
+fn refleet(w: &World, from: &str, to: &str) {
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    assert!(fleet.contains(from), "{fleet}");
+    fs::write(w.harness().join("fleet.toml"), fleet.replace(from, to)).unwrap();
+}
+
+#[test]
+fn a_pack_the_machine_does_not_hold_is_said_by_the_plan_and_the_profile_is_not_touched() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let profile = w.ws().join("a/.git/forjen/forjen.toml");
+    let was = fs::read(&profile).unwrap();
+    refleet(&w, "packs = [\"acme\"]", "packs = [\"acme\", \"acme-ghost\"]");
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert_eq!(dry.code, 1, "the plan says the run would not succeed: {}{}", dry.out, dry.err);
+    assert!(dry.out.contains("left       ../ws/a: the fleet gives it packs this machine cannot use"), "{}", dry.out);
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert_eq!(fs::read(&profile).unwrap(), was, "the profile is as it was");
+    assert_eq!(w.run_in(&w.ws().join("a"), &["update", "--yes"]).code, 0, "and the repository still works");
+}
+
+#[test]
+fn a_local_profile_a_person_edited_is_left_to_them() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let profile = w.ws().join("a/.git/forjen/forjen.toml");
+    let mine = fs::read_to_string(&profile).unwrap().replace("tags = [\"backend\"]", "tags = [\"backend\", \"mine\"] # mine");
+    fs::write(&profile, &mine).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("not the one FORJEN last wrote"), "{}", ran.out);
+    assert_eq!(fs::read_to_string(&profile).unwrap(), mine, "a person's edit wins");
+}
+
+#[test]
+fn a_local_profile_written_elsewhere_is_claimed_once_when_it_agrees_then_kept_in_step() {
+    // A repository an adopter enrolled with its own tooling before: its local profile agrees with the fleet,
+    // and FORJEN has no record of writing it.
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    w.install("a");
+    let profile = w.ws().join("a/.git/forjen/forjen.toml");
+    let text = fs::read_to_string(&profile).unwrap();
+    fs::write(
+        &profile,
+        text.replace("[harness]\n", "[harness]\ntags = [\"backend\"]\n").replace("packs = [\"core\"]", "packs = [\"core\", \"acme\"]"),
+    )
+    .unwrap();
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert!(dry.out.contains("profile    ../ws/a: recorded as the one"), "{}{}", dry.out, dry.err);
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let before = everything(&w);
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(again.out.contains("Nothing to do."), "claimed once: {}{}", again.out, again.err);
+    assert!(before == everything(&w));
+    refleet(&w, "tags = [\"backend\"]", "tags = [\"web\"]");
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(fs::read_to_string(&profile).unwrap().contains("tags = [\"web\"]"));
+}
