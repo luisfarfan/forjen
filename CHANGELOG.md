@@ -51,6 +51,12 @@ Evidence integrity: what the inventory, the lab and the engine say is read more 
 - `RepoInventory.truncated` was required on reading though left out when false, so an inventory did not
   read back.
 
+### Changed
+
+- Every repository's inventory reads differently (fewer unknown tools, manifests among its sources), so
+  the first `harness update` after upgrading records a new version of each: expected once, then
+  `Nothing to do` again.
+
 ## [0.8.0] - 2026-12-10
 
 The engineering system as something to measure and improve: what each repository is made of

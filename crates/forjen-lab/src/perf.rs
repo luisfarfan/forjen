@@ -402,13 +402,15 @@ fn shared_value(dimension: &str, run: &RunView) -> String {
     }
 }
 
-/// Whether a run is comparable: for each dimension the experiment names, its value is one both sides
-/// had. A run without the value (an observed run records no command) cannot be paired.
+/// Whether a run is comparable: its values of the dimensions the experiment names, taken together, are
+/// a combination both sides had (the same command on the same machine, not the command on one machine
+/// and the machine for another command). A run without a value (an observed run records no command)
+/// cannot be paired.
 fn comparable<'a>(same: &'a [String], baseline: &[&RunView], candidate: &[&RunView]) -> impl Fn(&RunView) -> bool + 'a {
-    let values = |list: &[&RunView], d: &str| -> BTreeSet<String> { list.iter().map(|r| shared_value(d, r)).filter(|v| !v.is_empty()).collect() };
-    let shared: Vec<(&'a str, BTreeSet<String>)> =
-        same.iter().map(|d| (d.as_str(), values(baseline, d).intersection(&values(candidate, d)).cloned().collect())).collect();
-    move |run: &RunView| shared.iter().all(|(d, both)| both.contains(&shared_value(d, run)))
+    let key = move |run: &RunView| -> Option<Vec<String>> { same.iter().map(|d| Some(shared_value(d, run)).filter(|v| !v.is_empty())).collect() };
+    let keys = |list: &[&RunView]| -> BTreeSet<Vec<String>> { list.iter().filter_map(|r| key(r)).collect() };
+    let both: BTreeSet<Vec<String>> = keys(baseline).intersection(&keys(candidate)).cloned().collect();
+    move |run: &RunView| key(run).is_some_and(|k| both.contains(&k))
 }
 
 /// After adoption: the runs `after` selects, read against the baseline as the candidate was.

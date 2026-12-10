@@ -60,8 +60,7 @@ pub fn lines(text: &str) -> Vec<Line> {
         let words = &line.words;
         let Some(first) = words.first() else { continue };
         let wraps = first == "forjen" && words.get(1).is_some_and(|w| w == "run")
-            || matches!(first.as_str(), "python" | "python3" | "node" | "bash" | "sh")
-                && words.get(1).is_some_and(|w| w.starts_with('$') || is_script(w));
+            || matches!(first.as_str(), "python" | "python3" | "node" | "bash" | "sh") && words.get(1).is_some_and(|w| w.starts_with('$'));
         let inner = wraps.then(|| words.iter().position(|w| w == "--")).flatten().filter(|at| words.get(at + 1).is_some_and(|w| !w.starts_with('-')));
         match inner {
             Some(at) => {
@@ -86,7 +85,76 @@ pub fn shell_text(runner: &str, run: &str) -> String {
     let text = run.replace("$$", "\u{0}");
     let text = shell.replace_all(&text, "$$(");
     let text = variable.replace_all(&text, |caps: &regex::Captures| format!("${{make:{}}}", &caps[1]));
-    text.replace('\u{0}', "$")
+    make_functions(&text).replace('\u{0}', "$")
+}
+
+/// Make's own functions (`$(wildcard *.py)`, `$(notdir $(SRC))`) are values make computes, never commands
+/// the shell runs: each becomes `${make:<function>}`. `$(shell …)` was made a command before.
+fn make_functions(text: &str) -> String {
+    const FUNCTIONS: &[&str] = &[
+        "wildcard",
+        "notdir",
+        "dir",
+        "basename",
+        "suffix",
+        "addprefix",
+        "addsuffix",
+        "subst",
+        "patsubst",
+        "strip",
+        "findstring",
+        "filter",
+        "filter-out",
+        "sort",
+        "word",
+        "words",
+        "wordlist",
+        "firstword",
+        "lastword",
+        "join",
+        "foreach",
+        "if",
+        "or",
+        "and",
+        "call",
+        "value",
+        "eval",
+        "origin",
+        "flavor",
+        "error",
+        "warning",
+        "info",
+        "realpath",
+        "abspath",
+        "file",
+        "let",
+    ];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("$(") {
+        let after = &rest[at + 2..];
+        let name: String = after.chars().take_while(|c| c.is_ascii_lowercase() || *c == '-').collect();
+        let called = FUNCTIONS.contains(&name.as_str()) && after[name.len()..].starts_with([' ', '\t']);
+        if !called {
+            out.push_str(&rest[..at + 2]);
+            rest = after;
+            continue;
+        }
+        let mut depth = 1usize;
+        let end = after.char_indices().find_map(|(i, c)| {
+            depth = match c {
+                '(' => depth + 1,
+                ')' => depth - 1,
+                _ => depth,
+            };
+            (depth == 0).then_some(i + 1)
+        });
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("${{make:{name}}}"));
+        rest = end.map_or("", |end| &after[end..]);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A word as the shell would read it back unchanged.
@@ -436,6 +504,8 @@ mod tests {
         assert_eq!(firsts("$(PYTHON) -m pytest $(PYTEST_ARGS)\nV=$(shell git describe) ./x.sh"), ["${…}", "git", "./x.sh"]);
         assert_eq!(firsts("for f in *.py; do echo $$f; done"), ["for", "echo", "done"]);
         assert_eq!(shell_text("mise", "echo $(date)"), "echo $(date)");
+        assert_eq!(firsts("pytest $(wildcard tests/*.py) $(addprefix -k ,$(notdir $(SRC)))"), ["pytest"], "make's functions are values");
+        assert_eq!(shell_text("make", "cp $(wildcard a/*) $(OUT)"), "cp ${make:wildcard} ${make:OUT}");
     }
 
     #[test]
@@ -447,6 +517,7 @@ mod tests {
         assert_eq!(words[2].0, "ng build");
         assert_eq!(lines("uv run --locked --extra db pytest -m x")[0].words[0], "pytest");
         assert_eq!(lines("pnpm test -- --watch=false").len(), 1, "an argument separator is not a wrapper");
+        assert_eq!(lines("python3 manage.py test -- myapp").len(), 1, "a script's own arguments are not a command");
         assert!(
             lines("repo=\"$(git rev-parse --git-common-dir)/../x\"\ndsn=postgresql://u@h/db")
                 .iter()

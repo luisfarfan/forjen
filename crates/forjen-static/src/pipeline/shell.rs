@@ -171,7 +171,7 @@ impl Reader<'_> {
             }
             (Some('('), _) => {
                 let end = closing(self.chars, self.at + 1, '(', ')');
-                let inner = &self.chars[(self.at + 2).min(end)..end.saturating_sub(1).max(self.at + 2)];
+                let inner = &self.chars[(self.at + 2).min(end)..inner_end(self.chars, end, ')').max(self.at + 2)];
                 read(inner, self.depth + 1, out);
                 self.word.push_str("$(…)");
                 self.at = end;
@@ -179,7 +179,7 @@ impl Reader<'_> {
             (Some('{'), _) => {
                 let end = closing(self.chars, self.at + 1, '{', '}');
                 // `${X:-$(git rev-parse …)}`: the default is a command too.
-                let inner: String = self.chars[(self.at + 2).min(end)..end.saturating_sub(1).max(self.at + 2)].iter().collect();
+                let inner: String = self.chars[(self.at + 2).min(end)..inner_end(self.chars, end, '}').max(self.at + 2)].iter().collect();
                 if let Some(at) = inner.find(":-").or_else(|| inner.find(":=")).or_else(|| inner.find(":+")) {
                     substitutions(&inner[at + 2..], self.depth + 1, out);
                 }
@@ -287,6 +287,11 @@ fn substitutions(text: &str, depth: usize, out: &mut Vec<Vec<String>>) {
 
 /// The index just after the bracket that closes the one at `open`, quotes respected; the end of the text
 /// when it is never closed.
+/// Where the text inside ends: before its closing character, or at the end of an unterminated one.
+fn inner_end(chars: &[char], end: usize, right: char) -> usize {
+    if end > 0 && chars.get(end - 1) == Some(&right) { end - 1 } else { end }
+}
+
 fn closing(chars: &[char], open: usize, left: char, right: char) -> usize {
     let (mut depth, mut at, mut quote) = (0usize, open, None::<char>);
     while at < chars.len() {
@@ -317,7 +322,9 @@ fn through_shell(words: Vec<String>, depth: usize, out: &mut Vec<Vec<String>>) {
     let program = words.get(start).map(|w| w.rsplit('/').next().unwrap_or(w));
     let flag = |w: &String| w == "-c" || (w.starts_with('-') && !w.starts_with("--") && w.ends_with('c'));
     let shell = matches!(program, Some("sh" | "bash" | "zsh" | "dash"));
-    match words.get(start..).and_then(|rest| rest.iter().position(flag)).filter(|_| shell).and_then(|at| words.get(start + at + 1)) {
+    // `-c` counts among the shell's own options, before its first operand (`bash run.sh -c x` runs a script).
+    let options = words.get(start + 1..).unwrap_or_default().iter().take_while(|w| w.starts_with('-'));
+    match options.clone().position(flag).filter(|_| shell).and_then(|at| words.get(start + 1 + at + 1)) {
         Some(body) => read(&body.chars().collect::<Vec<_>>(), depth + 1, out),
         None => out.push(words),
     }
@@ -329,6 +336,13 @@ mod tests {
 
     fn firsts(text: &str) -> Vec<String> {
         commands(text).into_iter().map(|w| w[0].clone()).collect()
+    }
+
+    #[test]
+    fn a_script_s_own_c_flag_is_not_a_shell_body_and_an_open_substitution_keeps_its_text() {
+        assert_eq!(commands("bash run.sh -c config"), [["bash", "run.sh", "-c", "config"]]);
+        assert_eq!(commands("bash -euc 'make x'"), [["make", "x"]]);
+        assert_eq!(commands("echo $(unterminated"), [vec!["unterminated"], vec!["echo", "$(…)"]]);
     }
 
     #[test]

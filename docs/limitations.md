@@ -168,7 +168,10 @@ Stated plainly, so that nobody has to discover them.
   by a script the task generates is `dynamic`, not resolved: what it runs is known only when it runs.
   Tools whose program name differs from their package's (`ng` of `@angular/cli`) need a stack.
   Variants of one suite are grouped by an identity that drops only display flags; two tasks that differ
-  in a flag FORJEN does not know to be display-only are two identities.
+  in a flag FORJEN does not know to be display-only are two identities. A `case` inside `$(…)` closes the
+  substitution at its first pattern's `)`: what follows is read as a command of its own.
+- A run's pass is reused for a twin (`--key`) on the same commit and the same uncommitted changes, as
+  `git status` sees them: files git ignores (`.env`, `node_modules`, build output) are not compared.
 - A `harness.toml` with top-level `schema` and `org` keys is taken to be FORJEN's: if it then does not
   parse as the manifest, every command in that repository exits 126 naming the file. Another tool's
   `harness.toml` without both keys is ignored.

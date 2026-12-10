@@ -135,11 +135,12 @@ pub struct SuiteGroup {
 /// The suites of a repository grouped by the identity FORJEN gives them (`reading`), in FORJEN's order. A
 /// suite without an identity (not read) stands alone: it is never taken for a variant of another.
 pub fn suite_groups(entry: &InventoryEntry, reading: Option<&TasksOfRepo>) -> Vec<SuiteGroup> {
-    let identity = |name: &str| reading.and_then(|r| r.suites.iter().find(|s| s.name == name)).map_or("", |s| s.identity.as_str());
+    let identity =
+        |name: &str, cwd: &str| reading.and_then(|r| r.suites.iter().find(|s| s.name == name && s.cwd == cwd)).map_or("", |s| s.identity.as_str());
     let mut groups: Vec<SuiteGroup> = Vec::new();
     for suite in &entry.inventory.suites {
         let passed = entry.verified.contains(&suite.name);
-        let id = identity(&suite.name);
+        let id = identity(&suite.name, &suite.cwd);
         let found = groups.iter_mut().find(|g| !id.is_empty() && g.identity == id);
         let group = match found {
             Some(g) => g,

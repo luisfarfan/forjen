@@ -50,13 +50,11 @@ fn digests(text: &str) -> [String; 2] {
 /// The commit the repository at `dir` is at, when nothing in it is uncommitted; read only when a run there
 /// could verify something. A tree with changes, or one git cannot read, has no commit a run could prove.
 fn head(dir: &Path) -> Option<String> {
-    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok().filter(|o| o.status.success());
-    let status = git(&["status", "--porcelain"])?;
-    if !status.stdout.is_empty() {
+    // Through the hardened runner: no index lock, no fsmonitor hook, nothing of the repository runs.
+    if forjen_static::vcs::changed_paths(dir)? != 0 {
         return None;
     }
-    let out = git(&["rev-parse", "HEAD"])?;
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    forjen_static::vcs::Repo::discover(dir).ok()??.head()
 }
 
 /// The tasks (`runner:name`) and suites of `inventory` that a passed run in `dir` verified, sorted.

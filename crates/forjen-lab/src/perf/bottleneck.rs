@@ -154,10 +154,11 @@ fn repeated<'a>(ran: &[&'a RunView]) -> Measure<'a> {
 }
 
 /// The measures of one repository and check. A run that started other runs read in the window (a
-/// supervised parent) is left out: its time is theirs, and they are counted under their own names.
+/// supervised parent) waited for its own room, and that wait is counted; its running time is its
+/// children's, who are counted under their own names, so it is left out of the rest.
 fn measures<'a>(runs: &[&'a RunView], parents: &BTreeSet<&str>) -> Vec<Measure<'a>> {
-    let all: Vec<&RunView> = runs.iter().copied().filter(|r| measured(r) && !parents.contains(r.id.as_str())).collect();
-    let ran: Vec<&RunView> = all.iter().copied().filter(|r| r.started.is_some()).collect();
+    let all: Vec<&RunView> = runs.iter().copied().filter(|r| measured(r)).collect();
+    let ran: Vec<&RunView> = all.iter().copied().filter(|r| r.started.is_some() && !parents.contains(r.id.as_str())).collect();
     let [flaky, failing] = failures(&ran);
     vec![slow(&ran), waiting(&all), flaky, failing, repeated(&ran)]
 }
@@ -277,9 +278,9 @@ fn unknowns(all: &[RunView], unread: &[String]) -> Vec<String> {
     let parents: BTreeSet<&str> = all.iter().filter_map(|r| r.parent.as_deref()).collect();
     let started_others = all.iter().filter(|r| parents.contains(r.id.as_str())).count();
     if started_others > 0 {
-        out.push(format!("{started_others} run(s) started other runs read here: their time is counted under the runs they started, not twice"));
+        out.push(format!("{started_others} run(s) started other runs read here: their running time is counted under the runs they started, not twice; their wait for room is theirs"));
     }
-    out.push("hours are summed over runs, so runs that overlapped count each; wall_hours is the elapsed time they covered".into());
+    out.push("hours are summed over runs, so runs that overlapped count each; a measure says the elapsed time they covered when it is less".into());
     out.push("what a fix would cost and what it could break are not measured: estimate them, and say they are estimates".into());
     out
 }

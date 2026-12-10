@@ -366,6 +366,12 @@ fn an_experiment_compares_only_what_both_sides_share() {
     let paired = experiment(&e, &runs, "0.9.0", "d").unwrap();
     // Baseline runs of `affected` on host-a: i in {2, 4, 8, 10}.
     assert_eq!((paired.baseline_runs, paired.candidate_runs, paired.not_comparable), (4, 12, 8));
+    // The values go together: a baseline run of `affected` on host-b has no candidate that is both.
+    let mut odd = run("c-odd", "test:affected", RunState::Passed, 300.0, 100.0);
+    (odd.command, odd.origin) = ("one-test".into(), "host-b".into());
+    runs.push(odd);
+    let paired = experiment(&e, &runs, "0.9.0", "d").unwrap();
+    assert_eq!(paired.baseline_runs, 6, "one-test on host-b (i = 3, 9) joins; affected on host-b (i = 0, 6) still does not");
     e.same = vec!["branch".into()];
     assert!(experiment(&e, &runs, "0.9.0", "d").unwrap_err().contains("one of command, machine, requester"));
 }
@@ -396,4 +402,16 @@ fn bottlenecks_say_elapsed_time_beside_summed_time_and_count_a_parent_once() {
     let door = report.bottlenecks.iter().find(|b| b.id == "slow:api:door").unwrap();
     assert_eq!(door.runs, 3, "only the children: a parent is not counted twice");
     assert!(report.unknowns.iter().any(|u| u.starts_with("3 run(s) started other runs")), "{:?}", report.unknowns);
+    assert!(suite.measure.contains("elapsed 0.14 h") && suite.measure.contains("2 different commands"), "{}", suite.measure);
+
+    // A parent that waited 40 minutes for room before starting its children: that wait is its own.
+    let mut waited = on("w0", "door", RunState::Passed, 9000.0, 300.0, "f0");
+    waited.queue_seconds = 2400.0;
+    waited.started = Some(waited.requested + 2400.0);
+    let mut child = on("w1", "door", RunState::Passed, 11_401.0, 290.0, "f1");
+    child.parent = Some("w0".into());
+    runs.extend([waited, child]);
+    let report = bottlenecks(&runs, &[], &[], "0.9.0");
+    let wait = report.bottlenecks.iter().find(|b| b.id == "waiting:api:door").expect("the parent's wait is a bottleneck");
+    assert!(wait.hours >= 0.66, "{wait:?}");
 }

@@ -44,16 +44,24 @@ impl Activity {
 }
 
 /// The worktree paths each `rein ship` change of the root's repositories names, by path.
-pub fn rein_changes(root: &Path, repos: &[DiscoveredRepo]) -> BTreeMap<String, String> {
+/// A `.rein` or `.rein/ship` that is a link is not followed: its ship states are not read.
+pub fn rein_changes(root: &Path, repos: &[DiscoveredRepo], notes: &mut Vec<String>) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for repo in repos {
-        let ship = root.join(&repo.path).join(".rein/ship");
+        let (rein, ship) = (root.join(&repo.path).join(".rein"), root.join(&repo.path).join(".rein/ship"));
+        if is_link(&rein) || is_link(&ship) {
+            notes.push(format!("{}: .rein/ship is a link, not followed: which rein change owns each checkout is not said", repo.path));
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&ship) else {
             continue;
         };
         let mut files: Vec<PathBuf> =
             entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json") && !is_link(p)).collect();
         files.sort();
+        if files.len() > MAX_SHIP_STATES {
+            notes.push(format!("{}: {} ship states, the first {MAX_SHIP_STATES} read", repo.path, files.len()));
+        }
         for file in files.into_iter().take(MAX_SHIP_STATES) {
             let rel = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
             let Some(text) = forjen_static::safe::read_text(&ship, &rel, forjen_static::safe::MAX_FILE_BYTES) else {
@@ -106,10 +114,12 @@ pub fn command(dir: &Path, given: &Given) -> Result<i32, String> {
 
 /// The checkouts of every repository that could be judged, read a few repositories at a time.
 pub fn report(root: &Path, shown: &str, repos: &[DiscoveredRepo]) -> CheckoutReport {
-    let (activity, rein) = (Activity::read(), rein_changes(root, repos));
+    let mut unknowns =
+        vec!["activity is this machine's ledger only: a checkout used on another machine, or by work not run under FORJEN, reads as idle".into()];
+    let (activity, rein) = (Activity::read(), rein_changes(root, repos, &mut unknowns));
     let judged: Vec<&DiscoveredRepo> = repos.iter().filter(|r| r.state != DiscoveryState::Unable).collect();
     let per = judged.len().div_ceil(READERS).max(1);
-    let read: Vec<CheckoutRepo> = std::thread::scope(|scope| {
+    let read: Vec<(CheckoutRepo, Option<String>)> = std::thread::scope(|scope| {
         let workers: Vec<_> = judged
             .chunks(per)
             .map(|group| {
@@ -117,15 +127,18 @@ pub fn report(root: &Path, shown: &str, repos: &[DiscoveredRepo]) -> CheckoutRep
                 scope.spawn(move || {
                     group
                         .iter()
-                        .map(|r| CheckoutRepo { path: r.path.clone(), checkouts: of(&root.join(&r.path), activity, rein) })
+                        .map(|r| {
+                            let (checkouts, note) = of(&root.join(&r.path), activity, rein);
+                            (CheckoutRepo { path: r.path.clone(), checkouts }, note.map(|n| format!("{}: {n}", r.path)))
+                        })
                         .collect::<Vec<_>>()
                 })
             })
             .collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     });
-    let mut unknowns =
-        vec!["activity is this machine's ledger only: a checkout used on another machine, or by work not run under FORJEN, reads as idle".into()];
+    let (read, notes): (Vec<CheckoutRepo>, Vec<Option<String>>) = read.into_iter().unzip();
+    unknowns.extend(notes.into_iter().flatten());
     let unable = repos.iter().filter(|r| r.state == DiscoveryState::Unable).count();
     if unable > 0 {
         unknowns.push(format!("{unable} repository(ies) could not be judged: their checkouts are not listed"));
@@ -184,22 +197,28 @@ fn checkouts_text(checkouts: &[CheckoutState]) -> String {
 }
 
 /// The checkouts of the repository at `dir`, the main one first (git lists it first).
-pub fn of(dir: &Path, activity: &Activity, rein: &BTreeMap<String, String>) -> Vec<CheckoutState> {
+/// With what was not read, said: git could not list them, or more than the bound.
+pub fn of(dir: &Path, activity: &Activity, rein: &BTreeMap<String, String>) -> (Vec<CheckoutState>, Option<String>) {
     let Ok(Some(repo)) = forjen_static::vcs::Repo::discover(dir) else {
-        return Vec::new();
+        return (Vec::new(), Some("git could not read the repository: its checkouts are not listed".into()));
     };
     let records = repo.worktree_records();
+    // A bare repository has no main checkout: no worktree's harness is compared with another's.
+    let has_main = records.first().is_some_and(|r| !r.bare);
+    let records: Vec<&forjen_static::vcs::WorktreeRecord> = records.iter().filter(|r| !r.bare).collect();
+    let note = (records.len() > MAX_CHECKOUTS).then(|| format!("{} checkouts, the first {MAX_CHECKOUTS} listed", records.len()));
     let lock = |path: &str| forjen_static::safe::read_text(Path::new(path), LOCK_FILE, forjen_static::safe::MAX_FILE_BYTES);
-    let main_lock = records.first().and_then(|main| lock(&main.path));
-    records
+    let main_lock = records.first().filter(|_| has_main).and_then(|main| lock(&main.path));
+    let checkouts = records
         .iter()
         .take(MAX_CHECKOUTS)
         .enumerate()
         .map(|(at, record)| {
+            let main = has_main && at == 0;
             let own = if record.missing { None } else { lock(&record.path) };
-            let harness = match (at == 0, &own, &main_lock) {
+            let harness = match (main, &own, &main_lock) {
                 (true, _, _) => HarnessDrift::Same,
-                _ if record.missing => HarnessDrift::Unknown,
+                _ if record.missing || !has_main => HarnessDrift::Unknown,
                 (_, Some(a), Some(b)) if a == b => HarnessDrift::Same,
                 (_, Some(_), Some(_)) => HarnessDrift::Differs,
                 (_, None, None) => HarnessDrift::Absent,
@@ -208,7 +227,7 @@ pub fn of(dir: &Path, activity: &Activity, rein: &BTreeMap<String, String>) -> V
             let (runs, last_run) = activity.of(&record.path);
             CheckoutState {
                 path: record.path.clone(),
-                main: at == 0,
+                main,
                 branch: record.branch.clone(),
                 head: record.head.clone(),
                 changes: if record.missing { None } else { forjen_static::vcs::changed_paths(Path::new(&record.path)) },
@@ -220,7 +239,8 @@ pub fn of(dir: &Path, activity: &Activity, rein: &BTreeMap<String, String>) -> V
                 last_run,
             }
         })
-        .collect()
+        .collect();
+    (checkouts, note)
 }
 
 #[cfg(test)]
@@ -251,7 +271,8 @@ mod tests {
         std::fs::remove_dir_all(&gone).unwrap();
 
         let rein = BTreeMap::from([(linked.canonicalize().unwrap().display().to_string(), "add-feature".to_string())]);
-        let found = of(&main, &Activity::default(), &rein);
+        let (found, note) = of(&main, &Activity::default(), &rein);
+        assert_eq!(note, None);
         type Seen<'a> = (bool, &'a str, Option<u32>, bool, HarnessDrift, &'a str);
         let summary: Vec<Seen> = found.iter().map(|c| (c.main, c.branch.as_str(), c.changes, c.missing, c.harness, c.rein_change.as_str())).collect();
         assert_eq!(
@@ -265,5 +286,23 @@ mod tests {
         );
         assert!(Path::new(&found[2].path).parent().unwrap().exists() && !Path::new(&found[2].path).exists());
         git(&main, &["worktree", "list"]);
+    }
+
+    #[test]
+    fn a_bare_repository_has_no_main_checkout_to_compare_with() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seed = tmp.path().join("seed");
+        std::fs::create_dir(&seed).unwrap();
+        git(&seed, &["init", "-q", "-b", "main"]);
+        git(&seed, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let bare = tmp.path().join("repo.git");
+        git(tmp.path(), &["clone", "-q", "--bare", seed.to_str().unwrap(), bare.to_str().unwrap()]);
+        for name in ["a", "b"] {
+            git(&bare, &["worktree", "add", "-q", "--detach", tmp.path().join(name).to_str().unwrap()]);
+        }
+        let (found, note) = of(&tmp.path().join("a"), &Activity::default(), &BTreeMap::new());
+        assert_eq!(note, None);
+        assert_eq!(found.len(), 2, "the bare repository is not a checkout: {found:?}");
+        assert!(found.iter().all(|c| !c.main && c.harness == HarnessDrift::Unknown), "{found:?}");
     }
 }

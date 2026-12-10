@@ -71,6 +71,8 @@ pub struct WorktreeRecord {
     pub locked: bool,
     /// Listed, but its directory is gone.
     pub missing: bool,
+    /// The repository itself, bare: it has no working tree (only the first record can be).
+    pub bare: bool,
 }
 
 /// How many paths of the checkout at `dir` have uncommitted changes, untracked files included; none when
@@ -155,7 +157,8 @@ impl Repo {
             .collect()
     }
 
-    /// Every worktree git lists, bare repositories left out, missing directories kept (`missing`).
+    /// Every worktree git lists, in git's order (the main one, or the bare repository, first), missing
+    /// directories kept (`missing`).
     pub fn worktree_records(&self) -> Vec<WorktreeRecord> {
         let Some(out) = self.run(&["worktree", "list", "--porcelain", "-z"]) else {
             return Vec::new();
@@ -164,9 +167,6 @@ impl Repo {
         let mut records = Vec::new();
         for record in text.split("\0\0").filter(|r| !r.is_empty()) {
             let fields: Vec<&str> = record.split('\0').collect();
-            if fields.contains(&"bare") {
-                continue;
-            }
             let value = |key: &str| fields.iter().find_map(|f| f.strip_prefix(key)).map(str::to_string);
             let Some(path) = value("worktree ") else { continue };
             records.push(WorktreeRecord {
@@ -174,6 +174,7 @@ impl Repo {
                 head: value("HEAD ").unwrap_or_default(),
                 branch: value("branch ").map(|b| b.trim_start_matches("refs/heads/").to_string()).unwrap_or_default(),
                 locked: fields.iter().any(|f| *f == "locked" || f.starts_with("locked ")),
+                bare: fields.contains(&"bare"),
                 path,
             });
         }
