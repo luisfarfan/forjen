@@ -734,7 +734,7 @@ enum FleetCommand {
         json: bool,
     },
     /// Update the repositories that only lag behind; one whose profile disagrees with the fleet is left to
-    /// a person.
+    /// a person (`forjen harness update` restates a local profile its entry adopts with `adopt = "local"`).
     Apply {
         #[arg(long, default_value = "fleet.toml", value_name = "FILE")]
         manifest: PathBuf,

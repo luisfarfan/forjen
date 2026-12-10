@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "PackHistoryEntry": {
+      "description": "A version put aside or brought back.",
+      "properties": {
+        "at": {
+          "default": "",
+          "type": "string"
+        },
+        "event": {
+          "default": "",
+          "description": "`replaced`, `rolled back from` or `restored`.",
+          "type": "string"
+        },
+        "restorable": {
+          "default": false,
+          "description": "Whether its kept copy is whole: only then can `pack rollback --to` bring it back.",
+          "type": "boolean"
+        },
+        "sha256": {
+          "default": "",
+          "type": "string"
+        },
+        "version": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PackVersion": {
+      "properties": {
+        "sha256": {
+          "default": "",
+          "type": "string"
+        },
+        "version": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen pack history NAME --json`: the versions of a pack this machine has held.",
+  "properties": {
+    "entries": {
+      "description": "Newest first.",
+      "items": {
+        "$ref": "#/$defs/PackHistoryEntry"
+      },
+      "type": "array"
+    },
+    "installed": {
+      "$ref": "#/$defs/PackVersion"
+    },
+    "name": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "name",
+    "installed",
+    "entries"
+  ],
+  "title": "PackHistory",
+  "type": "object"
+}

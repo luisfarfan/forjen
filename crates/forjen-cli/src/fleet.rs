@@ -44,22 +44,25 @@ fn packs(ctx: &Ctx, names: &[String]) -> Result<Vec<PackState>, String> {
     Ok(out)
 }
 
-/// What the fleet expects of the profile that the profile does not say.
-fn disagreements(expected: &forjen_contract::fleet::FleetRepo, profile: &forjen_contract::profile::Profile) -> Vec<String> {
+/// What the fleet expects of the profile that the profile does not say. `core` is FORJEN's own pack, which
+/// every profile holds (`init` adds it): a fleet entry that does not name it agrees with a profile that does.
+pub(crate) fn disagreements(expected: &forjen_contract::fleet::FleetRepo, profile: &forjen_contract::profile::Profile) -> Vec<String> {
     let mut out = Vec::new();
-    let same = |a: &[String], b: &[String]| {
-        let (mut a, mut b) = (a.to_vec(), b.to_vec());
-        a.sort();
-        b.sort();
-        a == b
-    };
+    fn sorted<'a>(list: &'a [String], skip: &str) -> Vec<&'a String> {
+        let mut list: Vec<&String> = list.iter().filter(|p| p.as_str() != skip).collect();
+        list.sort();
+        list.dedup();
+        list
+    }
+    let same = |a: &[String], b: &[String]| sorted(a, "") == sorted(b, "");
+    let same_packs = |a: &[String], b: &[String]| sorted(a, "core") == sorted(b, "core");
     if let Some(tags) = &expected.tags
         && !same(tags, &profile.harness.tags)
     {
         out.push(format!("the fleet gives it the tags {tags:?}; its profile says {:?}", profile.harness.tags));
     }
     if let Some(packs) = &expected.packs
-        && !same(packs, &profile.harness.packs)
+        && !same_packs(packs, &profile.harness.packs)
     {
         out.push(format!("the fleet gives it the packs {packs:?}; its profile lists {:?}", profile.harness.packs));
     }

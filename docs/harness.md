@@ -113,7 +113,7 @@ rules_bytes = 20000
 description_chars = 15000
 
 [skills.release]
-consumers = ["backend", "billing-api"]   # tags or repository names; default ["_all"]
+consumers = ["backend", "billing-api"]   # tags, repository names or ids, matched exactly; ["_all"] for every repository
 requires = ["python"]           # a receiver without it is an error, never a silent skip
 excludes = ["legacy"]           # a receiver with it is an error too
 agents = ["claude"]             # default: every agent of the profile
@@ -168,7 +168,36 @@ packs = ["core", "engineering"]
 write or remove, a pack of another version than this machine's, a profile that says other tags or packs
 than the fleet) or `unable`, with the files a person changed. Exit `0`, `1` or `126`.
 `forjen fleet apply [--worktrees] [--dry-run] [--yes]` updates those that only lag behind; a repository
-whose profile disagrees is left to a person, since its profile is its policy.
+whose profile disagrees is left to a person, since its profile is its policy. `core` is FORJEN's own pack,
+which every profile holds: a fleet entry that does not list it agrees with a profile that does.
+
+`forjen harness update` is the one exception: for an entry with `adopt = "local"` the fleet is where a
+person declares the repository's tags and packs, and its profile is the local copy FORJEN wrote outside
+the repository (`<git common dir>/forjen/forjen.toml`) when it adopted it. There `update` restates the
+profile's `tags` and `packs` lines that differ from the fleet's, under the repository's turn and only if
+the file is still what was planned on, then brings the repository up to date; if that fails, the profile
+is put back and its working trees are brought back in step with it. Every other line stays; a list written over several lines is left to a person. `--dry-run`
+says `profile <path>: tags [...] -> [...]` and writes nothing.
+
+Only the profile FORJEN last wrote is restated: `update` records its hash beside it
+(`<git common dir>/forjen/profile.sha256`) when it adopts the repository or restates the profile, with the
+commit of the harness root's checkout it followed (`fleet <commit>`) when the harness root is a git
+repository. While a restate is under way the record names both texts, so a run stopped at any point leaves
+a profile that is still FORJEN's and the next run converges. A checkout of the harness that does not
+contain the recorded commit (an older working tree of it, a branch apart from it, or a copy without its
+history) does not restate or record the profile: the plan says `left` and names the commit; git decides it,
+FORJEN keeps no version of its own. `fleet.toml` is read once when the run begins, and the commit only when a
+guard needs it (a run with nothing to do asks git nothing about the harness); under each repository's turn
+both are checked again, so a checkout or a `fleet.toml` that changes during the run changes nothing. A
+shallow checkout is told to `git fetch --unshallow`; if the harness's history was rewritten and the
+recorded commit is gone, removing the record hands the profile back to be recorded once it agrees. One a person edited since is left to them and said; one a person changes while the update waits
+for the repository's turn is not recorded as FORJEN's. A local profile FORJEN did not last write (other tooling
+adopted it, or a person edited it) is recorded on the first run where it agrees with its entry
+(`profile <path>: recorded`), so a person hands it back to the fleet by making it agree.
+`forjen uninstall --purge` removes the record with the profile.
+A pack the fleet names that this machine does not hold and this update does not install leaves the
+profile as it is, and the plan says so. A profile the repository holds (`forjen.toml`) is a person's and is
+still left. To go back, revert the fleet entry and rerun `update`.
 
 To use one, name it: `forjen init --pack NAME` (recorded under `[harness] packs` and, with its hash, in
 the lock). From then on its stacks take part in discovery, and its remedies and guides are what
