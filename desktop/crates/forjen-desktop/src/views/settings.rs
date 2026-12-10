@@ -22,6 +22,7 @@ pub struct SettingsView {
     manifest: Entity<InputState>,
     governance: Entity<InputState>,
     days: Entity<InputState>,
+    orgs: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -51,8 +52,10 @@ impl SettingsView {
         let manifest = input(path_text(&s.fleet_manifest), "/path/to/fleet.toml", window, cx);
         let governance = input(path_text(&s.governance_repo), "/path/to/the/repository/whose/policy/to/show", window, cx);
         let days = input(s.lab_days.to_string(), "30", window, cx);
+        let orgs =
+            input(forjen_desktop_core::settings::orgs_text(&s.organizations), "acme=/path/to/acme-harness, beta=/path/to/beta-harness", window, cx);
         let subscriptions = vec![cx.observe(&hub, |_, _, cx| cx.notify())];
-        SettingsView { hub, binary, remotes, manifest, governance, days, _subscriptions: subscriptions }
+        SettingsView { hub, binary, remotes, manifest, governance, days, orgs, _subscriptions: subscriptions }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -72,10 +75,13 @@ impl SettingsView {
             ((_, _, _, Ok(d)), _) if !(1..=365).contains(d) => Some("the lab's period is 1 to 365 days".to_owned()),
             _ => None,
         };
+        let orgs = forjen_desktop_core::settings::parse_orgs(&value(&self.orgs, cx), &self.hub.read(cx).settings.organizations);
+        let problem = problem.or_else(|| orgs.as_ref().err().cloned());
         if let Some(problem) = problem {
             window.push_notification(gpui_kit::component::notification::Notification::error(problem), cx);
             return;
         }
+        let Ok(orgs) = orgs else { return };
         let (Ok(binary), Ok(manifest), Ok(governance), Ok(days)) = parsed else { return };
         self.hub.update(cx, |hub, cx| {
             hub.settings.binary = binary;
@@ -83,6 +89,7 @@ impl SettingsView {
             hub.settings.fleet_manifest = manifest;
             hub.settings.governance_repo = governance;
             hub.settings.lab_days = days;
+            hub.settings.organizations = orgs;
             hub.save_settings(cx);
         });
         window.push_notification(gpui_kit::component::notification::Notification::success("Settings saved"), cx);
@@ -159,6 +166,12 @@ impl Render for SettingsView {
                         cx,
                     ))
                     .child(field("Lab period (days)", "How far back the lab reads (Agents, Skills, Performance).", &self.days, cx))
+                    .child(field(
+                        "Organizations",
+                        "name=/path/to/its/harness/root, comma separated. Organization reads each with FORJEN_ORG=name; FORJEN has no command that lists them yet.",
+                        &self.orgs,
+                        cx,
+                    ))
                     .child(
                         h_flex().child(
                             Button::new("save-settings", "Save and reconnect")

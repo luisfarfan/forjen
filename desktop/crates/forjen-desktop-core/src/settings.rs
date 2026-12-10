@@ -74,6 +74,51 @@ pub enum Cadence {
     Manual,
 }
 
+/// An organization the person told the desktop about: its name and its harness root. FORJEN offers no
+/// command that lists organizations, so they are named here; nothing of FORJEN's is read to find them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct OrgEntry {
+    pub name: String,
+    /// The harness root (`harness.toml`), where `forjen harness status|plan` run.
+    pub harness: Option<PathBuf>,
+    /// The directory of its experiments (`*.toml`), chosen by the person: `lab experiments DIR`.
+    pub experiments: Option<PathBuf>,
+}
+
+impl OrgEntry {
+    pub fn org(&self) -> Option<crate::request::Org> {
+        crate::request::Org::new(&self.name).ok()
+    }
+}
+
+/// Organizations as typed in Settings: `name=/harness/root`, separated by commas or new lines; a name
+/// alone has no harness root yet. What was chosen for a name before (its experiments) is kept.
+pub fn parse_orgs(text: &str, before: &[OrgEntry]) -> Result<Vec<OrgEntry>, String> {
+    let mut list: Vec<OrgEntry> = Vec::new();
+    for item in text.split([',', '\n']).map(str::trim).filter(|i| !i.is_empty()) {
+        let (name, root) = item.split_once('=').map_or((item, ""), |(n, r)| (n.trim(), r.trim()));
+        crate::request::Org::new(name)?;
+        let harness = match root {
+            "" => None,
+            r if Path::new(r).is_absolute() => Some(PathBuf::from(r)),
+            r => return Err(format!("{r}: the harness root of {name} must be an absolute path")),
+        };
+        if list.iter().any(|o| o.name == name) {
+            return Err(format!("{name} is named twice"));
+        }
+        let experiments = before.iter().find(|o| o.name == name).and_then(|o| o.experiments.clone());
+        list.push(OrgEntry { name: name.to_owned(), harness, experiments });
+    }
+    Ok(list)
+}
+
+/// The organizations as Settings shows them, the form [`parse_orgs`] reads.
+pub fn orgs_text(list: &[OrgEntry]) -> String {
+    let item = |o: &OrgEntry| o.harness.as_ref().map_or_else(|| o.name.clone(), |h| format!("{}={}", o.name, h.display()));
+    list.iter().map(item).collect::<Vec<_>>().join(", ")
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -96,6 +141,8 @@ pub struct Settings {
     pub fleet_manifest: Option<PathBuf>,
     /// The repository whose pack lint and policy Governance shows.
     pub governance_repo: Option<PathBuf>,
+    /// The organizations Organization can show, each read with `FORJEN_ORG` set to it.
+    pub organizations: Vec<OrgEntry>,
 }
 
 impl Default for Settings {
@@ -113,6 +160,7 @@ impl Default for Settings {
             lab_days: 30,
             fleet_manifest: None,
             governance_repo: None,
+            organizations: vec![],
         }
     }
 }
@@ -215,6 +263,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(Settings::file(dir.path()), "theme = [").unwrap();
         assert!(Settings::load(dir.path()).is_err());
+    }
+
+    #[test]
+    fn organizations_are_typed_as_names_and_harness_roots() {
+        let before = [OrgEntry { name: "acme".into(), harness: None, experiments: Some("/e".into()) }];
+        let list = parse_orgs("acme=/work/acme-harness,\n beta", &before).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].harness.as_deref(), Some(Path::new("/work/acme-harness")));
+        assert_eq!(list[0].experiments.as_deref(), Some(Path::new("/e")), "what was chosen for acme is kept");
+        assert_eq!((list[1].name.as_str(), list[1].harness.as_ref()), ("beta", None));
+        assert_eq!(orgs_text(&list), "acme=/work/acme-harness, beta");
+        assert_eq!(parse_orgs(&orgs_text(&list), &before).unwrap(), list, "what is shown reads back the same");
+        assert!(parse_orgs("Acme=/x", &[]).is_err(), "not a name FORJEN accepts");
+        assert!(parse_orgs("acme=relative", &[]).is_err());
+        assert!(parse_orgs("acme=/a, acme=/b", &[]).is_err());
+        assert!(parse_orgs("  ", &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn organizations_round_trip_in_the_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let org = OrgEntry { name: "acme".into(), harness: Some("/h".into()), experiments: Some("/e".into()) };
+        let settings = Settings { organizations: vec![org], ..Default::default() };
+        settings.save(dir.path()).unwrap();
+        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
     }
 
     #[test]

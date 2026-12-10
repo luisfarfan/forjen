@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "forjen": "0.7.3",
+  "experiments": [
+    {
+      "file": "api-test-shards.toml",
+      "result": {
+        "schema": 1,
+        "forjen": "0.7.3",
+        "experiment": {
+          "schema": 1,
+          "name": "api tests in four shards",
+          "hypothesis": "four shards halve the wall time",
+          "metric": "run_seconds",
+          "min_runs": 10,
+          "baseline": {
+            "repo": "api",
+            "check": "test",
+            "until": 1797000000.0
+          },
+          "candidate": {
+            "repo": "api",
+            "check": "test",
+            "from": 1797000000.0
+          }
+        },
+        "digest": "06dfa474812e6a522fd104f18584e43f3d7c6265a1b9bdc001086ee622fd4134",
+        "baseline_runs": 40,
+        "candidate_runs": 22,
+        "baseline_median": 530.0,
+        "candidate_median": 260.0,
+        "p": 0.003,
+        "baseline_failed": 1,
+        "candidate_failed": 0,
+        "failure_p": null,
+        "failure_verdict": "insufficient-evidence",
+        "verdict": "lower",
+        "evidence": [
+          "dd88ddc79034b87836c8c22382a749e2",
+          "cba982d1b88747ce90d5c462f93827e1",
+          "fce77271ed8ecad5b8c98c71e6777263",
+          "c2c106ff8bfcb2a2c9ad8dd81f93ce59"
+        ],
+        "confounders": [
+          "the sides ran on different machines"
+        ]
+      },
+      "record": {
+        "status": "running",
+        "owner": "api",
+        "opportunity": "slow:api:test",
+        "change": "https://git.example/acme/api/pull/42"
+      }
+    },
+    {
+      "file": "web-e2e-retries.toml",
+      "result": {
+        "schema": 1,
+        "forjen": "0.7.3",
+        "experiment": {
+          "schema": 1,
+          "name": "retry e2e once",
+          "hypothesis": "four shards halve the wall time",
+          "metric": "run_seconds",
+          "min_runs": 10,
+          "baseline": {
+            "repo": "api",
+            "check": "test",
+            "until": 1797000000.0
+          },
+          "candidate": {
+            "repo": "api",
+            "check": "test",
+            "from": 1797000000.0
+          }
+        },
+        "digest": "332782a67e1a41e48b2f516dfb2f4f8d3c1f4da8c998eeac606ae4dd4e10bbb7",
+        "baseline_runs": 12,
+        "candidate_runs": 3,
+        "baseline_median": 300.0,
+        "candidate_median": null,
+        "p": null,
+        "baseline_failed": 1,
+        "candidate_failed": 0,
+        "failure_p": null,
+        "failure_verdict": "insufficient-evidence",
+        "verdict": "insufficient-evidence",
+        "evidence": [
+          "dd88ddc79034b87836c8c22382a749e2",
+          "cba982d1b88747ce90d5c462f93827e1",
+          "fce77271ed8ecad5b8c98c71e6777263",
+          "c2c106ff8bfcb2a2c9ad8dd81f93ce59"
+        ],
+        "confounders": []
+      },
+      "record": {
+        "status": "rejected",
+        "owner": "web",
+        "opportunity": "flaky:web:e2e",
+        "decision": "rejected by the owner: a retry hides the flake",
+        "rollback": "nothing to undo"
+      },
+      "after": {
+        "runs": 4,
+        "failed": 1,
+        "median": 290.0,
+        "p": null,
+        "verdict": "insufficient-evidence",
+        "failure_verdict": "insufficient-evidence"
+      }
+    },
+    {
+      "file": "lint-cache.toml",
+      "result": {
+        "schema": 1,
+        "forjen": "0.7.3",
+        "experiment": {
+          "schema": 1,
+          "name": "reuse lint across branches",
+          "hypothesis": "four shards halve the wall time",
+          "metric": "run_seconds",
+          "min_runs": 10,
+          "baseline": {
+            "repo": "api",
+            "check": "test",
+            "until": 1797000000.0
+          },
+          "candidate": {
+            "repo": "api",
+            "check": "test",
+            "from": 1797000000.0
+          }
+        },
+        "digest": "d15c72bcc50b2ae5e4b3678a369c6b8db288cd0fc06d755ff77e58b7f8fccdd3",
+        "baseline_runs": 30,
+        "candidate_runs": 30,
+        "baseline_median": 61.0,
+        "candidate_median": 59.0,
+        "p": null,
+        "baseline_failed": 1,
+        "candidate_failed": 0,
+        "failure_p": null,
+        "failure_verdict": "insufficient-evidence",
+        "verdict": "no-difference",
+        "evidence": [
+          "dd88ddc79034b87836c8c22382a749e2",
+          "cba982d1b88747ce90d5c462f93827e1",
+          "fce77271ed8ecad5b8c98c71e6777263",
+          "c2c106ff8bfcb2a2c9ad8dd81f93ce59"
+        ],
+        "confounders": []
+      }
+    }
+  ],
+  "problems": [
+    "notes.toml: not an experiment (missing field `metric`)"
+  ]
+}

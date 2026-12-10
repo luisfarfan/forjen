@@ -373,7 +373,7 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
                     cx,
                 ))
                 .child(ui::kv("p (time) · p (failures)", format!("{} · {} ({})", opt_p(e.p), opt_p(e.failure_p), or_unknown(&e.failure_verdict)), cx))
-                .when(!e.evidence.is_empty(), |this| this.child(ui::muted(e.evidence.clone(), cx)))
+                .when(!e.evidence.is_empty(), |this| this.child(ui::caption(format!("Runs read: {}", e.evidence.join(", ")), cx)))
                 .children(e.confounders.iter().map(|c| ui::status(format!("confounder: {c}"), Tone::Warn, cx)))
                 .into_any_element()
         }))

@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "forjen": "0.7.1",
+  "root": "/work/acme",
+  "repos": [
+    {
+      "path": "search",
+      "identity": "git:e0effd7472f0743d1a960345f65f010082133820",
+      "state": "found",
+      "worktrees": [],
+      "technologies": [
+        "node"
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/angular-project/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "cc4993b8bb21d213546fb91970cf8cc48fa000fc37e79ad893df7f42d0c50bd1"
+        },
+        {
+          "path": ".agents/skills/animate/RECIPES.md",
+          "class": "forjen-owned",
+          "sha256": "31e7b86761c0f7edf5620b7a8be215d4a20cc327369b8574beeb7741ee093e79"
+        },
+        {
+          "path": ".agents/skills/animate/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "28ea63ea14a2ce6b4965001ba1737caf18fff4e76c17dd7ef4d61bece859d15e"
+        },
+        {
+          "path": ".agents/skills/animation-performance/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "2e30e1996b1116c28bfb53b82d583e78f2f6ad467138c9629c9652428caad7cf"
+        },
+        {
+          "path": ".agents/skills/animation-vocabulary/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "7a4d50449cad054f3870f36c2bc3ff480d38a20bdbb4d6760002f9a8fe9cfc98"
+        },
+        {
+          "path": ".agents/skills/api-contracts/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "94126ae834bb651158f5221117915ae7a8b5fc226daa52170604f2b19e15f5e2"
+        },
+        {
+          "path": ".agents/skills/api-contracts/references/api-admin.md",
+          "class": "forjen-owned",
+          "sha256": "bc811d9baa5e9a6895e5bee05fd15e74730b4a9d3cf6e8d197a7b895ba1ac60d"
+        },
+        {
+          "path": ".agents/skills/impeccable/scripts/impeccable",
+          "class": "adapter",
+          "sha256": "6fc8ac924f7f58cf13138f6e4e8fa7b69ccd81e4f04c0cd5c870bd36a1054474"
+        }
+      ],
+      "problems": []
+    },
+    {
+      "path": "mobile",
+      "identity": "git:5429b7fdb3b24431f2ae6f4ea5409c557275077b",
+      "state": "found",
+      "worktrees": [],
+      "technologies": [],
+      "files": [],
+      "problems": []
+    },
+    {
+      "path": "api",
+      "identity": "git:67c11d834ccfe06dc426293d418bba90a7d5cbf6",
+      "state": "found",
+      "worktrees": [],
+      "technologies": [
+        "node",
+        "python"
+      ],
+      "files": [
+        {
+          "path": ".agents/skills/api-contracts/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "94126ae834bb651158f5221117915ae7a8b5fc226daa52170604f2b19e15f5e2"
+        },
+        {
+          "path": ".agents/skills/api-contracts/references/api-admin.md",
+          "class": "forjen-owned",
+          "sha256": "bc811d9baa5e9a6895e5bee05fd15e74730b4a9d3cf6e8d197a7b895ba1ac60d"
+        },
+        {
+          "path": ".agents/skills/beads/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "55def43b392bb0adfe3f5219f36d3ebe296da675c8c586c117126414499fb9cc"
+        },
+        {
+          "path": ".agents/skills/forjen-improve/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "96c3c86b6c7e2b7db53cd3762bbf20c154a62f23d87514c9ab474869bbfc396f"
+        },
+        {
+          "path": ".agents/skills/forjen-maintain/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "16dad5eb095748e19429f4c3cd165e4189dd2370a44e140dca41689ffa9197bf"
+        },
+        {
+          "path": ".agents/skills/forjen-start/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "36f3d78c9493f654f06fc862fe3776a4423c578137980cdb9041b5ee832b1a55"
+        },
+        {
+          "path": ".agents/skills/linear/SKILL.md",
+          "class": "forjen-owned",
+          "sha256": "6e269fd3216197ef10a33753444c401b60eed3f41c0e76c04db492a7f03b46b9"
+        },
+        {
+          "path": ".claude/.agents-mirror",
+          "class": "repo-specific",
+          "sha256": "089da98a43a9d7416e403cff923e7bcde7bed50653e4348f208e6ef781623816"
+        }
+      ],
+      "problems": []
+    },
+    {
+      "path": "scratch",
+      "state": "unable",
+      "worktrees": [],
+      "technologies": [],
+      "files": [],
+      "problems": [
+        "no commits: its identity cannot be told"
+      ]
+    }
+  ],
+  "conflicts": []
+}

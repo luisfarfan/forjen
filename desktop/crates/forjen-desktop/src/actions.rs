@@ -20,11 +20,12 @@ pub enum Module {
     Evolution,
     Flow,
     Delivery,
+    Organization,
     Settings,
 }
 
 impl Module {
-    pub const ALL: [Module; 14] = [
+    pub const ALL: [Module; 15] = [
         Module::Overview,
         Module::Projects,
         Module::Executions,
@@ -38,6 +39,7 @@ impl Module {
         Module::Evolution,
         Module::Flow,
         Module::Delivery,
+        Module::Organization,
         Module::Settings,
     ];
 
@@ -56,6 +58,7 @@ impl Module {
             Module::Delivery => "Delivery",
             Module::Performance => "Performance Lab",
             Module::Evolution => "Skill Evolution",
+            Module::Organization => "Organization",
             Module::Settings => "Settings",
         }
     }
@@ -75,6 +78,7 @@ impl Module {
             Module::Delivery => IconName::Calendar,
             Module::Performance => IconName::Network,
             Module::Evolution => IconName::RefreshCw,
+            Module::Organization => IconName::Users,
             Module::Settings => IconName::Settings,
         }
     }
@@ -95,6 +99,7 @@ impl Module {
             Module::Overview | Module::Projects | Module::Executions | Module::Machines => "Operate",
             Module::Quality | Module::Agents | Module::Skills | Module::Governance | Module::Pipelines => "Understand",
             Module::Performance | Module::Evolution | Module::Flow | Module::Delivery => "Improve",
+            Module::Organization => "Organization",
             Module::Settings => "",
         }
     }

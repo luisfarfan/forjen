@@ -4,5 +4,6 @@ pub mod focus;
 pub mod histories;
 pub mod lab;
 pub mod operations;
+pub mod org;
 pub mod reader;
 pub mod repos;

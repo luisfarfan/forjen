@@ -176,7 +176,7 @@ impl Shell {
                 _ => item,
             }
         };
-        let sections = ["Operate", "Understand", "Improve"]
+        let sections = ["Operate", "Understand", "Improve", "Organization"]
             .map(|group| SidebarSection::new(group).items(Module::ALL.iter().filter(|m| m.group() == group).map(|m| item(*m))));
         let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
@@ -283,6 +283,7 @@ impl Shell {
             Module::Flow => views::flow::render(&self.hub, hub, cx).into_any_element(),
             Module::Delivery => views::delivery::render(&self.hub, hub, cx).into_any_element(),
             Module::Pipelines => views::pipelines::render(&self.hub, hub, cx).into_any_element(),
+            Module::Organization => views::organization::render(&self.hub, hub, cx).into_any_element(),
             Module::Settings => self.settings.clone().into_any_element(),
         }
     }

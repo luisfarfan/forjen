@@ -493,6 +493,113 @@ fn a_forjen_before_060_says_flow_is_not_offered(cx: &mut TestAppContext) {
     });
 }
 
+/// Two organizations, each with its harness root; acme also with its experiments folder.
+fn seed_orgs(dir: &std::path::Path) {
+    use forjen_desktop_core::settings::{OrgEntry, Settings};
+    let acme = OrgEntry { name: "acme".into(), harness: Some("/work/acme-harness".into()), experiments: Some("/work/acme/experiments".into()) };
+    let beta = OrgEntry { name: "beta".into(), harness: Some("/work/beta-harness".into()), experiments: None };
+    Settings { organizations: vec![acme, beta], ..Default::default() }.save(dir).unwrap();
+}
+
+/// A request made for `org`, as the recording knows it.
+fn for_org(org: &str, request: Request) -> String {
+    let org = forjen_desktop_core::request::Org::new(org).unwrap();
+    forjen_desktop_core::gateway::recorded_as(&Request::InOrg { org, request: Box::new(request) }).unwrap()
+}
+
+/// What a FORJEN with the organization's documents answers: the harness status as the real 0.7.1 wrote it
+/// (anonymised, varied by hand), bottlenecks and experiments from their schemas, for acme; beta's status
+/// says it is beta's.
+fn recorded_org(offers_bottlenecks: bool) -> Recording {
+    use forjen_desktop_core::request::Request as R;
+    let extra = if offers_bottlenecks { "bottleneck-report\nperf-experiment-list\n" } else { "" };
+    let schemas = format!("{}feature-list\nharness-report\nharness-discovery\n{extra}", include_str!("../tests/fixtures/schema.txt"));
+    let beta = include_str!("../tests/fixtures/harness-status.json").replace("\"org\": \"acme\"", "\"org\": \"beta\"");
+    let experiments = Some("/work/acme/experiments".into());
+    recorded_041()
+        .answer("schema", 0, &schemas)
+        .answer(&for_org("acme", R::HarnessStatus { root: "/work/acme-harness".into() }), 0, include_str!("../tests/fixtures/harness-status.json"))
+        .answer(&for_org("beta", R::HarnessStatus { root: "/work/beta-harness".into() }), 0, &beta)
+        .answer(&for_org("acme", R::LabBottlenecks { since_days: 30, experiments }), 0, include_str!("../tests/fixtures/bottlenecks.json"))
+        .answer(&for_org("acme", R::LabExperiments { dir: "/work/acme/experiments".into() }), 126, include_str!("../tests/fixtures/experiments.json"))
+}
+
+fn show(cx: &mut TestAppContext, o: &Opened, view: forjen_desktop_core::org::OrgView) {
+    o.hub.update(cx, |hub, cx| crate::state::org::show(hub, view, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut TestAppContext) {
+    use forjen_desktop_core::org::OrgView;
+    use forjen_desktop_core::request::Request as R;
+    let gateway = Arc::new(recorded_org(true));
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    let acme_status = for_org("acme", R::HarnessStatus { root: "/work/acme-harness".into() });
+    let ranked = for_org("acme", R::LabBottlenecks { since_days: 30, experiments: Some("/work/acme/experiments".into()) });
+    assert_eq!(gateway.asked(&acme_status), 0, "nothing is read before the screen opens");
+
+    navigate(cx, &o, Module::Organization);
+    assert!(has(cx, &o, "org-read") && has(cx, &o, "org-plan"), "the selector and the harness drew");
+    assert_eq!(gateway.asked(&acme_status), 1);
+    assert_eq!(gateway.asked(&ranked), 0, "bottlenecks wait for their view");
+    o.hub.read_with(cx, |hub, _| {
+        let status = hub.org.docs.status.value().expect("acme's status");
+        assert_eq!(status.org, "acme");
+        assert!(hub.org.docs.plan.value().is_none() && hub.org.docs.discovery.value().is_none(), "the costly reads wait to be asked");
+    });
+
+    show(cx, &o, OrgView::Bottlenecks);
+    let first_run = "run-slow:api:test-dd88ddc79034b87836c8c22382a749e2";
+    assert!(has(cx, &o, first_run), "FORJEN's first bottleneck is drawn, its runs offered to open");
+    o.hub.read_with(cx, |hub, _| {
+        let ids: Vec<String> = hub.org.docs.bottlenecks.value().expect("ranked").bottlenecks.iter().map(|b| b.id.clone()).collect();
+        assert_eq!(ids, ["slow:api:test", "flaky:web:e2e", "repeated:api:lint"], "in FORJEN's order");
+    });
+    show(cx, &o, OrgView::Experiments);
+    assert!(has(cx, &o, "run-api-test-shards.toml-dd88ddc79034b87836c8c22382a749e2"), "the experiments of the folder, with exit 126");
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.org.docs.experiments.value().map(|l| l.problems.len()), Some(1)));
+
+    // A run of the evidence opens in Executions (its detail, from the local history).
+    click(cx, &o, "run-api-test-shards.toml-dd88ddc79034b87836c8c22382a749e2");
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.module, Module::Executions);
+        assert!(hub.focus.as_ref().is_some_and(|f| f.is(&Machine::Local, "dd88ddc79034b87836c8c22382a749e2")));
+    });
+    o.hub.update(cx, |hub, cx| hub.set_module(Module::Organization, cx));
+    cx.run_until_parked();
+    show(cx, &o, OrgView::Harness);
+    assert_eq!((gateway.asked(&acme_status), gateway.asked(&ranked)), (1, 1), "each read once, not on every visit");
+
+    o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "beta", cx));
+    cx.run_until_parked();
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.org.docs.status.value().map(|s| s.org.as_str()), Some("beta"), "beta's own answer");
+        assert!(hub.org.docs.bottlenecks.value().is_none() && hub.org.docs.experiments.value().is_none(), "nothing of acme's is kept");
+    });
+    show(cx, &o, OrgView::Bottlenecks);
+    o.hub.read_with(cx, |hub, _| assert!(hub.org.docs.bottlenecks.value().is_none(), "beta has no recorded bottlenecks: acme's are not shown"));
+    assert_eq!(gateway.asked(&ranked), 1, "acme's ranking was not asked for beta");
+
+    click(cx, &o, "org-read");
+    o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "acme", cx));
+    show(cx, &o, OrgView::Harness);
+    assert_eq!(gateway.asked(&acme_status), 2, "choosing acme again reads it again");
+}
+
+#[gpui_kit::test]
+fn a_forjen_without_bottlenecks_says_so(cx: &mut TestAppContext) {
+    use forjen_desktop_core::org::OrgView;
+    let o = open_shared(cx, Arc::new(recorded_org(false)), seed_orgs);
+    navigate(cx, &o, Module::Organization);
+    show(cx, &o, OrgView::Bottlenecks);
+    o.hub.read_with(cx, |hub, _| {
+        let problem = hub.org.docs.bottlenecks.problem().expect("said, not hidden");
+        assert!(matches!(problem, forjen_desktop_core::source::Problem::Unsupported { .. }), "{problem:?}");
+    });
+    assert!(has(cx, &o, "org-read"), "the screen still draws");
+}
+
 #[gpui_kit::test]
 fn the_appearance_chosen_reaches_prism_and_is_kept(cx: &mut TestAppContext) {
     use forjen_desktop_core::settings::{Density, Effects, Look, Settings, ThemeChoice};

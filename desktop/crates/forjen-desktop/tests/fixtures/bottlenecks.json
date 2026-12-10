@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "forjen": "0.7.3",
+  "from": 1796000000.0,
+  "to": 1798592000.0,
+  "runs": 412,
+  "bottlenecks": [
+    {
+      "id": "slow:api:test",
+      "kind": "slow",
+      "repo": "api",
+      "check": "test",
+      "hours": 9.42,
+      "runs": 64,
+      "confidence": "high",
+      "score": 9.42,
+      "measure": "64 run(s), 9.4 h: the time the check's runs took",
+      "evidence": [
+        "dd88ddc79034b87836c8c22382a749e2",
+        "cba982d1b88747ce90d5c462f93827e1",
+        "fce77271ed8ecad5b8c98c71e6777263",
+        "c2c106ff8bfcb2a2c9ad8dd81f93ce59",
+        "60a9a1752c246149ea7581949ab18f9a",
+        "d360968a71b5a4574d65ec49400f052d",
+        "b518b8ca45ab63752c4ca7a7e62596d6",
+        "9f4f8f0afd25d0920022efc366c1f1eb",
+        "4685c3f3c324a92817d1120625f03415",
+        "2357f1b237d8a9d24318c4cd817d39a5"
+      ],
+      "tried": [
+        {
+          "file": "api-test-shards.toml",
+          "name": "api tests in four shards",
+          "status": "running"
+        }
+      ]
+    },
+    {
+      "id": "flaky:web:e2e",
+      "kind": "flaky",
+      "repo": "web",
+      "check": "e2e",
+      "hours": 3.1,
+      "runs": 14,
+      "confidence": "medium",
+      "score": 1.86,
+      "measure": "14 failed run(s), 3.1 h: 5 proof(s) (same content, same command) that also passed",
+      "evidence": [
+        "fce77271ed8ecad5b8c98c71e6777263",
+        "c2c106ff8bfcb2a2c9ad8dd81f93ce59",
+        "60a9a1752c246149ea7581949ab18f9a",
+        "d360968a71b5a4574d65ec49400f052d"
+      ],
+      "tried": []
+    },
+    {
+      "id": "repeated:api:lint",
+      "kind": "repeated",
+      "repo": "api",
+      "check": "lint",
+      "hours": 1.2,
+      "runs": 7,
+      "confidence": "low",
+      "score": 0.36,
+      "measure": "7 passing run(s), 1.2 h, proved again what an earlier pass had proven (same content, same command)",
+      "evidence": [
+        "b518b8ca45ab63752c4ca7a7e62596d6",
+        "9f4f8f0afd25d0920022efc366c1f1eb",
+        "4685c3f3c324a92817d1120625f03415"
+      ],
+      "tried": []
+    }
+  ],
+  "unknowns": [
+    "31 run(s) name no repository: whose fix they would be cannot be told, and they are left out",
+    "what a fix would cost and what it could break are not measured: estimate them, and say they are estimates"
+  ]
+}

@@ -13,6 +13,7 @@ use forjen_desktop_core::cadence::{self, Kind};
 use forjen_desktop_core::gateway::{Capabilities, Gateway};
 use forjen_desktop_core::model::snapshot::{DoctorReport, Reservations, Snapshot};
 use forjen_desktop_core::ops::Plan;
+use forjen_desktop_core::org::OrgState;
 use forjen_desktop_core::projects::{self, Project};
 use forjen_desktop_core::request::{Machine, Request};
 use forjen_desktop_core::settings::{Settings, data_dir};
@@ -42,6 +43,8 @@ pub struct Hub {
     pub focus: Option<Focus>,
     pub repos: Repos,
     pub lab: Lab,
+    /// The organization chosen and what was read for it, apart from every other organization's.
+    pub org: OrgState,
     pub doctor: Source<DoctorReport>,
     /// What this machine's engine holds for another engine on it to count.
     pub reservations: Source<Reservations>,
@@ -88,6 +91,7 @@ impl Hub {
             focus: None,
             repos: Repos::default(),
             lab: Lab::default(),
+            org: OrgState::default(),
             doctor: Source::default(),
             reservations: Source::default(),
             module: Module::Overview,
@@ -108,6 +112,8 @@ impl Hub {
                 cx.background_executor().timer(wait)
             }),
         };
+        let orgs = hub.settings.organizations.clone();
+        hub.org.reconcile(&orgs);
         hub.connect(cx);
         hub
     }
@@ -192,6 +198,7 @@ impl Hub {
             }
             Module::Machines => self.refresh_reservations(cx),
             Module::Delivery | Module::Pipelines => refresh_repo_doc(self, true, cx),
+            Module::Organization => crate::state::org::refresh(self, true, cx),
             Module::Overview => {}
         }
     }
@@ -347,6 +354,8 @@ impl Hub {
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_problem = self.settings.save(&self.dir).err();
+        let orgs = self.settings.organizations.clone();
+        self.org.reconcile(&orgs);
         self.connect(cx);
     }
 
@@ -372,6 +381,7 @@ impl Hub {
                 return refresh_repo_doc(self, false, cx);
             }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
+            Module::Organization => return crate::state::org::refresh(self, false, cx),
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
             Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),
             _ => {}

@@ -4,10 +4,12 @@
 //! tolerant projection so that a newer state never stops the history from showing.
 
 pub mod lab;
+pub mod org;
 pub mod run;
 pub mod snapshot;
 
 pub use forjen_contract::flow::{FlowReport, VelocityReport};
+pub use forjen_contract::harness::{HarnessDiscovery, HarnessReport};
 pub use forjen_contract::pipeline::PipelineMap;
 pub use forjen_contract::report::{CheckReport, VerifyReport};
 
