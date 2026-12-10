@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "forjen": "0.2.0",
+  "forjen": "0.6.0",
   "mode": "versioned",
   "packs": [
     {
       "name": "core",
       "version": "0.1.0",
-      "sha256": "ba87cfd7ed00ff9dd4f079448276b3b8938523dac9a1e06509b25f5e5c75cd2f",
+      "sha256": "fe7d139f81c016ddf7761d398dc3f4b36a654f935d6c979cbd40028abd47fa10",
       "origin": "embedded"
     }
   ],
@@ -20,7 +20,7 @@
     {
       "path": ".agents/skills/forjen-maintain/SKILL.md",
       "kind": "file",
-      "sha256": "89e417202d8f49461442a13c9fe322ccdc7499eaa9f740b545c530e239f9ff5a",
+      "sha256": "c6d2794ef9cdb2588e993abe8335f1579e8c4c20608a8fbd3916e187134832ff",
       "source": "core/agents/skill-maintain.md"
     },
     {
@@ -52,7 +52,7 @@
     {
       "path": ".claude/skills/forjen-maintain/SKILL.md",
       "kind": "file",
-      "sha256": "89e417202d8f49461442a13c9fe322ccdc7499eaa9f740b545c530e239f9ff5a",
+      "sha256": "c6d2794ef9cdb2588e993abe8335f1579e8c4c20608a8fbd3916e187134832ff",
       "source": "core/agents/skill-maintain.md"
     },
     {
