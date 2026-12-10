@@ -381,7 +381,7 @@ prints `pack-history`.
 
 See [harness.md](harness.md#versions-and-fleets). `status --json` prints the `fleet-report` document.
 
-## `forjen harness init|discover|import|resolve|validate|plan|status|update`
+## `forjen harness init|discover|inventory|import|resolve|validate|plan|status|update`
 
 An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
 [first-organizational-harness.md](first-organizational-harness.md).
@@ -393,6 +393,14 @@ An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
   (`git:<root commit>`), technologies, agent files and their class, and the conflicts. Prints the
   `harness-discovery` document. Exit `0` all read and no conflict, `1` an unresolved conflict, `126` a
   repository could not be judged.
+- `inventory [ROOT] [--json] [--history REPO]` reads each repository under ROOT (default `.`) and runs
+  nothing: stacks, package managers, workspaces, tasks with the tools each runs, test suites, CI,
+  services and policy files, with every file read and its sha256. Each task and suite is `resolved`,
+  `unknown` (with the remedy: a stack of the organization's pack) or `discovered`, and `verified` when this
+  machine's ledger holds a passed run of it. Says whether each inventory is `new`, `changed`, `unchanged`
+  or `unrecorded`; `--history` lists the versions `update` recorded. Prints the `inventory-report`
+  document. Exit `0`, `126` a repository could not be judged. See
+  [harness.md](harness.md#what-each-repository-is-made-of-the-inventory).
 - `import ROOT [--dry-run] [--yes]` (in the harness root) adds the repositories to `fleet.toml` and copies
   their `portable` skills, rules and commands into the pack. Nothing is written to the repositories.
 - `resolve ID take=REPO|skip|rename=NAME [--reason TEXT] [--dry-run]` records a `[[resolution]]`.
@@ -402,7 +410,8 @@ An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
   when not judged.
 - `update [--root DIR]… [--worktrees] [--dry-run] [--yes]` refreshes the root, installs the
   organization's packs into its namespace, runs `forjen init` where a fleet entry says `adopt`, brings
-  lagging repositories up to date and rewrites the path of a moved one. A repository that fails is
+  lagging repositories up to date, rewrites the path of a moved one and records each repository's
+  inventory when it changed (`$FORJEN_HOME/orgs/<org>/inventory/`). A repository that fails is
   reported and the others go on (exit `1`). It never commits, pushes or fetches. Undo with
   `forjen rollback`.
 

@@ -13,6 +13,7 @@ pub mod fleet;
 pub mod flow;
 pub mod harness;
 pub mod index;
+pub mod inventory;
 pub mod lab;
 pub mod lifecycle;
 pub mod lock;
@@ -100,6 +101,8 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("harness-discovery", text::<harness::HarnessDiscovery>()),
         ("harness-report", text::<harness::HarnessReport>()),
         ("pipeline-map", text::<pipeline::PipelineMap>()),
+        ("repo-inventory", text::<inventory::RepoInventory>()),
+        ("inventory-report", text::<inventory::InventoryReport>()),
         ("lab-gate", text::<flow::Gate>()),
         ("lab-change", text::<flow::Change>()),
         ("flow-report", text::<flow::FlowReport>()),

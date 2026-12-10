@@ -62,7 +62,7 @@ pub fn run(root: &Path, shown: &str) -> Result<HarnessDiscovery, String> {
 }
 
 /// The stacks of the core pack and of the packs of this machine: what technologies are named by.
-fn stacks() -> Result<Vec<StackDef>, String> {
+pub(super) fn stacks() -> Result<Vec<StackDef>, String> {
     let mut stacks = forjen_static::packs::core().stacks()?;
     for name in crate::pack::list_names() {
         let files = crate::pack::local_pack(&name)?;

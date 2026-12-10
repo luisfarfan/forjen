@@ -3,8 +3,9 @@
 //! rewritten in fleet.toml, as one journaled change (`forjen rollback` there undoes it); the organization's
 //! packs are installed into its namespace; a fleet entry with `adopt` and no profile is initialized
 //! (`forjen init`); a repository that only lags behind is updated. Each repository is its own turn and its
-//! own journal: one that fails is reported, the others go on, and a rerun converges. Nothing is committed,
-//! pushed or fetched, and no file of a repository is run.
+//! own journal: one that fails is reported, the others go on, and a rerun converges. Last, the inventory of
+//! each repository it located is recorded in the organization's namespace when it differs from the last one
+//! (`inventory`). Nothing is committed, pushed or fetched, and no file of a repository is run.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use forjen_contract::lock::Lock;
 use forjen_contract::profile::Mode;
 
 use super::report::{self, At, Loaded, Located};
-use super::{import, scaffold};
+use super::{import, inventory, scaffold};
 use crate::context::{self, Ctx};
 use crate::harness::{self, Enrol};
 use crate::materialize::{Action, Item, Plan, Planner};
@@ -403,6 +404,8 @@ struct Plans {
     template_changes: bool,
     packs: Vec<PackPlan>,
     repos: Vec<RepoPlan>,
+    /// Inventories that differ from the last one recorded.
+    inventories: Vec<inventory::Pending>,
 }
 
 impl Plans {
@@ -412,7 +415,10 @@ impl Plans {
 
     /// Something FORJEN can write.
     fn writes(&self) -> bool {
-        self.template_changes || self.packs_pending() || self.repos.iter().any(|r| matches!(r.doing, Do::Adopt(_) | Do::Update(_)))
+        self.template_changes
+            || self.packs_pending()
+            || self.repos.iter().any(|r| matches!(r.doing, Do::Adopt(_) | Do::Update(_)))
+            || !self.inventories.is_empty()
     }
 
     /// What FORJEN cannot do alone: a pack or a repository that is unusable, or that is a person's to decide.
@@ -437,6 +443,7 @@ impl Plans {
             }
         }
         self.repos.iter().for_each(show_repo);
+        inventory::show_pending(&self.inventories);
     }
 }
 
@@ -447,7 +454,24 @@ fn plans(loaded: &Loaded, located: &[Located], args: &Args) -> Result<Plans, Str
     let packs_pending = packs.iter().any(|p| matches!(p.doing, PackDo::Install));
     let repos = located.iter().map(|at| plan_repo(loaded, at, args.worktrees, packs_pending)).collect();
     let template_changes = import::changed(&template.plan, &template.docs);
-    Ok(Plans { template, fixes, template_changes, packs, repos })
+    let inventories = inventory::pending(&found(located))?;
+    Ok(Plans { template, fixes, template_changes, packs, repos, inventories })
+}
+
+/// The repositories of the fleet that were found, by their fleet path.
+fn found<'a>(located: &'a [Located]) -> Vec<(String, &'a Path)> {
+    located.iter().filter(|at| !matches!(at.at, At::Lost(_))).map(|at| (at.entry.path.clone(), at.dir.as_path())).collect()
+}
+
+/// Records the inventories that changed, read again now that the packs and the repositories are up to
+/// date, under the harness root's turn.
+fn record_inventories(loaded: &Loaded, located: &[Located]) -> Result<(), String> {
+    let pending = inventory::pending(&found(located))?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let _turn = harness::turn(&Ctx::locate(&loaded.base)?)?;
+    inventory::record(&pending)
 }
 
 pub fn run(args: &Args) -> Result<i32, String> {
@@ -505,6 +529,10 @@ fn apply(loaded: &Loaded, located: &[Located], plans: &Plans, args: &Args) -> Ve
             println!("  not updated: {why}");
             failures.push(format!("{}: {why}", now.path));
         }
+    }
+    if let Err(why) = record_inventories(loaded, located) {
+        println!("  failed     inventory: {why}");
+        failures.push(format!("the inventory: {why}"));
     }
     failures
 }

@@ -337,6 +337,14 @@ enum HarnessCommand {
         #[arg(long)]
         json: bool,
     },
+    /// What each repository under ROOT (default: here) is made of, from its own files: stacks, package
+    /// managers, workspaces, tasks and the tools each runs, test suites, CI, services and policy files,
+    /// each with the files it was read from and their sha256. A task or suite is `resolved` when every tool
+    /// it runs is one a stack declares, `unknown` (with the remedy) when not, `discovered` when there is
+    /// nothing to resolve, and `verified` when this machine's ledger holds a passed run of it. Says whether
+    /// each differs from the version `harness update` last recorded. Reads only. Exit 0, or 126 when a
+    /// repository could not be judged.
+    Inventory(organization::inventory::Given),
     /// Run in the harness root: add each repository under ROOT to fleet.toml (its `id`, its path from the
     /// manifest, its detected tags) and copy the `portable` skills, rules and commands of their legacy
     /// harnesses into the organization's pack source, each with the repositories that held it as its
@@ -896,6 +904,7 @@ fn organization_command(dir: &std::path::Path, command: HarnessCommand) -> Resul
             organization::scaffold::init(&organization::scaffold::Args { dir: &dir.join(target), org: org.as_deref(), with: &with, dry_run, yes })
         }
         HarnessCommand::Discover { root, json } => organization::discover(&dir.join(&root), &root.display().to_string(), json),
+        HarnessCommand::Inventory(given) => organization::inventory::command(dir, &given),
         HarnessCommand::Import { root, dry_run, yes } => {
             organization::import::run(&organization::import::Args { dir, root: &dir.join(&root), shown: &root.display().to_string(), dry_run, yes })
         }

@@ -42,7 +42,9 @@ pub struct FeatureList {
 ///   `lab-gate`, `lab-change`, `flow-report` and `velocity-report` documents;
 /// - `lab-export-repo`: `lab export --repo NAME` (repeatable) exports only the sessions of those repositories;
 /// - `self-lifecycle`: `self check|update|rollback`, and the `self-check` document;
-/// - `harness-tools`: `[tools.<name>]` in a profile, `tools check`, and the `tools-report` document.
+/// - `harness-tools`: `[tools.<name>]` in a profile, `tools check`, and the `tools-report` document;
+/// - `repo-inventory`: `harness inventory --json` and the `inventory-report` document, and the
+///   `repo-inventory` documents `harness update` records in the organization's namespace.
 pub const FEATURES: &[&str] = &[
     "runs-list-cursor",
     "runs-logs-after",
@@ -54,6 +56,7 @@ pub const FEATURES: &[&str] = &[
     "engineering-flow",
     "self-lifecycle",
     "harness-tools",
+    "repo-inventory",
 ];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -99,6 +102,7 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("harness plan --json", "harness-report"),
     ("harness validate --json", "harness-report"),
     ("harness status --json", "harness-report"),
+    ("harness inventory --json", "inventory-report"),
     ("pipeline discover --json", "pipeline-map"),
     ("lab flow --json", "flow-report"),
     ("lab velocity --json", "velocity-report"),

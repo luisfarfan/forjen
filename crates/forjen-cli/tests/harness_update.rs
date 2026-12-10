@@ -150,6 +150,11 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
+/// The organizations' state but the inventories `update` records: the packs and their history.
+fn org_state(w: &World) -> BTreeMap<String, Vec<u8>> {
+    tree(&w.home().join("orgs")).into_iter().filter(|(path, _)| !path.starts_with("acme/inventory/")).collect()
+}
+
 fn put(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -241,6 +246,8 @@ fn plan_status_validate_discover_check_and_dry_runs_write_nothing_anywhere() {
         (w.harness(), vec!["harness", "status"]),
         (w.harness(), vec!["harness", "validate"]),
         (w.harness(), vec!["harness", "discover", &ws]),
+        (w.harness(), vec!["harness", "inventory", &ws]),
+        (w.harness(), vec!["harness", "inventory", "--history", "../ws/b"]),
         (w.harness(), vec!["harness", "update", "--dry-run", "--worktrees"]),
         (w.harness(), vec!["fleet", "status"]),
         (w.harness(), vec!["fleet", "apply", "--dry-run"]),
@@ -599,14 +606,14 @@ fn built_elsewhere() -> World {
 fn a_root_init_never_ran_in_is_not_given_a_scaffold_and_its_installed_pack_survives_two_updates() {
     let w = built_elsewhere();
     let repo = w.ws().join("web");
-    let kept = (tree(&w.home().join("orgs")), tree(&repo));
+    let kept = (org_state(&w), tree(&repo));
     for run in 0..2 {
         let ran = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
         assert_eq!(ran.code, 0, "run {run}: {}{}", ran.out, ran.err);
         assert!(!ran.out.contains("pack       install") && !ran.out.contains("template   create"), "run {run}: {}", ran.out);
         assert!(!w.harness().join("packs").exists(), "run {run}: no packs/ was created");
         assert!(!w.harness().join("harness.lock").exists(), "run {run}: init writes the lock, update does not start it");
-        assert!(kept == (tree(&w.home().join("orgs")), tree(&repo)), "run {run}: something changed");
+        assert!(kept == (org_state(&w), tree(&repo)), "run {run}: something changed");
     }
     assert!(w.installed_skill().contains("Invoice within a day."));
     assert_eq!(w.at_harness(&["harness", "plan"]).code, 0);
@@ -617,7 +624,7 @@ fn a_source_older_than_the_installed_pack_is_not_installed_and_is_reported() {
     let w = built_elsewhere();
     put(&w.harness(), "packs/acme/pack.toml", "name = \"acme\"\nversion = \"0.1.0\"\nlicense = \"LicenseRef-Internal\"\nowner = \"acme\"\n");
     let repo = w.ws().join("web");
-    let kept = (tree(&w.home().join("orgs")), tree(&repo));
+    let kept = (org_state(&w), tree(&repo));
     // `plan` judges the repositories against what is installed, which stays as it was.
     let plan = w.at_harness(&["harness", "plan"]);
     assert!(plan.code == 0 && !plan.out.contains("install") && !plan.out.contains("remove"), "{}{}", plan.out, plan.err);
@@ -629,7 +636,7 @@ fn a_source_older_than_the_installed_pack_is_not_installed_and_is_reported() {
         assert!(all.contains("is 0.1.0, the installed acme is 1.0.0"), "{all}");
         assert!(all.contains("forjen pack rollback acme"), "{all}");
         assert!(!all.contains("install acme 0.1.0"), "{all}");
-        assert!(kept == (tree(&w.home().join("orgs")), tree(&repo)), "{command:?} changed something");
+        assert!(kept == (org_state(&w), tree(&repo)), "{command:?} changed something");
     }
     assert_eq!(w.installed_version(), "version = \"1.0.0\"");
 }
@@ -795,4 +802,77 @@ fn a_repository_update_refuses_to_remove_what_a_pack_that_resolved_empty_gave() 
     let fleet = w.at_harness(&["harness", "update", "--yes"]);
     assert_eq!(fleet.code, 1, "{}{}", fleet.out, fleet.err);
     assert!(svc.join(SKILL).is_file(), "harness update removed a managed file: {}", fleet.out);
+}
+
+/// The recorded inventories of organization `acme`, by repository directory: each one's history lines.
+fn inventories(w: &World) -> BTreeMap<String, Vec<String>> {
+    let base = w.home().join("orgs/acme/inventory");
+    fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            let lines = fs::read_to_string(e.path().join("history.jsonl")).unwrap_or_default();
+            (e.file_name().to_string_lossy().into_owned(), lines.lines().map(str::to_string).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn update_records_each_inventory_once_and_again_only_when_it_changed() {
+    let Scene { w, .. } = scene();
+    let b = w.ws().join("b");
+    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"playwright test\"}}\n");
+    let ws = w.ws().to_string_lossy().into_owned();
+    let before = w.at_harness(&["harness", "inventory", &ws, "--json"]);
+    assert_eq!(before.code, 0, "{}{}", before.out, before.err);
+    let report: serde_json::Value = serde_json::from_str(&before.out).unwrap();
+    let b_now = report["repos"].as_array().unwrap().iter().find(|r| r["path"] == "b").unwrap();
+    let e2e = b_now["inventory"]["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "test:e2e").unwrap();
+    assert_eq!((&e2e["state"], &e2e["unknown"]), (&serde_json::json!("unknown"), &serde_json::json!(["playwright"])), "{e2e}");
+    assert!(!w.home().join("orgs/acme/inventory").exists(), "inventory reads only");
+
+    // The organization's pack declares the tool: once installed, the suite is resolved.
+    put(
+        &w.harness(),
+        "packs/acme/stacks/e2e.toml",
+        "name = \"e2e\"\nmarkers = [\"playwright.config.ts\"]\n\n[[command]]\nid = \"e2e\"\nkind = \"test\"\nrun = \"{exec}playwright test\"\n\n[[tool]]\nname = \"playwright\"\nmatch = '\\bplaywright\\s+test\\b'\n",
+    );
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert!(dry.out.contains("inventory  record     ../ws/b (new)"), "{}", dry.out);
+    assert!(!w.home().join("orgs/acme/inventory").exists(), "a dry run records nothing");
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("inventory  recorded   ../ws/b"), "{}", ran.out);
+    let recorded = inventories(&w);
+    assert_eq!(recorded.len(), 3, "a, b and the moved c: {recorded:?}");
+    assert!(recorded.values().all(|lines| lines.len() == 1), "{recorded:?}");
+    let b_dir = w.home().join("orgs/acme/inventory").join(id_of(&b).replace(':', "-"));
+    let latest = fs::read_dir(&b_dir).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "json")).unwrap();
+    let bytes = fs::read(&latest).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let suites: Vec<&str> = doc["suites"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(suites, ["npm:test", "npm:test:e2e"], "{doc}");
+
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(again.out.contains("Nothing to do.") && !again.out.contains("inventory"), "{}", again.out);
+    let shown = w.at_harness(&["harness", "inventory", &ws]);
+    let heads: Vec<&str> = shown.out.lines().filter(|l| l.starts_with(['a', 'b', 'c'])).collect();
+    assert!(heads.len() == 3 && heads.iter().all(|l| l.ends_with("  unchanged")), "{}", shown.out);
+
+    put(&b, "docker-compose.yml", "services:\n  db:\n    image: postgres:16\n");
+    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run --coverage\"}}\n");
+    assert!(w.at_harness(&["harness", "inventory", &ws]).out.contains("changed"));
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let b_lines = inventories(&w).remove(&id_of(&b).replace(':', "-")).unwrap();
+    assert_eq!(b_lines.len(), 2, "a changed file is a new version: {b_lines:?}");
+    let history = w.at_harness(&["harness", "inventory", "--history", "../ws/b"]);
+    assert_eq!((history.code, history.out.lines().count()), (0, 2), "{}{}", history.out, history.err);
+
+    // Derived and rebuildable: gone, then written again from the files, byte for byte.
+    put(&b, "package.json", "{\"scripts\": {\"test\": \"vitest run\", \"test:e2e\": \"playwright test\"}}\n");
+    fs::remove_file(b.join("docker-compose.yml")).unwrap();
+    fs::remove_dir_all(w.home().join("orgs/acme/inventory")).unwrap();
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    assert_eq!(fs::read(&latest).unwrap(), bytes);
 }

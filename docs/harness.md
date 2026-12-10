@@ -190,3 +190,47 @@ namespace for each organization's state under `$FORJEN_HOME/orgs/<org>/`.
 - [first-organizational-harness.md](first-organizational-harness.md) walks a newcomer from `init` to a
   first `update`.
 - [evidence/harness-0.5.md](evidence/harness-0.5.md) is how it was certified, on synthetic organizations.
+
+### What each repository is made of: the inventory
+
+`forjen harness inventory [ROOT] [--json]` reads each repository `discover` finds under ROOT and says
+what it is made of, from its own files and the stacks of the core pack and the organization's packs:
+
+- `stacks` with the markers that revealed them; `package_managers` from the lockfiles a stack's
+  `[[runner]] when` names (`pnpm`, `yarn`, `bun`, `uv`, `poetry`, `pdm`; `npm` from the fallback runner;
+  the stack's name when its runner names no launcher, as for `rust`); `workspaces` as package.json
+  `workspaces`, `pnpm-workspace.yaml`, Cargo's `[workspace] members` and `[tool.uv.workspace] members`
+  declare them, globs as written;
+- `tasks` as `forjen pipeline discover` reads them (mise, make, just, package.json scripts), each with
+  how it is started (`invocation`), the stack `tools` its commands run, the tasks and scripts it calls
+  (`refs`) and the commands no stack recognizes (`unknown`); launchers (`npx`, `pnpm exec`, `uv run`,
+  `python -m`…) are dropped first, and the package managers' own commands and the shell's are nothing to
+  resolve;
+- `suites`: every task that runs a tool some stack runs as a `test` command, and every stack `test`
+  command whose conditions hold and whose tools no task runs already. A repository has as many as it
+  declares (unit, end-to-end, contract…). A suite is never inferred from a task's name;
+- `ci` (systems, each pipeline file with its sha256, verifying and deploying jobs, unknown references),
+  `services` (the root's compose files and the CI jobs' `services`) and `policies` (`forjen.toml`,
+  `forjen.lock`, `harness.toml`, `CODEOWNERS`);
+- `sources`: every file read, with its sha256, and the `digest` of the whole document. One tree gives
+  one document, byte for byte.
+
+A task or suite is `resolved` when every tool it runs is one a stack declares, `unknown` when not, and
+`discovered` when there is nothing to resolve. An unknown tool is named with its remedy: a stack in the
+organization's pack (`packs/<org>/stacks/<name>.toml`) with a `[[tool]]` that matches it, and a
+`[[command]]` of its kind when it is a test runner. No other configuration exists for it, and nothing is
+guessed from a framework or a name. `verified` is said when this machine's ledger holds a passed run, in
+the repository, whose command is the entry's invocation or text (the ledger keeps a digest of each command
+line, and the join compares digests); it is never recorded, because it changes with every run.
+
+The command reads only. It says, per repository, whether the inventory is `new`, `changed` or
+`unchanged` against the last version recorded, or `unrecorded` without an organization or an identity.
+`--history REPO` (a path or a `git:` identity) lists the recorded versions. Exit `0`, or `126` when a
+repository could not be judged.
+
+`forjen harness update` records: for each fleet repository it found, the `repo-inventory` document under
+`$FORJEN_HOME/orgs/<org>/inventory/<identity>/<digest>.json` and a line `{digest, at, forjen}` in
+`history.jsonl` there, only when the digest differs from the last line. Its plan shows
+`inventory  record  <repo> (new|changed)`; with nothing changed it records nothing and says `Nothing to do.`. The
+repository's files are the source of truth: removing the directory and running `update` again rebuilds
+the latest document byte for byte.
