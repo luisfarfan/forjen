@@ -37,9 +37,20 @@ pub struct FeatureList {
 ///   and `--pack` must name the pack of the last list;
 /// - `organizational-harness`: the `harness`, `harness-discovery` and `harness-report` documents, `id`,
 ///   `product`, `team` and `adopt` in a fleet entry, and `org` in a profile's `[harness]`;
+/// - `pipeline-map`: `pipeline discover --json` and the `pipeline-map` document;
+/// - `engineering-flow`: `lab ingest --source rein`, `lab flow --json` and `lab velocity --json`, and the
+///   `lab-gate`, `lab-change`, `flow-report` and `velocity-report` documents;
 /// - `lab-export-repo`: `lab export --repo NAME` (repeatable) exports only the sessions of those repositories.
-pub const FEATURES: &[&str] =
-    &["runs-list-cursor", "runs-logs-after", "snapshot-remotes", "lab-propose-expect", "organizational-harness", "lab-export-repo"];
+pub const FEATURES: &[&str] = &[
+    "runs-list-cursor",
+    "runs-logs-after",
+    "snapshot-remotes",
+    "lab-propose-expect",
+    "organizational-harness",
+    "lab-export-repo",
+    "pipeline-map",
+    "engineering-flow",
+];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +95,9 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("harness plan --json", "harness-report"),
     ("harness validate --json", "harness-report"),
     ("harness status --json", "harness-report"),
+    ("pipeline discover --json", "pipeline-map"),
+    ("lab flow --json", "flow-report"),
+    ("lab velocity --json", "velocity-report"),
     ("pack list --json", "pack-catalog"),
     ("pack history --json", "pack-history"),
     ("doctor --json", "doctor-report"),

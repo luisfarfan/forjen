@@ -31,6 +31,25 @@ impl Rev {
     }
 }
 
+/// A commit that landed on a branch (see [`Repo::landed`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Landed {
+    pub sha: String,
+    pub at: f64,
+    pub first_authored: f64,
+    pub reverts: Option<String>,
+    /// When the reverted commit landed on the branch: the first commit of the first-parent line that
+    /// contains it.
+    pub reverted_landed: Option<f64>,
+}
+
+/// The commit a message says it reverts (`This reverts commit <sha>.`, as `git revert` writes it).
+fn reverted(message: &str) -> Option<String> {
+    let rest = &message[message.find("This reverts commit ")? + "This reverts commit ".len()..];
+    let sha: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+    (sha.len() >= 7).then_some(sha)
+}
+
 /// What a change is compared against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Base {
@@ -328,6 +347,11 @@ impl Repo {
         text.split('\u{1e}').filter_map(commit).collect()
     }
 
+    /// What the branch's history says about delivery: what landed, and the release tags.
+    pub fn delivery(&self) -> Delivery<'_> {
+        Delivery(self)
+    }
+
     pub fn churn(&self, commits: u32) -> BTreeMap<String, u32> {
         let mut out = BTreeMap::new();
         let limit = format!("-n{commits}");
@@ -338,6 +362,74 @@ impl Repo {
             *out.entry(path.to_string()).or_default() += 1;
         }
         out
+    }
+}
+
+/// Delivery read from a repository's history (see [`Repo::delivery`]).
+pub struct Delivery<'a>(&'a Repo);
+
+impl Delivery<'_> {
+    /// What landed on `branch` since a moment, following first parents, newest first, at most `limit`:
+    /// each commit, when it was committed, the earliest authoring time of the commits it brought (a
+    /// merge brings those of its second parent's side), and the commit it reverts when one of their
+    /// messages says `This reverts commit <sha>`.
+    pub fn landed(&self, branch: &str, since: f64, limit: usize) -> Vec<Landed> {
+        // git reads `@<seconds>` as a date only for large values: a moment before 1973 is left to the filter.
+        let after = format!("--since=@{}", since as u64);
+        let mut args = vec!["log", "--first-parent", "--format=%H%x1f%ct%x1f%at%x1f%P%x1f%B%x1e", branch, "--"];
+        if since >= 1e8 {
+            args.insert(2, &after);
+        }
+        let Some(raw) = self.0.run(&args) else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&raw);
+        let mut out = Vec::new();
+        for record in text.split('\u{1e}').map(str::trim).filter(|r| !r.is_empty()).take(limit) {
+            let fields: Vec<&str> = record.splitn(5, '\u{1f}').collect();
+            let [sha, committed, authored, parents, body] = fields[..] else { continue };
+            let parents: Vec<&str> = parents.split(' ').filter(|p| !p.is_empty()).collect();
+            let mut first = authored.parse::<f64>().unwrap_or(0.0);
+            let mut reverts = reverted(body);
+            if let [p1, p2] = parents[..] {
+                let range = format!("{p1}..{p2}");
+                if let Some(side) = self.0.run(&["log", "--format=%at%x1f%B%x1e", &range, "--"]) {
+                    for commit in String::from_utf8_lossy(&side).split('\u{1e}') {
+                        let (at, message) = commit.trim().split_once('\u{1f}').unwrap_or((commit.trim(), ""));
+                        if let Ok(at) = at.parse::<f64>() {
+                            first = first.min(at);
+                        }
+                        reverts = reverts.or_else(|| reverted(message));
+                    }
+                }
+            }
+            let at: f64 = committed.parse().unwrap_or(0.0);
+            if at >= since {
+                let reverted_landed = reverts.as_deref().and_then(|bad| self.landed_at(bad, branch));
+                out.push(Landed { sha: sha.to_string(), at, first_authored: first, reverts, reverted_landed });
+            }
+        }
+        out
+    }
+
+    /// When `commit` landed on `branch`: the commit time of the oldest first-parent commit that contains it.
+    fn landed_at(&self, commit: &str, branch: &str) -> Option<f64> {
+        let range = format!("{commit}^..{branch}");
+        let raw = self.0.run(&["log", "--first-parent", "--ancestry-path", "--format=%ct", &range, "--"])?;
+        String::from_utf8_lossy(&raw).lines().filter_map(|l| l.trim().parse::<f64>().ok()).next_back()
+    }
+
+    /// The tags matching a pattern (`v*`, `api-v*`) and when each was made.
+    pub fn tags(&self, pattern: &str) -> Vec<(String, f64)> {
+        let refs = format!("refs/tags/{pattern}");
+        let Some(raw) = self.0.run(&["for-each-ref", "--format=%(refname:short)%1f%(creatordate:unix)", &refs]) else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&raw)
+            .lines()
+            .filter_map(|line| line.split_once('\u{1f}'))
+            .filter_map(|(name, at)| Some((name.to_string(), at.trim().parse().ok()?)))
+            .collect()
     }
 }
 
@@ -401,5 +493,45 @@ mod tests {
         assert!(repo.is_dirty());
         assert_eq!(repo.churn(10)["src/a.py"], 2);
         assert_eq!(repo.current_branch().as_deref(), Some("topic"));
+    }
+
+    #[test]
+    fn what_landed_with_its_authoring_time_reverts_and_release_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |when: &str, args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_AUTHOR_DATE", when)
+                .env("GIT_COMMITTER_DATE", when)
+                .output()
+                .unwrap();
+            assert!(ok.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&ok.stderr));
+        };
+        at("@1000 +0000", &["init", "-q"]);
+        fs::write(dir.path().join("a"), "1").unwrap();
+        at("@1000 +0000", &["add", "-A"]);
+        at("@1000 +0000", &["commit", "-q", "-m", "root"]);
+        at("@1000 +0000", &["checkout", "-q", "-b", "topic"]);
+        fs::write(dir.path().join("a"), "2").unwrap();
+        at("@2000 +0000", &["commit", "-q", "-am", "work"]);
+        at("@2000 +0000", &["checkout", "-q", "main"]);
+        at("@5000 +0000", &["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+        at("@5000 +0000", &["tag", "-a", "v1", "-m", "v1"]);
+        let repo = Repo::discover(dir.path()).unwrap().unwrap();
+        let merged = repo.head().unwrap();
+        at("@9000 +0000", &["revert", "--no-edit", "-m", "1", &merged]);
+        let landed = repo.delivery().landed("main", 0.0, 100);
+        assert_eq!(landed.len(), 3, "first parents only: {landed:?}");
+        assert_eq!((landed[1].at, landed[1].first_authored), (5000.0, 2000.0), "a merge brings its side's earliest commit");
+        assert_eq!(landed[0].reverts.as_deref(), Some(merged.as_str()));
+        assert_eq!(landed[0].reverted_landed, Some(5000.0));
+        assert_eq!(repo.delivery().landed("main", 6000.0, 100).len(), 1, "only since the moment asked");
+        assert_eq!(repo.delivery().tags("v*"), [("v1".to_string(), 5000.0)]);
+        assert!(repo.delivery().tags("release-*").is_empty());
     }
 }

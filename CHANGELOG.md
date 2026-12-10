@@ -6,8 +6,30 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+The engineering flow (what CI declares, what verifying a change costs from plan to integration, and how
+delivery goes) and `lab export --repo`. Additive: no existing command, default or document changes.
+
 ### Added
 
+- **`forjen pipeline discover [DIR]… [--json]`**: GitHub Actions and GitLab CI (local includes,
+  `extends`, `default`, `!reference`, `parallel:matrix`, `trigger`) and `mise`/`make`/`npm`/`just` tasks,
+  read as untrusted text by a bounded YAML reader, into the `pipeline-map` document; every reference
+  resolved or listed as unknown with its reason. Nothing is run or fetched.
+- **`forjen lab ingest --source rein`**: REIN's gate logs and ship states, redacted (paths become digests;
+  no reason, file list or argument is kept), within the ingest's budget, read once, and kept per
+  organization. A local log is placed by the name REIN derives from its checkout's path.
+- **`forjen lab flow`**: each check's executions by repository, tier and source, why each ran (first gate,
+  again after red, after setup, after green), repeats proven on the same commit and tree or listed as
+  candidates, each change traced plan → task → agent → worktree → commit → integration → CI → release →
+  production with every link `known` or `unknown`, concurrency, and `--parallel N` scenarios of one full
+  certification per integrated candidate. A shipped gate echoed in its tree's local log is counted once;
+  engine and CI runs are counted apart and never added.
+- **`forjen lab velocity`**: lead time, throughput, release frequency, change failure rate and recovery
+  time from reverts of landed changes, verification minutes and tokens per change; absent with a reason
+  when there is no evidence.
+- Documents `pipeline-map`, `lab-gate`, `lab-change`, `flow-report`, `velocity-report`; features
+  `pipeline-map` and `engineering-flow`. See [docs/engineering-flow.md](docs/engineering-flow.md) and the
+  pilot in [docs/evidence/engineering-flow.md](docs/evidence/engineering-flow.md).
 - **`forjen lab export --repo NAME`** (repeatable) exports only the sessions of the repositories named, matched
   exactly against a session's `repo`; with any `--repo`, sessions that name no repository are left out. stderr
   says how many the filter left out. It lets an existing global lab move into an organization's namespace one

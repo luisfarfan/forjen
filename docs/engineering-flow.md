@@ -1,0 +1,124 @@
+# Engineering flow
+
+How a change travels from a plan to an integrated commit, and what verifying it costs on the way. Three
+commands read what already exists and run nothing:
+
+| Command | Reads | Prints |
+| --- | --- | --- |
+| `forjen pipeline discover [DIR…] [--json]` | the CI/CD files of repositories | `pipeline-map` |
+| `forjen lab ingest --source rein [--rein-root DIR]…` then `forjen lab flow [--parallel N] [--json]` | a planner's own records (REIN's gate logs and ship states), the engine's runs, the lab's sessions | `flow-report` |
+| `forjen lab velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` | the branch's first-parent history, release tags, the flow | `velocity-report` |
+
+They are additive: no existing command, document or default changes. `forjen schema --features` lists
+`pipeline-map` and `engineering-flow`.
+
+## Pipelines: what CI declares
+
+`forjen pipeline discover` reads GitHub Actions (`.github/workflows/*.yml`, composite actions,
+reusable workflows) and GitLab CI (`.gitlab-ci.yml` with local `include`, `extends`, `default`,
+`!reference`, `parallel:matrix`, `trigger`), and the tasks of `mise.toml`, `Makefile`, `package.json`
+and `justfile`. For each pipeline: triggers, jobs, the order between them (`needs`, stages), matrices,
+runners, and each step's kind (checkout, setup, install, lint, test, build, verify, security, deploy,
+artifact, cache…). Each reference (a task, a script, an action, an included file, a reusable workflow) is
+**resolved** to a file that is here, or to another repository read in the same call, or listed as
+**unknown** with its reason: a path built from a variable, a remote include, a task the runner files do
+not declare.
+
+Safety: YAML is parsed as data by a bounded reader (a node budget refuses alias expansion past it; a depth
+limit; `!reference` kept visible). No workflow, script, hook or task is run; nothing is fetched; symbolic
+links are not followed. The same tree gives the same bytes.
+
+## Flow: every execution, and why
+
+`forjen lab ingest --source rein` reads, within the ingest's budget of files and bytes:
+
+- `<root>/.rein/ship/*.gates.jsonl` and `archive/` for each `--rein-root`: the gates of shipped plans;
+- `<root>/.rein/ship/*.json` and `archive/`: the state of each shipped change (tasks, agents, models,
+  attempts, the commit each task started from);
+- the local gate log (`$REIN_GATE_LOG_DIR`, else `~/.claude/rein/verify/log`): `rein gate` and
+  `rein quick done`.
+
+What is kept: numbers, outcomes, identifiers REIN gives (change, task, run, commit, tree digest) and the
+shapes of commands. A path becomes a digest (the one sessions use, so the two join); a reason, a guard's
+text, a file list or an argument is never kept. Everything passes the lab's redaction. A file unchanged
+since it was read is not read again; a record read twice is kept once.
+
+**Organizations.** With an organization active, only roots whose profile names it are read. A local log
+does not name its checkout; REIN names its file after the checkout's path (`<folder>-<sha256(path)[:16]>`),
+so a log is placed by that identifier when it is the log of a root given, of one of its worktrees, or of a
+worktree a shipped plan of that root names. A log that cannot be placed is left out under an organization,
+and counted.
+
+`forjen lab flow` then reports:
+
+- **verifications**: per repository, slot (`lint`, `test`…), tier (`task`, `full`) and source, the
+  executions that ran, those served from the planner's cache, the failures, seconds, p50 and p95, and
+  **why** each ran: `task-gate`, `task-retry-after-red`, `task-retry-after-setup`,
+  `task-again-after-green`, the same for `full-…`, `local`, `quick`;
+- **repeats**, with their basis:
+  - `same-code` (measured): the gate names the commit and the tree state, and an earlier gate with the
+    same repository, tier, policy and environment passed that slot on both;
+  - `no-task-between` (a candidate): a change's full gate passed, and the next full gate ran it again with
+    no task gate in between. Likely the same code, not proven: a shipped gate records no commit;
+- **changes**: each traced plan → task → agent → worktree → commit → integration → CI → release →
+  production, each link `known` with the identifier that joins it or `unknown` with why. Sessions join by
+  the working tree's digest; CI runs only by the integrated commit;
+- **concurrency**: the most changes under way at once, overall and per repository;
+- **scenarios** (`--parallel N`): an estimate, from the window's medians, of N changes in a repository as
+  recorded and with one full certification of the integrated candidate (below);
+- **unknowns**: what the records cannot say.
+
+**Counted once.** Totals are the planner's gates. Runs the engine supervised and runs CI reported are
+counted apart and never added: a gate's check that itself runs under `forjen run` appears in both, and no
+identifier they share says which run was which gate. Runs in the namespace `rein` are recognised as the
+planner's and not counted at all. Joins are made on identifiers only, never on closeness in time.
+
+## Certification efficiency
+
+The policy the scenario models, and the conditions under which it is as safe as certifying each change in
+full:
+
+1. Each task gate runs what its task can reach (the selection the planner records, `affected`).
+2. The integrated candidate is certified once, in full, on the exact commit that is merged.
+3. A pass is reused only when the commit, the tree state, the policy and the environment are the same
+   (FORJEN's evidence key already requires this for `forjen verify`; the flow's `same-code` repeats are
+   the passes a planner could have reused).
+4. A failing candidate is split in halves until the change at fault is found; nothing merges unproven.
+5. On any doubt, run. A repeat that is only a candidate (`no-task-between`) is reported, never skipped.
+
+FORJEN does not change how a planner gates: the flow says what it costs and what can be proven. A change of
+policy is tried as an experiment (`forjen lab experiment`, two sides of runs compared by one measure),
+reviewed by a person, and adopted in the planner's own configuration, where it can be undone.
+
+## Velocity
+
+`forjen lab velocity` measures, from the branch's first-parent history:
+
+| Measure | From | Says nothing about |
+| --- | --- | --- |
+| `lead-time` | each landed change: from its earliest commit to landing | time before the first commit |
+| `throughput` | changes landed per week | their size |
+| `deployment-frequency` | tags matching `--release-tags` | deployments without a tag; absent without the flag |
+| `change-failure-rate` | reverts landed per change landed | failures fixed forward, incidents without a revert |
+| `recovery-time` | from a change landing to its revert landing | incidents not undone by a revert |
+| `verification-minutes-per-change` | the planner's gates in the window ÷ changes landed | engine and CI runs (not added) |
+| `tokens-per-change` | sessions of the repository ÷ changes landed | which session made which change |
+
+A measure without evidence is absent with its reason, never zero. The last two divide totals: they are
+not joined change by change, because the planner does not record which landed commit a plan became. None of
+these is a cause.
+
+## What a planner would need to record
+
+Three fields would turn candidates into measurements and close the chain to production. They are REIN's to
+add, in its own change; FORJEN reads them when present and changes nothing when absent:
+
+| Field | In | Turns |
+| --- | --- | --- |
+| `head`, `treeState` | each ship gate (local gates already have them) | `no-task-between` into `same-code`, and makes a reused pass provable |
+| `integrated` (commit) | the ship state, per repository | the `integration`, `ci`, `release` and `production` links into known ones |
+| `forjenRun` (the engine's run id) | each slot run under `forjen run` | engine runs into duplicates removed by identifier, so they can be added |
+
+## Evidence
+
+[evidence/engineering-flow.md](evidence/engineering-flow.md): the pilot on the first adopter's records.

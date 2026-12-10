@@ -372,7 +372,15 @@ An organization's harness: see [harness-spec-v1.md](harness-spec-v1.md) and
 The active organization is `FORJEN_ORG`, else the repository's `[harness] org`, else the harness root's;
 two that differ are exit `126`. See [harness-spec-v1.md](harness-spec-v1.md#namespaces).
 
-## `forjen lab ingest|snapshot|analyze|perf|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen pipeline discover [DIR]… [--json]`
+
+What the CI/CD of one or more repositories declares, read as text: GitHub Actions and GitLab CI
+pipelines, their triggers, jobs, order, matrices and steps, and what each step runs (a task of
+`mise`/`make`/`npm`/`just`, a script, an action), each reference resolved or listed as unknown with its
+reason. Repositories read together resolve each other's actions and workflows. Nothing is run or fetched.
+`--json` prints the `pipeline-map` document. See [engineering-flow.md](engineering-flow.md).
+
+## `forjen lab ingest|snapshot|analyze|perf|flow|velocity|experiment|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
 See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,
 `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
@@ -390,6 +398,11 @@ one or more, only those repositories' sessions are written and a session that na
 out. Without `--repo` every session is written. stderr says how many were exported and, with `--repo`, how
 many the filter left out. `import FILE` merges into the active namespace (see
 [Namespaces](harness-spec-v1.md#namespaces)).
+
+`ingest --source rein [--rein-root DIR]… [--rein-log-dir DIR]` reads a planner's records (REIN's gate
+logs and ship states) into the lab; `flow [--since-days N] [--parallel N] [--json]` prints the
+`flow-report` and `velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` the `velocity-report`. See
+[engineering-flow.md](engineering-flow.md).
 
 ## `forjen schema [NAME] [--json]`
 

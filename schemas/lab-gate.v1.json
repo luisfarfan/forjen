@@ -1,0 +1,156 @@
+{
+  "$defs": {
+    "GateSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "cached": {
+          "description": "The planner reused its own earlier result instead of running it.",
+          "type": "boolean"
+        },
+        "command": {
+          "default": "",
+          "description": "The command's shape (`pytest`, `mise run test:unit`).",
+          "type": "string"
+        },
+        "outcome": {
+          "description": "`ok`, `failed`, `timeout`, `skipped`, `not_invocable`, `proves_nothing`, `not_observed`.",
+          "type": "string"
+        },
+        "run": {
+          "description": "The engine's id of the run that executed it, when the planner records it: that run is then the\nsame execution, removed by identifier.",
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "slot": {
+          "description": "`lint`, `typecheck`, `test`, `build`, `testIntegration`...",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot",
+        "seconds",
+        "cached",
+        "outcome"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One gate a planner ran: a set of checks (slots) on a working tree, with their outcomes and times.",
+  "properties": {
+    "at": {
+      "description": "Unix seconds.",
+      "format": "double",
+      "type": "number"
+    },
+    "base": {
+      "description": "A digest of the base branch it was judged against.",
+      "type": "string"
+    },
+    "base_sha": {
+      "description": "The base commit, when the planner records it.",
+      "type": "string"
+    },
+    "change": {
+      "description": "The change (the plan's name) and the task, when the gate belongs to one.",
+      "type": "string"
+    },
+    "decision": {
+      "description": "`green`, `red`, `setup`.",
+      "type": "string"
+    },
+    "env": {
+      "type": "string"
+    },
+    "exit": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "head": {
+      "description": "The commit judged, and a digest of the uncommitted state of the tree on top of it, when the\nplanner records them. Without both, whether two gates judged the same code cannot be known.",
+      "type": "string"
+    },
+    "id": {
+      "description": "A digest of the record as it was read: reading it twice keeps it once.",
+      "type": "string"
+    },
+    "kind": {
+      "description": "`task`, `repo`, `audit`, `local`: what asked for it.",
+      "type": "string"
+    },
+    "machine": {
+      "description": "A digest of the machine's name.",
+      "type": "string"
+    },
+    "planner_version": {
+      "type": "string"
+    },
+    "policy": {
+      "description": "Digests the planner gives of its policy and environment, and its version.",
+      "type": "string"
+    },
+    "repo": {
+      "description": "The repository, as the planner names it.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "selected": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "selection": {
+      "description": "How the tests were chosen for a task gate (`affected`, `all`) and how many targets.",
+      "type": "string"
+    },
+    "slots": {
+      "items": {
+        "$ref": "#/$defs/GateSlot"
+      },
+      "type": "array"
+    },
+    "source": {
+      "description": "`rein-ship` (a gate of a shipped plan) or `rein-local` (`rein gate`, `rein quick done`).",
+      "type": "string"
+    },
+    "task": {
+      "type": "string"
+    },
+    "tier": {
+      "description": "`task` (what one task reaches) or `full` (the repository's whole certification).",
+      "type": "string"
+    },
+    "tree_state": {
+      "type": "string"
+    },
+    "worktree": {
+      "description": "A digest of the working tree's path.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "source",
+    "repo",
+    "tier",
+    "kind",
+    "at",
+    "decision",
+    "exit",
+    "slots"
+  ],
+  "title": "Gate",
+  "type": "object"
+}

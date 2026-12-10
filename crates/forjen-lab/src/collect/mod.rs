@@ -5,6 +5,7 @@
 pub mod claude;
 pub mod codex;
 pub mod events;
+pub mod rein;
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
