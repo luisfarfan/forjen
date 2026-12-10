@@ -9,6 +9,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # macOS every night too, so a day without pushes to main still says whether macOS holds.
+  schedule:
+    - cron: "17 7 * * *"
 permissions:
   contents: read
   actions: read # the gate looks for the newest commit whose run passed
@@ -25,12 +28,15 @@ env:
 jobs:
   # The harness on both systems it is used on: its tests and its certification (scenarios, then the
   # synthetic workspace of 200 repositories). No secret, no action beyond the two this file already pins.
+  # A pull request runs it on Linux only: macOS runners are the scarce ones (a pull request waited up to
+  # 13 minutes for one, and was cancelled without one), and the desktop workflow already builds and tests
+  # on macOS for every pull request. Each push to main, each night and a manual run add macOS.
   harness:
     name: harness (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

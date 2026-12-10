@@ -1,0 +1,36 @@
+# A job GitHub never started (no runner was assigned, not one step ran, and it was cancelled) says
+# nothing about the code: it is run again, once. A job that ran and failed is never retried here, and
+# a run a newer push of the same branch replaced is left alone (it was cancelled on purpose).
+name: ci-retry
+on:
+  workflow_run:
+    workflows: [ci, desktop]
+    types: [completed]
+permissions:
+  actions: write # to run the never-started jobs again; nothing else
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: run again the jobs that never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          set -eu
+          newest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=$BRANCH&per_page=1" --jq '.workflow_runs[0].head_sha')
+          if [ "$newest" != "$SHA" ]; then
+            echo "a newer push of $BRANCH replaced this run: nothing to do"; exit 0
+          fi
+          never=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.runner_name // "") == "")] | length')
+          ran=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or ((.conclusion == "cancelled") and ((.steps | length) > 0)))] | length')
+          echo "never started: $never; ran and did not pass: $ran"
+          if [ "$never" -gt 0 ] && [ "$ran" -eq 0 ]; then
+            gh run rerun "$RUN" --repo "$REPO" --failed
+          fi
