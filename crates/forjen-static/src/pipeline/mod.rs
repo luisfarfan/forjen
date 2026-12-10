@@ -292,59 +292,68 @@ pub fn owner_name(url: &str) -> String {
 fn cross_resolve(repos: &mut [RepoPipelines]) {
     let index: Vec<(String, Vec<Action>)> = repos.iter().map(|r| (r.remote.to_ascii_lowercase(), r.actions.clone())).collect();
     for repo in repos.iter_mut() {
-        let mut unknown = Vec::new();
-        let mut resolved = 0;
-        let mut visit = |step: &mut Option<Reference>, kind: Option<&mut StepKind>, file: &str| {
-            let Some(reference) = step.as_mut() else {
-                return;
-            };
-            if !reference.kind.starts_with("remote-") || !reference.resolved.is_empty() {
-                return;
-            }
-            let path = reference.target.split('@').next().unwrap_or_default().to_ascii_lowercase();
-            let found = index.iter().find_map(|(remote, actions)| {
-                let inner = path.strip_prefix(remote.as_str())?.strip_prefix('/').unwrap_or_default();
-                (!remote.is_empty()).then_some(())?;
-                Some(actions.iter().find(|a| a.path.eq_ignore_ascii_case(inner)).map(|a| classify::strongest(a.steps.iter().map(|s| s.kind))))
-            });
-            match found {
-                Some(Some(action_kind)) => {
-                    reference.resolved = "workspace".into();
-                    resolved += 1;
-                    if let Some(kind) = kind
-                        && matches!(*kind, StepKind::Other | StepKind::Script)
-                    {
-                        *kind = action_kind;
-                    }
-                }
-                Some(None) if reference.kind == "remote-workflow" => {
-                    reference.resolved = "workspace".into();
-                    resolved += 1;
-                }
-                _ if classify::action_kind(&reference.target) != StepKind::Other => reference.resolved = "by-name".into(),
-                _ => unknown.push(Unknown {
-                    what: reference.target.clone(),
-                    file: file.into(),
-                    reason: "in another repository, not read in this discovery: FORJEN does not fetch".into(),
-                }),
-            }
-        };
+        let mut resolver = Resolver { index: &index, unknown: Vec::new(), resolved: 0 };
         for pipeline in &mut repo.pipelines {
             for job in &mut pipeline.jobs {
-                visit(&mut job.calls, None, &pipeline.file);
+                resolver.visit(&mut job.calls, None, &pipeline.file);
                 for step in &mut job.steps {
-                    visit(&mut step.uses, Some(&mut step.kind), &pipeline.file);
+                    resolver.visit(&mut step.uses, Some(&mut step.kind), &pipeline.file);
                 }
             }
         }
         for action in &mut repo.actions {
             let file = format!("{}/action.yml", action.path);
             for step in &mut action.steps {
-                visit(&mut step.uses, Some(&mut step.kind), &file);
+                resolver.visit(&mut step.uses, Some(&mut step.kind), &file);
             }
         }
-        repo.summary.resolved += resolved;
-        repo.unknowns.extend(unknown);
+        repo.summary.resolved += resolver.resolved;
+        repo.unknowns.extend(resolver.unknown);
+    }
+}
+
+/// Resolves a repository's remote references against the other repositories of a discovery.
+struct Resolver<'a> {
+    /// Each repository's remote (`owner/name`, lower case) and its actions.
+    index: &'a [(String, Vec<Action>)],
+    unknown: Vec<Unknown>,
+    resolved: u32,
+}
+
+impl Resolver<'_> {
+    /// The action a remote path names in a repository of the discovery: `Some(Some(kind))` an action
+    /// found, `Some(None)` the repository is here but holds no such action, `None` no repository here.
+    fn find(&self, target: &str) -> Option<Option<StepKind>> {
+        let path = target.split('@').next().unwrap_or_default().to_ascii_lowercase();
+        self.index.iter().filter(|(remote, _)| !remote.is_empty()).find_map(|(remote, actions)| {
+            let inner = path.strip_prefix(remote.as_str())?.strip_prefix('/').unwrap_or_default();
+            Some(actions.iter().find(|a| a.path.eq_ignore_ascii_case(inner)).map(|a| classify::strongest(a.steps.iter().map(|s| s.kind))))
+        })
+    }
+
+    fn visit(&mut self, step: &mut Option<Reference>, kind: Option<&mut StepKind>, file: &str) {
+        let Some(reference) = step.as_mut().filter(|r| r.kind.starts_with("remote-") && r.resolved.is_empty()) else {
+            return;
+        };
+        match self.find(&reference.target) {
+            Some(Some(action_kind)) => {
+                reference.resolved = "workspace".into();
+                self.resolved += 1;
+                if let Some(kind) = kind.filter(|k| matches!(**k, StepKind::Other | StepKind::Script)) {
+                    *kind = action_kind;
+                }
+            }
+            Some(None) if reference.kind == "remote-workflow" => {
+                reference.resolved = "workspace".into();
+                self.resolved += 1;
+            }
+            _ if classify::action_kind(&reference.target) != StepKind::Other => reference.resolved = "by-name".into(),
+            _ => self.unknown.push(Unknown {
+                what: reference.target.clone(),
+                file: file.into(),
+                reason: "in another repository, not read in this discovery: FORJEN does not fetch".into(),
+            }),
+        }
     }
 }
 

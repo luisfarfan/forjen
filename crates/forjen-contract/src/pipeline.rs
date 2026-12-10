@@ -179,25 +179,27 @@ pub enum StepKind {
 
 impl StepKind {
     pub fn name(self) -> &'static str {
-        match self {
-            StepKind::Checkout => "checkout",
-            StepKind::Setup => "setup",
-            StepKind::Install => "install",
-            StepKind::Cache => "cache",
-            StepKind::Lint => "lint",
-            StepKind::Types => "types",
-            StepKind::Test => "test",
-            StepKind::Verify => "verify",
-            StepKind::Build => "build",
-            StepKind::Security => "security",
-            StepKind::Artifact => "artifact",
-            StepKind::Deploy => "deploy",
-            StepKind::Release => "release",
-            StepKind::Notify => "notify",
-            StepKind::Script => "script",
-            StepKind::Other => "other",
-        }
+        StepKind::NAMES.iter().find(|(kind, _)| *kind == self).map_or("other", |(_, name)| name)
     }
+
+    const NAMES: [(StepKind, &'static str); 16] = [
+        (StepKind::Checkout, "checkout"),
+        (StepKind::Setup, "setup"),
+        (StepKind::Install, "install"),
+        (StepKind::Cache, "cache"),
+        (StepKind::Lint, "lint"),
+        (StepKind::Types, "types"),
+        (StepKind::Test, "test"),
+        (StepKind::Verify, "verify"),
+        (StepKind::Build, "build"),
+        (StepKind::Security, "security"),
+        (StepKind::Artifact, "artifact"),
+        (StepKind::Deploy, "deploy"),
+        (StepKind::Release, "release"),
+        (StepKind::Notify, "notify"),
+        (StepKind::Script, "script"),
+        (StepKind::Other, "other"),
+    ];
 
     /// A kind that checks the code: what a certification is made of.
     pub fn verifies(self) -> bool {

@@ -115,6 +115,137 @@ pub fn reference(line: &Line) -> Option<String> {
     }
 }
 
+/// What the words of a line say it does, the first kind that matches winning.
+const LINE_RULES: &[(StepKind, &[&str])] = &[
+    (
+        StepKind::Deploy,
+        &[
+            "kubectl apply",
+            "kubectl rollout",
+            "helm upgrade",
+            "helm install",
+            "terraform apply",
+            "tofu apply",
+            "aws ecs update-service",
+            "aws ssm send-command",
+            "aws deploy",
+            "aws lambda update-function",
+            "fly deploy",
+            "flyctl deploy",
+            "vercel deploy",
+            "vercel --prod",
+            "gcloud run deploy",
+            "gcloud app deploy",
+            "cdk deploy",
+            "serverless deploy",
+            "sls deploy",
+            "wrangler deploy",
+            "wrangler publish",
+            "netlify deploy",
+            "deploy.sh",
+            "/deploy",
+        ],
+    ),
+    (
+        StepKind::Release,
+        &[
+            "npm publish",
+            "cargo publish",
+            "twine upload",
+            "gh release",
+            "semantic-release",
+            "release-please",
+            "goreleaser",
+            "docker push",
+            "uv publish",
+        ],
+    ),
+    (
+        StepKind::Test,
+        &[
+            "pytest",
+            "cargo test",
+            "cargo nextest",
+            "go test",
+            "vitest",
+            "jest",
+            "mocha",
+            "playwright test",
+            "phpunit",
+            "rspec",
+            "unittest",
+            "ctest",
+            "tox",
+            "nox",
+            "test.sh",
+            "smoke",
+        ],
+    ),
+    (StepKind::Types, &["mypy", "pyright", "tsc", "cargo check", "basedpyright", "vue-tsc", "svelte-check", "astro check"]),
+    (
+        StepKind::Lint,
+        &[
+            "ruff",
+            "eslint",
+            "clippy",
+            "flake8",
+            "pylint",
+            "golangci-lint",
+            "shellcheck",
+            "actionlint",
+            "biome",
+            "prettier --check",
+            "cargo fmt",
+            "black --check",
+            "stylelint",
+            "hadolint",
+            "yamllint",
+            "markdownlint",
+            "oasdiff",
+            "lint",
+        ],
+    ),
+    (
+        StepKind::Security,
+        &["gitleaks", "trivy", "semgrep", "pip-audit", "npm audit", "cargo audit", "cargo deny", "osv-scanner", "bandit", "grype", "snyk", "audit"],
+    ),
+    (
+        StepKind::Build,
+        &[
+            "docker build",
+            "docker buildx",
+            "buildx build",
+            "cargo build",
+            "go build",
+            "vite build",
+            "next build",
+            "astro build",
+            "webpack",
+            "uv build",
+            "python -m build",
+        ],
+    ),
+    (
+        StepKind::Install,
+        &[
+            "pip install",
+            "uv sync",
+            "uv pip",
+            "npm ci",
+            "npm install",
+            "pnpm install",
+            "yarn install",
+            "bun install",
+            "poetry install",
+            "apt-get",
+            "brew install",
+            "cargo install",
+            "mise install",
+        ],
+    ),
+    (StepKind::Notify, &["slack", "discord", "notify"]),
+];
+
 /// The kind of one line by its words.
 pub fn line_kind(line: &Line) -> StepKind {
     let text = line.words.join(" ").to_ascii_lowercase();
@@ -129,149 +260,7 @@ pub fn line_kind(line: &Line) -> StepKind {
             _ => StepKind::Other,
         };
     }
-    let rules: &[(StepKind, &[&str])] = &[
-        (
-            StepKind::Deploy,
-            &[
-                "kubectl apply",
-                "kubectl rollout",
-                "helm upgrade",
-                "helm install",
-                "terraform apply",
-                "tofu apply",
-                "aws ecs update-service",
-                "aws ssm send-command",
-                "aws deploy",
-                "aws lambda update-function",
-                "fly deploy",
-                "flyctl deploy",
-                "vercel deploy",
-                "vercel --prod",
-                "gcloud run deploy",
-                "gcloud app deploy",
-                "cdk deploy",
-                "serverless deploy",
-                "sls deploy",
-                "wrangler deploy",
-                "wrangler publish",
-                "netlify deploy",
-                "deploy.sh",
-                "/deploy",
-            ],
-        ),
-        (
-            StepKind::Release,
-            &[
-                "npm publish",
-                "cargo publish",
-                "twine upload",
-                "gh release",
-                "semantic-release",
-                "release-please",
-                "goreleaser",
-                "docker push",
-                "uv publish",
-            ],
-        ),
-        (
-            StepKind::Test,
-            &[
-                "pytest",
-                "cargo test",
-                "cargo nextest",
-                "go test",
-                "vitest",
-                "jest",
-                "mocha",
-                "playwright test",
-                "phpunit",
-                "rspec",
-                "unittest",
-                "ctest",
-                "tox",
-                "nox",
-                "test.sh",
-                "smoke",
-            ],
-        ),
-        (StepKind::Types, &["mypy", "pyright", "tsc", "cargo check", "basedpyright", "vue-tsc", "svelte-check", "astro check"]),
-        (
-            StepKind::Lint,
-            &[
-                "ruff",
-                "eslint",
-                "clippy",
-                "flake8",
-                "pylint",
-                "golangci-lint",
-                "shellcheck",
-                "actionlint",
-                "biome",
-                "prettier --check",
-                "cargo fmt",
-                "black --check",
-                "stylelint",
-                "hadolint",
-                "yamllint",
-                "markdownlint",
-                "oasdiff",
-                "lint",
-            ],
-        ),
-        (
-            StepKind::Security,
-            &[
-                "gitleaks",
-                "trivy",
-                "semgrep",
-                "pip-audit",
-                "npm audit",
-                "cargo audit",
-                "cargo deny",
-                "osv-scanner",
-                "bandit",
-                "grype",
-                "snyk",
-                "audit",
-            ],
-        ),
-        (
-            StepKind::Build,
-            &[
-                "docker build",
-                "docker buildx",
-                "buildx build",
-                "cargo build",
-                "go build",
-                "vite build",
-                "next build",
-                "astro build",
-                "webpack",
-                "uv build",
-                "python -m build",
-            ],
-        ),
-        (
-            StepKind::Install,
-            &[
-                "pip install",
-                "uv sync",
-                "uv pip",
-                "npm ci",
-                "npm install",
-                "pnpm install",
-                "yarn install",
-                "bun install",
-                "poetry install",
-                "apt-get",
-                "brew install",
-                "cargo install",
-                "mise install",
-            ],
-        ),
-        (StepKind::Notify, &["slack", "discord", "notify"]),
-    ];
-    for (kind, needles) in rules {
+    for (kind, needles) in LINE_RULES {
         if needles.iter().any(|n| has(n)) {
             return *kind;
         }
@@ -350,13 +339,18 @@ mod tests {
 
     #[test]
     fn commands_are_read_through_their_launchers() {
-        assert_eq!(kind("uv run pytest -q tests/"), StepKind::Test);
-        assert_eq!(kind("CI=1 python3 -I scripts/unit_tests_already_passed.py"), StepKind::Script);
-        assert_eq!(kind("cargo clippy --all-targets -- -D warnings"), StepKind::Lint);
-        assert_eq!(kind("forjen run --label x -- cargo test"), StepKind::Test);
-        assert_eq!(kind("forjen verify --json"), StepKind::Verify);
-        assert_eq!(kind("pytest -q && aws ecs update-service --force"), StepKind::Deploy);
-        assert_eq!(kind("# only a comment\n\n"), StepKind::Other);
+        let cases = [
+            ("uv run pytest -q tests/", StepKind::Test),
+            ("CI=1 python3 -I scripts/unit_tests_already_passed.py", StepKind::Script),
+            ("cargo clippy --all-targets -- -D warnings", StepKind::Lint),
+            ("forjen run --label x -- cargo test", StepKind::Test),
+            ("forjen verify --json", StepKind::Verify),
+            ("pytest -q && aws ecs update-service --force", StepKind::Deploy),
+            ("# only a comment\n\n", StepKind::Other),
+        ];
+        for (command, expected) in cases {
+            assert_eq!(kind(command), expected, "{command}");
+        }
     }
 
     #[test]

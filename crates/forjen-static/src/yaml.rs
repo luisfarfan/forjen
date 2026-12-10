@@ -24,66 +24,17 @@ pub const REFERENCE: &str = "!reference";
 /// The first document of `text`, or none for an empty stream.
 pub fn parse(text: &str) -> Result<Value, String> {
     let options = granit_parser::options! { emit_comments: false };
-    let mut reader = Reader { anchors: Vec::new(), nodes: 0 };
-    let mut stack: Vec<Frame> = Vec::new();
-    let mut done: Option<Value> = None;
+    let mut reader = Reader { anchors: Vec::new(), nodes: 0, stack: Vec::new(), done: None };
     for next in Parser::new_from_str_with_options(text, options) {
         let (event, span) = next.map_err(|e| format!("line {}: {e}", e.marker().line()))?;
-        let line = span.start.line();
-        let (value, anchor) = match event {
-            Event::DocumentEnd if done.is_some() => break,
-            Event::Scalar(text, style, anchor, tag) => (scalar(&text, style, tag.as_deref()), anchor),
-            Event::Alias(id) => {
-                let value = reader
-                    .anchors
-                    .iter()
-                    .rev()
-                    .find(|(a, _)| *a == id)
-                    .map(|(_, v)| v.clone())
-                    .ok_or_else(|| format!("line {line}: an alias to an unknown anchor"))?;
-                reader.count(weight(&value))?;
-                (value, 0)
-            }
-            Event::SequenceStart(_, anchor, tag) => {
-                push(&mut stack, Frame::Seq(Vec::new(), anchor, is_reference(tag.as_deref())))?;
-                continue;
-            }
-            Event::MappingStart(_, anchor, _) => {
-                push(&mut stack, Frame::Map(Map::new(), None, anchor))?;
-                continue;
-            }
-            Event::SequenceEnd => match stack.pop() {
-                Some(Frame::Seq(items, anchor, reference)) => {
-                    let list = Value::Array(items);
-                    (if reference { Value::Object(Map::from_iter([(REFERENCE.to_string(), list)])) } else { list }, anchor)
-                }
-                _ => return Err(format!("line {line}: unbalanced sequence")),
-            },
-            Event::MappingEnd => match stack.pop() {
-                Some(Frame::Map(map, _, anchor)) => (Value::Object(map), anchor),
-                _ => return Err(format!("line {line}: unbalanced mapping")),
-            },
-            _ => continue,
-        };
-        reader.count(1)?;
-        if anchor != 0 {
-            reader.anchors.push((anchor, value.clone()));
+        if matches!(event, Event::DocumentEnd) && reader.done.is_some() {
+            break;
         }
-        match stack.last_mut() {
-            None => done = Some(value),
-            Some(Frame::Seq(items, _, _)) => items.push(value),
-            Some(Frame::Map(_, key @ None, _)) => *key = Some(key_text(&value)),
-            Some(Frame::Map(map, key, _)) => {
-                let key = key.take().unwrap_or_default();
-                if key == "<<" {
-                    merge(map, value);
-                } else {
-                    map.insert(key, value);
-                }
-            }
+        if let Some((value, anchor)) = reader.node(event, span.start.line())? {
+            reader.place(value, anchor)?;
         }
     }
-    Ok(done.unwrap_or(Value::Null))
+    Ok(reader.done.unwrap_or(Value::Null))
 }
 
 enum Frame {
@@ -96,9 +47,60 @@ enum Frame {
 struct Reader {
     anchors: Vec<(usize, Value)>,
     nodes: usize,
+    stack: Vec<Frame>,
+    done: Option<Value>,
 }
 
 impl Reader {
+    /// The value an event completes, with its anchor; none for an event that opens a collection or says
+    /// nothing.
+    fn node(&mut self, event: Event<'_>, line: usize) -> Result<Option<(Value, usize)>, String> {
+        let node = match event {
+            Event::Scalar(text, style, anchor, tag) => (scalar(&text, style, tag.as_deref()), anchor),
+            Event::Alias(id) => {
+                let value = self.anchors.iter().rev().find(|(a, _)| *a == id).map(|(_, v)| v.clone());
+                let value = value.ok_or_else(|| format!("line {line}: an alias to an unknown anchor"))?;
+                self.count(weight(&value))?;
+                (value, 0)
+            }
+            Event::SequenceStart(_, anchor, tag) => {
+                return push(&mut self.stack, Frame::Seq(Vec::new(), anchor, is_reference(tag.as_deref()))).map(|()| None);
+            }
+            Event::MappingStart(_, anchor, _) => return push(&mut self.stack, Frame::Map(Map::new(), None, anchor)).map(|()| None),
+            Event::SequenceEnd => match self.stack.pop() {
+                Some(Frame::Seq(items, anchor, true)) => (Value::Object(Map::from_iter([(REFERENCE.to_string(), Value::Array(items))])), anchor),
+                Some(Frame::Seq(items, anchor, false)) => (Value::Array(items), anchor),
+                _ => return Err(format!("line {line}: unbalanced sequence")),
+            },
+            Event::MappingEnd => match self.stack.pop() {
+                Some(Frame::Map(map, _, anchor)) => (Value::Object(map), anchor),
+                _ => return Err(format!("line {line}: unbalanced mapping")),
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(node))
+    }
+
+    /// A finished value, into the collection that holds it (or as the document).
+    fn place(&mut self, value: Value, anchor: usize) -> Result<(), String> {
+        self.count(1)?;
+        if anchor != 0 {
+            self.anchors.push((anchor, value.clone()));
+        }
+        match self.stack.last_mut() {
+            None => self.done = Some(value),
+            Some(Frame::Seq(items, _, _)) => items.push(value),
+            Some(Frame::Map(_, key @ None, _)) => *key = Some(key_text(&value)),
+            Some(Frame::Map(map, key, _)) => match key.take().unwrap_or_default() {
+                merge_key if merge_key == "<<" => merge(map, value),
+                key => {
+                    map.insert(key, value);
+                }
+            },
+        }
+        Ok(())
+    }
+
     fn count(&mut self, n: usize) -> Result<(), String> {
         self.nodes = self.nodes.saturating_add(n);
         if self.nodes > MAX_NODES { Err(format!("the document expands past {MAX_NODES} nodes")) } else { Ok(()) }

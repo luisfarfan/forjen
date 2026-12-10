@@ -203,6 +203,40 @@ fn script(value: Option<&Value>) -> Vec<String> {
     out
 }
 
+fn environment(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Object(e)) => e.get("name").map(text).unwrap_or_default(),
+        Some(other) => text(other),
+        None => String::new(),
+    }
+}
+
+/// A downstream pipeline the job starts.
+fn trigger(value: &Value) -> Reference {
+    let target = match value {
+        Value::Object(m) => m.get("project").map(text).or_else(|| m.get("include").map(|i| i.to_string())).unwrap_or_default(),
+        other => text(other),
+    };
+    Reference { target, kind: "gitlab-trigger".into(), pinned: String::new(), resolved: String::new() }
+}
+
+fn needs(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items.iter().filter_map(|n| if n.is_object() { n.get("job").map(text) } else { Some(text(n)) }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Steps whose commands say nothing take the kind the job's name says, when it says one.
+fn name_steps(steps: &mut [Step], id: &str) {
+    let silent = !steps.is_empty() && steps.iter().all(|s| matches!(s.kind, StepKind::Other | StepKind::Script));
+    if let Some(named) = classify::name_kind(id).filter(|_| silent) {
+        for step in steps {
+            step.kind = named;
+        }
+    }
+}
+
 fn job(repo: &mut Repo<'_>, id: &str, def: &Value, tasks: &[Task]) -> Job {
     let mut steps: Vec<Step> = Vec::new();
     for section in ["before_script", "script", "after_script"] {
@@ -216,34 +250,13 @@ fn job(repo: &mut Repo<'_>, id: &str, def: &Value, tasks: &[Task]) -> Job {
         runner.push(format!("image: {}", def.get("image").and_then(|i| i.get("name")).map(text).unwrap_or_else(|| text(image))));
     }
     let (matrix, matrix_size) = parallel(def.get("parallel"));
-    let environment = match def.get("environment") {
-        Some(Value::Object(e)) => e.get("name").map(text).unwrap_or_default(),
-        Some(other) => text(other),
-        None => String::new(),
-    };
-    let calls = def.get("trigger").map(|t| {
-        let target = match t {
-            Value::Object(m) => m.get("project").map(text).or_else(|| m.get("include").map(|i| i.to_string())).unwrap_or_default(),
-            other => text(other),
-        };
-        Reference { target, kind: "gitlab-trigger".into(), pinned: String::new(), resolved: String::new() }
-    });
+    let environment = environment(def.get("environment"));
+    let calls = def.get("trigger").map(trigger);
     if let Some(call) = &calls {
         repo.unknown(format!("trigger: {}", call.target), ROOT, "a downstream pipeline: its jobs are not read");
     }
-    let needs = match def.get("needs") {
-        Some(Value::Array(items)) => items.iter().filter_map(|n| if n.is_object() { n.get("job").map(text) } else { Some(text(n)) }).collect(),
-        _ => Vec::new(),
-    };
-    let mut kinds_by_name = steps.iter().all(|s| matches!(s.kind, StepKind::Other | StepKind::Script));
-    if steps.is_empty() {
-        kinds_by_name = false;
-    }
-    if kinds_by_name && let Some(named) = classify::name_kind(id) {
-        for step in &mut steps {
-            step.kind = named;
-        }
-    }
+    let needs = needs(def.get("needs"));
+    name_steps(&mut steps, id);
     Job {
         id: id.into(),
         name: String::new(),
