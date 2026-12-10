@@ -1,7 +1,7 @@
 //! What the keyboard, the menus and the command palette can ask for.
 
-use gpui_kit::component::IconName;
 use gpui_kit::{Action, App, KeyBinding, actions};
+use prism_ui::prelude::IconName;
 use serde::Deserialize;
 
 /// The screens, in the order of the sidebar.
@@ -123,7 +123,11 @@ macro_rules! primary {
     };
 }
 
-pub const PALETTE_KEY: &str = primary!("k");
+/// The palette's key, as the toolbar shows it.
+#[cfg(target_os = "macos")]
+pub const PALETTE_LABEL: &str = "⌘K";
+#[cfg(not(target_os = "macos"))]
+pub const PALETTE_LABEL: &str = "Ctrl K";
 
 pub fn bind_keys(cx: &mut App) {
     const DIGITS: [&str; 9] =

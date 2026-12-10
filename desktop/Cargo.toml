@@ -16,8 +16,12 @@ publish = false
 [workspace.dependencies]
 forjen-contract = { path = "../crates/forjen-contract" }
 forjen-desktop-core = { path = "crates/forjen-desktop-core" }
-# Pinned exactly: GPUI Kit moves fast and its minor versions are not compatible with each other.
-gpui-kit = { version = "=0.13.0" }
+# Pinned exactly: GPUI Kit moves fast and its minor versions are not compatible with each other. It is
+# the version PRISM UI pins; the backend (gpui-pre or gpui-fast) is chosen by forjen-desktop's features,
+# never here, so that only one graphics stack is ever built.
+gpui-kit = { version = "=0.13.0", default-features = false }
+# PRISM UI: the design system of the desktop (tokens, materials, components). The only visual source.
+prism-ui = { version = "=0.3.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
