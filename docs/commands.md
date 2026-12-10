@@ -334,6 +334,43 @@ exception and quarantine that has expired (a problem: it allows nothing and is t
 again), that is dated after today, or that ends within 14 days. Exit `1` if something needs attention.
 `--json` prints the `doctor-report` document: each check with `ok` and its text.
 
+How FORJEN itself is installed comes first: its version, the method (`homebrew`, `cargo`, `standalone`,
+`unknown`, read from the resolved path of the binary), its path, and for a standalone installation the
+link that leads to it and the previous version kept. With a profile, each tool it requires
+(`[tools.<name>]`) is judged as `forjen tools check` judges it. No network.
+
+## `forjen self check|update|rollback`
+
+The FORJEN binary, apart from the files it manages (`forjen update`, `forjen harness update`).
+
+- `check [--json] [--refresh]`: one request to `https://api.github.com/repos/luisfarfan/forjen/releases/latest`
+  (3 s, through `curl`; `GITHUB_TOKEN` is sent to GitHub's API only), cached for an hour in
+  `$FORJEN_HOME/self-check.json`. Prints the installed and latest versions and the command that updates this
+  installation; `--json` prints the `self-check` document (`"schema": "forjen.self-check.v1"`). Exit `0`
+  when the check worked, even with an update available; `2` offline.
+- `update [--version X] [--dry-run] [--yes]`: a Homebrew or cargo installation is never touched: the
+  manager's command is printed and, with `--yes`, run (its exit code is returned). A standalone one
+  (`<root>/<version>/forjen` behind a symbolic link in `FORJEN_BIN_DIR`, `~/.local/bin` or on `PATH`)
+  downloads the release archive and `SHA256SUMS` (the archive's own `.sha256` for releases before 0.7.0),
+  refuses an archive whose SHA-256 differs, checks its build provenance with `gh attestation verify` when
+  `gh` is on `PATH` and signed in (required with `FORJEN_REQUIRE_ATTESTATION=1`), unpacks it beside the current version,
+  runs `<new> --version`, and moves the link in one rename. The current and previous versions are kept;
+  older version directories under `<root>` are removed. Recorded in `$FORJEN_HOME/self/history.json`.
+  Already at the version: nothing to do, exit `0`. Refused with exit `3` while the engine has runs open.
+  Nothing else of FORJEN's state, configuration, evidence or logs is touched.
+- `rollback [--dry-run] [--yes]`: moves the link back to the version `update` replaced, once it answers
+  `--version`. Homebrew and cargo keep no previous version: it says how to install one.
+
+`FORJEN_RELEASE_API` and `FORJEN_RELEASE_DOWNLOAD` point at another copy of the releases (a mirror, or a
+directory as `file://`).
+
+## `forjen tools check [--online] [--json]`
+
+The tools the profile requires (`[tools.<name>]`, see [profile.md](profile.md#tools-the-harness-requires)):
+each found on `PATH` and its `--version` judged against the requirement. `--online` also asks each tool
+for its latest release (`<tool> self check --json`). Exit `0` all met, `1` one missing, too old or with no
+version to judge. `--json` prints the `tools-report` document.
+
 ## `forjen pack list|show NAME|save NAME|add DIR|lint DIR or NAME|history NAME|rollback NAME`
 
 See [harness.md](harness.md#packs). `lint` exits `1` on an error (with `--strict`, on a warning too);

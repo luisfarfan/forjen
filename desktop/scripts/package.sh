@@ -1,8 +1,11 @@
 #!/bin/sh
 # Builds FORJEN Desktop in release and packages it for this platform into desktop/dist:
-#   macOS: FORJEN.app (bundle) and FORJEN-Desktop-VERSION.dmg, unsigned;
+#   macOS: FORJEN.app (bundle, ad hoc signed), FORJEN-Desktop-VERSION-ARCH-apple-darwin.app.zip (what the
+#          release publishes, made with `ditto -c -k --keepParent`) and FORJEN-Desktop-VERSION.dmg;
 #   Linux: forjen-desktop-VERSION-linux-ARCH.tar.gz with the binary, a .desktop entry and the licence.
-# Signing and notarisation need the project's identities and are done by the release, not here.
+# Signing is ad hoc only (`codesign --sign -`): this project has no Apple Developer ID, so nothing is signed
+# with one or notarised, here or in the release. The release workflow (.github/workflows/desktop-release.yml)
+# keeps a disabled step for both, driven by APPLE_* secrets, for when an identity exists.
 # The app finds `forjen` on its own (PATH, ~/.cargo/bin, ~/.local/bin, /opt/homebrew/bin) or in
 # FORJEN_DESKTOP_BIN; it does not ship one.
 set -eu
@@ -36,6 +39,12 @@ Darwin)
 </plist>
 PLIST
     plutil -lint "$app/Contents/Info.plist"
+    # Ad hoc: the bundle is sealed (its files cannot change unseen) but names no developer.
+    codesign --force --deep --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    arch=$(uname -m)
+    [ "$arch" = arm64 ] && arch=aarch64
+    ditto -c -k --keepParent "$app" "dist/FORJEN-Desktop-$version-$arch-apple-darwin.app.zip"
     mkdir -p dist/dmg-root
     cp -R "$app" dist/dmg-root/
     ln -s /Applications dist/dmg-root/Applications

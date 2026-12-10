@@ -15,6 +15,7 @@ mod evidence;
 mod fleet;
 mod harness;
 mod lab;
+mod lifecycle;
 mod materialize;
 mod mutate;
 mod organization;
@@ -232,10 +233,22 @@ enum Command {
         #[command(subcommand)]
         command: ResourceCommand,
     },
-    /// What this machine and this repository are missing.
+    /// What this machine and this repository are missing, and how this FORJEN is installed.
     Doctor {
         #[arg(long)]
         json: bool,
+    },
+    /// The FORJEN binary itself: whether a newer release is out, updating it and going back. Not the files
+    /// FORJEN manages in a repository (`forjen update`) or a harness (`forjen harness update`).
+    #[command(name = "self")]
+    SelfBinary {
+        #[command(subcommand)]
+        command: lifecycle::SelfCommand,
+    },
+    /// The other tools this harness requires (`[tools.<name>]` in forjen.toml): checked, never installed.
+    Tools {
+        #[command(subcommand)]
+        command: lifecycle::ToolsCommand,
     },
     /// Local packs: reusable knowledge that stays on this machine.
     Pack {
@@ -848,9 +861,12 @@ fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {
         Command::Mutate { base, profile, profile_sha256, json } => {
             mutate::run(&ctx, mutate::Args { base, given: context::Given { path: profile, sha256: profile_sha256 }, json })
         }
-        command @ (Command::Measure { .. } | Command::Explain { .. } | Command::Guide { .. } | Command::Schema { .. } | Command::Backtest { .. }) => {
-            reading_command(&ctx, command)
-        }
+        command @ (Command::Measure { .. }
+        | Command::Explain { .. }
+        | Command::Guide { .. }
+        | Command::Schema { .. }
+        | Command::Backtest { .. }
+        | Command::Tools { .. }) => reading_command(&ctx, command),
         Command::Trust { yes, revoke, fingerprint, profile, profile_sha256, json } => {
             let given = context::Given { path: profile, sha256: profile_sha256 };
             commands::trust_cmd(&ctx, commands::TrustArgs { yes, revoke, fingerprint, given, json })
@@ -907,6 +923,7 @@ fn reading_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
         Command::Guide { name } => commands::guide(ctx, &name),
         Command::Backtest { last, profile, json } => backtest::run(ctx, backtest::Args { last, profile, json }),
         Command::Schema { name, json, features } => commands::schema(name.as_deref(), json, features),
+        Command::Tools { command } => lifecycle::tools_command(ctx, command),
         _ => Ok(exit::PASS),
     }
 }
@@ -918,6 +935,8 @@ fn machine_command(ctx: &context::Ctx, command: Command) -> Result<i32, String> 
         Command::Runs { command } => runs_command(ctx, command),
         Command::Engine { command } => engine_command(ctx, command),
         Command::Resource { command } => resource_command(command),
+        // The binary's own life cycle: it reads no repository.
+        Command::SelfBinary { command } => lifecycle::self_command(command),
         // The hooks and the two internal commands were answered before a project was looked for.
         _ => Ok(exit::PASS),
     }

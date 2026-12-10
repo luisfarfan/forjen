@@ -82,6 +82,8 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `lab-propose-expect` | `lab propose NUMBER --expect OPPORTUNITY` (the entry as `lab opportunities --json` printed it) refuses if the last list was written again since; `--pack` must be the list's pack |
 | `organizational-harness` | `harness`, `harness-discovery` and `harness-report`; `id`, `product`, `team`, `adopt` in a fleet `[[repo]]`; `org` in a profile's `[harness]` |
 | `lab-export-repo` | `lab export --repo NAME` (repeatable): only the sessions whose `repo` is exactly that name; a session with no `repo` is left out when any is given |
+| `self-lifecycle` | `self check [--json] [--refresh]`, `self update`, `self rollback`; the `self-check` document, whose `schema` is the string `forjen.self-check.v1` shared by the tools of the same distribution contract |
+| `harness-tools` | `[tools.<name>]` (`version`, `update`, `install`) in a profile; `tools check [--online] [--json]` and the `tools-report` document |
 
 ### Frozen baselines
 

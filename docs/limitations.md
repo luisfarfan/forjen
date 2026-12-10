@@ -181,6 +181,13 @@ Stated plainly, so that nobody has to discover them.
   enforces). Commands reach Claude Code only.
 - `forjen fleet` reads repositories on this machine. It does not clone, and it updates only what the
   local packs give.
+- A pack is added from a directory only (`forjen pack add DIR`): there is no git URL, ref or registry
+  source. Another tool's skills reach a repository by checking its pack out at a tag
+  (`git clone --depth 1 --branch vX URL DIR`) and `forjen pack add DIR/<pack>`, or, in an organization's
+  harness, by placing it in `packs/<org>-<tool>/` of the harness root for `forjen harness update` to install.
+- `forjen harness update` creates no pack source: only `forjen harness init` writes `packs/<org>/`. A pack
+  source with no item is not installed over an installed pack that has some, and `forjen update` refuses
+  to remove the files of a pack the profile lists when that pack resolves to no item.
 - A profile with `[harness] tags`, or a pack with distribution entries, is refused by FORJEN 0.3.0 and
   earlier: pin the new version in CI before using them.
 - A pack carries text, images under a skill's `assets/` and the scripts it declares; other binaries and
@@ -332,6 +339,16 @@ The engine's own list is in [engine.md](engine.md#what-it-does-not-do). In short
 - **The Linux release assets need glibc 2.39 or later.** They are built on Ubuntu 24.04 and linked against
   the system's C library (`libc`, `libm`, `libgcc_s`): on Debian 12 or Ubuntu 22.04 the binary does not
   start (`GLIBC_2.39 not found`). There is no musl build. Building from a checkout on that system works.
-- Before 1.0: no package-manager formulas, no signed binaries. Release assets carry SHA-256 checksums, and
-  the installer and the action can pin the exact archive (`FORJEN_SHA256`, `sha256`), which a checksum
+- From 0.7.0 each release publishes `SHA256SUMS` and a build provenance attestation
+  (`gh attestation verify <archive> --repo luisfarfan/forjen`), and its assets are never replaced. The
+  binaries are not signed. Releases before 0.7.0 have a `.sha256` per archive and no attestation. The
+  installer and the action can pin the exact archive (`FORJEN_SHA256`, `sha256`), which a checksum
   published beside the archive cannot do on its own.
+- The Homebrew tap (`luisfarfan/tools`) and the lifecycle commands are certified on macOS on Apple Silicon
+  only. `forjen self update` works on Linux the same way, untested there by a release.
+- **FORJEN Desktop is ad hoc signed, not notarised.** The project has no Apple Developer ID: macOS asks the
+  person to allow the app the first time it is opened. The release workflow keeps a disabled step for
+  Developer ID signing and notarisation (`APPLE_*` secrets, repository variable `APPLE_NOTARIZE`).
+- `forjen self update` replaces only a standalone installation (`<root>/<version>/forjen` behind a link);
+  Homebrew and cargo installations are left to their manager, and a binary copied anywhere else is
+  `unknown` and left alone. It refuses while the engine has runs open; it does not wait for them.

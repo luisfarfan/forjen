@@ -31,7 +31,8 @@ FORJEN verifies itself: `forjen verify` must pass on your change.
   (`FORJEN_WRITE_SCHEMAS=1 cargo test -p forjen-contract schemas_are_current`). A change old documents
   cannot survive raises `SCHEMA`.
 - **Messages teach.** A finding without a remedy in `remediation.toml` is incomplete.
-- No telemetry, no network access, no hosted dependency.
+- No telemetry, no network access, no hosted dependency. The binary's own life cycle (`forjen self`) is the
+  exception, run only when a person asks, and it reaches the network through `curl`, not a client of ours.
 
 ## Commits
 

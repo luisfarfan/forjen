@@ -678,6 +678,39 @@
         }
       },
       "type": "object"
+    },
+    "ToolRequirement": {
+      "additionalProperties": false,
+      "description": "What a harness asks of another tool: `[tools.<name>]` in `forjen.toml`.",
+      "properties": {
+        "install": {
+          "description": "How a person installs it, printed when it is missing: `brew install owner/tap/name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "update": {
+          "$ref": "#/$defs/UpdatePolicy",
+          "description": "What to say about a newer release: `notify` (default) reports it, `pin` reports it without suggesting\nan update, `manual` reports it and leaves the update to a person. Nothing is ever updated by FORJEN."
+        },
+        "version": {
+          "description": "A semantic version requirement: comparators (`>=`, `>`, `<=`, `<`, `=`, `^`, `~`, or a bare version,\nread as `^`) joined by commas, all of which must hold. `>=2.2.0, <3`. Absent: any version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "UpdatePolicy": {
+      "enum": [
+        "notify",
+        "pin",
+        "manual"
+      ],
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -783,6 +816,13 @@
     },
     "sources": {
       "$ref": "#/$defs/Sources"
+    },
+    "tools": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ToolRequirement"
+      },
+      "description": "Other tools this harness needs, by command name (`[tools.<name>]`): checked by `forjen doctor` and\n`forjen tools check`, never installed or updated by FORJEN.",
+      "type": "object"
     }
   },
   "required": [
