@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: [macos-15-intel, ubuntu-24.04] # Intel: the arm64 macOS pool drops jobs for capacity
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
