@@ -129,6 +129,8 @@ enum PackDo {
     /// An older source, or other contents under the installed version: left uninstalled and said. It is a
     /// person's to decide, so it counts as a problem (exit 1), but the repositories keep the installed pack.
     Kept(String),
+    /// Contents a person rolled back from on this machine: not installed again, and not a failure.
+    Held(String),
     Failed(String),
 }
 
@@ -199,6 +201,12 @@ fn judge_pack(name: &str, version: &str, files: &std::collections::BTreeMap<Stri
         return if current.is_empty() { PackDo::Install } else { PackDo::Current };
     }
     let has = pack::history::version_of(&current);
+    if let Some(at) = pack::history::rolled_back_from(name, &pack::history::identity(files)) {
+        return PackDo::Held(format!(
+            "is {version}, which was rolled back from on {at}: the installed {name} {has} stays; a new version installs, \
+             or `forjen pack add <this directory>` takes {version} back"
+        ));
+    }
     let back = format!("to go back use `forjen pack rollback {name}`");
     if has == version {
         return PackDo::Kept(format!(
@@ -422,6 +430,7 @@ impl Plans {
             match &pack.doing {
                 PackDo::Install => println!("  pack       install {} {} into the namespace of {}", pack.name, pack.version, loaded.manifest.org),
                 PackDo::Kept(why) => println!("  kept       packs/{}: {why}", pack.name),
+                PackDo::Held(why) => println!("  held       packs/{}: {why}", pack.name),
                 PackDo::Failed(why) => println!("  failed     packs/{}: {why}", pack.name),
                 PackDo::Current => {}
             }

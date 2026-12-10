@@ -201,6 +201,63 @@ fn everything(w: &World) -> [BTreeMap<String, Vec<u8>>; 3] {
     [tree(&w.harness()), tree(&w.home()), tree(&w.ws())]
 }
 
+/// Every directory and file under `dir`, with each file's bytes and mode: what a read-only command must leave as it was.
+fn every_entry(dir: &Path) -> BTreeMap<String, (bool, Vec<u8>, u32)> {
+    use std::os::unix::fs::PermissionsExt;
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, (bool, Vec<u8>, u32)>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            if meta.is_dir() {
+                out.insert(rel, (true, Vec::new(), meta.permissions().mode()));
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, (false, fs::read(&path).unwrap_or_default(), meta.permissions().mode()));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn plan_status_validate_discover_check_and_dry_runs_write_nothing_anywhere() {
+    // Constitution, "How every mechanism behaves": plan and check write nothing, in the repositories,
+    // the harness root or FORJEN's own state.
+    let Scene { w, .. } = scene();
+    let up = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
+    assert_eq!(up.code, 0, "{}{}", up.out, up.err);
+    // A lagging repository too, so that the commands have something to report.
+    let b = w.ws().join("b");
+    let gone = skill_of(&b);
+    fs::remove_file(b.join(&gone)).unwrap();
+    let all = w.dir.path().to_path_buf();
+    let before = every_entry(&all);
+    let ws = w.ws().to_string_lossy().into_owned();
+    let reads: Vec<(PathBuf, Vec<&str>)> = vec![
+        (w.harness(), vec!["harness", "plan"]),
+        (w.harness(), vec!["harness", "status"]),
+        (w.harness(), vec!["harness", "validate"]),
+        (w.harness(), vec!["harness", "discover", &ws]),
+        (w.harness(), vec!["harness", "update", "--dry-run", "--worktrees"]),
+        (w.harness(), vec!["fleet", "status"]),
+        (w.harness(), vec!["fleet", "apply", "--dry-run"]),
+        (b.clone(), vec!["check"]),
+        (b.clone(), vec!["update", "--dry-run"]),
+        (b.clone(), vec!["pack", "list"]),
+        (b.clone(), vec!["pack", "history", "acme"]),
+    ];
+    for (cwd, args) in &reads {
+        let ran = w.run_in(cwd, args);
+        assert!(ran.code != 126 || args[0] == "pack", "{args:?} could not judge: {}{}", ran.out, ran.err);
+        let after = every_entry(&all);
+        let changed: Vec<&String> = before.keys().chain(after.keys()).filter(|k| before.get(*k) != after.get(*k)).collect();
+        assert!(changed.is_empty(), "{args:?} wrote: {changed:?}");
+    }
+}
+
 #[test]
 fn dry_run_prints_what_it_would_do_and_writes_nothing() {
     let Scene { w, .. } = scene();
@@ -607,6 +664,39 @@ fn a_higher_version_still_installs_and_reaches_the_repositories() {
     let files = tree(&w.ws().join("web"));
     assert!(files.values().any(|b| String::from_utf8_lossy(b).contains("within an hour")), "the repository follows");
     assert!(w.at_harness(&["harness", "update", "--yes"]).out.contains("Nothing to do."));
+}
+
+#[test]
+fn a_pack_a_person_rolled_back_is_not_installed_again_until_a_new_version_comes() {
+    let w = built_elsewhere();
+    fs::create_dir_all(w.harness().join("packs")).unwrap();
+    fs::rename(w.built_pack("next", "1.1.0", "Invoice within an hour."), w.harness().join("packs/acme")).unwrap();
+    let up = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
+    assert_eq!(up.code, 0, "{}{}", up.out, up.err);
+    assert_eq!(w.installed_version(), "version = \"1.1.0\"");
+    // A person goes back on purpose; the source in packs/ still holds 1.1.0.
+    let back = w.as_acme(&w.harness(), &["pack", "rollback", "acme"]);
+    assert_eq!(back.code, 0, "{}{}", back.out, back.err);
+    assert_eq!(w.installed_version(), "version = \"1.0.0\"");
+    let repo = w.ws().join("web");
+    assert_eq!(w.run_env(&repo, &["update", "--yes"], &[("FORJEN_ORG", "acme")]).code, 0);
+    let kept = (tree(&w.home().join("orgs/acme/packs")), tree(&repo));
+    for command in [&["harness", "plan"][..], &["harness", "update", "--dry-run"][..], &["harness", "update", "--worktrees", "--yes"][..]] {
+        let ran = w.at_harness(command);
+        let all = format!("{}{}", ran.out, ran.err);
+        assert!(!all.contains("install acme 1.1.0"), "{command:?} would undo the rollback: {all}");
+        assert!(kept == (tree(&w.home().join("orgs/acme/packs")), tree(&repo)), "{command:?} changed something: {all}");
+        if command[1] == "update" {
+            assert!(all.contains("rolled back") && all.contains("forjen pack add"), "{command:?} says why and how: {all}");
+        }
+    }
+    assert_eq!(w.installed_version(), "version = \"1.0.0\"");
+    // A new version is a new decision: it installs.
+    fs::remove_dir_all(w.harness().join("packs/acme")).unwrap();
+    fs::rename(w.built_pack("fixed", "1.1.1", "Invoice within two hours."), w.harness().join("packs/acme")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--worktrees", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(w.installed_version(), "version = \"1.1.1\"");
 }
 
 #[test]
