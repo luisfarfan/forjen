@@ -186,8 +186,11 @@ repository. While a restate is under way the record names both texts, so a run s
 a profile that is still FORJEN's and the next run converges. A checkout of the harness that does not
 contain the recorded commit (an older working tree of it, a branch apart from it, or a copy without its
 history) does not restate or record the profile: the plan says `left` and names the commit; git decides it,
-FORJEN keeps no version of its own. The commit is read once, before `fleet.toml`, and checked again under
-each repository's turn: a checkout that moves during the run changes nothing. One a person edited since is left to them and said; one a person changes while the update waits
+FORJEN keeps no version of its own. `fleet.toml` is read once when the run begins, and the commit only when a
+guard needs it (a run with nothing to do asks git nothing about the harness); under each repository's turn
+both are checked again, so a checkout or a `fleet.toml` that changes during the run changes nothing. A
+shallow checkout is told to `git fetch --unshallow`; if the harness's history was rewritten and the
+recorded commit is gone, removing the record hands the profile back to be recorded once it agrees. One a person edited since is left to them and said; one a person changes while the update waits
 for the repository's turn is not recorded as FORJEN's. A local profile FORJEN did not last write (other tooling
 adopted it, or a person edited it) is recorded on the first run where it agrees with its entry
 (`profile <path>: recorded`), so a person hands it back to the fleet by making it agree.

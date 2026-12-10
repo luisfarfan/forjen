@@ -1335,3 +1335,24 @@ fn a_claim_from_an_older_checkout_never_takes_the_recorded_commit_back() {
     let ran = while_held_in(&w, &stale, &state.join("harness.lock"), "== ../ws/a", || fs::write(state.join("profile.sha256"), &newer).unwrap());
     assert_eq!(fs::read_to_string(state.join("profile.sha256")).unwrap(), newer, "{}{}", ran.out, ran.err);
 }
+
+#[test]
+fn a_rerun_with_nothing_to_do_never_asks_git_where_the_harness_is() {
+    use std::os::unix::fs::PermissionsExt;
+    let (w, _old, _new, _state) = restated_from_a_later_commit();
+    let shims = w.dir.path().join("shims");
+    fs::create_dir_all(&shims).unwrap();
+    let log = w.dir.path().join("git.log");
+    let real = String::from_utf8(Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+    put(&shims, "git", &format!("#!/bin/sh\necho \"$PWD $*\" >> {}\nexec {} \"$@\"\n", log.display(), real.trim()));
+    fs::set_permissions(shims.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", shims.display(), std::env::var("PATH").unwrap_or_default());
+    let ran = w.run_env(&w.harness(), &["harness", "update", "--yes"], &[("PATH", &path)]);
+    assert!(ran.out.contains("Nothing to do."), "{}{}", ran.out, ran.err);
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    let harness = w.harness().canonicalize().unwrap();
+    let at_harness = format!("-C {} ", harness.display());
+    assert!(calls.lines().any(|l| l.contains("-C ")), "the shim saw git: {calls}");
+    let asked: Vec<&str> = calls.lines().filter(|l| l.contains(&at_harness) && l.contains("HEAD")).collect();
+    assert!(asked.is_empty(), "{asked:?}");
+}

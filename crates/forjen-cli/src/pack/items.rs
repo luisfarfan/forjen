@@ -144,7 +144,7 @@ fn entry_holds(group: &str, name: &str, entry: &Distribution) -> Result<(), Stri
     }
     // A selector names a repository, an id or a tag exactly: a wildcard would match nothing, silently. Any
     // other character may be in a folder name, which `harness import` writes here.
-    if let Some(bad) = entry.consumers.iter().find(|c| c.trim().is_empty() || c.contains(['*', '?'])) {
+    if let Some(bad) = entry.consumers.iter().find(|c| c.trim().is_empty() || c.trim() != c.as_str() || c.contains(['*', '?'])) {
         return Err(format!(
             "pack.toml: [{group}.{name}] consumers {bad:?} is not a selector: a consumer is a repository, an id or a tag, \
              matched exactly, or `_all` for every repository"
@@ -217,7 +217,7 @@ mod tests {
         assert!(validate(&manifest("[skills.gone]\nstatus = \"retired\"\n"), &only_a).is_ok(), "a retired skill may have left the pack");
         assert!(validate(&manifest("[skills.a]\nrequires = [\"x\"]\nexcludes = [\"x\"]\n"), &only_a).is_err());
         assert!(validate(&manifest("[skills.a]\nconsumers = []\n"), &only_a).is_err());
-        for pattern in ["*", "api-*", "svc?", "", " "] {
+        for pattern in ["*", "api-*", "svc?", "", " ", " web"] {
             let refused = validate(&manifest(&format!("[skills.a]\nconsumers = [{pattern:?}]\n")), &only_a).unwrap_err();
             assert!(refused.contains("`_all`"), "{refused}");
         }
