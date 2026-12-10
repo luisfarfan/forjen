@@ -79,7 +79,12 @@ pub fn report(input: &Input<'_>, forjen: &str) -> FlowReport {
     let planner = of(&|s| s == SHIP || s == LOCAL);
     let engine = of(&|s| s == "engine");
     let ci = of(&|s| s == "ci");
+    let slots: Vec<&str> = gates.iter().flat_map(|g| g.slots.iter().map(|s| s.run.as_str())).collect();
+    let ledger: BTreeSet<&str> = input.runs.iter().map(|r| r.id.as_str()).collect();
     let totals = FlowTotals {
+        slots: slots.len() as u32,
+        slots_with_run: slots.iter().filter(|r| !r.is_empty()).count() as u32,
+        slots_joined: slots.iter().filter(|r| !r.is_empty() && ledger.contains(*r)).count() as u32,
         gates: gates.len() as u32,
         executions: planner.0,
         cached: planner.1,
@@ -386,7 +391,19 @@ fn unknowns(gates: &[&Gate], input: &Input<'_>) -> Vec<String> {
         out.push("no change records the commit it was integrated as: CI, release and production cannot be joined to a change".into());
     }
     if !gates.is_empty() && !supervised(input.runs, input.since, input.until).is_empty() {
-        out.push("runs the engine supervised are counted apart from the planner's gates: a gate's check that runs under `forjen run` is in both, and no identifier joins them (the planner does not record the engine's run id)".into());
+        let slots: Vec<&str> = gates.iter().flat_map(|g| g.slots.iter().map(|s| s.run.as_str())).collect();
+        let named = slots.iter().filter(|r| !r.is_empty()).count();
+        let ledger: BTreeSet<&str> = input.runs.iter().map(|r| r.id.as_str()).collect();
+        let joined = slots.iter().filter(|r| !r.is_empty() && ledger.contains(*r)).count();
+        if named == 0 {
+            out.push("runs the engine supervised are counted apart from the planner's gates: a gate's check that runs under `forjen run` is in both, and no identifier joins them (the planner does not record the engine's run id: REIN >= 3.2 does)".into());
+        } else if joined < slots.len() {
+            out.push(format!(
+                "{joined} of {} gate slot(s) are joined to the engine run they ran as ({named} name one, {} of those are not in the ledger read); the rest are counted apart and cannot be joined (written by a planner before REIN 3.2, or cached)",
+                slots.len(),
+                named - joined
+            ));
+        }
     }
     if input.sessions.is_empty() {
         out.push("no agent session in the lab: time and tokens per change are absent (`forjen lab ingest`)".into());

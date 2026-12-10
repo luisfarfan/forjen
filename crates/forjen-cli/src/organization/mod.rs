@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+pub mod checkouts;
 pub mod classify;
 pub mod discover;
 pub mod identity;
@@ -18,7 +19,10 @@ pub mod update;
 
 /// `forjen harness discover ROOT`.
 pub fn discover(root: &Path, shown: &str, json: bool) -> Result<i32, String> {
-    let found = discover::run(root, shown)?;
+    let mut found = discover::run(root, shown)?;
+    let activity = checkouts::Activity::read();
+    let rein = checkouts::rein_changes(root, &found.repos);
+    checkouts::fill(root, &mut found.repos, &activity, &rein);
     if json {
         print!("{}", discover::to_json(&found));
     } else {

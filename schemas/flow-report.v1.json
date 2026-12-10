@@ -167,6 +167,25 @@
           "format": "double",
           "type": "number"
         },
+        "slots": {
+          "default": 0,
+          "description": "The slots of the planner's gates, those that name the engine run they ran as (REIN >= 3.2\nrecords it), and of those the ones whose run is in the ledger read: how much of the planner's\nwork is joined to the engine's by an identifier rather than by time or text.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slots_joined": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slots_with_run": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "supervised": {
           "format": "uint32",
           "minimum": 0,

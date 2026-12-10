@@ -143,13 +143,18 @@ impl<'a> Turn<'a> {
         };
         let first = "ended IS NULL AND dedup_key = ?1 AND id != ?2 AND (requested < ?3 OR (requested = ?3 AND id < ?2))";
         let twins = store::select(conn, first, &[&self.run.request.key, &self.run.request.id, &mine.view.requested])?;
-        Ok(twins.into_iter().map(|row| row.view.id).find(|id| Some(id) != self.run.request.parent.as_ref()))
+        Ok(twins
+            .into_iter()
+            .filter(|row| same_content(&mine.view.code, &row.view.code))
+            .map(|row| row.view.id)
+            .find(|id| Some(id) != self.run.request.parent.as_ref()))
     }
 
-    /// The end of a run that never had to run: the twin it waited for passed.
+    /// The end of a run that never had to run: the twin it waited for passed, on the same content.
     fn proved_by(&self, twin: &str) -> Option<Verdict> {
-        let passed = store::get(self.run.store.conn(), twin).ok()??.view.state == RunState::Passed;
-        if !passed {
+        let conn = self.run.store.conn();
+        let (twin_row, mine) = (store::get(conn, twin).ok()??, store::get(conn, self.run.id()).ok()??);
+        if twin_row.view.state != RunState::Passed || !same_content(&mine.view.code, &twin_row.view.code) {
             return None;
         }
         let _ = self.run.set("ended IS NULL", &[("reused_from", &twin)]);
@@ -216,5 +221,42 @@ impl<'a> Turn<'a> {
             }
             std::thread::sleep(POLL);
         }
+    }
+}
+
+/// Whether two runs proved the same content: one commit, and the same uncommitted changes (both clean, or
+/// both with one known snapshot). A key alone is a person's word for "the same work"; it never makes one
+/// tree's pass another tree's. Two runs outside any repository have no content to compare: their key is
+/// all there is.
+pub(crate) fn same_content(a: &forjen_contract::run::CodeState, b: &forjen_contract::run::CodeState) -> bool {
+    if a.commit.is_empty() && b.commit.is_empty() {
+        return true;
+    }
+    a.commit == b.commit && a.dirty == b.dirty && (!a.dirty || (!a.snapshot.is_empty() && a.snapshot == b.snapshot))
+}
+
+#[cfg(test)]
+mod content_tests {
+    use super::same_content;
+    use forjen_contract::run::CodeState;
+
+    #[test]
+    fn a_pass_is_another_runs_only_on_the_same_content() {
+        let at = |commit: &str, dirty: bool, snapshot: &str| CodeState {
+            commit: commit.into(),
+            dirty,
+            snapshot: snapshot.into(),
+            worktree: "/w/a".into(),
+            ..Default::default()
+        };
+        let other_tree = CodeState { worktree: "/w/b".into(), ..at("c1", false, "") };
+        assert!(same_content(&at("c1", false, ""), &other_tree), "one commit, clean, in another worktree: the same content");
+        assert!(!same_content(&at("c1", false, ""), &at("c2", false, "")), "another commit");
+        assert!(!same_content(&at("c1", true, "s1"), &at("c1", false, "")), "uncommitted changes against none");
+        assert!(!same_content(&at("c1", true, "s1"), &at("c1", true, "s2")), "other uncommitted changes");
+        assert!(same_content(&at("c1", true, "s1"), &at("c1", true, "s1")));
+        assert!(!same_content(&at("c1", true, ""), &at("c1", true, "")), "changes nobody read cannot be compared");
+        assert!(same_content(&at("", false, ""), &at("", false, "")), "no repository on either side: the key decides");
+        assert!(!same_content(&at("c1", false, ""), &at("", false, "")));
     }
 }
