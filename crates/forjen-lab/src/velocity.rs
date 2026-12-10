@@ -16,6 +16,8 @@ pub struct Landed {
     pub sha: String,
     pub at: f64,
     pub first_authored: f64,
+    /// Landed as a merge: only then does the history say when it landed, apart from when it was made.
+    pub merged: bool,
     /// The commit it reverts, when its message says so (`This reverts commit <sha>`), and when that
     /// commit landed on the branch (it may have come inside a merge).
     pub reverts: Option<String>,
@@ -103,6 +105,20 @@ fn failures(delivered: usize, reverts: usize, unlanded: usize) -> Measure {
     }
 }
 
+/// From the earliest commit a merge brought to the merge. A commit made on the branch itself is left out and
+/// counted: git records when it was made, not when it was pushed, so its lead time is not known (not zero).
+fn lead_time(delivered: &[&&Landed]) -> Measure {
+    let direct = delivered.iter().filter(|l| !l.merged).count();
+    let merged: Vec<f64> = delivered.iter().filter(|l| l.merged).map(|l| (l.at - l.first_authored).max(0.0)).collect();
+    let basis = format!(
+        "first-parent history: from the earliest commit a merge brought to the merge; {direct} commit(s) made on the branch itself left out (git records when a commit was made, not when it was pushed)"
+    );
+    if merged.is_empty() {
+        return absent("lead-time", "hours", &format!("no change landed as a merge: {basis}"));
+    }
+    spread("lead-time", "hours", merged, HOUR, &basis)
+}
+
 pub fn report(input: &Input<'_>, forjen: &str) -> VelocityReport {
     let landed: Vec<&Landed> = input.landed.iter().filter(|l| l.at >= input.since && l.at <= input.until).collect();
     let weeks = ((input.until - input.since) / WEEK).max(1.0 / 7.0);
@@ -114,13 +130,7 @@ pub fn report(input: &Input<'_>, forjen: &str) -> VelocityReport {
     let reverts: Vec<&&Landed> = landed.iter().filter(|l| failed_at(l).is_some()).collect();
     let delivered: Vec<&&Landed> = landed.iter().filter(|l| failed_at(l).is_none()).collect();
     let unlanded = landed.iter().filter(|l| l.reverts.is_some() && failed_at(l).is_none()).count();
-    let mut measures = vec![spread(
-        "lead-time",
-        "hours",
-        delivered.iter().map(|l| (l.at - l.first_authored).max(0.0)).collect(),
-        HOUR,
-        "first-parent history: from the earliest commit a change brought to the moment it landed",
-    )];
+    let mut measures = vec![lead_time(&delivered)];
     measures.push(Measure {
         name: "throughput".into(),
         unit: "changes per week".into(),
@@ -200,7 +210,7 @@ mod tests {
     use super::*;
 
     fn landed(sha: &str, at: f64, authored: f64, reverts: Option<&str>) -> Landed {
-        Landed { sha: sha.into(), at, first_authored: authored, reverts: reverts.map(String::from), reverted_landed: None }
+        Landed { sha: sha.into(), at, first_authored: authored, merged: true, reverts: reverts.map(String::from), reverted_landed: None }
     }
 
     fn input<'a>(landed: &'a [Landed], releases: Option<&'a [Release]>) -> Input<'a> {
@@ -229,6 +239,19 @@ mod tests {
         assert_eq!((cfr.value, cfr.count), (Some(25.0), 1));
         assert!(cfr.basis.contains("1 revert(s) of commits that never landed"), "{}", cfr.basis);
         assert_eq!(measure(&r, "recovery-time").p50, Some(10.0));
+    }
+
+    #[test]
+    fn a_commit_made_on_the_branch_has_no_lead_time_and_is_said() {
+        let direct = |sha: &str, at: f64| Landed { merged: false, ..landed(sha, at, at, None) };
+        let r = report(&input(&[landed("aaaa111", 10.0 * HOUR, 4.0 * HOUR, None), direct("bbbb222", 20.0 * HOUR)], None), "t");
+        let lead = measure(&r, "lead-time");
+        assert_eq!((lead.count, lead.p50), (1, Some(6.0)), "the direct commit is not a zero");
+        assert!(lead.basis.contains("1 commit(s) made on the branch itself left out"), "{}", lead.basis);
+        assert_eq!(measure(&r, "throughput").count, 2, "it still landed");
+        let only_direct = report(&input(&[direct("cccc333", 5.0 * HOUR)], None), "t");
+        let lead = measure(&only_direct, "lead-time");
+        assert!(lead.value.is_none() && lead.p50.is_none() && lead.basis.starts_with("no change landed as a merge"), "{lead:?}");
     }
 
     #[test]

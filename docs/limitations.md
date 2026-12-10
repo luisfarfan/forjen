@@ -275,7 +275,10 @@ Stated plainly, so that nobody has to discover them.
   worktrees, or of a tree a shipped plan names; under an organization the rest are left out and counted.
 - `--parallel N` is an estimate from medians, not a run; contention is not modelled.
 - `velocity` reads first-parent history and tags: a deployment without a tag, a failure fixed forward and
-  an incident without a revert are not seen. Verification and tokens per change divide totals; they are not
+  an incident without a revert are not seen. Lead time is measured on merges only: a commit made on the
+  branch itself (pushed straight to it) has no landing moment in git, so it is counted and left out, and a
+  branch that only receives such commits has no lead time. Name the remote branch (`--branch origin/main`)
+  when the local one is not kept up to date. Verification and tokens per change divide totals; they are not
   joined change by change.
 - FORJEN Desktop does not show these documents yet; they are versioned so it can, in its own change.
 

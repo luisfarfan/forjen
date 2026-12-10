@@ -96,7 +96,7 @@ reviewed by a person, and adopted in the planner's own configuration, where it c
 
 | Measure | From | Says nothing about |
 | --- | --- | --- |
-| `lead-time` | each landed change: from its earliest commit to landing | time before the first commit |
+| `lead-time` | each change landed as a merge: from its earliest commit to the merge | time before the first commit; commits made on the branch itself (counted and left out: git records when a commit was made, not when it was pushed) |
 | `throughput` | changes landed per week | their size |
 | `deployment-frequency` | tags matching `--release-tags` | deployments without a tag; absent without the flag |
 | `change-failure-rate` | reverts landed per change landed | failures fixed forward, incidents without a revert |

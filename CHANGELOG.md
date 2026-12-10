@@ -46,6 +46,16 @@ a profile with `[tools]`.
 - The `forjen-maintain` skill and `forjen guide maintain` tell the binary's update (`forjen self …`) from
   the harness's (`forjen update`, `forjen harness update`), and name `forjen doctor` and `forjen tools check`.
 
+## [Unreleased]
+
+### Fixed
+
+- `forjen lab velocity` no longer counts a commit made on the branch itself as a lead time of zero. git
+  records when such a commit was made, not when it was pushed, so its lead time is not known: lead time is
+  now measured on merges only, the commits left out are counted in its basis, and a branch with no merge in
+  the window has no lead time (absent, with that reason). Throughput still counts them. Found adopting 0.6.0:
+  on repositories that take direct commits, most changes measured 0 h.
+
 ## [0.6.0] - 2026-12-09
 
 The engineering flow (what CI declares, what verifying a change costs from plan to integration, and how
