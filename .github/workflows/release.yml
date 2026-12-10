@@ -1,10 +1,17 @@
-# Builds the release assets when a version tag is pushed, and attaches them with their checksums.
+# Builds the release assets when a version tag is pushed, and publishes them once, with a combined
+# SHA256SUMS and a build provenance attestation (`gh attestation verify <archive> --repo luisfarfan/forjen`).
+#
+# Release assets are immutable: a release that already exists is never written to again (no --clobber).
+# A failed publication is fixed by a new tag, not by replacing assets people may already have verified.
+#
+# Every action is pinned to a full commit SHA. Each job gets only the permissions it uses: building
+# reads the repository; only publishing writes the release and signs the attestation.
 name: release
 on:
   push:
     tags: ["v*.*.*"]
 permissions:
-  contents: write
+  contents: read
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: "10"
@@ -22,6 +29,8 @@ jobs:
           - { os: macos-15, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,12 +55,53 @@ jobs:
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/forjen" LICENSE README.md THIRD_PARTY.md "$name/"
           tar -czf "$name.tar.gz" "$name"
+          # Kept beside SHA256SUMS for installers written before 0.6.0, which read the archive's own file.
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
-      - name: upload
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: forjen-${{ matrix.target }}
+          path: |
+            forjen-*.tar.gz
+            forjen-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation (Sigstore)
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: forjen-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          sha256sum forjen-*.tar.gz > SHA256SUMS
+          # Each archive's own checksum must agree with the combined file.
+          for file in forjen-*.tar.gz.sha256; do sha256sum -c "$file"; done
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/forjen-*.tar.gz
+            dist/SHA256SUMS
+      - name: publish (once)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A tag with a suffix (v0.2.0-rc.1) is a candidate; one without is the release.
           case "$GITHUB_REF_NAME" in *-*) kind="--prerelease" ;; *) kind="--latest" ;; esac
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md." $kind
-          gh release upload "$GITHUB_REF_NAME" forjen-*.tar.gz forjen-*.tar.gz.sha256 --clobber
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME already exists: its assets are immutable, publish a new tag instead"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "See CHANGELOG.md. Verify: sha256sum -c SHA256SUMS; gh attestation verify <archive> --repo $GITHUB_REPOSITORY" \
+            $kind dist/forjen-*.tar.gz dist/forjen-*.tar.gz.sha256 dist/SHA256SUMS
