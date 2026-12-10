@@ -4,6 +4,26 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+Native harness convergence: an organization's `forjen harness update` keeps the repositories it adopted
+in step with `fleet.toml` on its own, so an adopter needs no script of its own to write their profiles.
+No document changes shape.
+
+### Fixed
+
+- `forjen fleet status|apply` and `forjen harness update|plan`: a fleet entry that does not list `core`
+  agrees with a profile that does. `init` always gives a profile FORJEN's own pack, so a repository
+  `harness update` had just adopted with `packs = ["<org>"]` was reported as disagreeing with its own
+  entry on every later run, and left to a person.
+
+### Changed
+
+- `forjen harness update` restates the `tags` and `packs` of a repository's local profile when its fleet
+  entry says `adopt = "local"`, then brings it up to date (`--dry-run`: `profile <path>: tags … -> …`).
+  Before, a change of tags in `fleet.toml` left that repository to a person forever. A profile the
+  repository holds (`forjen.toml`) is still left. Every other line of the profile stays as it was.
+
 ## [0.9.0] - 2026-12-10
 
 Evidence integrity: what the inventory, the lab and the engine say is read more strictly, and nothing

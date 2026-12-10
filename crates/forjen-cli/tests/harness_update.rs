@@ -877,3 +877,77 @@ fn update_records_each_inventory_once_and_again_only_when_it_changed() {
     assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
     assert_eq!(fs::read(&latest).unwrap(), bytes);
 }
+
+/// A harness root whose fleet adopts `a` locally with `packs` and `tags`, and gives every repository the rule `commits`.
+fn adopting(packs: &str, tags: &str) -> World {
+    let w = World::new();
+    w.repo("a");
+    w.init();
+    put(&w.harness(), "packs/acme/rules/commits.md", "# Commits\n\nWrite commit messages in English.\n");
+    let manifest = fs::read_to_string(w.harness().join("packs/acme/pack.toml")).unwrap();
+    put(&w.harness(), "packs/acme/pack.toml", &format!("{manifest}\n[rules.commits]\nstatus = \"active\"\nconsumers = [\"_all\"]\n"));
+    let id = id_of(&w.ws().join("a"));
+    w.fleet(&format!("\n[[repo]]\npath = \"../ws/a\"\nid = \"{id}\"\npacks = {packs}\ntags = {tags}\nadopt = \"local\"\n"));
+    w
+}
+
+#[test]
+fn an_adopted_repository_agrees_with_a_fleet_entry_that_does_not_name_core() {
+    // `init` gives every profile FORJEN's own pack `core`: the fleet need not name it.
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert!(w.ws().join("a/.claude/rules/commits.md").is_file(), "{}", ran.out);
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(again.code, 0, "the repository it just adopted is not left to a person: {}{}", again.out, again.err);
+    assert!(again.out.contains("Nothing to do."), "{}", again.out);
+}
+
+#[test]
+fn a_local_profile_follows_its_fleet_entry_and_a_dry_run_only_says_so() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    assert_eq!(w.at_harness(&["harness", "update", "--yes"]).code, 0);
+    let a = w.ws().join("a");
+    let profile = a.join(".git/forjen/forjen.toml");
+    let was = fs::read_to_string(&profile).unwrap();
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    w.fleet(fleet.trim_start_matches("schema = 1\n").replace("tags = [\"backend\"]", "tags = [\"backend\", \"python\"]").as_str());
+
+    let before = everything(&w);
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{}{}", dry.out, dry.err);
+    assert!(dry.out.contains("profile    ../ws/a: tags [\"backend\"] -> [\"backend\", \"python\"]"), "{}", dry.out);
+    assert!(before == everything(&w), "a dry run changed something");
+
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let now = fs::read_to_string(&profile).unwrap();
+    assert_eq!(now, was.replace("tags = [\"backend\"]", "tags = [\"backend\", \"python\"]"), "only the tags line changed");
+    assert!(clean(&a));
+    let again = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(again.out.contains("Nothing to do."), "{}{}", again.out, again.err);
+
+    // A new working tree takes the organization's files from `forjen update`, with nothing else to run.
+    let tree_dir = w.dir.path().join("work/a-tree");
+    git_in(&a, &["worktree", "add", "-q", "-b", "side", tree_dir.to_str().unwrap()]);
+    let hydrated = w.run_in(&tree_dir, &["update", "--yes"]);
+    assert_eq!(hydrated.code, 0, "{}{}", hydrated.out, hydrated.err);
+    assert!(tree_dir.join(".claude/rules/commits.md").is_file(), "{}", hydrated.out);
+    assert!(clean(&tree_dir));
+    assert!(w.run_in(&tree_dir, &["update", "--yes"]).out.contains("Nothing to change."));
+}
+
+#[test]
+fn a_profile_the_repository_holds_is_left_to_a_person_even_when_the_fleet_adopts_it_locally() {
+    let w = adopting("[\"acme\"]", "[\"backend\"]");
+    let a = w.ws().join("a");
+    let ran = w.run_in(&a, &["init", "--yes", "--mode", "versioned"]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    let text = fs::read_to_string(a.join("forjen.toml")).unwrap();
+    fs::write(a.join("forjen.toml"), text.replace("[harness]\n", "[harness]\norg = \"acme\"\ntags = [\"web\"]\n")).unwrap();
+    let before = fs::read(a.join("forjen.toml")).unwrap();
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("left       ../ws/a: the fleet gives it the tags"), "{}", ran.out);
+    assert_eq!(fs::read(a.join("forjen.toml")).unwrap(), before, "the person's profile is not rewritten");
+}

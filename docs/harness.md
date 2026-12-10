@@ -168,7 +168,17 @@ packs = ["core", "engineering"]
 write or remove, a pack of another version than this machine's, a profile that says other tags or packs
 than the fleet) or `unable`, with the files a person changed. Exit `0`, `1` or `126`.
 `forjen fleet apply [--worktrees] [--dry-run] [--yes]` updates those that only lag behind; a repository
-whose profile disagrees is left to a person, since its profile is its policy.
+whose profile disagrees is left to a person, since its profile is its policy. `core` is FORJEN's own pack,
+which every profile holds: a fleet entry that does not list it agrees with a profile that does.
+
+`forjen harness update` is the one exception: for an entry with `adopt = "local"` the fleet is where a
+person declares the repository's tags and packs, and its profile is the local copy FORJEN wrote outside
+the repository (`<git common dir>/forjen/forjen.toml`) when it adopted it. There `update` restates the
+profile's `tags` and `packs` lines with the fleet's, under the repository's turn and only if the file is
+still what was planned on, then brings the repository up to date. Every other line stays; a list written
+over several lines is refused. `--dry-run` says `profile <path>: tags [...] -> [...]` and writes nothing.
+A profile the repository holds (`forjen.toml`) is a person's and is still left. To go back, revert the
+fleet entry and rerun `update`.
 
 To use one, name it: `forjen init --pack NAME` (recorded under `[harness] packs` and, with its hash, in
 the lock). From then on its stacks take part in discovery, and its remedies and guides are what
