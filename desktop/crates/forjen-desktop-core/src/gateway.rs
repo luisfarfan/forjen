@@ -209,15 +209,11 @@ impl Capabilities {
         if self.has(schema) {
             Ok(())
         } else {
-            if matches!(schema, "bottleneck-report" | "perf-experiment-list") {
-                return Err(Problem::Unsupported {
-                    needs: format!("a FORJEN newer than 0.7.2, not released yet (schema `{schema}`); installed: {}", self.version),
-                });
-            }
             let since = match schema {
                 "pack-catalog" | "pack-history" | "doctor-report" => "0.4.1",
                 "harness-report" | "harness-discovery" => "0.5.0",
                 "flow-report" | "velocity-report" | "pipeline-map" => "0.6.0",
+                "bottleneck-report" | "perf-experiment-list" => "0.8.0",
                 _ => "0.4.0",
             };
             Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })

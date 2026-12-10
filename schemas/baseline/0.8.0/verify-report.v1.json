@@ -1,0 +1,529 @@
+{
+  "$defs": {
+    "Allowed": {
+      "description": "Why a finding does not block.",
+      "oneOf": [
+        {
+          "description": "The rule reports without blocking (`blocking = false`).",
+          "properties": {
+            "kind": {
+              "const": "advisory",
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A declared exception with an owner and an end covers it.",
+          "properties": {
+            "expires": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reason",
+            "owner",
+            "expires"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Certification": {
+      "description": "A record that a full verification passed for an exact tree.",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "certified_at": {
+          "type": "string"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/CheckResult"
+          },
+          "type": "array"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "forjen": {
+          "type": "string"
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tree": {
+          "description": "Git tree hash of what was verified: the same content certifies wherever it is committed.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "tree",
+        "commit",
+        "base",
+        "checks",
+        "forjen",
+        "certified_at"
+      ],
+      "type": "object"
+    },
+    "CheckKind": {
+      "enum": [
+        "build",
+        "format",
+        "lint",
+        "types",
+        "test",
+        "security",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "CheckResult": {
+      "description": "One run of one check.",
+      "properties": {
+        "duration_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "exit_code": {
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "description": "Content key of this run's evidence.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckKind"
+        },
+        "output_tail": {
+          "type": "string"
+        },
+        "reason": {
+          "description": "What a person or an agent needs to know: why it was skipped, what is missing, the tail of the output.",
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "reused": {
+          "default": false,
+          "description": "The passing evidence came from the cache (same content, command, tools and environment).",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "The run of the machine's ledger that produced this result (`forjen runs show`).",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "required"
+      ],
+      "type": "object"
+    },
+    "CheckStatus": {
+      "description": "The state of a check. Ordered from least to most established for the first four.",
+      "oneOf": [
+        {
+          "const": "detected",
+          "description": "Seen in a script, a CI file or a pack; never run.",
+          "type": "string"
+        },
+        {
+          "const": "proposed",
+          "description": "Proposed for the profile with its source; never run.",
+          "type": "string"
+        },
+        {
+          "const": "runnable",
+          "description": "The command starts.",
+          "type": "string"
+        },
+        {
+          "const": "effective",
+          "description": "The command was seen doing its job and failing when it must.",
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "An effective command ran and succeeded.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "An effective command ran and failed.",
+          "type": "string"
+        },
+        {
+          "const": "insufficient",
+          "description": "The command exited 0 but nothing shows that it checked anything.",
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "The environment could not run it (missing tool, timeout, killed).",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "The project declares no command of this kind.",
+          "type": "string"
+        },
+        {
+          "const": "skipped",
+          "description": "Not run this time, with the reason (selection, quarantine).",
+          "type": "string"
+        }
+      ]
+    },
+    "Finding": {
+      "properties": {
+        "allowed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Allowed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "coverage": {
+          "description": "Coverage rules: the share of the function's executable lines the report says ran, 0 to 1.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "coverage_before": {
+          "description": "Coverage rules: the same share in the base's own report.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "entity": {
+          "default": "",
+          "description": "The entity, or for relations the other end (the imported file, the cloned file).",
+          "type": "string"
+        },
+        "group_total": {
+          "description": "For a split: the sum of the parts.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "origin": {
+          "description": "Where the code came from when it moved: `path` or `path:entity`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        },
+        "value": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "line",
+        "state"
+      ],
+      "type": "object"
+    },
+    "PolicyDelta": {
+      "description": "A change to the policy, classified mechanically by its direction.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/PolicyDirection"
+        },
+        "what": {
+          "description": "What changed: `limits.python.source.cyclomatic`, `sources.exclude`, `check.test.required`…",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "direction",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "PolicyDirection": {
+      "enum": [
+        "tightens",
+        "loosens",
+        "neutral"
+      ],
+      "type": "string"
+    },
+    "Quality": {
+      "description": "What `verify` found about quality.",
+      "properties": {
+        "analyzed": {
+          "additionalProperties": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Files analyzed per language.",
+          "type": "object"
+        },
+        "changed_files": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "type": "array"
+        },
+        "limitations": {
+          "default": [],
+          "description": "What this run could not see (unparsable files, languages without structural support).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "findings",
+        "analyzed",
+        "changed_files"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "description": "How much of the project a verification covered.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Every declared check ran (or reused valid evidence) over the whole tree.",
+          "type": "string"
+        },
+        {
+          "const": "selected",
+          "description": "Only the checks the change touches. Never a certification.",
+          "type": "string"
+        }
+      ]
+    },
+    "State": {
+      "oneOf": [
+        {
+          "const": "new",
+          "description": "New code over the limit (or a new instance of a problem).",
+          "type": "string"
+        },
+        {
+          "const": "now-exceeds",
+          "description": "Code that met the limit and no longer does.",
+          "type": "string"
+        },
+        {
+          "const": "grew",
+          "description": "Code that was already over the limit and grew.",
+          "type": "string"
+        }
+      ]
+    },
+    "Tool": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "oneOf": [
+        {
+          "enum": [
+            "pass",
+            "fail"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "FORJEN could not judge. Never to be read as a pass.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "absent": {
+      "description": "Kinds of verification the project does not have (`test`, `lint`…): the result is partial by nature.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "base": {
+      "description": "Empty tree hash for a repository without history.",
+      "type": "string"
+    },
+    "certification": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Certification"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/CheckResult"
+      },
+      "type": "array"
+    },
+    "exit_code": {
+      "format": "int32",
+      "type": "integer"
+    },
+    "head": {
+      "description": "Commit, or `worktree` when uncommitted changes were judged.",
+      "type": "string"
+    },
+    "policy": {
+      "items": {
+        "$ref": "#/$defs/PolicyDelta"
+      },
+      "type": "array"
+    },
+    "quality": {
+      "$ref": "#/$defs/Quality"
+    },
+    "reasons": {
+      "description": "Why the verdict is what it is, one line each, most important first.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "scope": {
+      "$ref": "#/$defs/Scope"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    },
+    "verdict": {
+      "$ref": "#/$defs/Verdict"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "verdict",
+    "exit_code",
+    "scope",
+    "head",
+    "base",
+    "quality",
+    "checks",
+    "absent",
+    "policy",
+    "reasons"
+  ],
+  "title": "VerifyReport",
+  "type": "object"
+}
