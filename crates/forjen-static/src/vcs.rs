@@ -37,6 +37,9 @@ pub struct Landed {
     pub sha: String,
     pub at: f64,
     pub first_authored: f64,
+    /// Whether it landed as a merge. A commit made on the branch itself has no landing moment in git: its
+    /// commit time is when it was made, not when it was pushed.
+    pub merged: bool,
     pub reverts: Option<String>,
     /// When the reverted commit landed on the branch: the first commit of the first-parent line that
     /// contains it.
@@ -406,7 +409,7 @@ impl Delivery<'_> {
             let at: f64 = committed.parse().unwrap_or(0.0);
             if at >= since {
                 let reverted_landed = reverts.as_deref().and_then(|bad| self.landed_at(bad, branch));
-                out.push(Landed { sha: sha.to_string(), at, first_authored: first, reverts, reverted_landed });
+                out.push(Landed { sha: sha.to_string(), at, first_authored: first, merged: parents.len() > 1, reverts, reverted_landed });
             }
         }
         out
@@ -528,6 +531,7 @@ mod tests {
         let landed = repo.delivery().landed("main", 0.0, 100);
         assert_eq!(landed.len(), 3, "first parents only: {landed:?}");
         assert_eq!((landed[1].at, landed[1].first_authored), (5000.0, 2000.0), "a merge brings its side's earliest commit");
+        assert!(landed[1].merged && !landed[0].merged && !landed[2].merged, "only the merge is a merge: {landed:?}");
         assert_eq!(landed[0].reverts.as_deref(), Some(merged.as_str()));
         assert_eq!(landed[0].reverted_landed, Some(5000.0));
         assert_eq!(repo.delivery().landed("main", 6000.0, 100).len(), 1, "only since the moment asked");

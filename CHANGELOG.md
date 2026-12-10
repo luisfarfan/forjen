@@ -6,6 +6,16 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- `forjen lab velocity` no longer counts a commit made on the branch itself as a lead time of zero. git
+  records when such a commit was made, not when it was pushed, so its lead time is not known: lead time is
+  now measured on merges only, the commits left out are counted in its basis, and a branch with no merge in
+  the window has no lead time (absent, with that reason). Throughput still counts them. Found adopting 0.6.0:
+  on repositories that take direct commits, most changes measured 0 h.
+
+## [0.7.0] - 2026-12-09
+
 The binary's own life cycle (`forjen self`), the tools a harness requires (`[tools]`) and immutable,
 attested releases. To be released as 0.7.0, the first release to publish `SHA256SUMS` and a build
 provenance attestation; releases before it are checked by their per-archive `.sha256` only. Additive over

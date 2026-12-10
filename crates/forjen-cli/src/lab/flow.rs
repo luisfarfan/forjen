@@ -431,6 +431,7 @@ pub fn velocity(args: &VelocityArgs) -> Result<i32, String> {
             sha: l.sha,
             at: l.at,
             first_authored: l.first_authored,
+            merged: l.merged,
             reverts: l.reverts,
             reverted_landed: l.reverted_landed,
         })
