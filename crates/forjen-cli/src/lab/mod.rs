@@ -171,6 +171,10 @@ pub enum LabCommand {
         since_days: f64,
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Only the sessions of this repository (its directory name, exactly); repeatable. Sessions that
+        /// name no repository are left out when any is given.
+        #[arg(long = "repo")]
+        repos: Vec<String>,
     },
     /// Another machine's sessions, merged; importing twice adds nothing.
     Import { file: PathBuf },
@@ -289,7 +293,7 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
         LabCommand::Perf { since_days, json } => perf::report(since_days, json),
         LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
-        LabCommand::Export { since_days, out } => perf::export(since_days, out.as_deref()),
+        LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
         LabCommand::Snapshot { agent } => {
             use std::io::Read;
             let mut input = String::new();

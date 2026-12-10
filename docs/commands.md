@@ -392,6 +392,13 @@ in use. `evaluate` exits
 `0`, `1` or `126` like a verification; `experiment` exits `126` when a side has too few runs, and
 `extend` when the program waits for answers (`--resume DIR` goes on).
 
+`export [--since-days N] [--out FILE] [--repo NAME]...` writes the sessions kept here, one JSON document a
+line. `--repo` is repeatable and matches a session's `repo` (the repository's directory name) exactly; with
+one or more, only those repositories' sessions are written and a session that names no repository is left
+out. Without `--repo` every session is written. stderr says how many were exported and, with `--repo`, how
+many the filter left out. `import FILE` merges into the active namespace (see
+[Namespaces](harness-spec-v1.md#namespaces)).
+
 `ingest --source rein [--rein-root DIR]… [--rein-log-dir DIR]` reads a planner's records (REIN's gate
 logs and ship states) into the lab; `flow [--since-days N] [--parallel N] [--json]` prints the
 `flow-report` and `velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` the `velocity-report`. See
