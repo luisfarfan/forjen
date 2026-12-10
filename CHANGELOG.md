@@ -28,6 +28,17 @@ behaviour; the `schema` number of each document is the compatibility contract.
 - The `forjen-improve` skill and `forjen guide improve` cover the engineering system too: rank with
   `lab bottlenecks`, find the owner, write the experiment first, build the candidate in its own worktree,
   read it with `lab experiment`, propose it in the owner's repository and record the decision.
+- **Scope change, needs the owner's approval** (a new kind of document, per the product constitution):
+  `forjen harness inventory [ROOT] [--json] [--history REPO]` says what each repository is made of,
+  derived from its own files: stacks, package managers, monorepo workspaces, tasks and the tools each
+  runs, every test suite (several per repository, each from a tool a stack runs as a `test` command,
+  never from a task's name), CI, declared services and policy files, with every file read and its
+  sha256. Each task and suite is `resolved`, `unknown` (named, with its remedy: a stack of the
+  organization's pack that declares the tool) or `discovered`, and `verified` when this machine's ledger
+  holds a passed run of it. It reads only. `forjen harness update` records each repository's inventory
+  (`repo-inventory`) in `$FORJEN_HOME/orgs/<org>/inventory/<identity>/` with an append-only
+  `history.jsonl`, only when it changed; a rerun with nothing changed writes nothing. New documents
+  `repo-inventory` and `inventory-report`, feature `repo-inventory`.
 
 ## [0.7.2] - 2026-12-09
 

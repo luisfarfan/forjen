@@ -151,6 +151,7 @@ The active organization comes from, in order, `FORJEN_ORG`, the current reposito
 | local packs, pack history | `$FORJEN_HOME/packs/` | `$FORJEN_HOME/orgs/acme/packs/` |
 | approvals (`forjen trust`) and their journal | `$FORJEN_HOME/trust.json`, `approvals.jsonl` | `$FORJEN_HOME/orgs/acme/trust.json`, `approvals.jsonl` |
 | lab data | `$FORJEN_HOME/lab/` | `$FORJEN_HOME/orgs/acme/lab/` |
+| repository inventories (`repo-inventory`) | none: not recorded | `$FORJEN_HOME/orgs/acme/inventory/` |
 
 With no organization set, the paths are those of 0.4.1, unchanged. Nothing is read from or copied to
 another namespace implicitly. This keeps two organizations' packs, approvals and lab data apart on one
@@ -172,12 +173,13 @@ init ─▶ discover ─▶ import ─▶ (resolve) ─▶ validate ─▶ plan 
 | --- | --- | --- |
 | `forjen harness init DIR --org NAME` | the harness root | scaffolds the files above. `--with` adds integrations; `--dry-run`, `--yes` |
 | `forjen harness discover ROOT` | nothing | the repositories under ROOT: identity, technologies, agent files and class, conflicts. Exit 0, 1 for a conflict, 126 when a repository could not be judged |
+| `forjen harness inventory [ROOT]` | nothing | what each repository under ROOT is made of: stacks, package managers, workspaces, tasks and their tools, test suites, CI, services, policy files, each with its sources and their sha256; `resolved`, `unknown` (with its remedy) or `discovered`, `verified` from this machine's ledger; `new`, `changed` or `unchanged` against the last recorded version. `--history REPO` lists the versions. Exit 0, 126 when a repository could not be judged |
 | `forjen harness import ROOT` | the harness root | adds each repository to `fleet.toml` and copies the `portable` items into the pack. The repositories are not written to |
 | `forjen harness resolve ID CHOICE` | `harness.toml` | records a decision about a conflict, with `--reason` |
 | `forjen harness validate` | nothing | whether the harness agrees with itself. Exit 1 for an unresolved conflict, a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags contradict, a pack outside the organization's namespace or a credential in a pack; 126 when `harness.toml` cannot be read |
 | `forjen harness plan` | nothing | each fleet repository and what `update` would change; a repository not at its path is looked for by `id` and reported `moved`. Exit 0 current, 1 a change, 126 not judged |
 | `forjen harness status` | nothing | the repositories by state and the conflicts waiting for a decision |
-| `forjen harness update` | root and repositories | composes what exists: refresh of the templates `harness.lock` records (it creates none: that is `init`), `forjen pack add` of the organization's packs into its namespace (never one older than the installed version, nor one with the installed version and other contents), `forjen init` for a fleet entry with `adopt` and no profile, `forjen fleet apply` for repositories that lag, the new path of a moved repository in `fleet.toml` |
+| `forjen harness update` | root and repositories | composes what exists: refresh of the templates `harness.lock` records (it creates none: that is `init`), `forjen pack add` of the organization's packs into its namespace (never one older than the installed version, nor one with the installed version and other contents), `forjen init` for a fleet entry with `adopt` and no profile, `forjen fleet apply` for repositories that lag, the new path of a moved repository in `fleet.toml`, and each found repository's inventory in the organization's namespace when its digest changed |
 
 Each repository is updated in its own turn: one that fails is reported and the others go on (exit 1), and
 a rerun converges. A pack source in `packs/` that is older than the installed pack of that name, or has the
