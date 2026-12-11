@@ -1,4 +1,10 @@
-# FORJEN Desktop
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../brand/logo/forjen-horizontal-dark.svg">
+  <img src="../brand/logo/forjen-horizontal.svg" alt="FORJEN" height="48">
+</picture>
+<br>Desktop
+</h1>
 
 The graphical control center of FORJEN: native (Rust, [PRISM UI](https://github.com/luisfarfan/prism-ui)
 `=0.3.0` on [GPUI Kit](https://github.com/longbridge/gpui-kit) `=0.13.0`), local-first, no WebView, no

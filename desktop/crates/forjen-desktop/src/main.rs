@@ -3,6 +3,7 @@
 
 mod actions;
 mod appearance;
+mod brand;
 mod confirm;
 mod hub;
 mod palette;

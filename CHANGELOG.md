@@ -13,12 +13,19 @@ behaviour; the `schema` number of each document is the compatibility contract.
   organization and search; machines show once, in the status bar. Repositories, Code quality, Delivery and
   Pipelines open the repository with the most recent activity and say why. Skills, Performance and
   Bottlenecks are tables; Runs shows the organization's repositories, every organization on request;
-  Certification offers each repository's `forjen verify` command. Figures were traced to FORJEN's
+  Certification copies each repository's `forjen trust` and `forjen verify` commands. Figures were traced to FORJEN's
   documents and fixed where they misled: skill use adds every version, packs are read as the organization,
   a selected-scope pass is PARTIAL, no recorded gate is "not on record" rather than 0, tokens are counted
   without cache reads, machine-wide figures say so. Settings shows what PRISM draws on the Mac and why the
   glass looks as it does: gpui-pre stays the backend (gpui-fast refracts in-window content but wakes 184
   times a second when idle; `desktop/docs/evidence.md`). PRISM UI 0.3.1.
+
+### Changed
+
+- **FORJEN Desktop 0.5.2** (released apart on `desktop-v0.5.2`), no change to FORJEN: FORJEN has its own
+  identity. `brand/` holds the ratchet-F symbol, logotype, lockups, app icons (macOS, Windows, Linux),
+  favicons and social previews with a short guide; the sidebar draws the symbol in place of a boxed "F", the
+  macOS bundle carries the app icon (it had none) and the Linux archive carries hicolor icons with `Icon=`.
 
 ## [0.12.0] - 2026-12-11
 
