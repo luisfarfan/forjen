@@ -1390,8 +1390,8 @@ fn a_policy_without_hooks_adopts_without_them_and_validate_names_a_profile_that_
     // b was installed with hooks: its profile contradicts the policy, which validate names and leaves to a person.
     let validate = w.at_harness(&["harness", "validate"]);
     assert_eq!(validate.code, 1, "{}{}", validate.out, validate.err);
-    assert!(validate.out.contains("hooks"), "{}", validate.out);
-    assert!(!validate.out.contains("../ws/a:"), "the adopted one agrees: {}", validate.out);
+    assert!(validate.out.contains("policy:../ws/b:hooks"), "{}", validate.out);
+    assert!(!validate.out.contains("policy:../ws/a:") && !validate.out.contains(" ../ws/a\n"), "the adopted one agrees: {}", validate.out);
 }
 
 #[test]
@@ -1406,15 +1406,36 @@ fn a_repository_this_machine_does_not_have_is_said_and_fails_nothing() {
     w.fleet(&format!(
         "\n[[repo]]\npath = \"../ws/a\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/gone\"\nid = \"{gone_id}\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/never\"\n"
     ));
-    for args in [&["harness", "plan"][..], &["harness", "validate"], &["harness", "update", "--yes"]] {
+    for args in [&["harness", "plan"][..], &["harness", "status"], &["harness", "validate"], &["harness", "update", "--yes"]] {
         let ran = w.at_harness(args);
         assert_eq!(ran.code, 0, "{args:?}: {}{}", ran.out, ran.err);
-        assert!(ran.out.contains("not on this machine"), "{args:?} says it: {}", ran.out);
+        assert!(ran.out.contains("../ws/gone") && ran.out.contains("not on this machine"), "{args:?} says it: {}", ran.out);
     }
+    assert!(w.at_harness(&["harness", "status"]).out.contains("2 not on this machine"));
     assert!(!w.ws().join("gone").exists() && !w.ws().join("never").exists(), "nothing is created for them");
     assert!(clean(&a));
     let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
     assert!(fleet.contains("path = \"../ws/gone\""), "its path is not rewritten: {fleet}");
+
+    // What fleet.toml says of it is still judged: a pack outside the organization's namespace fails validate.
+    let fleet_text = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    fs::write(w.harness().join("fleet.toml"), fleet_text.replace("path = \"../ws/never\"\n", "path = \"../ws/never\"\npacks = [\"globex\"]\n"))
+        .unwrap();
+    let foreign = w.at_harness(&["harness", "validate"]);
+    assert_eq!(foreign.code, 1, "{}{}", foreign.out, foreign.err);
+    assert!(foreign.out.contains("outside the namespace"), "{}", foreign.out);
+    fs::write(w.harness().join("fleet.toml"), &fleet_text).unwrap();
+
+    // A path that cannot be read is not a repository this machine lacks.
+    let locked = w.dir.path().join("work/locked");
+    fs::create_dir_all(locked.join("x")).unwrap();
+    fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    fs::write(w.harness().join("fleet.toml"), format!("{fleet_text}\n[[repo]]\npath = \"../locked/x\"\nid = \"{gone_id}\"\n")).unwrap();
+    let unreadable = w.at_harness(&["harness", "plan"]);
+    fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_ne!(unreadable.code, 0, "{}{}", unreadable.out, unreadable.err);
+    assert!(!unreadable.out.contains("../locked/x: not on this machine") && !unreadable.out.contains("absent ../locked/x"), "{}", unreadable.out);
+    fs::write(w.harness().join("fleet.toml"), &fleet_text).unwrap();
 
     // A directory that is there but is not the repository the fleet names still fails.
     let other = w.repo("other");

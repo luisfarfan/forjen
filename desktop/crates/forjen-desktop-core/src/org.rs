@@ -386,6 +386,7 @@ mod tests {
         };
         assert_eq!(by_state(&report), [(HarnessState::Current, 2), (HarnessState::Drift, 1)]);
         assert_eq!(harness_state(HarnessState::Unable), (Level::Unknown, "not judged"), "not judged is never shown as current");
+        assert_eq!(harness_state(HarnessState::Absent), (Level::Unknown, "not on this machine"), "nor is a repository this machine lacks");
     }
 
     #[test]

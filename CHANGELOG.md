@@ -23,10 +23,11 @@ report.
 ### Changed
 
 - `forjen harness update|plan|status|validate`: a fleet entry with nothing at its `path` and no repository
-  with its `id` under the workspace roots is reported `absent` (`skip <path>: … not on this machine`) and
-  fails nothing. Before, it failed the whole run (exit 1), so a machine holding part of an organization's
-  fleet could not keep the rest in step. A directory at the path with another identity, or several
-  candidates, still fails.
+  with its `id` under the workspace roots is reported `absent` (`not on this machine`; `update` says
+  `skip`) and fails nothing; `status` counts it. Before, it failed the whole run (exit 1), so a machine
+  holding part of an organization's fleet could not keep the rest in step. A directory at the path with
+  another identity, a path or workspace root that cannot be read, or several candidates still fail; the
+  entry's own packs are still validated.
 
 ## [0.10.0] - 2026-12-10
 
