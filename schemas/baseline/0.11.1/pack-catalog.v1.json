@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "PackEntry": {
+      "description": "One pack of the catalogue.",
+      "properties": {
+        "commands": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "origin": {
+          "default": "",
+          "description": "`embedded` (in this binary) or `local` (added or saved on this machine).",
+          "type": "string"
+        },
+        "owner": {
+          "default": "",
+          "type": "string"
+        },
+        "rules": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sha256": {
+          "default": "",
+          "description": "The identity of its files, as a lock records it.",
+          "type": "string"
+        },
+        "skills": {
+          "default": [],
+          "description": "Its skills, rules and commands, by name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "valid": {
+          "default": false,
+          "type": "boolean"
+        },
+        "version": {
+          "default": "",
+          "description": "Empty when its `pack.toml` cannot be read (`valid` is false then).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen pack list --json`: the packs this machine holds.",
+  "properties": {
+    "packs": {
+      "items": {
+        "$ref": "#/$defs/PackEntry"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "packs"
+  ],
+  "title": "PackCatalog",
+  "type": "object"
+}

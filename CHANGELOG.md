@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.11.1] - 2026-12-10
 
 A fix to `dead-pointer` for changes that move instruction files. No document, command or default
 changes.
