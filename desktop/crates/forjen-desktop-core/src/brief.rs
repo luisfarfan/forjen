@@ -139,7 +139,7 @@ pub fn summary(f: &Facts) -> Vec<(Level, String)> {
         out.push((
             Level::Ok,
             format!(
-                "Improvements: {} adopted, {} running, {} proposed, {} rejected or rolled back.",
+                "Experiments: {} adopted, {} running, {} proposed, {} rejected or rolled back.",
                 o.adopted,
                 o.running,
                 o.proposed,
@@ -190,14 +190,22 @@ fn certification_sentence(set: &CertificationSet) -> (Level, String) {
 
 fn day_sentence(d: &crate::overview::Day) -> (Level, String) {
     let at_least = if d.complete { "" } else { "at least " };
-    let share =
-        (d.passed * 100).checked_div(d.passed + d.failed + d.stopped).map_or_else(String::new, |p| format!(", {p}% of those that finished passed"));
+    // Rounded as the Overview's figure is (`fmt::share`), so the two never disagree by a point.
+    let finished = d.passed + d.failed + d.stopped;
+    let share = if finished == 0 {
+        String::new()
+    } else {
+        format!(", {} of those that finished passed", crate::fmt::share(Some(d.passed as f64 / finished as f64)))
+    };
     let machine =
         if d.machine_failures > 0 { format!("; {} failed because of the machine, not the code", d.machine_failures) } else { String::new() };
     let level = if d.machine_failures > 0 { Level::Attention } else { Level::Ok };
     let observed =
         if d.observed > 0 { format!(" ({} of them only observed: started outside FORJEN, not supervised)", d.observed) } else { String::new() };
-    (level, format!("In the last 24 hours {at_least}{} checks are recorded on this machine{observed}{share}{machine}.", d.total))
+    (
+        level,
+        format!("In the last 24 hours {at_least}{} checks are recorded on this machine, for every organization{observed}{share}{machine}.", d.total),
+    )
 }
 
 #[cfg(test)]

@@ -10,29 +10,25 @@ use gpui_kit::component::{WindowExt as _, h_flex, notification::Notification, v_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{
-    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Tabs, Text, Toolbar,
-    ToolbarGroup,
+    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Text, Toolbar, ToolbarGroup,
 };
 
 use crate::actions::{
-    Area, CloseDetail, Module, Navigate, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
+    Area, CloseDetail, Module, Navigate, OpenAllRuns, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar,
+    ToggleTheme,
 };
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
 use crate::views;
 
-/// Each machine's state in a word: what its last snapshot came to.
+/// Each machine's state in a word, judged as the Machines screen judges it (by the age of its last
+/// snapshot, not only by whether it answered), so the two never disagree. Shown once, in the status bar.
 fn machine_statuses(hub: &Hub, cx: &App) -> Vec<prism_ui::prelude::Badge> {
     hub.machines()
         .into_iter()
         .map(|m| {
-            let tone = match hub.snapshots.get(&m) {
-                Some(Source::Ready(_)) => Tone::Good,
-                Some(Source::Stale { .. }) => Tone::Warn,
-                Some(Source::Failed(_)) => Tone::Bad,
-                _ => Tone::Muted,
-            };
-            ui::status(m.name().to_owned(), tone, cx)
+            let source = hub.snapshots.get(&m).cloned().unwrap_or_default();
+            ui::machine_state(m.name(), &source, forjen_desktop_core::cadence::max_age(crate::hub::kind_of(&m)), cx)
         })
         .collect()
 }
@@ -99,6 +95,10 @@ impl Shell {
             };
             window.push_notification(note, cx);
         }
+        // A screen read per repository never opens empty: it opens the most recently active one.
+        hub.update(cx, |hub, cx| {
+            crate::hub::open_default_project(hub, cx);
+        });
         if wants_follow {
             hub.update(cx, |hub, cx| {
                 if let Some(focus) = hub.focus.as_mut() {
@@ -107,6 +107,13 @@ impl Shell {
             });
         }
         cx.notify();
+    }
+
+    fn open_all_runs(&mut self, _: &OpenAllRuns, _: &mut Window, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            hub.runs_every_org = true;
+            hub.set_module(Module::Executions, cx);
+        });
     }
 
     fn navigate(&mut self, action: &Navigate, _: &mut Window, cx: &mut Context<Self>) {
@@ -137,7 +144,7 @@ impl Shell {
     fn open_project(&mut self, action: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {
         let path = std::path::PathBuf::from(&action.0);
         self.hub.update(cx, |hub, cx| {
-            hub.selected_project = Some(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             hub.set_module(Module::Projects, cx);
             hub.repos.refresh(&path, &mut hub.reader, cx);
         });
@@ -176,38 +183,38 @@ impl Shell {
     }
 
     fn sidebar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let current = hub.module.area();
-        let item = |area: Area| {
-            SidebarItem::new(SharedString::from(format!("nav-{area:?}")), area.title(), area.icon())
-                .selected(current == area)
-                .on_click(move |_, window, cx| window.dispatch_action(Box::new(OpenArea(area)), cx))
+        let current = hub.module;
+        let item = |m: Module| {
+            let since = match m.needs() {
+                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => Some(format!("{since}+")),
+                _ => None,
+            };
+            SidebarItem::new(SharedString::from(format!("nav-{m:?}")), m.title(), m.icon())
+                .selected(current == m)
+                .when_some(since, |i, s| i.badge(s))
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(m)), cx))
         };
-        let pillars = SidebarSection::new("Pillars")
-            .items([Area::Foundation, Area::Assurance, Area::Flow, Area::Efficiency, Area::Evolution].into_iter().map(item));
+        let section = |area: Area| SidebarSection::new(area.title()).items(area.modules().map(item));
         let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
         let t = prism.tokens();
         let mark = img(crate::brand::symbol(prism.is_dark())).size(px(t.geometry.control_md)).flex_shrink_0();
-        let machines = machine_statuses(hub, cx);
+        // Every screen in view, under the pillar it serves: where one is, and a click from any other.
         Sidebar::new("forjen-sidebar")
             .width(SIDEBAR_WIDTH)
             .header(
-                v_flex()
-                    .gap(px(t.spacing.sm))
-                    .child(
-                        ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
-                    )
-                    .child(self.organizations(hub, cx)),
+                v_flex().gap(px(t.spacing.sm)).child(
+                    ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
+                ),
             )
-            .footer(
-                v_flex()
-                    .gap(px(t.spacing.xs))
-                    .child(ui::section("Machines", cx))
-                    .child(h_flex().flex_wrap().gap(px(t.spacing.xxs)).children(machines)),
-            )
-            .section(SidebarSection::new("").item(item(Area::Overview)))
-            .section(pillars)
-            .section(SidebarSection::new("System").item(item(Area::Settings)))
+            .section(SidebarSection::untitled().item(item(Module::Overview)))
+            .section(section(Area::Foundation))
+            .section(section(Area::Assurance))
+            .section(section(Area::Flow))
+            .section(section(Area::Efficiency))
+            .section(section(Area::Evolution))
+            // Pinned below the scrolling list: always one click away, whatever the window's height.
+            .footer(item(Module::Settings))
     }
 
     /// The organization every screen of an organization reads for, always in view and changed here.
@@ -223,8 +230,9 @@ impl Shell {
                 Source::Ready(_) | Source::Stale { .. } => "None found in this machine's history.",
                 _ => "No organization chosen.",
             };
-            v_flex()
-                .gap(px(cx.prism().tokens().spacing.xxs))
+            h_flex()
+                .gap(px(cx.prism().tokens().spacing.xs))
+                .items_center()
                 .child(ui::caption(said, cx))
                 .when(!looking, |this| {
                     this.child(
@@ -242,7 +250,6 @@ impl Shell {
                 .selected(chosen.is_none())
                 .on_click(move |_, _, cx| hub.update(cx, crate::state::org::choose_machine));
             h_flex()
-                .flex_wrap()
                 .gap(px(cx.prism().tokens().spacing.xxs))
                 .children(list.iter().map(|o| {
                     let (name, hub) = (o.name.clone(), self.hub.clone());
@@ -253,7 +260,7 @@ impl Shell {
                 .child(machine)
                 .into_any_element()
         };
-        v_flex().gap(px(cx.prism().tokens().spacing.xxs)).child(ui::section("Organization", cx)).child(body)
+        h_flex().gap(px(cx.prism().tokens().spacing.xs)).items_center().child(Text::caption("Organization")).child(body)
     }
 
     fn toolbar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
@@ -271,20 +278,23 @@ impl Shell {
             ))
             .title(
                 h_flex()
-                    .gap(px(cx.prism().tokens().spacing.md))
-                    .items_center()
+                    .gap(px(cx.prism().tokens().spacing.sm))
+                    .items_baseline()
                     .min_w_0()
-                    .child(Text::headline(hub.module.area().title()).truncate())
-                    .child(self.tabs(hub)),
+                    .child(Text::headline(hub.module.title()).truncate())
+                    .when(!matches!(hub.module.area(), Area::Overview | Area::Settings), |t| t.child(Text::caption(hub.module.area().title()))),
             )
-            .trailing(
-                Button::new("search", "Search")
+            // The organization every screen reads for: global context, in view on every screen.
+            .trailing(self.organizations(hub, cx))
+            .trailing(ui::tip(
+                "search-tip",
+                "Find a screen, repository, run, pack or machine",
+                Button::new("search", format!("Search  {}", crate::actions::PALETTE_LABEL))
                     .ghost()
                     .small()
                     .icon(IconName::Search)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePalette), cx)),
-            )
-            .trailing(Text::caption(crate::actions::PALETTE_LABEL))
+            ))
             .trailing(ui::status(if live { "Live" } else { "Manual" }, if live { Tone::Good } else { Tone::Muted }, cx))
             .trailing(
                 ToolbarGroup::new("toolbar-actions")
@@ -303,37 +313,18 @@ impl Shell {
             )
     }
 
-    /// The screens of the area in view, as tabs. A screen the installed FORJEN cannot feed says from which
-    /// version it can.
-    fn tabs(&self, hub: &Hub) -> AnyElement {
-        let area = hub.module.area();
-        let screens: Vec<Module> = area.modules().collect();
-        if screens.len() < 2 {
-            return div().into_any_element();
-        }
-        let selected = screens.iter().position(|m| *m == hub.module).unwrap_or(0);
-        let mut tabs = Tabs::new(SharedString::from(format!("tabs-{area:?}"))).selected(selected);
-        for m in &screens {
-            let since = match m.needs() {
-                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => Some(SharedString::from(format!("{since}+"))),
-                _ => None,
-            };
-            tabs = tabs.tab_with(m.title(), None, since);
-        }
-        tabs.on_select(move |i, window, cx| {
-            if let Some(m) = screens.get(i).copied() {
-                window.dispatch_action(Box::new(Navigate(m)), cx);
-            }
-        })
-        .into_any_element()
-    }
-
     fn status_bar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let binary = hub.reader.binary.as_ref().map_or_else(|| "forjen: not found".to_owned(), |b| b.display().to_string());
-        let startup = self.first_frame.map(|ms| format!("first frame {ms:.0} ms")).unwrap_or_default();
         StatusBar::new()
-            // Always on screen, the sidebar shown or not: a machine that stops answering is seen at once.
-            .children(machine_statuses(hub, cx))
+            // The one place machines are shown in every screen: one that stops answering is seen at once,
+            // and a click opens Machines.
+            .child(
+                h_flex()
+                    .id("status-machines")
+                    .gap(px(cx.prism().tokens().spacing.xs))
+                    .cursor_pointer()
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Machines)), cx))
+                    .children(machine_statuses(hub, cx)),
+            )
             .when_some(hub.settings_problem.clone(), |this, p| {
                 this.child(
                     div()
@@ -344,8 +335,7 @@ impl Shell {
                 )
             })
             .child(div().flex_1())
-            .child(startup)
-            .child(div().min_w_0().truncate().child(binary))
+            .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| this.child(format!("first frame {ms:.0} ms")))
     }
 
     fn content(&self, hub: &Hub, cx: &App) -> AnyElement {
@@ -403,6 +393,7 @@ impl Render for Shell {
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::navigate))
+            .on_action(cx.listener(Self::open_all_runs))
             .on_action(cx.listener(Self::open_area))
             .on_action(cx.listener(Self::open_run))
             .on_action(cx.listener(Self::open_project))

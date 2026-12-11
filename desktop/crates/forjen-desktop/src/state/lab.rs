@@ -112,11 +112,15 @@ pub struct Lab {
 }
 
 impl Lab {
-    /// Forgets what the lab read as the organization before (its analysis, opportunities and flow).
+    /// Forgets what the lab read as the organization before (its analysis, opportunities, flow, and its
+    /// packs: their names are in its namespace).
     pub fn forget_org_reads(&mut self) {
         self.report = Source::Idle;
         self.opportunities = Source::Idle;
         self.flow = Source::Idle;
+        self.packs = Source::Idle;
+        self.pack_history.clear();
+        self.selected_pack = None;
     }
 
     /// Forgets the fleet and its preview: they were of another manifest.
@@ -174,12 +178,18 @@ impl Lab {
             }
             LabDoc::Packs => {
                 self.packs.begin();
+                // Pack names live in the organization's namespace: read as it, they are the names its
+                // opportunities and history answer to.
+                let asked = org.clone();
                 reader.fetch_latest(
                     "packs",
-                    "packs".into(),
+                    format!("packs:{org:?}"),
                     cx,
-                    move |c, k| c.lab().pack_catalog(&caps, k),
+                    move |c, k| c.lab_as(org.as_ref()).pack_catalog(&caps, k),
                     move |hub, r| {
+                        if hub.org.org() != asked {
+                            return;
+                        }
                         hub.lab.packs.settle(r, now());
                         // Opportunities waited for a pack to look in.
                         hub.lab.want_opportunities = matches!(hub.lab.opportunities, Source::Idle);
@@ -251,16 +261,21 @@ impl Lab {
     }
 
     /// The versions kept of `pack`.
-    pub fn refresh_pack_history(&mut self, pack: &str, caps: Option<Capabilities>, reader: &mut Reader, cx: &mut Context<Hub>) {
+    pub fn refresh_pack_history(&mut self, pack: &str, caps: Option<Capabilities>, org: Option<Org>, reader: &mut Reader, cx: &mut Context<Hub>) {
         let Some(caps) = caps else { return };
         self.pack_history.entry(pack.to_owned()).or_default().begin();
         let (p, p2) = (pack.to_owned(), pack.to_owned());
+        let asked = org.clone();
         reader.fetch_latest(
             &format!("pack-history:{pack}"),
-            format!("pack-history:{pack}"),
+            format!("pack-history:{org:?}:{pack}"),
             cx,
-            move |c, k| c.lab().pack_history(&caps, &p, k),
-            move |hub, r| hub.lab.pack_history.entry(p2).or_default().settle(r, SystemTime::now()),
+            move |c, k| c.lab_as(org.as_ref()).pack_history(&caps, &p, k),
+            move |hub, r| {
+                if hub.org.org() == asked {
+                    hub.lab.pack_history.entry(p2).or_default().settle(r, SystemTime::now());
+                }
+            },
         );
     }
 

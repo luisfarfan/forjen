@@ -5,7 +5,7 @@ description: Change how FORJEN Desktop looks or add a screen, card, control or d
 
 # Visual work in FORJEN Desktop
 
-FORJEN Desktop (`desktop/`) is drawn only with PRISM UI `=0.3.0` on GPUI Kit `=0.13.0`.
+FORJEN Desktop (`desktop/`) is drawn only with PRISM UI `=0.3.1` on GPUI Kit `=0.13.0`.
 
 1. **Read first**: `desktop/AGENTS.md`, `desktop/crates/forjen-desktop/src/ui.rs` (the screens' vocabulary), `desktop/crates/forjen-desktop/src/appearance.rs`
    (settings → `PrismSettings`), and PRISM's

@@ -233,6 +233,18 @@ pub fn freshness<T>(source: &Source<T>, max_age: Duration, cx: &App) -> Badge {
     status(text, tone, cx)
 }
 
+/// A machine's state in a word, from its last snapshot: the same judgement as `freshness`, short enough
+/// for the status bar. A machine that never answered is said as such, never as healthy.
+pub fn machine_state<T>(name: &str, source: &Source<T>, max_age: Duration, cx: &App) -> Badge {
+    let tone = match (source, source.freshness(SystemTime::now(), max_age)) {
+        (Source::Failed(_), _) => Tone::Bad,
+        (_, Freshness::Fresh) => Tone::Good,
+        (_, Freshness::Old | Freshness::Stale) => Tone::Warn,
+        _ => Tone::Muted,
+    };
+    status(name.to_owned(), tone, cx)
+}
+
 /// An empty state: what is missing and what to do about it.
 pub fn empty(icon: IconName, title: impl Into<SharedString>, body: impl Into<SharedString>, _: &App) -> EmptyState {
     EmptyState::new(icon, title).message(body)
@@ -369,4 +381,62 @@ pub fn selected_fill(cx: &App) -> Hsla {
 /// Lines that separate.
 pub fn separator_color(cx: &App) -> Hsla {
     cx.prism().colors().separator.hsla()
+}
+
+/// A column of a [`table`]: its heading, and a fixed width in points or `None` for the one that takes
+/// the rest. Numbers are right-aligned.
+#[derive(Clone, Copy)]
+pub struct Column {
+    pub title: &'static str,
+    pub width: Option<f32>,
+    pub numeric: bool,
+}
+
+impl Column {
+    pub const fn text(title: &'static str) -> Self {
+        Column { title, width: None, numeric: false }
+    }
+    pub const fn fixed(title: &'static str, width: f32) -> Self {
+        Column { title, width: Some(width), numeric: false }
+    }
+    pub const fn number(title: &'static str, width: f32) -> Self {
+        Column { title, width: Some(width), numeric: true }
+    }
+}
+
+fn cell(c: Column, child: AnyElement) -> Div {
+    let d = div().min_w_0().overflow_hidden();
+    let d = match c.width {
+        Some(w) => d.w(px(w)).flex_shrink_0(),
+        None => d.flex_1(),
+    };
+    if c.numeric { d.flex().justify_end().child(child) } else { d.child(child) }
+}
+
+/// A dense table on a card: a heading row and rows separated by hairlines, every colour, size and gap
+/// from PRISM's tokens. For lists a person compares across, where cards or badges would only repeat.
+pub fn table(id: impl Into<ElementId>, columns: &[Column], rows: Vec<Vec<AnyElement>>, cx: &App) -> Card {
+    let prism = cx.prism();
+    let t = prism.tokens();
+    let (sep, ty) = (separator_color(cx), t.typography.footnote);
+    let head = div()
+        .flex()
+        .gap(px(t.spacing.md))
+        .px(px(t.spacing.lg))
+        .py(px(t.spacing.xs))
+        .text_size(px(ty.size))
+        .text_color(prism.colors().text_secondary.hsla())
+        .children(columns.iter().map(|c| cell(*c, c.title.into_any_element())));
+    let body = rows.into_iter().map(|cells| {
+        div()
+            .flex()
+            .gap(px(t.spacing.md))
+            .px(px(t.spacing.lg))
+            .py(px(t.spacing.xs))
+            .items_center()
+            .border_t_1()
+            .border_color(sep)
+            .children(columns.iter().copied().zip(cells).map(|(c, e)| cell(c, e)))
+    });
+    card(id, cx).gap_0().p_0().child(head).children(body)
 }

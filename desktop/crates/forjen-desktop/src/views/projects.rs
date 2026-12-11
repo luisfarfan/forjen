@@ -51,7 +51,7 @@ impl ProjectsView {
                 hub.settings.projects.push(path.clone());
                 hub.settings_problem = hub.settings.save(&hub.dir).err();
             }
-            hub.selected_project = Some(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             hub.repos.refresh(&path, &mut hub.reader, cx);
         });
     }
@@ -70,7 +70,7 @@ impl ProjectsView {
 
     fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
-            hub.selected_project = Some(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             if hub.repos.get(&path).is_none() {
                 hub.repos.refresh(&path, &mut hub.reader, cx);
             }
@@ -126,7 +126,7 @@ impl ProjectsView {
                         match p.last_activity {
                             Some(t) => format!("{} runs · {} · {}", p.runs, p.machines.join(", "), fmt::ago(t, now())),
                             None if p.added_by_hand => "added by hand".to_owned(),
-                            None => "no run of it in the history read".to_owned(),
+                            None => "no run in the runs read (Runs › Load older reads further back)".to_owned(),
                         },
                         cx,
                     ))
@@ -290,11 +290,9 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         .child(ui::card_title("Adoption", cx))
         .when_some(managed, |this, (state, org)| {
             let (_, word) = forjen_desktop_core::org::harness_state(state);
-            this.child(ui::kv(
-                "Managed by",
-                format!("{org}'s harness ({word}): `forjen harness update` there keeps it in step. The steps below adopt a repository on its own."),
-                cx,
-            ))
+            // A sentence, not a key-value row: a row truncates it.
+            this.child(ui::kv("Managed by", format!("{org}'s harness ({word})"), cx))
+                .child(ui::caption("`forjen harness update` in the harness keeps it in step. The steps below adopt a repository on its own.", cx))
         })
         .child(stepper(stage, cx))
         .when_some(repo.check.value().map(|c| c.harness.clone()), |this, h| {

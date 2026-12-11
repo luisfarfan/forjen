@@ -23,7 +23,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         hub.settings.lab_days
     );
     ui::screen(cx)
-        .child(h_flex().justify_between().child(ui::header("Verification Flow", subtitle, cx)).child(refresh_button(
+        .child(h_flex().justify_between().child(ui::header("Verification", subtitle, cx)).child(refresh_button(
             "flow-read",
             entity,
             hub.lab.flow.is_loading(),
@@ -204,14 +204,19 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
                 )),
         )
         .child(ui::caption(
-            format!(
-                "{} · {} task(s) · {} agent session(s) · {} tokens · {} run(s)",
-                c.repos.join(", "),
-                c.tasks.len(),
-                c.sessions,
-                fmt::count(c.tokens),
-                c.runs
-            ),
+            {
+                // A 0 where the step it is joined through is unknown is not zero: it was not joined.
+                let joined = |step: &str| c.links.iter().any(|l| l.step == step && l.state == "known");
+                // Sessions are joined by the working tree's digest (FORJEN's `worktree` step), runs by the
+                // integrated commit (`ci`).
+                let sessions = if c.sessions == 0 && !joined("worktree") {
+                    "agent sessions not joined".to_owned()
+                } else {
+                    format!("{} agent session(s) · {} tokens", c.sessions, fmt::count(c.tokens))
+                };
+                let runs = if c.runs == 0 && !joined("ci") { "runs not joined".to_owned() } else { format!("{} run(s)", c.runs) };
+                format!("{} · {} task(s) · {sessions} · {runs}", c.repos.join(", "), c.tasks.len())
+            },
             cx,
         ))
         .child(h_flex().gap_1().flex_wrap().items_center().children(c.links.iter().enumerate().map(|(i, l)| {
@@ -254,8 +259,10 @@ fn process(r: &FlowReport, cx: &App) -> impl IntoElement {
                 k if k == s.traced => Tone::Good,
                 _ => Tone::Warn,
             };
+            // The engine's "commit" is the commit a change started from; the one it produced is not recorded.
+            let step = if s.step == "commit" { "starting commit" } else { s.step.as_str() };
             h_flex().gap_1().items_center().when(i > 0, |this| this.child(ui::caption("→", cx))).child(ui::pill(
-                format!("{} {}/{}", s.step, s.known, s.traced),
+                format!("{step} {}/{}", s.known, s.traced),
                 tone,
                 cx,
             ))

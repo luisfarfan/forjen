@@ -70,8 +70,43 @@ pub fn short_id(id: &str) -> &str {
     id.char_indices().nth(8).map_or(id, |(end, _)| &id[..end])
 }
 
+/// A path as a person reads it: under `home`, from `~`.
+pub fn home_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// A path in at most `max` characters, from `~` when under `home`: the middle gives way, so its first
+/// folder and its last (the repository's name) stay.
+pub fn short_path(path: &std::path::Path, home: Option<&std::path::Path>, max: usize) -> String {
+    let full = home_path(path, home);
+    if full.chars().count() <= max {
+        return full;
+    }
+    let parts: Vec<&str> = full.split('/').collect();
+    match (parts.first(), parts.last()) {
+        (Some(first), Some(last)) if parts.len() > 2 => format!("{first}/…/{last}"),
+        _ => full,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_under_home_reads_from_tilde() {
+        use std::path::Path;
+        let home = Some(Path::new("/Users/ana"));
+        assert_eq!(super::home_path(Path::new("/Users/ana/dev/api"), home), "~/dev/api");
+        assert_eq!(super::home_path(Path::new("/Users/anabel/api"), home), "/Users/anabel/api", "a sibling is not under home");
+        assert_eq!(super::home_path(Path::new("/srv/api"), None), "/srv/api");
+        let deep = Path::new("/Users/ana/Developer/products/proxima/proxima-builder-v2");
+        assert_eq!(super::short_path(deep, home, 30), "~/…/proxima-builder-v2", "the repository's name stays");
+        assert_eq!(super::short_path(Path::new("/Users/ana/api"), home, 30), "~/api");
+    }
+
     use super::*;
 
     #[test]

@@ -24,7 +24,7 @@ use crate::ui::{self, Tone};
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = ui::header(
-        "Code Quality",
+        "Code quality",
         "How healthy is a repository's code? Debt over the limits, hotspots, the latest verdict, and whether its tests catch real mistakes (mutation testing).",
         cx,
     );
@@ -107,9 +107,18 @@ fn certified(hub: &Hub, path: &Path, cx: &App) -> Div {
         Some(Certified::NotOnRecord) => ui::h_row(cx)
             .child(ui::pill("not on record", Tone::Muted, cx))
             .child(ui::muted("No full pass of HEAD's tree recorded on this machine: run the quality gate to record one.", cx)),
-        Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("BLOCKED", Tone::Bad, cx)).child(ui::muted(why.clone(), cx)),
+        Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("BLOCKED", Tone::Warn, cx)).child(ui::muted(why.clone(), cx)),
         None => ui::h_row(cx).child(ui::muted("Certification of HEAD: not read for this repository (Assurance › Certification reads it).", cx)),
     }
+}
+
+/// The repository open: its name, then why it was opened when nobody chose it, else where it is.
+pub fn project_heading(hub: &Hub, path: &Path, cx: &App) -> Div {
+    let name = forjen_desktop_core::projects::project_name(&hub.projects(), path);
+    v_flex().min_w_0().child(ui::title_child(cx).child(name)).child(match &hub.project_reason {
+        Some(why) => ui::caption(format!("Opened for you · {why}"), cx),
+        None => ui::mono_muted(path.display().to_string(), cx),
+    })
 }
 
 /// Goes back to the repositories in view, to open another.
@@ -118,6 +127,8 @@ pub fn other_repository(entity: &Entity<Hub>, id: &'static str) -> Button {
     Button::new(id, "Other repository").small().ghost().icon(IconName::ChevronLeft).on_click(move |_, _, cx| {
         hub.update(cx, |hub, cx| {
             hub.selected_project = None;
+            hub.project_reason = None;
+            hub.choosing_project = true;
             cx.notify();
         })
     })
@@ -134,11 +145,7 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
     h_flex()
         .gap_2()
         .items_center()
-        .child(
-            v_flex()
-                .child(ui::title_child(cx).child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
-                .child(ui::mono_muted(path.display().to_string(), cx)),
-        )
+        .child(crate::views::quality::project_heading(hub, path, cx))
         .child(div().flex_1())
         .child(other_repository(entity, "q-other"))
         .child(
@@ -161,8 +168,17 @@ fn verdict_tone(v: Verdict) -> (Tone, &'static str) {
     }
 }
 
+/// A pass over only the checks a change touches is PARTIAL (the constitution's word): the contract says
+/// such a scope is never a certification.
+fn report_tone(r: &VerifyReport) -> (Tone, &'static str) {
+    match (r.verdict, r.scope) {
+        (Verdict::Pass, forjen_contract::evidence::Scope::Selected) => (Tone::Warn, "PARTIAL"),
+        (v, _) => verdict_tone(v),
+    }
+}
+
 fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
-    let (tone, word) = verdict_tone(r.verdict);
+    let (tone, word) = report_tone(r);
     ui::card("quality-1", cx)
         .child(
             h_flex()
@@ -170,8 +186,23 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
                 .child(ui::pill(word, tone, cx))
                 .child(ui::muted(format!("{} changed files · head {}", r.quality.changed_files, fmt::short_id(&r.head)), cx)),
         )
-        .children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx)))
-        .when(r.quality.findings.is_empty() && r.verdict == Verdict::Pass, |this| this.child(ui::muted("No finding: nothing got worse.", cx)))
+        // From the contract's `absent` (kinds the approved profile has no command for), first: the
+        // commands Repositories found are not run until a person approves them.
+        .when(!r.absent.is_empty(), |this| {
+            this.child(ui::strong_child(cx).child(format!(
+                "Not verified: {}. FORJEN runs only approved commands; Repositories lists the ones it found, and a person approves them at a terminal (`forjen trust`).",
+                r.absent.join(", ")
+            )))
+        })
+        // FORJEN's own notes: in full when they are the explanation, one quiet line when the sentence above
+        // already says it.
+        .when(r.absent.is_empty(), |this| this.children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx))))
+        .when(!r.absent.is_empty() && !r.reasons.is_empty(), |this| {
+            this.child(ui::caption(format!("FORJEN's notes: {}", r.reasons.iter().take(6).cloned().collect::<Vec<_>>().join(" · ")), cx))
+        })
+        .when(r.quality.findings.is_empty() && r.verdict == Verdict::Pass, |this| {
+            this.child(ui::muted("No finding: nothing got worse in what was judged.", cx))
+        })
         .children(r.quality.findings.iter().take(40).map(|f| {
             let figure = match (f.value, f.limit) {
                 (Some(v), Some(l)) => format!("{v:.0} (limit {l:.0})"),
@@ -198,7 +229,7 @@ fn gate(source: &forjen_desktop_core::source::Source<VerifyReport>, cx: &App) ->
             .into_any_element();
     }
     ui::source(source, cx, |r| {
-        let (tone, word) = verdict_tone(r.verdict);
+        let (tone, word) = report_tone(r);
         ui::card("quality-3", cx)
             .child(h_flex().gap_2().child(ui::pill(word, tone, cx)).child(ui::muted(format!("exit {}", r.exit_code), cx)))
             .children(r.checks.iter().map(|c| {

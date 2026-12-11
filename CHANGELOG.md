@@ -6,6 +6,20 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- **FORJEN Desktop 0.6.0** (released apart on `desktop-v0.6.0`), no change to FORJEN: an engineering
+  control plane. The sidebar names all 18 screens under their pillars; the toolbar holds the screen, the
+  organization and search; machines show once, in the status bar. Repositories, Code quality, Delivery and
+  Pipelines open the repository with the most recent activity and say why. Skills, Performance and
+  Bottlenecks are tables; Runs shows the organization's repositories, every organization on request;
+  Certification copies each repository's `forjen trust` and `forjen verify` commands. Figures were traced to FORJEN's
+  documents and fixed where they misled: skill use adds every version, packs are read as the organization,
+  a selected-scope pass is PARTIAL, no recorded gate is "not on record" rather than 0, tokens are counted
+  without cache reads, machine-wide figures say so. Settings shows what PRISM draws on the Mac and why the
+  glass looks as it does: gpui-pre stays the backend (gpui-fast refracts in-window content but wakes 184
+  times a second when idle; `desktop/docs/evidence.md`). PRISM UI 0.3.1.
+
 ### Changed
 
 - **FORJEN Desktop 0.5.2** (released apart on `desktop-v0.5.2`), no change to FORJEN: FORJEN has its own

@@ -14,7 +14,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Button, Icon, IconName, Text, ToHsla as _};
+use prism_ui::prelude::{ActivePrism as _, Button, Icon, IconName, Text, ToHsla as _};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -63,7 +63,15 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
         )
         .child(in_short(&brief::summary(&facts), summary_pending(hub), cx))
         .child(v_flex().gap_3().child(ui::section("What needs attention, and why", cx)).child(attention(&alerts, cx)))
-        .child(ui::section("Last 24 hours of verification on this machine", cx))
+        // The machine's runs, whatever organization is chosen; a floor, said once, when the history read
+        // ends inside the day.
+        .child(ui::section(
+            match o.day.as_ref() {
+                Some(d) if !d.complete => "Last 24 hours on this machine, every organization · at least: the history read ends inside the day",
+                _ => "Last 24 hours on this machine, every organization",
+            },
+            cx,
+        ))
         .child(day_stats(o.day.as_ref(), cx))
         .child(
             h_flex()
@@ -199,7 +207,7 @@ fn certified(hub: &Hub, cx: &App) -> AnyElement {
                 .flex_wrap()
                 .child(ui::pill(format!("{} PASS", t.proven), if t.proven > 0 { Tone::Good } else { Tone::Muted }, cx))
                 .child(ui::pill(format!("{} not on record", t.not_on_record), Tone::Muted, cx))
-                .child(ui::pill(format!("{} BLOCKED", t.not_judged), if t.not_judged > 0 { Tone::Bad } else { Tone::Muted }, cx)),
+                .child(ui::pill(format!("{} BLOCKED", t.not_judged), if t.not_judged > 0 { Tone::Warn } else { Tone::Muted }, cx)),
         )
         .child(ui::caption(
             format!("Of {} {scope}, at HEAD's exact tree. Not on record is the absence of a full pass, not a failure.", set.repos.len()),
@@ -229,6 +237,8 @@ fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
                 .flex_wrap()
                 .children(kinds.iter().map(|(kind, hours, n)| ui::pill(format!("{kind}: {} in {n}", fmt::seconds(hours * 3600.0)), Tone::Muted, cx))),
         )
+        // A check can be slow and failing at once, and its runs overlap: the kinds are not added.
+        .child(ui::caption("Hours by kind overlap: one check can be slow and failing at once. Do not add them.", cx))
         .children(r.bottlenecks.iter().take(3).map(|b| {
             let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} · {}", b.repo, b.check) };
             h_flex().gap_2().items_start().child(ui::pill(b.kind.clone(), Tone::Warn, cx)).child(
@@ -309,6 +319,14 @@ fn attention(list: &[Alert], cx: &App) -> AnyElement {
             let status = ui::level_tone(a.level).status().colors(cx);
             let (color, fill) = (status.base, status.subtle.hsla());
             let target = a.target.clone();
+            // Where a click goes, said: every alert ends in what to do next.
+            let action = match &a.target {
+                Target::Run { .. } => "Open the run",
+                Target::Machine(_) => "Open Machines",
+                Target::Executions => "Open Runs, every organization",
+                Target::Harness => "Open Harness",
+                Target::Certification => "Open Certification",
+            };
             h_flex()
                 .id(("alert", i))
                 .gap_3()
@@ -323,7 +341,8 @@ fn attention(list: &[Alert], cx: &App) -> AnyElement {
                 .on_click(move |_, window, cx| match &target {
                     Target::Run { machine, id } => window.dispatch_action(Box::new(OpenRun { machine: machine.clone(), id: id.clone() }), cx),
                     Target::Machine(_) => window.dispatch_action(Box::new(Navigate(Module::Machines)), cx),
-                    Target::Executions => window.dispatch_action(Box::new(Navigate(Module::Executions)), cx),
+                    // The alert counts the machine's runs: Runs opens on the same scope.
+                    Target::Executions => window.dispatch_action(Box::new(crate::actions::OpenAllRuns), cx),
                     Target::Harness => window.dispatch_action(Box::new(Navigate(Module::Organization)), cx),
                     Target::Certification => window.dispatch_action(Box::new(Navigate(Module::Certification)), cx),
                 })
@@ -339,6 +358,15 @@ fn attention(list: &[Alert], cx: &App) -> AnyElement {
                         )))
                         .child(ui::muted(a.detail.clone(), cx)),
                 )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .flex_shrink_0()
+                        .items_center()
+                        .self_center()
+                        .child(Text::caption(action).tone(prism_ui::prelude::Tone::Accent))
+                        .child(Icon::new(IconName::ChevronRight).size(14.).color(cx.prism().colors().accent)),
+                )
         }))
         .into_any_element()
 }
@@ -348,16 +376,15 @@ fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
         return h_flex().child(ui::muted("The history of this machine has not been read yet: no count is shown until it is.", cx));
     };
     let finished = d.passed + d.failed + d.stopped;
-    // A reading that ends inside the window gives a floor, never a total.
-    let n = |v: usize| if d.complete { v.to_string() } else { format!("≥ {v}") };
+    // A reading that ends inside the window gives a floor, never a total: the section's title says so once.
+    let n = |v: usize| v.to_string();
     let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
-    let floor = if d.complete { String::new() } else { " · at least: older runs not loaded".to_owned() };
     // Every figure the same height, whatever its line of context.
     h_flex()
         .gap_3()
         .flex_wrap()
         .items_stretch()
-        .child(ui::stat("Runs", n(d.total), format!("{} only observed{floor}", d.observed), Tone::Muted, cx))
+        .child(ui::stat("Runs", n(d.total), format!("{} only observed", d.observed), Tone::Muted, cx))
         .child(ui::stat("Passed", n(d.passed), format!("{} of finished runs", fmt::share(rate)), Tone::Good, cx))
         .child(ui::stat("Failed: the code", n(d.failed), "a check or a test failed", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
         .child(ui::stat(

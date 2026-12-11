@@ -1,6 +1,6 @@
 ## FORJEN Desktop: visual work goes through PRISM UI
 
-FORJEN Desktop is drawn with [PRISM UI](https://github.com/luisfarfan/prism-ui) `=0.3.0`, the only
+FORJEN Desktop is drawn with [PRISM UI](https://github.com/luisfarfan/prism-ui) `=0.3.1`, the only
 visual source of this workspace. The repository's rules (`../AGENTS.md`: `forjen verify`, `forjen run`)
 apply here too.
 

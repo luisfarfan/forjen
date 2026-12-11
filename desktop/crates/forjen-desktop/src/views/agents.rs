@@ -50,31 +50,64 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
             ))
             .children(ui::unknowns(&r.not_seen, cx));
     }
+    // A skill-log session is a placeholder: no transcript, so no model, tokens or tool errors. Counted apart,
+    // never mixed with the sessions those are known for.
+    let skill_logs = r.sources.get(SKILL_LOGS).copied().unwrap_or(0);
+    let transcripts = t.sessions.saturating_sub(skill_logs);
+    let days = ((r.to - r.from) / 86_400.0).round();
     v_flex()
         .gap_4()
         .child(
             h_flex()
                 .gap_3()
                 .flex_wrap()
-                .child(ui::stat("Sessions", t.sessions.to_string(), format!("{} days read", ((r.to - r.from) / 86_400.0).round()), Tone::Muted, cx))
-                .child(ui::stat("Tokens", fmt::count(t.tokens.total()), format!("{} cache read", fmt::count(t.tokens.cache_read)), Tone::Muted, cx))
-                .child(ui::stat("Verifications", t.verifications.to_string(), format!("{} runs · {} commands", t.runs, t.commands), Tone::Muted, cx))
+                .child(ui::stat(
+                    "Sessions with a transcript",
+                    transcripts.to_string(),
+                    if skill_logs > 0 { format!("{days} days · {skill_logs} more known only from skill logs") } else { format!("{days} days read") },
+                    Tone::Muted,
+                    cx,
+                ))
+                // Cache reads are most of a long session's tokens and cost a fraction of the rest: the headline is
+                // what was written and generated, the reads beside it.
+                .child(ui::stat(
+                    "Tokens, without cache reads",
+                    fmt::count(t.tokens.without_cache_reads()),
+                    format!("input {} · output {} · cache writes {} · plus {} cache reads", fmt::count(t.tokens.input), fmt::count(t.tokens.output), fmt::count(t.tokens.cache_write), fmt::count(t.tokens.cache_read)),
+                    Tone::Muted,
+                    cx,
+                ))
+                .child(ui::stat(
+                    "Verifications asked",
+                    t.verifications.to_string(),
+                    format!("by these sessions · {} runs on this machine, every organization", fmt::count(u64::from(t.runs))),
+                    Tone::Muted,
+                    cx,
+                ))
                 .child(ui::stat(
                     "Tool errors",
                     t.tool_errors.to_string(),
-                    "reported by the agents' own logs",
+                    // Over the sessions with a transcript: the ones whose tools the logs record.
+                    match transcripts {
+                        0 => "reported by the agents' own logs".to_owned(),
+                        n => format!("{:.1} per session with a transcript · from the agents' own logs", f64::from(t.tool_errors) / f64::from(n)),
+                    },
                     if t.tool_errors > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 )),
         )
         .child(usage_table("Models", &r.models, false, cx))
-        .when(!r.not_seen.is_empty(), |this| this.children(ui::unknowns(&r.not_seen, cx)))
+        // Only what is unknown about agents; notes about the lab's other findings are said next to them.
+        .children(ui::unknowns(&r.not_seen.iter().filter(|n| !n.contains("finding")).cloned().collect::<Vec<_>>(), cx))
         .child(ui::caption(
             "A session's parent or children are not in the lab's report: no session is drawn under another. A run several sessions waited on is not charged to any one of them.",
             cx,
         ))
         .child(ui::muted(format!("Sources read: {}", r.sources.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ")), cx))
 }
+
+/// The lab's source for sessions known only from skill logs (`skill-events`): no transcript behind them.
+const SKILL_LOGS: &str = "skill-events";
 
 /// `counts_uses`: the lab counts invocations for skills; for models they are not recorded, so none is said.
 pub fn usage_table(title: &str, rows: &[Usage], counts_uses: bool, cx: &App) -> impl IntoElement {
@@ -90,8 +123,8 @@ pub fn usage_table(title: &str, rows: &[Usage], counts_uses: bool, cx: &App) -> 
             if counts_uses {
                 facts.push(format!("used {} time{}", u.invocations, if u.invocations == 1 { "" } else { "s" }));
             }
-            if u.tokens.total() > 0 {
-                facts.push(format!("{} tokens", fmt::count(u.tokens.total())));
+            if u.tokens.without_cache_reads() > 0 {
+                facts.push(format!("{} tokens without cache reads", fmt::count(u.tokens.without_cache_reads())));
             }
             if u.troubled > 0 {
                 facts.push(format!("{} ended interrupted or failing", u.troubled));
@@ -141,12 +174,16 @@ fn requesters(hub: &Hub, cx: &App) -> AnyElement {
     rows.sort_by_key(|r| std::cmp::Reverse(r.1.runs));
     ui::card("agents-2", cx)
         .child(ui::muted(format!(
-            "Over the {} runs read. Tokens are not in the run history. Running time is summed over runs that may overlap: it is not elapsed time.",
+            "Over the {} runs read from this machine's history, every organization. Tokens are not in the run history. Running time is summed over runs that may overlap: it is not elapsed time.",
             fmt::count(h.history.len() as u64)
         ), cx))
         .children(rows.iter().take(25).map(|(name, t)| {
             ui::kv(
-                format!("{name} ({})", if t.kind.is_empty() { fmt::UNKNOWN } else { &t.kind }),
+                match (name.is_empty() || name == "unknown", t.kind.is_empty() || t.kind == "unknown") {
+                    (true, true) => "requester not recorded".to_owned(),
+                    (false, true) => name.clone(),
+                    _ => format!("{name} ({})", t.kind),
+                },
                 format!("{} runs · {} failed · {} machine failures · {} running, summed", t.runs, t.failed, t.machine, fmt::seconds(t.seconds)),
                 cx,
             )

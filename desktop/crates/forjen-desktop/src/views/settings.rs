@@ -146,7 +146,8 @@ fn choice<T: Copy + PartialEq + 'static>(c: Choice<'_, T>, hub: &Entity<Hub>, cx
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let materials = materials(window, cx);
         let hub_entity = self.hub.clone();
         let hub = hub_entity.read(cx);
         let st = hub.settings.clone();
@@ -156,6 +157,7 @@ impl Render for SettingsView {
             .child(ui::header("Settings", format!("Kept in {}. FORJEN's own configuration is not changed from here.", hub.dir.display()), cx))
             .when_some(hub.settings_problem.clone(), |this, p| this.child(ui::pill(p, Tone::Bad, cx)))
             .child(appearance)
+            .child(materials)
             .child(refresh)
             .child(
                 ui::card("settings-2", cx)
@@ -253,6 +255,57 @@ fn appearance(hub_entity: &Entity<Hub>, st: &Settings, cx: &App) -> Card {
             hub_entity,
             cx,
         ))
+}
+
+/// What PRISM draws on this machine, as it decided it and as it reached the screen: the evidence that
+/// Liquid Glass is native here (or why it is not), read from PRISM itself, never assumed.
+fn materials(window: &Window, cx: &App) -> Card {
+    use prism_ui::components::diagnostics::{self, Rendered};
+    use prism_ui::materials::{Material, Placement, SurfaceRole};
+    let prism = cx.prism();
+    let caps = prism.capabilities();
+    let yes = |b: bool| if b { "yes" } else { "no" };
+    let os = caps.os_version.map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+    let a11y = &caps.accessibility;
+    // The chrome the desktop asks glass for, resolved exactly as its surfaces are.
+    let chrome = [
+        ("Sidebar", SurfaceRole::Sidebar, Placement::Anchored),
+        ("Toolbar capsule", SurfaceRole::Toolbar, Placement::Anchored),
+        ("Glass over scrolling content", SurfaceRole::Toolbar, Placement::Floating),
+        ("Popovers and menus", SurfaceRole::Popover, Placement::OverlayWindow),
+    ];
+    let id = window.window_handle().window_id();
+    let on_screen: Vec<_> = diagnostics::surfaces().into_iter().filter(|s| s.window == id).collect();
+    let native = on_screen.iter().filter(|s| matches!(s.rendered, Rendered::Native { .. })).count();
+    let failed: Vec<_> = on_screen
+        .iter()
+        .filter_map(|s| match &s.rendered {
+            Rendered::FellBack { error } => Some(format!("{}: {error}", s.id)),
+            _ => None,
+        })
+        .collect();
+    ui::card("settings-materials", cx)
+        .child(ui::card_title("What PRISM draws on this Mac", cx))
+        .child(ui::caption("Read from PRISM UI at run time: what this machine offers, what each surface resolves to and why.", cx))
+        .child(ui::kv("GPUI backend", caps.backend.name(), cx))
+        .child(ui::kv("macOS", os, cx))
+        .child(ui::kv("Native Liquid Glass (NSGlassEffectView)", yes(caps.liquid_glass), cx))
+        .child(ui::kv("Glass over the app's own content (window composition)", yes(caps.window_composition), cx))
+        .child(ui::kv(
+            "Reduce transparency · Increase contrast · Reduce motion",
+            format!("{} · {} · {}", yes(a11y.reduce_transparency), yes(a11y.increase_contrast), yes(a11y.reduce_motion)),
+            cx,
+        ))
+        .children(chrome.into_iter().map(|(label, role, placement)| {
+            let r = prism.resolve_material(Material::Glass, role, placement, None);
+            let tone = if r.realization.backdrop().is_some() { Tone::Good } else { Tone::Muted };
+            v_flex()
+                .gap(px(cx.prism().tokens().spacing.xxs))
+                .child(h_flex().justify_between().gap_2().child(ui::muted(label, cx)).child(ui::status(r.realization.label(), tone, cx)))
+                .child(ui::caption(r.reason.explain(), cx))
+        }))
+        .child(ui::kv("Native materials on screen now", format!("{native} in this window"), cx))
+        .children(failed.into_iter().map(|f| ui::status(format!("native failed, painted instead: {f}"), Tone::Bad, cx)))
 }
 
 /// How often the desktop reads FORJEN again.

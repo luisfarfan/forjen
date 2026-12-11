@@ -9,7 +9,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, IconButton, IconName, ToHsla as _};
+use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, IconButton, IconName, Text, ToHsla as _};
 
 use crate::hub::{Hub, LabDoc};
 use crate::ui::{self, Tone};
@@ -73,14 +73,14 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
             h_flex()
                 .justify_between()
                 .child(ui::header(
-                    "Performance Lab",
+                    "Performance",
                     "Where does each check's time go: waiting in the queue or running? Group and rank it as you need. Percentiles count measured runs only.",
                     cx,
                 ))
                 .child(refresh_button("perf-read", entity, hub.lab.perf.is_loading(), LabDoc::Perf)),
         )
         .children(lab_missing(hub, "The performance lab", cx))
-        .child(ui::section("Last 14 days on this machine, from the history read", cx))
+        .child(ui::section("By day on this machine, up to 14 days, from the history read", cx))
         .child(trend(entity, hub, cx))
         .child(ui::source(&hub.lab.perf, cx, |p| perf(entity, hub, p, cx).into_any_element()))
         .when_some(hub.lab.report.value(), |this, r| {
@@ -188,23 +188,69 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-fn group_row(g: &Group, cx: &App) -> impl IntoElement {
+/// Groups drawn in the table; the section's title says how many there are.
+const GROUPS_SHOWN: usize = 25;
+
+/// One row per group: how many runs, how they ended, how long they waited and ran (p50 and p95), and
+/// their peak memory. A blank key is the runs that recorded no value for the grouping.
+fn group_table(groups: &[&Group], cx: &App) -> Card {
     let p = |a: Option<f64>, b: Option<f64>| format!("{} / {}", fmt::opt_seconds(a), fmt::opt_seconds(b));
-    let enough = forjen_desktop_core::perf::enough(g);
-    v_flex()
-        .gap_0p5()
-        .child(
-            h_flex()
-                .gap_3()
-                .child(ui::body_child(cx).w(px(220.)).truncate().child(g.key.clone()))
-                .child(ui::muted(format!("{} runs", g.runs), cx).w(px(70.)))
-                .child(ui::muted(format!("{} failed · {} oom · {} timed out", g.failed, g.oom, g.timed_out), cx).w(px(220.)))
-                .child(ui::muted(format!("queue p50/p95 {}", p(g.queue_p50, g.queue_p95)), cx).w(px(200.)))
-                .child(ui::muted(format!("run p50/p95 {}", p(g.run_p50, g.run_p95)), cx).w(px(200.)))
-                .child(ui::muted(format!("peak {}", fmt::opt_megabytes(g.peak_rss_mb)), cx))
-                .when(!enough, |this| this.child(ui::pill("too few runs", Tone::Muted, cx))),
-        )
-        .when_some(resource_facts(g), |this, facts| this.child(ui::muted(facts, cx)))
+    let any_peak = groups.iter().any(|g| g.peak_rss_mb.is_some());
+    let mut columns = vec![
+        ui::Column::text("Group"),
+        ui::Column::number("Runs", 56.),
+        ui::Column::number("Failed", 150.),
+        ui::Column::number("Queue p50 / p95", 130.),
+        ui::Column::number("Run p50 / p95", 130.),
+    ];
+    if any_peak {
+        columns.push(ui::Column::number("Peak", 80.));
+    }
+    let rows = groups
+        .iter()
+        .take(GROUPS_SHOWN)
+        .map(|g| {
+            let enough = forjen_desktop_core::perf::enough(g);
+            let key = if g.key.is_empty() { "no value recorded".to_owned() } else { g.key.clone() };
+            let mut name = v_flex().min_w_0().child(ui::body_child(cx).truncate().child(key));
+            if let Some(facts) = resource_facts(g) {
+                name = name.child(ui::caption(facts, cx).truncate());
+            }
+            if !enough {
+                name = name.child(ui::caption("too few runs for a percentile", cx));
+            }
+            let failed = format!(
+                "{}{}",
+                g.failed,
+                if g.oom + g.timed_out > 0 {
+                    {
+                        // Only the kinds that happened: "3 · 2 timed out", never "0 oom".
+                        let kinds: Vec<String> = [(g.oom, "out of memory"), (g.timed_out, "timed out")]
+                            .iter()
+                            .filter(|(n, _)| *n > 0)
+                            .map(|(n, w)| format!("{n} {w}"))
+                            .collect();
+                        format!(" · {}", kinds.join(", "))
+                    }
+                } else {
+                    String::new()
+                }
+            );
+            let tone = if g.runs > 0 && g.failed * 5 > g.runs { Tone::Bad } else { Tone::Muted };
+            let mut row = vec![
+                name.into_any_element(),
+                ui::body_child(cx).child(g.runs.to_string()).into_any_element(),
+                Text::body(failed).tone(tone.ink()).into_any_element(),
+                ui::body_child(cx).child(p(g.queue_p50, g.queue_p95)).into_any_element(),
+                ui::body_child(cx).child(p(g.run_p50, g.run_p95)).into_any_element(),
+            ];
+            if any_peak {
+                row.push(ui::body_child(cx).child(fmt::opt_megabytes(g.peak_rss_mb)).into_any_element());
+            }
+            row
+        })
+        .collect();
+    ui::table("perf-groups", &columns, rows, cx)
 }
 
 /// What the group's runs held and left behind, only what was recorded and is not nothing: a line of
@@ -254,12 +300,20 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
                 .child(ui::muted("Rank by", cx))
                 .children(rank_buttons(entity, hub)),
         )
-        .child(
-            ui::card("lab-3", cx)
-                .child(ui::card_title(format!("Runs by {}", by.clone().unwrap_or_default()), cx))
-                .when(groups.is_empty(), |this| this.child(ui::muted("No runs in the period.", cx)))
-                .children(groups.into_iter().take(25).map(|g| group_row(g, cx))),
-        )
+        .child(ui::section(
+            match groups.len() {
+                n if n > GROUPS_SHOWN => {
+                    format!("Runs by {} · the first {GROUPS_SHOWN} of {n} · failures in red above 1 in 5 runs", by.clone().unwrap_or_default())
+                }
+                n => format!("Runs by {} · {n} · failures in red above 1 in 5 runs", by.clone().unwrap_or_default()),
+            },
+            cx,
+        ))
+        .child(if groups.is_empty() {
+            ui::muted("No runs in the period.", cx).into_any_element()
+        } else {
+            group_table(&groups, cx).into_any_element()
+        })
         .children(correlated(p, cx))
         .children(sessions(p, cx))
         .children(critical_paths(p, cx))
@@ -442,7 +496,7 @@ pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement 
                 .gap_4()
                 .child(
                     ui::header(
-                        "Skill Evolution",
+                        "Skill proposals",
                         "Which changes to the agents' skills are proposed, and are they better? Each is drafted, tested against past sessions, reviewed by someone who did not write it, then published.",
                         cx,
                     )
@@ -451,7 +505,7 @@ pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement 
                 )
                 .child(refresh_button("proposals-read", entity, hub.lab.proposals.is_loading(), LabDoc::Proposals)),
         )
-        .children(lab_missing(hub, "Skill Evolution", cx))
+        .children(lab_missing(hub, "Skill proposals", cx))
         .child(steps(cx))
         .child(ui::source(&hub.lab.proposals, cx, |list| proposals(entity, hub, list, cx).into_any_element()))
         .child(
