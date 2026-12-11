@@ -30,7 +30,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
   by the agent itself, no extension or API needed; SkillOpt-Sleep (`handoff`) and SkillLens only when
   declared and worth it; the review and publication left to a person; distribution and `pack rollback`.
   No command, option, document or dependency is added. The AGENTS.md block names the guide, and
-  `forjen-evolve` joins the names a pack may not take. A test holds that every `forjen` command a shipped
+  `forjen-evolve` joins the names a pack may not take: a pack
+  that carries a skill of that name is refused until it renames it. A test holds that every `forjen` command a shipped
   guide or skill names exists.
 - **FORJEN Desktop 0.5.0** (released apart on `desktop-v0.5.0`), no change to FORJEN: the window is
   organized around the four pillars (Overview, Foundation, Assurance, Engineering Flow, Efficiency,
