@@ -68,11 +68,14 @@ pub struct Day {
     pub failed: u32,
     pub median_run: Option<f64>,
     pub median_queue: Option<f64>,
+    /// Whether the history read covers the whole day. A day it does not cover is unknown: its count is
+    /// what was read of it, never a total.
+    pub read: bool,
 }
 
 impl Day {
     pub fn enough(&self) -> bool {
-        self.runs >= MIN_RUNS
+        self.read && self.runs >= MIN_RUNS
     }
 
     pub fn failure_share(&self) -> Option<f64> {
@@ -91,8 +94,13 @@ fn median(values: &mut [f64]) -> Option<f64> {
 
 /// The last `days` days of `runs` (newest first, as a history holds them), one bucket per 24 hours back
 /// from `now`. Only finished, supervised runs count toward times; every run counts toward the total.
-pub fn daily(runs: &[std::sync::Arc<Run>], days: u32, now: f64) -> Vec<Day> {
-    let mut buckets: Vec<(Day, Vec<f64>, Vec<f64>)> = (0..days).map(|ago| (Day { ago, ..Day::default() }, Vec::new(), Vec::new())).collect();
+/// `complete`: the history read holds every run there is; else a day older than its oldest run read is
+/// not read (`Day::read`).
+pub fn daily(runs: &[std::sync::Arc<Run>], days: u32, now: f64, complete: bool) -> Vec<Day> {
+    let oldest = runs.last().map_or(now, |r| r.requested);
+    let read = |ago: u32| complete || oldest <= now - f64::from(ago + 1) * 86_400.0;
+    let mut buckets: Vec<(Day, Vec<f64>, Vec<f64>)> =
+        (0..days).map(|ago| (Day { ago, read: read(ago), ..Day::default() }, Vec::new(), Vec::new())).collect();
     for run in runs {
         let age = now - run.requested;
         if age < 0.0 {
@@ -156,10 +164,20 @@ mod tests {
             .map(|i| run(now - 100.0 - f64::from(i), if i == 0 { "failed" } else { "passed" }, f64::from(i)))
             .chain([run(now - 86_400.0 - 5.0, "passed", 9.0)])
             .collect();
-        let days = daily(&runs, 3, now);
+        let days = daily(&runs, 3, now, true);
         assert_eq!((days[0].runs, days[0].failed, days[0].enough()), (6, 1, true));
         assert_eq!(days[0].median_run, Some(2.5));
         assert_eq!((days[1].runs, days[1].enough()), (1, false));
         assert_eq!((days[2].runs, days[2].median_run), (0, None), "a day without runs is unknown, not zero");
+    }
+
+    #[test]
+    fn a_day_the_history_read_does_not_cover_is_unknown_not_quiet() {
+        let now = 10.0 * 86_400.0;
+        let runs: Vec<_> = (0..6).map(|i| run(now - 100.0 - f64::from(i), "passed", 1.0)).collect();
+        let days = daily(&runs, 3, now, false);
+        assert!(!days[0].read, "the history read ends inside today: today's count is a floor");
+        assert!(!days[1].read && !days[1].enough(), "yesterday was not read at all");
+        assert!(daily(&runs, 3, now, true)[1].read, "a history read whole covers every day");
     }
 }

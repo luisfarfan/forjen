@@ -32,7 +32,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
             let skill_insights: Vec<_> = r.insights.iter().filter(|i| i.kind.contains("skill")).collect();
             v_flex()
                 .gap_3()
-                .child(crate::views::agents::usage_table("Skills in use", &r.skills, cx))
+                .child(crate::views::agents::usage_table("Skills in use", &r.skills, true, cx))
                 .children(skill_insights.into_iter().map(|i| insight_row(i, cx)))
                 .into_any_element()
         }))

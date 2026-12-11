@@ -168,6 +168,8 @@ pub fn stat_in(scope: &str, label: &str, value: impl Into<SharedString>, hint: i
         .gap(px(spacing.xxs))
         .min_w(px(150.))
         .flex_1()
+        // Every figure of a row the same height, whatever its line of context.
+        .self_stretch()
         .child(Text::new(label.to_owned()).role(TextRole::Footnote).tone(Ink::Secondary))
         .child(Text::new(value).role(TextRole::Title2).tone(if tone == Tone::Muted { Ink::Primary } else { tone.ink() }))
         .child(Text::caption(hint))

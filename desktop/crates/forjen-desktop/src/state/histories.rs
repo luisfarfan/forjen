@@ -127,10 +127,12 @@ impl Histories {
         hist.paging = false;
         match result {
             Ok(list) => {
-                hist.complete = list.next.is_none();
                 hist.next = list.next;
                 hist.history.append_page(list.runs);
-                hist.let_go += hist.history.truncate(HELD);
+                let dropped = hist.history.truncate(HELD);
+                hist.let_go += dropped;
+                // Complete only if nothing older was let go: the oldest runs read are no longer held.
+                hist.complete = hist.next.is_none() && dropped == 0;
                 hist.load.settle(Ok(hist.history.len()), SystemTime::now());
             }
             Err(p) => hist.load.settle(Err(p), SystemTime::now()),

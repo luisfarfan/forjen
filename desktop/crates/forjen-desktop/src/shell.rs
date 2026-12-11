@@ -10,12 +10,12 @@ use gpui_kit::component::{WindowExt as _, h_flex, notification::Notification, v_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{
-    ActivePrism as _, AppShell, Button, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Text, ToHsla as _, Toolbar,
-    ToolbarGroup,
+    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Tabs, Text, ToHsla as _,
+    Toolbar, ToolbarGroup,
 };
 
 use crate::actions::{
-    CloseDetail, Module, Navigate, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
+    Area, CloseDetail, Module, Navigate, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
 };
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
@@ -113,6 +113,16 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.set_module(action.0, cx));
     }
 
+    /// An area opens at the screen last shown in it, else its first.
+    fn open_area(&mut self, action: &OpenArea, _: &mut Window, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            let module = hub.last_in_area.get(&action.0).copied().or_else(|| action.0.modules().next());
+            if let Some(module) = module {
+                hub.set_module(module, cx);
+            }
+        });
+    }
+
     fn open_run(&mut self, action: &OpenRun, _: &mut Window, cx: &mut Context<Self>) {
         let machine = if action.machine == "local" { Some(Machine::Local) } else { Machine::remote(&action.machine) };
         let Some(machine) = machine else { return };
@@ -166,18 +176,14 @@ impl Shell {
     }
 
     fn sidebar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let item = |module: Module| {
-            let item = SidebarItem::new(SharedString::from(format!("nav-{module:?}")), module.title(), module.icon())
-                .selected(hub.module == module)
-                .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(module)), cx));
-            // A screen the installed FORJEN cannot feed says from which version it can.
-            match module.needs() {
-                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => item.badge(since),
-                _ => item,
-            }
+        let current = hub.module.area();
+        let item = |area: Area| {
+            SidebarItem::new(SharedString::from(format!("nav-{area:?}")), area.title(), area.icon())
+                .selected(current == area)
+                .on_click(move |_, window, cx| window.dispatch_action(Box::new(OpenArea(area)), cx))
         };
-        let sections = ["Operate", "Understand", "Improve", "Organization"]
-            .map(|group| SidebarSection::new(group).items(Module::ALL.iter().filter(|m| m.group() == group).map(|m| item(*m))));
+        let pillars = SidebarSection::new("Pillars")
+            .items([Area::Foundation, Area::Assurance, Area::Flow, Area::Efficiency, Area::Evolution].into_iter().map(item));
         let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
         let (c, t) = (prism.colors(), prism.tokens());
@@ -193,19 +199,57 @@ impl Shell {
             .font_weight(FontWeight::BOLD)
             .child("F");
         let machines = machine_statuses(hub, cx);
-        let mut bar = Sidebar::new("forjen-sidebar")
+        Sidebar::new("forjen-sidebar")
             .width(SIDEBAR_WIDTH)
-            .header(ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())))
+            .header(
+                v_flex()
+                    .gap(px(t.spacing.sm))
+                    .child(
+                        ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
+                    )
+                    .child(self.organizations(hub, cx)),
+            )
             .footer(
                 v_flex()
                     .gap(px(t.spacing.xs))
                     .child(ui::section("Machines", cx))
                     .child(h_flex().flex_wrap().gap(px(t.spacing.xxs)).children(machines)),
-            );
-        for section in sections {
-            bar = bar.section(section);
-        }
-        bar.section(SidebarSection::new("System").item(item(Module::Settings)))
+            )
+            .section(SidebarSection::new("").item(item(Area::Overview)))
+            .section(pillars)
+            .section(SidebarSection::new("System").item(item(Area::Settings)))
+    }
+
+    /// The organization every screen of an organization reads for, always in view and changed here.
+    fn organizations(&self, hub: &Hub, cx: &App) -> Div {
+        let chosen = hub.org.name();
+        let list = &hub.settings.organizations;
+        let body = if list.is_empty() {
+            div()
+                .id("org-none")
+                .cursor_pointer()
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Settings)), cx))
+                .child(ui::caption("None named: add one in Settings", cx))
+                .into_any_element()
+        } else {
+            let hub = self.hub.clone();
+            // This machine, no organization: its own projects, on every screen.
+            let machine = Chip::new("org-this-machine", "This machine")
+                .selected(chosen.is_none())
+                .on_click(move |_, _, cx| hub.update(cx, crate::state::org::choose_machine));
+            h_flex()
+                .flex_wrap()
+                .gap(px(cx.prism().tokens().spacing.xxs))
+                .children(list.iter().map(|o| {
+                    let (name, hub) = (o.name.clone(), self.hub.clone());
+                    Chip::new(SharedString::from(format!("org-{}", o.name)), o.name.clone())
+                        .selected(chosen.as_deref() == Some(o.name.as_str()))
+                        .on_click(move |_, _, cx| hub.update(cx, |hub, cx| crate::state::org::choose(hub, &name, cx)))
+                }))
+                .child(machine)
+                .into_any_element()
+        };
+        v_flex().gap(px(cx.prism().tokens().spacing.xxs)).child(ui::section("Organization", cx)).child(body)
     }
 
     fn toolbar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
@@ -221,7 +265,14 @@ impl Shell {
                 IconButton::new("toggle-sidebar", IconName::PanelLeft, "Show or hide the sidebar")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             ))
-            .title(Text::headline(hub.module.title()).truncate())
+            .title(
+                h_flex()
+                    .gap(px(cx.prism().tokens().spacing.md))
+                    .items_center()
+                    .min_w_0()
+                    .child(Text::headline(hub.module.area().title()).truncate())
+                    .child(self.tabs(hub)),
+            )
             .trailing(
                 Button::new("search", "Search")
                     .ghost()
@@ -246,6 +297,31 @@ impl Shell {
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
                     )),
             )
+    }
+
+    /// The screens of the area in view, as tabs. A screen the installed FORJEN cannot feed says from which
+    /// version it can.
+    fn tabs(&self, hub: &Hub) -> AnyElement {
+        let area = hub.module.area();
+        let screens: Vec<Module> = area.modules().collect();
+        if screens.len() < 2 {
+            return div().into_any_element();
+        }
+        let selected = screens.iter().position(|m| *m == hub.module).unwrap_or(0);
+        let mut tabs = Tabs::new(SharedString::from(format!("tabs-{area:?}"))).selected(selected);
+        for m in &screens {
+            let since = match m.needs() {
+                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => Some(SharedString::from(format!("{since}+"))),
+                _ => None,
+            };
+            tabs = tabs.tab_with(m.title(), None, since);
+        }
+        tabs.on_select(move |i, window, cx| {
+            if let Some(m) = screens.get(i).copied() {
+                window.dispatch_action(Box::new(Navigate(m)), cx);
+            }
+        })
+        .into_any_element()
     }
 
     fn status_bar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
@@ -280,7 +356,10 @@ impl Shell {
             Module::Governance => views::lab::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
-            Module::Flow | Module::Delivery | Module::Pipelines | Module::Organization => self.engineering(hub, cx),
+            Module::Certification => views::certification::render(&self.hub, hub, cx).into_any_element(),
+            Module::Flow | Module::Delivery | Module::Pipelines | Module::Organization | Module::Bottlenecks | Module::Experiments => {
+                self.engineering(hub, cx)
+            }
             Module::Settings => self.settings.clone().into_any_element(),
         }
     }
@@ -318,6 +397,7 @@ impl Render for Shell {
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::navigate))
+            .on_action(cx.listener(Self::open_area))
             .on_action(cx.listener(Self::open_run))
             .on_action(cx.listener(Self::open_project))
             .on_action(cx.listener(Self::open_pack))

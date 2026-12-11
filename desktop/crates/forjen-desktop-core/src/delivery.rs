@@ -50,6 +50,42 @@ pub fn chain(c: &ChangeTrace) -> Chain<'_> {
     Chain { known, total: c.links.len(), gap: c.links.iter().find(|l| l.state != "known") }
 }
 
+/// One step of the process across the changes traced: in how many it is known, and the first reason
+/// given where it is not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub step: String,
+    pub known: usize,
+    pub traced: usize,
+    pub why_not: Option<String>,
+}
+
+/// The process as the changes' records show it, step by step in FORJEN's order (plan → task → agent →
+/// worktree → commit → integration → CI → release → production): counts of what the records join, never
+/// a judgement of the process.
+pub fn steps(report: &FlowReport) -> Vec<Step> {
+    let mut list: Vec<Step> = Vec::new();
+    for change in &report.changes {
+        for link in &change.links {
+            let at = match list.iter().position(|s| s.step == link.step) {
+                Some(at) => at,
+                None => {
+                    list.push(Step { step: link.step.clone(), known: 0, traced: 0, why_not: None });
+                    list.len() - 1
+                }
+            };
+            let step = &mut list[at];
+            step.traced += 1;
+            if link.state == "known" {
+                step.known += 1;
+            } else if step.why_not.is_none() {
+                step.why_not = Some(link.detail.clone());
+            }
+        }
+    }
+    list
+}
+
 /// The changes that spent most on gates first.
 pub fn changes_by_cost(report: &FlowReport) -> Vec<&ChangeTrace> {
     let mut list: Vec<&ChangeTrace> = report.changes.iter().collect();
@@ -102,6 +138,15 @@ pub fn step_kinds(repo: &RepoPipelines) -> Vec<(StepKind, u32)> {
     list
 }
 
+/// Whether any planner's gates were read into the report (`rein-…` records). Without them, the gate
+/// totals are not "none": they were never recorded, and `forjen lab ingest --source rein` records them.
+pub fn planner_recorded(r: &FlowReport) -> bool {
+    r.sources.iter().any(|s| s.source.starts_with("rein") && s.records > 0) || r.verifications.iter().any(|v| v.source.starts_with("rein"))
+}
+
+/// The command that records a planner's gates for the flow.
+pub const INGEST_PLANNER: &str = "forjen lab ingest --source rein";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +155,15 @@ mod tests {
 
     fn verification(source: &str, seconds: f64) -> Verification {
         Verification { repo: "api".into(), source: source.into(), seconds, ..Default::default() }
+    }
+
+    #[test]
+    fn gates_never_read_are_not_recorded_rather_than_zero() {
+        use forjen_contract::flow::SourceCount;
+        let engine_only = FlowReport { sources: vec![SourceCount { source: "engine".into(), records: 20752, duplicates: 0 }], ..Default::default() };
+        assert!(!planner_recorded(&engine_only), "an engine-only report has no planner record: its 0 gates are unknown");
+        let with_rein = FlowReport { sources: vec![SourceCount { source: "rein-local".into(), records: 3, duplicates: 0 }], ..Default::default() };
+        assert!(planner_recorded(&with_rein));
     }
 
     #[test]
@@ -155,6 +209,24 @@ mod tests {
         let chain = chain(&c);
         assert_eq!((chain.known, chain.total), (2, 4));
         assert_eq!(chain.gap.map(|l| l.step.as_str()), Some("integration"));
+    }
+
+    #[test]
+    fn the_process_counts_where_each_step_is_known_across_changes() {
+        let link = |step: &str, state: &str| Link { step: step.into(), state: state.into(), detail: format!("{step} not joined") };
+        let change = |links: Vec<Link>| ChangeTrace { links, ..ChangeTrace::default() };
+        let report = FlowReport {
+            changes: vec![
+                change(vec![link("plan", "known"), link("integration", "unknown")]),
+                change(vec![link("plan", "known"), link("integration", "known")]),
+            ],
+            ..FlowReport::default()
+        };
+        let steps = steps(&report);
+        assert_eq!(steps.iter().map(|s| s.step.as_str()).collect::<Vec<_>>(), ["plan", "integration"], "FORJEN's order kept");
+        assert_eq!((steps[1].known, steps[1].traced), (1, 2));
+        assert_eq!(steps[1].why_not.as_deref(), Some("integration not joined"), "the reason is FORJEN's");
+        assert!(super::steps(&FlowReport::default()).is_empty(), "no change traced: no process drawn, nothing assumed");
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &Path, id: &'static st
                 .child(ui::mono_muted(path.display().to_string(), cx)),
         )
         .child(div().flex_1())
+        .child(crate::views::quality::other_repository(entity, if id == "d-read" { "d-other" } else { "p-other" }))
         .child(
             Button::new(id, "Read again")
                 .small()

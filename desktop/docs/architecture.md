@@ -7,7 +7,7 @@ forjen-desktop (PRISM UI, GPUI Kit)   forjen-desktop-core (no GUI)            fo
                                         projections: overview, projects,
                                         ops (plans, risk, guard), audit,
                                         cadence, history, perf, governance,
-                                        onboarding, delivery
+                                        onboarding, delivery, certify, brief
 ```
 
 **One port.** `gateway::Gateway` is the only way to FORJEN: `Cli` runs the binary (timeouts, output
@@ -49,7 +49,8 @@ was chosen since, so one organization's documents are never shown for another. A
 than the one shown is dropped. Reads run on the background executor; only their results touch the state.
 
 **Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: Verification Flow, Delivery and
-Pipelines need 0.6.0's documents and say so on an older binary. `schema --features` names the features a
+Pipelines need 0.6.0's documents and say so on an older binary; Certification needs `certification` and
+Harness's tools `tools-report` (both listed by `forjen schema` when offered, verified against 0.11.1). `schema --features` names the features a
 binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-propose-expect`), and each
 is used only where offered. A remote may run another FORJEN than this machine; its answers say so (no
 `next`, no `seq`), and log positions are used there when its records carry them.
@@ -65,6 +66,13 @@ PRISM's `AppShell` (glass `Sidebar`, `Toolbar` with a glass group, `StatusBar`);
 vocabulary on PRISM components and tokens. Nothing in the views names a colour (CI checks it); spacing,
 type and radii come from PRISM's tokens, while a few layout widths (the run detail, a column of labels)
 are still fixed in points.
+
+**Navigation.** `Module` is a screen and the unit of `Navigate`; `Area` (Overview, Foundation, Assurance,
+Engineering Flow, Efficiency, Evolution, Settings) is derived from it (`Module::area`), never stored
+apart, so every operation, confirmation and test addresses a screen as before. The hub remembers the
+screen last shown in each area. The organization chosen (`OrgState`) is shown in the sidebar on every
+screen; Harness, Bottlenecks, Experiments, Certification, the Overview and a fleet derived from the
+harness's `fleet.toml` all follow it, and each forgets what it read for another.
 
 **Views** are functions of the hub plus small entities for input state (search, settings fields).
 The run table is GPUI Kit's virtualized `DataTable` and rebuilds rows only when the history's revision

@@ -20,8 +20,15 @@ pub enum Level {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Machine(String),
-    Run { machine: String, id: String },
+    Run {
+        machine: String,
+        id: String,
+    },
     Executions,
+    /// The organization's harness (Foundation).
+    Harness,
+    /// Certification (Assurance).
+    Certification,
 }
 
 #[derive(Clone, Debug, PartialEq)]

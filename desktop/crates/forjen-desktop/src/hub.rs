@@ -45,10 +45,14 @@ pub struct Hub {
     pub lab: Lab,
     /// The organization chosen and what was read for it, apart from every other organization's.
     pub org: OrgState,
+    /// Whether HEAD's tree of each repository in view is certified (Assurance → Certification).
+    pub certification: crate::state::certify::Certification,
     pub doctor: Source<DoctorReport>,
     /// What this machine's engine holds for another engine on it to count.
     pub reservations: Source<Reservations>,
     pub module: Module,
+    /// The screen last shown in each area: an area opens where it was left.
+    pub last_in_area: HashMap<crate::actions::Area, Module>,
     pub window_active: bool,
     pub selected_machine: Machine,
     pub selected_project: Option<PathBuf>,
@@ -63,8 +67,8 @@ pub struct Hub {
     pending_reload: bool,
     /// A change touched the lab's documents: the screen in view reads them again.
     stale_lab: bool,
-    /// The organization's screen was open while FORJEN's capabilities were still unknown: it reads what it
-    /// shows once they arrive.
+    /// The screen in view was opened while FORJEN's capabilities were still unknown: it reads what it shows
+    /// once they arrive.
     stale_org: bool,
     /// Projects discovered, kept until a history or the list added by hand changes.
     projects_memo: std::cell::RefCell<Option<ProjectsMemo>>,
@@ -95,9 +99,11 @@ impl Hub {
             repos: Repos::default(),
             lab: Lab::default(),
             org: OrgState::default(),
+            certification: Default::default(),
             doctor: Source::default(),
             reservations: Source::default(),
             module: Module::Overview,
+            last_in_area: HashMap::new(),
             window_active: true,
             selected_machine: Machine::Local,
             selected_project: None,
@@ -118,6 +124,7 @@ impl Hub {
         };
         let orgs = hub.settings.organizations.clone();
         hub.org.reconcile(&orgs);
+        crate::state::lab::follow_manifest(&mut hub);
         hub.connect(cx);
         hub
     }
@@ -133,7 +140,8 @@ impl Hub {
             |c, k| c.capabilities(k),
             |hub, r| {
                 hub.caps.settle(r, SystemTime::now());
-                hub.stale_org = hub.module == Module::Organization;
+                // What the screen in view could not ask before FORJEN said what it offers, it asks now.
+                hub.stale_org = true;
                 // Pages and log positions depend on what this FORJEN offers: the local history is read again
                 // with them once known.
                 let cursors = hub.caps.value().is_some_and(|c| c.cursors());
@@ -176,7 +184,11 @@ impl Hub {
             self.refresh_lab(LabDoc::Opportunities, cx);
         }
         if std::mem::take(&mut self.stale_org) {
-            crate::state::org::refresh(self, false, cx);
+            self.refresh_visible(cx);
+        }
+        if self.certification.want && !self.org.docs.status.is_loading() {
+            self.certification.want = false;
+            crate::state::certify::refresh(self, false, cx);
         }
         if std::mem::take(&mut self.stale_lab) {
             self.refresh_visible(cx);
@@ -206,8 +218,9 @@ impl Hub {
             }
             Module::Machines => self.refresh_reservations(cx),
             Module::Delivery | Module::Pipelines => refresh_repo_doc(self, true, cx),
-            Module::Organization => crate::state::org::refresh(self, true, cx),
-            Module::Overview => {}
+            Module::Organization | Module::Bottlenecks | Module::Experiments => crate::state::org::refresh(self, true, cx),
+            Module::Certification => crate::state::certify::refresh(self, true, cx),
+            Module::Overview => crate::state::org::overview(self, true, cx),
         }
     }
 
@@ -280,8 +293,9 @@ impl Hub {
         let scope = crate::state::lab::Scope {
             caps: self.caps.value().cloned(),
             days: self.settings.lab_days,
-            manifest: self.settings.fleet_manifest.clone(),
+            manifest: crate::state::lab::fleet_scope(self),
             pack: self.lab.opportunity_pack(),
+            org: self.org.org(),
         };
         self.lab.refresh(doc, scope, &mut self.reader, cx);
         if doc == LabDoc::Fleet
@@ -363,7 +377,12 @@ impl Hub {
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_problem = self.settings.save(&self.dir).err();
         let orgs = self.settings.organizations.clone();
-        self.org.reconcile(&orgs);
+        if self.org.reconcile(&orgs) {
+            crate::state::certify::forget(self);
+            self.lab.forget_org_reads();
+            self.selected_project = None;
+        }
+        crate::state::lab::follow_manifest(self);
         self.connect(cx);
     }
 
@@ -372,6 +391,10 @@ impl Hub {
             return;
         }
         self.module = module;
+        self.last_in_area.insert(module.area(), module);
+        if let Some(view) = org_view(module) {
+            self.org.view = view;
+        }
         self.refresh_visible(cx);
         self.schedule(cx);
         // What the new screen shows live and is already due is read now, not at the next tick.
@@ -380,16 +403,26 @@ impl Hub {
     }
 
     /// What a screen needs the first time it is shown.
-    fn refresh_visible(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_visible(&mut self, cx: &mut Context<Self>) {
         match self.module {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
-            Module::Overview | Module::Projects | Module::Quality => return self.ensure_history(&Machine::Local, false, cx),
-            Module::Delivery | Module::Pipelines => {
+            Module::Overview => {
                 self.ensure_history(&Machine::Local, false, cx);
+                return crate::state::org::overview(self, false, cx);
+            }
+            Module::Projects | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),
+            Module::Delivery | Module::Pipelines => {
+                crate::state::org::refresh_repository_screen(self, self.module, cx);
                 return refresh_repo_doc(self, false, cx);
             }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
-            Module::Organization => return crate::state::org::refresh(self, false, cx),
+            Module::Organization | Module::Bottlenecks | Module::Experiments => {
+                if self.module == Module::Organization {
+                    crate::state::lab::ensure_harness_fleet(self, cx);
+                }
+                return crate::state::org::refresh(self, false, cx);
+            }
+            Module::Certification => return crate::state::certify::refresh(self, false, cx),
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
             Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),
             _ => {}
@@ -472,6 +505,17 @@ pub fn docs_of(module: Module) -> Vec<LabDoc> {
         Module::Governance => vec![LabDoc::Fleet, LabDoc::Packs],
         Module::Flow => vec![LabDoc::Flow],
         _ => vec![],
+    }
+}
+
+/// The organization's view a screen shows, for the screens of the organization.
+pub fn org_view(module: Module) -> Option<forjen_desktop_core::org::OrgView> {
+    use forjen_desktop_core::org::OrgView;
+    match module {
+        Module::Organization => Some(OrgView::Harness),
+        Module::Bottlenecks => Some(OrgView::Bottlenecks),
+        Module::Experiments => Some(OrgView::Experiments),
+        _ => None,
     }
 }
 

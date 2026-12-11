@@ -351,6 +351,11 @@ pub enum Request {
     HarnessCheckouts {
         root: PathBuf,
     },
+    /// The tools a harness requires (`[tools.<name>]`), each on `PATH` and against its requirement
+    /// (`tools-report`). Checked, never installed; offline.
+    ToolsCheck {
+        root: PathBuf,
+    },
     /// Where verification time went, ranked by FORJEN (`bottleneck-report`), with the experiments of a
     /// directory that answer each when one is given.
     LabBottlenecks {
@@ -421,6 +426,7 @@ impl Request {
             | Request::HarnessInventory { .. }
             | Request::HarnessInventoryTasks { .. }
             | Request::HarnessCheckouts { .. }
+            | Request::ToolsCheck { .. }
             | Request::LabBottlenecks { .. }
             | Request::LabExperiments { .. }
             | Request::InOrg { .. } => self.org_argv(),
@@ -530,6 +536,7 @@ impl Request {
         Ok(match self {
             Request::HarnessStatus { root } => harness_args(root, "status")?,
             Request::HarnessPlan { root } => harness_args(root, "plan")?,
+            Request::ToolsCheck { root } => [repo_args(root)?, words(&["tools", "check", "--json"])].concat(),
             Request::HarnessDiscover { root } => [words(&["harness", "discover"]), vec![absolute(root)?], words(&["--json"])].concat(),
             Request::HarnessInventory { root } => [words(&["harness", "inventory"]), vec![absolute(root)?], words(&["--json"])].concat(),
             Request::HarnessInventoryTasks { root } => {
@@ -836,6 +843,9 @@ mod tests {
         assert!(Request::HarnessInventory { root: "--json".into() }.argv().is_err());
         let tasks = Request::HarnessInventoryTasks { root: "/w".into() };
         assert_eq!(tasks.argv().unwrap(), ["harness", "inventory", "/w", "--tasks", "--json"]);
+        let tools = Request::ToolsCheck { root: "/h".into() };
+        assert_eq!(tools.argv().unwrap(), ["-C", "/h", "tools", "check", "--json"]);
+        assert!(!tools.writes() && Request::ToolsCheck { root: "h".into() }.argv().is_err(), "offline, read-only, absolute roots only");
         let checkouts = Request::HarnessCheckouts { root: "/w".into() };
         assert_eq!(checkouts.argv().unwrap(), ["harness", "checkouts", "/w", "--json"]);
         assert!(!tasks.writes() && !checkouts.writes() && Request::HarnessCheckouts { root: "w".into() }.argv().is_err());

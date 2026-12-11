@@ -257,7 +257,12 @@ impl<G: Gateway> Client<G> {
 
     /// The improvement lab, the packs and the fleet: the documents of FORJEN 0.4.
     pub fn lab(&self) -> Lab<'_, G> {
-        Lab { client: self }
+        Lab { client: self, org: None }
+    }
+
+    /// The lab, its organization-wide reads made as `org` when one is chosen.
+    pub fn lab_as<'a>(&'a self, org: Option<&'a Org>) -> Lab<'a, G> {
+        Lab { client: self, org }
     }
 
     /// What one organization's harness and lab say: every request made with `FORJEN_ORG` set to it.
@@ -340,6 +345,22 @@ impl<G: Gateway> Client<G> {
 
     pub fn approval(&self, repo: &Path, cancel: &CancelToken) -> Result<ApprovalState, Problem> {
         self.get(Request::TrustState { repo: repo.into() }, &[0, 1], "approval", cancel)
+    }
+
+    /// Whether HEAD's exact tree has a full passing verification on record: 0 with the record, 1 with
+    /// `null` (none on record), 126 when FORJEN could not judge the repository.
+    pub fn certified(&self, caps: &Capabilities, repo: &Path, cancel: &CancelToken) -> Result<crate::certify::Certified, Problem> {
+        use crate::certify::Certified;
+        caps.require("certification")?;
+        let answer = self.gateway.ask(&Request::Certified { repo: repo.into() }, cancel)?;
+        match answer.code {
+            Some(0) => {
+                doc::read(&answer.stdout, "certification").map(|c| Certified::Proven(Box::new(c))).map_err(|e| Problem::Unreadable(e.to_string()))
+            }
+            Some(1) if String::from_utf8_lossy(&answer.stdout).trim() == "null" => Ok(Certified::NotOnRecord),
+            Some(126) => Ok(Certified::NotJudged(answer.message())),
+            code => Err(Problem::Refused { code, message: answer.message() }),
+        }
     }
 
     /// What `forjen init` would write here in `mode`: its plan, as it prints it for a person.
@@ -442,9 +463,20 @@ impl<G: Gateway> Client<G> {
 /// The improvement lab, the packs of the machine and the fleet, read through a [`Client`].
 pub struct Lab<'a, G: Gateway> {
     client: &'a Client<G>,
+    /// The organization the lab's organization-wide reads are made as (`lab analyze`, `lab opportunities`,
+    /// `lab flow` answer for the organization `FORJEN_ORG` names, all of them without it).
+    org: Option<&'a Org>,
 }
 
 impl<G: Gateway> Lab<'_, G> {
+    /// `request` as the organization chosen, when one is.
+    fn scoped(&self, request: Request) -> Request {
+        match self.org {
+            Some(org) => Request::InOrg { org: org.clone(), request: Box::new(request) },
+            None => request,
+        }
+    }
+
     pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
         caps.require("pack-catalog")?;
         self.client.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
@@ -458,7 +490,7 @@ impl<G: Gateway> Lab<'_, G> {
     pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
         caps.require("lab-opportunities")?;
         let raw: serde_json::Value =
-            self.client.get(Request::LabOpportunities { since_days, pack: pack.to_owned() }, &[0], "lab-opportunities", cancel)?;
+            self.client.get(self.scoped(Request::LabOpportunities { since_days, pack: pack.to_owned() }), &[0], "lab-opportunities", cancel)?;
         let mut found: Opportunities = serde_json::from_value(raw.clone()).map_err(|e| Problem::Unreadable(format!("lab-opportunities: {e}")))?;
         let printed = raw.get("opportunities").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
         for (o, p) in found.opportunities.iter_mut().zip(printed) {
@@ -494,7 +526,7 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
         caps.require("lab-report")?;
-        self.client.get(Request::LabAnalyze { since_days }, &[0], "lab-report", cancel)
+        self.client.get(self.scoped(Request::LabAnalyze { since_days }), &[0], "lab-report", cancel)
     }
 
     pub fn perf_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<PerfReport, Problem> {
@@ -515,13 +547,14 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
         caps.require("fleet-report")?;
-        self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1], "fleet-report", cancel)
+        // 126: a repository could not be read, said in the report beside the others.
+        self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1, 126], "fleet-report", cancel)
     }
 
     /// How verification is spent on this machine, from a plan to an integrated change (0.6.0).
     pub fn flow(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<FlowReport, Problem> {
         caps.require("flow-report")?;
-        self.client.get(Request::LabFlow { since_days }, &[0], "flow-report", cancel)
+        self.client.get(self.scoped(Request::LabFlow { since_days }), &[0], "flow-report", cancel)
     }
 
     /// Delivery measured from a repository's history: a measure without evidence is absent, with why.
@@ -557,6 +590,20 @@ impl<G: Gateway> Organization<'_, G> {
             return Err(Problem::Refused { code: answer.code, message: answer.message() });
         }
         read_doc(&answer, codes, name)
+    }
+
+    /// The tools the harness requires and where each stands: 0 all met, 1 one missing or behind, both
+    /// with the report. Offline; installs nothing.
+    pub fn tools(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<forjen_contract::lifecycle::ToolsReport, Problem> {
+        caps.require("tools-report")?;
+        self.get(Request::ToolsCheck { root: root.into() }, &[0, 1], "tools-report", "tools check", cancel)
+    }
+
+    /// Where each repository of the fleet the harness declares stands, read as this organization (its
+    /// repositories' profiles name it): 0 all current, 1 one drifts, 126 one could not be read.
+    pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
+        caps.require("fleet-report")?;
+        self.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1, 126], "fleet-report", "fleet status", cancel)
     }
 
     /// Where the harness's repositories stand and the conflicts waiting for a decision. Writes nothing.
@@ -715,5 +762,45 @@ mod tests {
         let spec = cli.spec(&for_acme).unwrap();
         assert_eq!(spec.env, [("FORJEN_ISOLATED_ENGINE".to_owned(), "/q".to_owned()), ("FORJEN_ORG".to_owned(), "acme".to_owned())]);
         assert_eq!(cli.spec(&Request::HarnessStatus { root }).unwrap().env, cli.env, "the next request carries none");
+    }
+
+    #[test]
+    fn an_organization_s_fleet_is_read_as_it_and_a_repository_it_cannot_read_is_in_the_report() {
+        let caps = Capabilities { version: "0.11.1".into(), schemas: vec!["fleet-report".into()], features: vec![] };
+        let doc = r#"{"schema":1,"forjen":"0.11.1","repos":[{"path":"../a","name":"a","state":"unable","packs":[],"changes":[],"kept":[],"problems":["not a git repository"]}]}"#;
+        let acme = Org::new("acme").unwrap();
+        let status = Request::FleetStatus { manifest: "/h/fleet.toml".into() };
+        let asked = recorded_as(&Request::InOrg { org: acme.clone(), request: Box::new(status) }).unwrap();
+        let client = Client::new(Recording::default().answer(&asked, 126, doc));
+        let fleet = client.org(&acme).fleet(&caps, Path::new("/h/fleet.toml"), &CancelToken::new()).expect("exit 126 carries the report");
+        assert_eq!(fleet.repos.len(), 1, "the repository it could not read is said, not the whole fleet refused");
+    }
+
+    #[test]
+    fn the_lab_s_organization_wide_reads_are_made_as_the_organization_chosen() {
+        let acme = Org::new("acme").unwrap();
+        let lab = Client::new(Recording::default());
+        let scoped = lab.lab_as(Some(&acme)).scoped(Request::LabFlow { since_days: 30 });
+        assert_eq!(scoped, Request::InOrg { org: acme, request: Box::new(Request::LabFlow { since_days: 30 }) });
+        assert_eq!(lab.lab_as(None).scoped(Request::LabFlow { since_days: 30 }), Request::LabFlow { since_days: 30 }, "this machine: as before");
+    }
+
+    #[test]
+    fn certified_keeps_pass_absence_and_blocked_apart() {
+        use crate::certify::Certified;
+        let caps = Capabilities { version: "0.11.1".into(), schemas: vec!["certification".into()], features: vec![] };
+        let doc = r#"{"schema":1,"tree":"t","commit":"c","base":"b","checks":[],"forjen":"0.11.1","certified_at":"2026-12-11T01:35:44Z"}"#;
+        let rec = Recording::default().answer("-C /r/a certified --json", 0, doc).answer("-C /r/b certified --json", 1, "null\n").refuse(
+            "-C /r/c certified --json",
+            126,
+            "forjen: not a git repository",
+        );
+        let client = Client::new(rec);
+        let k = CancelToken::default();
+        assert!(matches!(client.certified(&caps, Path::new("/r/a"), &k), Ok(Certified::Proven(_))));
+        assert_eq!(client.certified(&caps, Path::new("/r/b"), &k), Ok(Certified::NotOnRecord));
+        assert_eq!(client.certified(&caps, Path::new("/r/c"), &k), Ok(Certified::NotJudged("forjen: not a git repository".into())));
+        let old = Capabilities { schemas: vec![], ..caps };
+        assert!(matches!(client.certified(&old, Path::new("/r/a"), &k), Err(Problem::Unsupported { .. })));
     }
 }

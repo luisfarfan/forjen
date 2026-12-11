@@ -158,7 +158,7 @@ impl Render for SettingsView {
                         &self.remotes,
                         cx,
                     ))
-                    .child(field("Fleet manifest", "For Governance: `forjen fleet status --manifest FILE` (FORJEN 0.4.0).", &self.manifest, cx))
+                    .child(field("Fleet manifest", "For Packs & fleet: `forjen fleet status --manifest FILE`. Empty: the fleet.toml of the chosen organization's harness, read as the organization.", &self.manifest, cx))
                     .child(field(
                         "Governance repository",
                         "Whose approvals and rule changes Governance shows; empty means the project chosen.",

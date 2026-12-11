@@ -55,6 +55,8 @@ pub enum OrgDoc {
     InventoryTasks,
     Bottlenecks,
     Experiments,
+    /// `tools check` in the harness root: milliseconds, read with the status.
+    Tools,
 }
 
 /// What was read for the organization chosen.
@@ -68,6 +70,8 @@ pub struct OrgDocs {
     pub inventory_tasks: Source<InventoryTasks>,
     pub bottlenecks: Source<BottleneckReport>,
     pub experiments: Source<ExperimentList>,
+    /// `tools check` in the harness root: the tools the harness requires.
+    pub tools: Source<forjen_contract::lifecycle::ToolsReport>,
 }
 
 impl OrgDocs {
@@ -81,6 +85,7 @@ impl OrgDocs {
             OrgDoc::InventoryTasks => matches!(self.inventory_tasks, Source::Idle),
             OrgDoc::Bottlenecks => matches!(self.bottlenecks, Source::Idle),
             OrgDoc::Experiments => matches!(self.experiments, Source::Idle),
+            OrgDoc::Tools => matches!(self.tools, Source::Idle),
         }
     }
 }
@@ -101,12 +106,15 @@ pub struct OrgState {
     /// The workspace discovered last, chosen by the person.
     pub workspace: Option<PathBuf>,
     generation: u64,
+    /// The person chose this machine (no organization): kept when the settings change.
+    this_machine: bool,
 }
 
 impl OrgState {
     /// Chooses `entry`. Another organization, or the same one with another harness root or experiments
     /// folder, forgets everything read; true when it did.
     pub fn select(&mut self, entry: Option<OrgEntry>) -> bool {
+        self.this_machine = false;
         if self.selected == entry {
             return false;
         }
@@ -127,15 +135,31 @@ impl OrgState {
         true
     }
 
+    /// Chooses this machine, no organization: what was read for one is forgotten, and the choice stays
+    /// when the settings change. True when it changed what is shown.
+    pub fn choose_machine(&mut self) -> bool {
+        let changed = self.select(None);
+        self.this_machine = true;
+        changed
+    }
+
     /// After the settings changed: the organization chosen stays if it is still listed (as it is listed
     /// now), else the first one is chosen.
     pub fn reconcile(&mut self, list: &[OrgEntry]) -> bool {
+        if self.this_machine {
+            return false;
+        }
         let kept = self.selected.as_ref().and_then(|s| list.iter().find(|o| o.name == s.name));
         let next = kept.or_else(|| list.iter().find(|o| o.org().is_some())).cloned();
         self.select(next)
     }
 
     /// The organization chosen, when its name is one FORJEN accepts.
+    /// The name of the organization chosen, if any.
+    pub fn name(&self) -> Option<String> {
+        self.selected.as_ref().map(|o| o.name.clone())
+    }
+
     pub fn org(&self) -> Option<Org> {
         self.selected.as_ref().and_then(OrgEntry::org)
     }
@@ -174,12 +198,14 @@ impl OrgState {
     /// shows that was read. The costly documents (plan, discovery) are read only once asked for.
     pub fn to_read(&self, view: OrgView, again: bool) -> Vec<OrgDoc> {
         let (opening, asked): (&[OrgDoc], &[OrgDoc]) = match view {
-            OrgView::Harness => (&[OrgDoc::Status], &[OrgDoc::Plan, OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks]),
+            OrgView::Harness => {
+                (&[OrgDoc::Status, OrgDoc::Tools], &[OrgDoc::Plan, OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks])
+            }
             OrgView::Bottlenecks => (&[OrgDoc::Bottlenecks], &[]),
             OrgView::Experiments => (&[OrgDoc::Experiments], &[]),
         };
         let possible = |d: &&OrgDoc| match d {
-            OrgDoc::Status | OrgDoc::Plan => self.harness_root().is_some(),
+            OrgDoc::Status | OrgDoc::Plan | OrgDoc::Tools => self.harness_root().is_some(),
             OrgDoc::Experiments => self.experiments_dir().is_some(),
             OrgDoc::Discovery | OrgDoc::Checkouts | OrgDoc::Inventory | OrgDoc::InventoryTasks => self.workspace.is_some(),
             OrgDoc::Bottlenecks => true,
@@ -327,6 +353,18 @@ mod tests {
     }
 
     #[test]
+    fn this_machine_chosen_stays_chosen_when_the_settings_change() {
+        let mut state = OrgState::default();
+        state.reconcile(&[entry("acme", Some("/a"))]);
+        let acme = state.ticket().unwrap();
+        assert!(state.choose_machine(), "the organization's reads are forgotten");
+        assert!(state.org().is_none() && !state.accepts(&acme));
+        assert!(!state.reconcile(&[entry("acme", Some("/a"))]), "saving the settings does not choose an organization back");
+        assert!(state.select(Some(entry("acme", Some("/a")))));
+        assert!(state.reconcile(&[entry("beta", None)]), "an organization chosen again follows the settings as before");
+    }
+
+    #[test]
     fn choosing_its_experiments_folder_reads_again_only_what_depends_on_it() {
         let mut state = OrgState::default();
         state.reconcile(&[entry("acme", Some("/a"))]);
@@ -345,12 +383,13 @@ mod tests {
     fn a_view_reads_what_it_shows_once_and_the_costly_documents_only_when_asked() {
         let mut state = OrgState::default();
         state.reconcile(&[entry("acme", Some("/a"))]);
-        assert_eq!(state.to_read(OrgView::Harness, false), [OrgDoc::Status]);
+        assert_eq!(state.to_read(OrgView::Harness, false), [OrgDoc::Status, OrgDoc::Tools]);
         state.docs.status.begin();
+        state.docs.tools.begin();
         assert!(state.to_read(OrgView::Harness, false).is_empty(), "not on every visit");
-        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status], "plan and discovery wait to be asked");
+        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Tools], "plan and discovery wait to be asked");
         state.docs.plan.begin();
-        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Plan], "and are read again once they were");
+        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Tools, OrgDoc::Plan], "and are read again once they were");
         assert_eq!(state.to_read(OrgView::Bottlenecks, false), [OrgDoc::Bottlenecks]);
         assert!(state.to_read(OrgView::Experiments, false).is_empty(), "no folder of experiments chosen yet");
         state.select(Some(entry("beta", None)));
@@ -364,7 +403,11 @@ mod tests {
         state.choose_workspace("/w".into());
         state.docs.discovery.begin();
         state.docs.inventory.begin();
-        assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Discovery, OrgDoc::Inventory], "read again once read");
+        assert_eq!(
+            state.to_read(OrgView::Harness, true),
+            [OrgDoc::Status, OrgDoc::Tools, OrgDoc::Discovery, OrgDoc::Inventory],
+            "read again once read"
+        );
         assert!(state.docs.idle(OrgDoc::Checkouts), "what was not asked for is not read");
         state.choose_workspace("/w".into());
         assert!(!state.docs.idle(OrgDoc::Inventory), "the same workspace keeps what was read");
