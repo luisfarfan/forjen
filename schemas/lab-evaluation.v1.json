@@ -148,6 +148,10 @@
       "description": "Digest of the answers to replayed cases it judged (kept beside the proposal); empty without any.",
       "type": "string"
     },
+    "fleet": {
+      "description": "Digest of the repositories of the fleet that receive the pack (name, identity, tags), which the budget\nis counted for; empty when no fleet was found.",
+      "type": "string"
+    },
     "level": {
       "$ref": "#/$defs/EvalLevel",
       "default": "none",

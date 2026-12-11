@@ -10,7 +10,7 @@ pub mod rein;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use forjen_contract::lab::{Availability, CommandKind, ModelUse, Session, SkillRef, Step, Tokens};
+use forjen_contract::lab::{Availability, CommandKind, ModelUse, Placement, Session, SkillRef, Step, Tokens};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -26,6 +26,30 @@ pub struct Context<'a> {
     /// directory (the first) during a session (the third, its id as the agent gives it), when that was
     /// looked at, and how it is known.
     pub available: &'a dyn Fn(&str, &str, &str) -> Option<Available>,
+    /// Where a session belongs once it is read, when the working directory alone may not say (it may be
+    /// gone): the repository, its identity and how that is known. `None` keeps what `repo_of` said.
+    pub place: &'a dyn Fn(&Where) -> Option<Placed>,
+}
+
+/// What a collector saw of where a session worked. Held only while the session is read: the directory
+/// and the branch are never kept, only digests of them.
+pub struct Where<'a> {
+    /// The lab's name for the session (`claude-code:<id>`).
+    pub session: &'a str,
+    pub cwd: &'a str,
+    pub branch: &'a str,
+    /// Unix seconds of its first record.
+    pub started: f64,
+    /// Unix seconds of its last record.
+    pub ended: f64,
+}
+
+/// Where a session belongs, as the lab worked it out.
+pub struct Placed {
+    pub repo: String,
+    pub identity: String,
+    /// `None` when it was read from the working directory as it is.
+    pub placement: Option<Placement>,
 }
 
 /// How far from a session's end what was available may have been looked at and still say what the
@@ -41,6 +65,7 @@ impl Context<'_> {
             repo_of: &|cwd: &str| cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
             max_steps: 4000,
             available: &|_, _, _| None,
+            place: &|_| None,
         }
     }
 }
@@ -102,6 +127,8 @@ pub struct Builder {
     max_steps: usize,
     /// Where the session worked, kept to look up what it had available.
     cwd: String,
+    /// The branch it worked on, kept only to work out where it belongs.
+    branch: String,
 }
 
 impl Builder {
@@ -131,6 +158,7 @@ impl Builder {
             // tells sessions on one branch apart from the rest.
             self.session.branch = digest(branch);
             self.session.task = task_of(branch);
+            branch.clone_into(&mut self.branch);
         }
     }
 
@@ -204,6 +232,13 @@ impl Builder {
             return None;
         }
         self.session.id = format!("{}:{id}", self.session.source);
+        let seen =
+            Where { session: &self.session.id, cwd: &self.cwd, branch: &self.branch, started: self.session.started, ended: self.session.ended };
+        if let Some(placed) = (ctx.place)(&seen) {
+            self.session.repo = placed.repo;
+            self.session.identity = placed.identity;
+            self.session.placement = placed.placement;
+        }
         self.session.models = self.models.into_values().collect();
         // What was recorded when the session started is what it had. A reading taken when it was read is
         // kept only near the session's end: later it says what is there now, not what the session had or

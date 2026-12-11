@@ -1,5 +1,24 @@
 {
   "$defs": {
+    "Place": {
+      "additionalProperties": false,
+      "description": "The organization and repository of a session, recorded as it starts.",
+      "properties": {
+        "identity": {
+          "description": "The repository's identity (`git:<root commit>`), when git could tell.",
+          "type": "string"
+        },
+        "org": {
+          "description": "The organization whose lab recorded it; empty when none was active.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repository's directory name, the same from each of its worktrees; empty outside every repository.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "SkillRef": {
       "additionalProperties": false,
       "description": "A skill an agent could use in a session: its name, the digest of its `SKILL.md` (its version, the\nsame wherever it is copied), the pack it came from when FORJEN wrote it, and whether the repository or\nthe user gave it.",
@@ -43,6 +62,17 @@
         "$ref": "#/$defs/SkillRef"
       },
       "type": "array"
+    },
+    "place": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Place"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the session started, as it was then: it still says where the session belongs once its working\ndirectory is gone (a worktree removed). Absent in records of FORJEN before 0.12.0."
     },
     "schema": {
       "format": "uint32",

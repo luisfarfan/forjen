@@ -4,7 +4,33 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.12.0] - 2026-12-11
+
+Skill evolution on a real organization: `forjen-evolve` and `forjen guide evolve`; ingestion keeps the
+sessions of removed worktrees (`lab ingest --recover`); `lab evaluate` counts the description budget per
+receiving repository. Lab contracts gain optional fields (schema 1).
+
+### Fixed
+
+- `forjen lab ingest` no longer loses the sessions of a worktree removed before it was read. `forjen lab
+  snapshot` records the session's place (organization, repository, `git:<root commit>`) as it starts, and
+  ingestion places a session by that record wherever its directory went; the record names the
+  organization of the repository's profile. Without a record, a session whose directory is gone is placed
+  only by git: its own branch (never `main`, `develop` or another long-lived one) exists in exactly one
+  repository of the organization's fleet, was created there shortly before the session started (not by
+  cloning) and was written while it ran. A session another organization's lab recorded is never placed
+  here. Anything else is left out, counted by reason, and not taken for processed; left out for want of a
+  fleet, it is read again once there is one. `--recover` reads again the transcripts an earlier version
+  took for processed. Sessions record `identity` and `placement`; inventories `place` (additive, schema 1):
+  a binary older than 0.12.0 skips the sessions that carry them, as with earlier additive fields.
+- `forjen lab evaluate` pins the fleet the budget was counted for (`fleet`): an evaluation judged from
+  where another fleet, or none, is found is said to be stale instead of failing as edited. A receiving
+  repository not on the machine, whose tags the fleet does not give, is counted for every skill.
+
+- `forjen lab evaluate`: the **budget** check counts the descriptions each receiving repository of the
+  fleet would carry (the selection `forjen pack lint` makes), not every skill of the pack, so a pack
+  whose repositories are each under `description_chars` no longer fails every proposal. With no fleet it
+  still counts the whole pack and says so.
 
 ### Added
 

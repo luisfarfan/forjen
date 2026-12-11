@@ -89,7 +89,7 @@ fn secrets(all: &BTreeMap<String, String>, out: &mut Vec<LintFinding>) {
 }
 
 /// What the repository would receive, checked against the pack's budgets.
-fn selection(manifest: &PackManifest, files: &[PackFile], receiver: &Receiver, out: &mut Vec<LintFinding>) -> (u64, u64, Vec<String>) {
+pub(crate) fn selection(manifest: &PackManifest, files: &[PackFile], receiver: &Receiver, out: &mut Vec<LintFinding>) -> (u64, u64, Vec<String>) {
     let (mut rules, mut descriptions, mut selected) = (0u64, 0u64, Vec::new());
     for file in files {
         match file.for_receiver(receiver) {

@@ -55,6 +55,22 @@ passed the filter, or kept by an earlier run), and a use that would start a sess
 out and counted (`N use(s) of skills from the log left out: not this organization's`). With none active,
 every use is folded as before.
 
+**Where a session belongs once its directory is gone.** A working tree is often removed (a worktree
+deleted when its task ends) before its transcript is read. The record `forjen lab snapshot` takes as a
+session starts holds, besides what it had, its `place`: the organization, the repository's name and its
+identity (`git:<root commit>`). A session with such a record is placed by it, wherever its directory went
+(`placement: recorded`); a record of another organization's lab never enters this one. Without a record,
+a session whose directory is gone is placed only on git's word: its branch was created, by the reflog,
+in exactly one repository of the fleet of the organization's harness root (the nearest directory above
+the current one whose `harness.toml` names it; its repositories' profiles must name it too), no more than
+14 days before the session started (`placement: reflog`). No branch, a branch in several repositories, a
+branch no repository of the fleet created (deleted, or of another organization), one created outside that
+time, or no harness root found: the session is left out and counted by reason. A path or a name alone
+never places a session. What is left out is not taken for processed: it is read again when its transcript
+changes, and `lab ingest --recover` reads every transcript in the window again, those an earlier version
+took for processed included, without keeping a session twice. Neither the directory nor the branch is
+kept, only their digests.
+
 **One redaction.** Everything the lab keeps or shows from outside passes through the same redaction, the
 engine's: sessions from any source on their way to the disk (transcripts, the skill log, another
 machine's import), the answers kept as an evaluation's evidence, what an extension printed, and every
@@ -297,7 +313,11 @@ said to prove little. Splits (`train`, `val`, `test`) are a case's own or a stab
   proposed (`DIR/candidate/...`), compared case by case: mean, difference, 95% bootstrap interval, sign
   test. Any case that gets worse fails. Without answers, replayed cases cannot be judged: exit `126`;
 - **hidden**: characters a reviewer cannot see; **budget**: the pack's budget of descriptions after the
-  change.
+  change, counted as `forjen pack lint` counts it: what each repository of the fleet that receives the
+  pack would carry (the fleet is the `fleet.toml` of the harness root above the pack's source, or above the working directory for an installed pack; tags come
+  from the fleet entry, or from the repository's profile when the entry gives none). It fails when any
+  receiver would carry more than the budget, naming the heaviest. With no harness or fleet it counts
+  every description of the pack, the upper bound, and says so.
 
 The evaluation pins the candidate's digest, the suites' digest and the evaluator's version. Exit `0`
 pass, `1` fail, `126` unable.

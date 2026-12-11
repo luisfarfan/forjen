@@ -156,6 +156,36 @@ pub struct Inventory {
     /// Unix seconds.
     pub at: f64,
     pub available: Vec<SkillRef>,
+    /// Where the session started, as it was then: it still says where the session belongs once its working
+    /// directory is gone (a worktree removed). Absent in records of FORJEN before 0.12.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+}
+
+/// The organization and repository of a session, recorded as it starts.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    /// The organization whose lab recorded it; empty when none was active.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub org: String,
+    /// The repository's directory name, the same from each of its worktrees; empty outside every repository.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repo: String,
+    /// The repository's identity (`git:<root commit>`), when git could tell.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identity: String,
+}
+
+/// How the lab knows where a session belongs, when not by looking at its working directory as it read it.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Placement {
+    /// Recorded when the session started (`forjen lab snapshot`).
+    Recorded,
+    /// Inferred from git once the working directory was gone: the session's branch was created, by its
+    /// reflog, in exactly one repository of the organization's fleet, shortly before the session started.
+    Reflog,
 }
 
 /// How a session ended, as far as its record shows.
@@ -224,6 +254,12 @@ pub struct Session {
     /// Whether `available` was recorded when the session started or inferred when it was read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub availability: Option<Availability>,
+    /// The repository's identity (`git:<root commit>`), when known: it survives a rename or a move.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identity: String,
+    /// How `repo` is known when its working directory was not there to look at; absent when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
 }
 
 impl Session {
@@ -492,6 +528,10 @@ pub struct Evaluation {
     /// Digest of the answers to replayed cases it judged (kept beside the proposal); empty without any.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub evidence: String,
+    /// Digest of the repositories of the fleet that receive the pack (name, identity, tags), which the budget
+    /// is counted for; empty when no fleet was found.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fleet: String,
     pub checks: Vec<EvalCheck>,
     /// The paired comparison of baseline and candidate over the replayed cases, when there were any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
