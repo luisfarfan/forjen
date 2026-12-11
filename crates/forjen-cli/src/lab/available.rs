@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use forjen_contract::lab::{Availability, Inventory, SkillRef};
+use forjen_contract::lab::{Availability, Inventory, Place, SkillRef};
 use forjen_lab::collect;
 
 /// Where each agent keeps the user's own skills.
@@ -76,6 +76,21 @@ pub fn recorded(session: &str) -> Option<collect::Available> {
     (inventory.session == session).then_some((inventory.available, inventory.at, Availability::Observed))
 }
 
+/// Where a session started, if that was recorded then (FORJEN 0.12.0 and later).
+pub fn recorded_place(session: &str) -> Option<Place> {
+    let inventory: Inventory = super::read_json(&inventory_file(session)).ok()?;
+    (inventory.session == session).then_some(inventory.place?)
+}
+
+/// The organization and repository of a working directory as they are now.
+pub fn place_of(cwd: &str) -> Place {
+    let identity = match top(Path::new(cwd)).map(crate::organization::identity::of) {
+        Some(crate::organization::identity::Identity::Known(id)) => id,
+        _ => String::new(),
+    };
+    Place { org: crate::context::organization().unwrap_or_default().to_string(), repo: super::ingest::repository(cwd), identity }
+}
+
 /// The agent's own name for the session, as a hook is given it.
 fn session_id(payload: &serde_json::Value) -> Option<&str> {
     ["session_id", "sessionId", "thread_id"].iter().find_map(|key| payload.get(*key)?.as_str()).filter(|id| !id.is_empty())
@@ -104,7 +119,8 @@ pub fn record(agent: &str, payload: &serde_json::Value, homes: &Homes) -> Option
         return None;
     }
     let (available, at, _) = skills(&cwd, source, homes)?;
-    super::write_json(&file, &Inventory { schema: forjen_contract::SCHEMA, session, at, available }).ok()?;
+    let place = Some(place_of(&cwd));
+    super::write_json(&file, &Inventory { schema: forjen_contract::SCHEMA, session, at, available, place }).ok()?;
     Some(file)
 }
 

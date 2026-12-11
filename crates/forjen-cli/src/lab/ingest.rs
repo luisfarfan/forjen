@@ -20,6 +20,8 @@ pub struct Args {
     pub codex_dir: PathBuf,
     pub skill_log: Option<PathBuf>,
     pub keep_days: f64,
+    /// Read again every transcript in the window, those taken for processed included.
+    pub recover: bool,
 }
 
 /// Where a file was when it was read: a file that has not changed is not read again.
@@ -100,27 +102,155 @@ struct Tally {
     bytes: u64,
     sessions: usize,
     unreadable: usize,
+    /// Sessions placed by what was recorded as they started, and by git once their directory was gone.
+    recorded: usize,
+    reflog: usize,
+    /// Sessions left out because where they belong could not be told, by reason.
+    unknown: BTreeMap<String, usize>,
+}
+
+/// Whether a session read is this organization's.
+enum Belongs {
+    Yes,
+    /// Another organization's, or none's while one is active.
+    No,
+    /// Its directory is gone and nothing verifiable says where it belonged.
+    Unknown(&'static str),
+}
+
+/// A repository of the active organization's fleet, found from the harness root above the current directory.
+struct Member {
+    git_dir: PathBuf,
+    repo: String,
+    identity: String,
+}
+
+/// How long before a session its branch may have been created and still be the one it worked on.
+const BRANCH_BEFORE: f64 = 14.0 * 86_400.0;
+/// Clocks and hooks run a little apart: a branch created just after the first record still counts.
+const BRANCH_AFTER: f64 = 300.0;
+
+/// The repositories of the fleet of the organization active now, whose profiles name it. Empty without an
+/// organization, a harness root above the current directory naming it, or a fleet.
+fn fleet_members() -> Vec<Member> {
+    let Some(org) = crate::context::organization() else { return Vec::new() };
+    let Ok(cwd) = std::env::current_dir() else { return Vec::new() };
+    let Some(root) = cwd.ancestors().find(|dir| crate::context::harness_manifest(dir).ok().flatten().is_some_and(|m| m.org == org)) else {
+        return Vec::new();
+    };
+    let Some(text) = forjen_static::safe::read_text(root, "fleet.toml", forjen_static::safe::MAX_FILE_BYTES) else { return Vec::new() };
+    let Ok(fleet) = forjen_contract::fleet::Fleet::from_toml(&text) else { return Vec::new() };
+    fleet
+        .repos
+        .iter()
+        .filter_map(|entry| {
+            let dir = root.join(&entry.path).canonicalize().ok()?;
+            let ctx = crate::context::Ctx::locate(&dir).ok()?;
+            if crate::context::profile_org(&ctx).as_deref() != Some(org) {
+                return None;
+            }
+            let identity = match crate::organization::identity::of(&dir) {
+                crate::organization::identity::Identity::Known(id) => id,
+                crate::organization::identity::Identity::Unable(_) => String::new(),
+            };
+            Some(Member { git_dir: dir.join(".git"), repo: name(&dir), identity })
+        })
+        .filter(|m| m.git_dir.is_dir())
+        .collect()
+}
+
+/// When a branch was created in a repository, by the first line of its reflog. None when git keeps no
+/// reflog of it there (never created, deleted, or a name that is not a plain branch).
+fn branch_created(git_dir: &Path, branch: &str) -> Option<f64> {
+    let plain = !branch.is_empty() && branch.split('/').all(|part| !part.is_empty() && part != "." && part != "..") && !branch.contains('\\');
+    if !plain {
+        return None;
+    }
+    let text = forjen_static::safe::read_text(&git_dir.join("logs/refs/heads"), branch, forjen_static::safe::MAX_FILE_BYTES)?;
+    // `<old> <new> <name> <email> <seconds> <zone>\t<message>`
+    let head = text.lines().next()?.split('\t').next()?;
+    let mut fields = head.rsplitn(3, ' ');
+    let _zone = fields.next()?;
+    fields.next()?.parse().ok()
+}
+
+/// Where a session whose directory is gone belonged, by git: its branch created in exactly one member, from
+/// `BRANCH_BEFORE` before the session started to `BRANCH_AFTER` after.
+fn by_reflog<'a>(members: &'a [Member], branch: &str, started: f64) -> Result<&'a Member, &'static str> {
+    if branch.is_empty() || branch == "HEAD" {
+        return Err("no branch recorded");
+    }
+    if members.is_empty() {
+        return Err("no fleet to look in");
+    }
+    let created: Vec<(&Member, f64)> = members.iter().filter_map(|m| Some((m, branch_created(&m.git_dir, branch)?))).collect();
+    if created.is_empty() {
+        return Err("branch not in any repository of the fleet");
+    }
+    let near: Vec<&Member> = created.iter().filter(|(_, at)| (started - BRANCH_BEFORE..=started + BRANCH_AFTER).contains(at)).map(|(m, _)| *m).collect();
+    match near.as_slice() {
+        [one] => Ok(one),
+        [] => Err("branch created outside the session's time"),
+        _ => Err("branch in several repositories"),
+    }
 }
 
 /// With an organization active, a session of another organization's repository, or one that recorded no
-/// repository at all, is not this organization's: left out, and not counted as unreadable. With none
-/// active, a session of a repository whose profile names an organization belongs to that one's lab.
-fn not_this_organizations(session: Option<&Session>, foreign: &std::collections::BTreeSet<String>) -> bool {
-    let none_recorded = |s: &Session| crate::context::organization().is_some() && s.worktree.is_empty();
-    session.is_some_and(|s| none_recorded(s) || foreign.contains(&s.worktree))
+/// repository at all, is not this organization's. With none active, a session of a repository whose profile
+/// names an organization belongs to that one's lab. A session whose directory is gone is placed by what
+/// was recorded as it started, else by git, else it is unknown: never by the name of a path.
+struct Placer {
+    members: std::cell::OnceCell<Vec<Member>>,
+    verdicts: RefCell<BTreeMap<String, Belongs>>,
 }
 
-fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -> Tally {
-    let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
-    // With an organization active, a session of a repository whose profile does not name it is not kept.
-    let foreign: RefCell<std::collections::BTreeSet<String>> = RefCell::default();
-    let repo_of = |cwd: &str| {
-        let named = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
-        if named.as_deref() != crate::context::organization() {
-            foreign.borrow_mut().insert(collect::digest(cwd));
+impl Placer {
+    fn place(&self, seen: &collect::Where) -> Option<collect::Placed> {
+        let active = crate::context::organization().unwrap_or_default();
+        if let Some(place) = super::available::recorded_place(seen.session) {
+            let belongs = if place.org == active { Belongs::Yes } else { Belongs::No };
+            self.verdicts.borrow_mut().insert(seen.session.to_string(), belongs);
+            let placement = Some(forjen_contract::lab::Placement::Recorded);
+            return Some(collect::Placed { repo: place.repo, identity: place.identity, placement });
         }
-        cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone()
-    };
+        if seen.cwd.is_empty() {
+            let belongs = if active.is_empty() { Belongs::Yes } else { Belongs::No };
+            self.verdicts.borrow_mut().insert(seen.session.to_string(), belongs);
+            return None;
+        }
+        if Path::new(seen.cwd).is_dir() || active.is_empty() {
+            let place = super::available::place_of(seen.cwd);
+            let named = crate::context::Ctx::locate(Path::new(seen.cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx));
+            let belongs = if named.as_deref().unwrap_or_default() == active { Belongs::Yes } else { Belongs::No };
+            self.verdicts.borrow_mut().insert(seen.session.to_string(), belongs);
+            return Some(collect::Placed { repo: place.repo, identity: place.identity, placement: None });
+        }
+        let members = self.members.get_or_init(fleet_members);
+        match by_reflog(members, seen.branch, seen.started) {
+            Ok(member) => {
+                self.verdicts.borrow_mut().insert(seen.session.to_string(), Belongs::Yes);
+                let placement = Some(forjen_contract::lab::Placement::Reflog);
+                Some(collect::Placed { repo: member.repo.clone(), identity: member.identity.clone(), placement })
+            }
+            Err(why) => {
+                self.verdicts.borrow_mut().insert(seen.session.to_string(), Belongs::Unknown(why));
+                None
+            }
+        }
+    }
+
+    fn take(&self, session: &str) -> Belongs {
+        self.verdicts.borrow_mut().remove(session).unwrap_or(Belongs::No)
+    }
+}
+
+/// Transcripts left out because where their session belonged could not be told: read again when they
+/// change, or with `--recover`, and not taken for processed.
+type Unplaced = BTreeMap<String, (u64, u64, String)>;
+
+fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTreeMap<String, Session>) -> Tally {
+    let cache: RefCell<BTreeMap<String, String>> = RefCell::default();
+    let repo_of = |cwd: &str| cache.borrow_mut().entry(cwd.to_string()).or_insert_with(|| repository(cwd)).clone();
     let homes = super::available::Homes { claude: args.claude_dir.clone(), codex: args.codex_dir.clone() };
     let looked: RefCell<BTreeMap<(String, String), Option<collect::Available>>> = RefCell::default();
     // What a session had when it started, when that was recorded; otherwise what is there now, inferred.
@@ -131,14 +261,22 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
         let key = (cwd.to_string(), source.to_string());
         looked.borrow_mut().entry(key).or_insert_with(|| super::available::skills(cwd, source, &homes)).clone()
     };
-    let ctx = Context { repo_of: &repo_of, max_steps: 4000, available: &available };
+    let placer = Placer { members: std::cell::OnceCell::new(), verdicts: RefCell::default() };
+    let place = |seen: &collect::Where| placer.place(seen);
+    let ctx = Context { repo_of: &repo_of, max_steps: 4000, available: &available, place: &place };
     let machine = forjen_lab::perf::machine(&forjen_engine::sys::hostname());
     let mut redactor = super::redactor();
-    let mut tally = Tally { read: 0, unchanged: 0, left: 0, bytes: 0, sessions: 0, unreadable: 0 };
+    let mut tally = Tally { read: 0, unchanged: 0, left: 0, bytes: 0, sessions: 0, unreadable: 0, recorded: 0, reflog: 0, unknown: BTreeMap::new() };
     for found in transcripts(args) {
         let key = collect::digest(&found.path.to_string_lossy());
-        if seen.get(&key) == Some(&(found.len, found.modified)) {
+        let unchanged = |len: u64, modified: u64| len == found.len && modified == found.modified;
+        let known = seen.get(&key).is_some_and(|(l, m)| unchanged(*l, *m));
+        let left_before = unplaced.get(&key).filter(|(l, m, _)| unchanged(*l, *m)).map(|(.., why)| why.clone());
+        if !args.recover && (known || left_before.is_some()) {
             tally.unchanged += 1;
+            if let Some(why) = left_before {
+                *tally.unknown.entry(why).or_default() += 1;
+            }
             continue;
         }
         if tally.read >= args.max_files || tally.bytes + found.len > args.max_bytes {
@@ -152,17 +290,30 @@ fn read_all(args: &Args, seen: &mut Seen, all: &mut BTreeMap<String, Session>) -
             continue;
         };
         let session = if found.source == collect::claude::SOURCE { collect::claude::read(&text, &ctx) } else { collect::codex::read(&text, &ctx) };
+        let belongs = session.as_ref().map_or(Belongs::Yes, |s| placer.take(&s.id));
+        if let Belongs::Unknown(why) = belongs {
+            seen.remove(&key);
+            unplaced.insert(key, (found.len, found.modified, why.to_string()));
+            *tally.unknown.entry(why.to_string()).or_default() += 1;
+            continue;
+        }
+        unplaced.remove(&key);
         seen.insert(key, (found.len, found.modified));
+        if matches!(belongs, Belongs::No) {
+            continue;
+        }
         let session = session.map(|mut s| {
             s.machine.clone_from(&machine);
             s
         });
-        if not_this_organizations(session.as_ref(), &foreign.borrow()) {
-            continue;
-        }
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
                 tally.sessions += 1;
+                match session.placement {
+                    Some(forjen_contract::lab::Placement::Recorded) => tally.recorded += 1,
+                    Some(forjen_contract::lab::Placement::Reflog) => tally.reflog += 1,
+                    None => {}
+                }
                 all.insert(session.id.clone(), session);
             }
             None => tally.unreadable += 1,
@@ -216,8 +367,10 @@ pub fn run(args: &Args) -> Result<i32, String> {
     let _turn = super::turn()?;
     let index = super::dir().join("ingested.json");
     let mut seen: Seen = super::read_json(&index).unwrap_or_default();
+    let unplaced_file = super::dir().join("unplaced.json");
+    let mut unplaced: Unplaced = super::read_json(&unplaced_file).unwrap_or_default();
     let mut all = super::sessions();
-    let tally = read_all(args, &mut seen, &mut all);
+    let tally = read_all(args, &mut seen, &mut unplaced, &mut all);
     let folded = match &args.skill_log {
         Some(path) => fold_log(path, &mut all)?,
         None => Folded { added: 0, left_out: 0 },
@@ -228,9 +381,11 @@ pub fn run(args: &Args) -> Result<i32, String> {
     all.retain(|_, s| s.ended >= horizon);
     let expired = before - all.len();
     seen.retain(|_, (_, modified)| *modified as f64 >= horizon);
+    unplaced.retain(|_, (_, modified, _)| *modified as f64 >= horizon);
     super::available::forget_before(horizon);
     super::save_sessions(&all)?;
     super::write_json(&index, &seen)?;
+    super::write_json(&unplaced_file, &unplaced)?;
     let mut log = if folded.added > 0 { format!(" {} use(s) of skills came from the log.", folded.added) } else { String::new() };
     if folded.left_out > 0 {
         log.push_str(&format!(" {} use(s) of skills from the log left out: not this organization's.", folded.left_out));
@@ -252,6 +407,20 @@ pub fn run(args: &Args) -> Result<i32, String> {
             tally.left,
             args.max_files,
             args.max_bytes / 1_048_576
+        );
+    }
+    if tally.recorded + tally.reflog > 0 {
+        println!(
+            "{} session(s) placed by what was recorded as they started, {} by git once their directory was gone.",
+            tally.recorded, tally.reflog
+        );
+    }
+    if !tally.unknown.is_empty() {
+        let reasons: Vec<String> = tally.unknown.iter().map(|(why, n)| format!("{n} {why}")).collect();
+        println!(
+            "{} session(s) left out: their directory is gone and nothing verifiable says where they belonged ({}).",
+            tally.unknown.values().sum::<usize>(),
+            reasons.join(", ")
         );
     }
     if tally.unreadable > 0 {

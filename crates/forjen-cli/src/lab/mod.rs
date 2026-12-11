@@ -103,6 +103,10 @@ pub enum LabCommand {
         /// ~/.claude/rein/verify/log).
         #[arg(long)]
         rein_log_dir: Option<PathBuf>,
+        /// Read again every transcript in the window, those an earlier run took for processed included: a
+        /// session it left out may be placed now. Sessions already kept are not duplicated.
+        #[arg(long)]
+        recover: bool,
     },
     /// How verification is spent from a plan to an integrated change: each check's executions, why they
     /// ran, what they took, which proved again what was proven; each change traced by identifiers.
@@ -336,7 +340,8 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
 
 /// `lab ingest`: the agents' transcripts, and a planner's records when `rein` is among the sources.
 fn ingest_sources(asked: LabCommand) -> Result<i32, String> {
-    let LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log, keep_days, rein_root, rein_log_dir } = asked
+    let LabCommand::Ingest { source, since_days, max_files, max_mib, claude_dir, codex_dir, skill_log, keep_days, rein_root, rein_log_dir, recover } =
+        asked
     else {
         return Err("not lab ingest".into());
     };
@@ -353,6 +358,7 @@ fn ingest_sources(asked: LabCommand) -> Result<i32, String> {
             codex_dir: codex_dir.unwrap_or_else(|| env_dir("CODEX_HOME", ".codex")),
             skill_log,
             keep_days,
+            recover,
         })?;
     }
     if sources.iter().any(|s| s == "rein") {
