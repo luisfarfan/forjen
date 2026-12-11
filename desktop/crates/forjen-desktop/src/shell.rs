@@ -15,7 +15,8 @@ use prism_ui::prelude::{
 };
 
 use crate::actions::{
-    Area, CloseDetail, Module, Navigate, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
+    Area, CloseDetail, Module, Navigate, OpenAllRuns, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar,
+    ToggleTheme,
 };
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
@@ -107,6 +108,13 @@ impl Shell {
             });
         }
         cx.notify();
+    }
+
+    fn open_all_runs(&mut self, _: &OpenAllRuns, _: &mut Window, cx: &mut Context<Self>) {
+        self.hub.update(cx, |hub, cx| {
+            hub.runs_every_org = true;
+            hub.set_module(Module::Executions, cx);
+        });
     }
 
     fn navigate(&mut self, action: &Navigate, _: &mut Window, cx: &mut Context<Self>) {
@@ -396,6 +404,7 @@ impl Render for Shell {
             .key_context(SHELL_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::navigate))
+            .on_action(cx.listener(Self::open_all_runs))
             .on_action(cx.listener(Self::open_area))
             .on_action(cx.listener(Self::open_run))
             .on_action(cx.listener(Self::open_project))

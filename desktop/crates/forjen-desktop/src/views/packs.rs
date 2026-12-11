@@ -29,7 +29,7 @@ pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement
                 .child(refresh_button("gov-read", entity, hub.lab.fleet.is_loading(), LabDoc::Fleet)),
         )
         .child(ui::section("Packs installed on this machine", cx))
-        .child(ui::caption("As the organization chosen names them. Which version each repository has is the fleet's, below.", cx))
+        .child(ui::caption("Named as the chosen organization names them. The fleet, below, says which version each repository has.", cx))
         .child(packs(entity, hub, cx))
         .child(h_flex().justify_between().items_center().child(ui::section("Fleet", cx)).children(fleet_actions(entity, hub)))
         .children(hub.lab.fleet.value().map(|f| fleet_summary(f, cx)))

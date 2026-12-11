@@ -87,7 +87,10 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
                 .child(ui::stat(
                     "Tool errors",
                     t.tool_errors.to_string(),
-                    "reported by the agents' own logs",
+                    match t.sessions {
+                        0 => "reported by the agents' own logs".to_owned(),
+                        n => format!("{:.1} per session · reported by the agents' own logs", f64::from(t.tool_errors) / f64::from(n)),
+                    },
                     if t.tool_errors > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 )),

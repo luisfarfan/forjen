@@ -61,6 +61,8 @@ pub struct Hub {
     pub project_reason: Option<String>,
     /// The person asked for the list of repositories: none is opened for them meanwhile.
     pub choosing_project: bool,
+    /// Runs shows every organization's runs, not only the chosen one's repositories.
+    pub runs_every_org: bool,
     /// What the last search for a repository to open for the person looked at (histories' revisions,
     /// projects added, organization): an unchanged search that found none is not repeated on every
     /// notification, since without an organization it asks the disk which working trees still exist.
@@ -118,6 +120,7 @@ impl Hub {
             selected_project: None,
             project_reason: None,
             choosing_project: false,
+            runs_every_org: false,
             default_project_seen: None,
             perf_rank: forjen_desktop_core::perf::Rank::QueueP95,
             perf_by: None,

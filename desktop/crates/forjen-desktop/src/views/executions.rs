@@ -110,8 +110,6 @@ pub struct Executions {
     search: Entity<InputState>,
     outcome: Option<Outcome>,
     provenance: Option<Provenance>,
-    /// With an organization chosen, its repositories' runs only, unless the person asks for every one.
-    every_org: bool,
     table: Entity<TableState<RunTable>>,
     seen: (u64, usize, Option<String>),
     _subscriptions: Vec<Subscription>,
@@ -138,7 +136,7 @@ impl Executions {
             }),
             cx.observe(&hub, |this, _, cx| this.sync(cx)),
         ];
-        Executions { hub, search, outcome: None, provenance: None, every_org: false, table, seen: (u64::MAX, 0, None), _subscriptions: subscriptions }
+        Executions { hub, search, outcome: None, provenance: None, table, seen: (u64::MAX, 0, None), _subscriptions: subscriptions }
     }
 
     fn filter(&self, cx: &App) -> Filter {
@@ -148,7 +146,8 @@ impl Executions {
             outcome: self.outcome,
             provenance: self.provenance,
             repo: None,
-            repos: if self.every_org { None } else { org_repos(hub) },
+            // With an organization chosen, its repositories' runs, unless the person asked for every one.
+            repos: if hub.runs_every_org { None } else { org_repos(hub) },
         }
     }
 
@@ -230,11 +229,12 @@ impl Executions {
             .child(
                 h_flex()
                     .gap_2()
+                    .flex_wrap()
                     .items_center()
                     .child(ui::muted("Machine", cx))
                     .children(machines)
                     .when_some(hub.org.name(), |this, org| {
-                        let every = self.every_org;
+                        let every = hub.runs_every_org;
                         this.child(ui::muted("Repositories", cx))
                             .child(
                                 Button::new("runs-scope-org", format!("{org}'s"))
@@ -242,7 +242,10 @@ impl Executions {
                                     .when(!every, |b| b.primary())
                                     .when(every, |b| b.ghost())
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.every_org = false;
+                                        this.hub.update(cx, |hub, cx| {
+                                            hub.runs_every_org = false;
+                                            cx.notify();
+                                        });
                                         this.rebuild(cx);
                                     })),
                             )
@@ -252,12 +255,16 @@ impl Executions {
                                     .when(every, |b| b.primary())
                                     .when(!every, |b| b.ghost())
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.every_org = true;
+                                        this.hub.update(cx, |hub, cx| {
+                                            hub.runs_every_org = true;
+                                            cx.notify();
+                                        });
                                         this.rebuild(cx);
                                     })),
                             )
                     })
                     .child(div().flex_1())
+                    // Wraps under the controls when the window is narrow, never clipped.
                     .child(self.history_note(hub, cx)),
             )
             .child(
@@ -325,7 +332,7 @@ fn org_repos(hub: &Hub) -> Option<std::collections::BTreeSet<String>> {
 
 /// What the organization filter depends on: the organization, and whether its repositories are known.
 fn scope_key(hub: &Hub) -> Option<String> {
-    hub.org.name().map(|n| format!("{n}:{}", hub.org.docs.status.value().map_or(0, |s| s.repos.len())))
+    hub.org.name().map(|n| format!("{n}:{}:{}", hub.org.docs.status.value().map_or(0, |s| s.repos.len()), hub.runs_every_org))
 }
 
 fn machine_key(machine: &Machine) -> usize {

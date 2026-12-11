@@ -66,8 +66,8 @@ fn report(r: &VelocityReport, cx: &App) -> Div {
 
 fn measured(m: &Measure, cx: &App) -> impl IntoElement {
     let hint = match delivery::spread(m) {
-        Some(spread) => format!("{spread} · n={}", m.count),
-        None => format!("n={}", m.count),
+        Some(spread) => format!("{spread} · from {} observed", m.count),
+        None => format!("from {} observed", m.count),
     };
     ui::stat(&delivery::measure_title(&m.name), delivery::figure(m).unwrap_or_else(|| fmt::UNKNOWN.to_owned()), hint, Tone::Muted, cx)
 }

@@ -66,7 +66,7 @@ fn body(set: &CertificationSet, cx: &App) -> Div {
         .when(total > 0 && t.proven == 0 && t.not_judged == 0, |this| {
             this.child(ui::pending(
                 "No repository has a PASS of its current code recorded here",
-                "Not a failure. A PASS is recorded for the exact tree a full `forjen verify` ran on. Passes recorded in a worktree are for that branch's tree; merging makes a new tree, so the main checkout's HEAD has none until `forjen verify` runs there. A pass from another machine or from CI is not reused: FORJEN keeps each machine's records apart.",
+                "Not a failure. A PASS is recorded for the exact tree a full `forjen verify` ran on, with the commands a person approved (`forjen trust`, once per repository): each row copies both. Passes recorded in a worktree are for that branch's tree; merging makes a new tree, so the main checkout's HEAD has none until `forjen verify` runs there. A pass from another machine or from CI is not reused: FORJEN keeps each machine's records apart.",
                 cx,
             ))
         })
@@ -116,8 +116,10 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
         .child(div().max_w(px(320.)).min_w_0().child(ui::mono_muted(fmt::home_path(&r.path, home.as_deref()), cx).truncate()))
         // The step that records one is the person's: the command, copied, to run where they choose.
         .when(matches!(r.state, Certified::NotOnRecord), |this| {
-            let command = fmt::verify_command(&r.path);
-            this.child(Button::new(SharedString::from(format!("certification-copy-{i}")), "Copy verify command").small().ghost().on_click(
+            // Verify runs only approved commands: approving them (once, a person's decision) comes first.
+            let path = fmt::shell_word(&r.path.display().to_string());
+            let command = format!("forjen trust -C {path}\nforjen verify -C {path}");
+            this.child(Button::new(SharedString::from(format!("certification-copy-{i}")), "Copy approve and verify").small().ghost().on_click(
                 move |_, _, cx| {
                     // Copying is not opening the repository: the row's own click stays out of it.
                     cx.stop_propagation();

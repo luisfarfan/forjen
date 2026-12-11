@@ -154,7 +154,8 @@ fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opp
         .gap_2()
         .children(list.iter().enumerate().map(|(i, o)| {
             let basis = match o.basis {
-                Basis::Measured => ui::pill("measured", Tone::Good, cx),
+                // How it was found, not a verdict: no tone says good or bad.
+                Basis::Measured => ui::pill("measured", Tone::Muted, cx),
                 Basis::Association => ui::pill("association, not a cause", Tone::Warn, cx),
                 Basis::Other => ui::pill("basis unknown", Tone::Muted, cx),
             };
@@ -197,13 +198,7 @@ fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opp
                 })
                 .when(!o.skills.is_empty(), |this| this.child(ui::muted(format!("Skills: {}", o.skills.join(", ")), cx)))
                 // Session ids are evidence to look up, not to read: how many, and the first one.
-                .when_some(o.evidence.first(), |this, first| {
-                    let more = o.evidence.len() - 1;
-                    this.child(ui::caption(
-                        if more == 0 { format!("Seen in session {first}") } else { format!("Seen in session {first} and {more} more") },
-                        cx,
-                    ))
-                })
+                .when_some(o.evidence.first(), |this, first| this.child(ui::caption(format!("For example, session {first}"), cx)))
         }))
         .into_any_element()
 }

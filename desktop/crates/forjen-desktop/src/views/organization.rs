@@ -507,11 +507,17 @@ fn bottleneck_table(r: &BottleneckReport, cx: &App) -> Card {
             };
             vec![
                 ui::caption(format!("{}", i + 1), cx).into_any_element(),
-                v_flex()
-                    .min_w_0()
-                    .child(ui::strong_child(cx).truncate().child(format!("{} · {}", b.repo, b.check)))
-                    .child(ui::caption(format!("{}{tried}", b.measure), cx).truncate())
-                    .into_any_element(),
+                {
+                    // One line each in the table; the whole of what was measured on hover.
+                    let full: SharedString = format!("{} · {}\n{}{tried}", b.repo, b.check, b.measure).into();
+                    v_flex()
+                        .id(SharedString::from(format!("bottleneck-text-{}", b.id)))
+                        .min_w_0()
+                        .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(full.clone()).build(window, cx))
+                        .child(ui::strong_child(cx).truncate().child(format!("{} · {}", b.repo, b.check)))
+                        .child(ui::caption(format!("{}{tried}", b.measure), cx).truncate())
+                        .into_any_element()
+                },
                 ui::pill(b.kind.clone(), Tone::Muted, cx).into_any_element(),
                 ui::body_child(cx).child(forjen_desktop_core::delivery::number(b.hours)).into_any_element(),
                 ui::body_child(cx).child(b.runs.to_string()).into_any_element(),

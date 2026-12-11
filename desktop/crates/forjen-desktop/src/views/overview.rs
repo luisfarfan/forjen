@@ -323,7 +323,7 @@ fn attention(list: &[Alert], cx: &App) -> AnyElement {
             let action = match &a.target {
                 Target::Run { .. } => "Open the run",
                 Target::Machine(_) => "Open Machines",
-                Target::Executions => "Open Runs",
+                Target::Executions => "Open Runs, every organization",
                 Target::Harness => "Open Harness",
                 Target::Certification => "Open Certification",
             };
@@ -341,7 +341,8 @@ fn attention(list: &[Alert], cx: &App) -> AnyElement {
                 .on_click(move |_, window, cx| match &target {
                     Target::Run { machine, id } => window.dispatch_action(Box::new(OpenRun { machine: machine.clone(), id: id.clone() }), cx),
                     Target::Machine(_) => window.dispatch_action(Box::new(Navigate(Module::Machines)), cx),
-                    Target::Executions => window.dispatch_action(Box::new(Navigate(Module::Executions)), cx),
+                    // The alert counts the machine's runs: Runs opens on the same scope.
+                    Target::Executions => window.dispatch_action(Box::new(crate::actions::OpenAllRuns), cx),
                     Target::Harness => window.dispatch_action(Box::new(Navigate(Module::Organization)), cx),
                     Target::Certification => window.dispatch_action(Box::new(Navigate(Module::Certification)), cx),
                 })

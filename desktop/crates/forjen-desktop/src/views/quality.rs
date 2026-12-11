@@ -186,15 +186,15 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
                 .child(ui::pill(word, tone, cx))
                 .child(ui::muted(format!("{} changed files · head {}", r.quality.changed_files, fmt::short_id(&r.head)), cx)),
         )
-        .children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx)))
-        // "Declares no command" is of the approved profile: the commands Repositories found are not in it
-        // until a person approves them.
+        // From the contract's `absent` (kinds the approved profile has no command for), first: the
+        // commands Repositories found are not run until a person approves them.
         .when(!r.absent.is_empty(), |this| {
-            this.child(ui::caption(
-                "Repositories lists the commands FORJEN found; verify runs only approved ones. A person approves them at a terminal (`forjen trust`).",
-                cx,
-            ))
+            this.child(ui::strong_child(cx).child(format!(
+                "Not verified: {}. FORJEN runs only approved commands; Repositories lists the ones it found, and a person approves them at a terminal (`forjen trust`).",
+                r.absent.join(", ")
+            )))
         })
+        .children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx)))
         .when(r.quality.findings.is_empty() && r.verdict == Verdict::Pass, |this| {
             this.child(ui::muted("No finding: nothing got worse in what was judged.", cx))
         })

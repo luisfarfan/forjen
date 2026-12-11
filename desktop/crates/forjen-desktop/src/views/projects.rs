@@ -126,7 +126,7 @@ impl ProjectsView {
                         match p.last_activity {
                             Some(t) => format!("{} runs · {} · {}", p.runs, p.machines.join(", "), fmt::ago(t, now())),
                             None if p.added_by_hand => "added by hand".to_owned(),
-                            None => "no run of it in the history read".to_owned(),
+                            None => "no run in the history read (Settings › history limit)".to_owned(),
                         },
                         cx,
                     ))

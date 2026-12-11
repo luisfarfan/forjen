@@ -79,24 +79,15 @@ pub fn home_path(path: &std::path::Path, home: Option<&std::path::Path>) -> Stri
     }
 }
 
-/// The command that records a PASS of a repository's current code, quoted for a shell.
-pub fn verify_command(path: &std::path::Path) -> String {
-    let p = path.display().to_string();
-    let safe = p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+".contains(c));
-    if safe { format!("forjen verify -C {p}") } else { format!("forjen verify -C '{}'", p.replace('\'', "'\\''")) }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_path_under_home_reads_from_tilde_and_a_command_is_quoted() {
+    fn a_path_under_home_reads_from_tilde() {
         use std::path::Path;
         let home = Some(Path::new("/Users/ana"));
         assert_eq!(super::home_path(Path::new("/Users/ana/dev/api"), home), "~/dev/api");
         assert_eq!(super::home_path(Path::new("/Users/anabel/api"), home), "/Users/anabel/api", "a sibling is not under home");
         assert_eq!(super::home_path(Path::new("/srv/api"), None), "/srv/api");
-        assert_eq!(super::verify_command(Path::new("/w/api")), "forjen verify -C /w/api");
-        assert_eq!(super::verify_command(Path::new("/w/it's api")), "forjen verify -C '/w/it'\\''s api'");
     }
 
     use super::*;

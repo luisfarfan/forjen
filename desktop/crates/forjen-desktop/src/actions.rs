@@ -175,6 +175,11 @@ pub struct OpenRun {
     pub id: String,
 }
 
+/// Opens Runs on every organization's runs: what the Overview's machine-wide figures count.
+#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
+#[action(namespace = forjen, no_json)]
+pub struct OpenAllRuns;
+
 /// Opens a project.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = forjen, no_json)]
