@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen self check --json`: whether a newer release is published and how this binary is installed.",
+  "properties": {
+    "cached": {
+      "description": "The answer came from the cache of the last hour, not from the network.",
+      "type": "boolean"
+    },
+    "checked_at": {
+      "description": "When the release was looked up (UTC, RFC 3339).",
+      "type": "string"
+    },
+    "installed": {
+      "description": "The version of the running binary.",
+      "type": "string"
+    },
+    "latest": {
+      "description": "The latest published release, without a leading `v`.",
+      "type": "string"
+    },
+    "method": {
+      "description": "`homebrew`, `cargo`, `standalone` or `unknown`.",
+      "type": "string"
+    },
+    "schema": {
+      "description": "Always `forjen.self-check.v1`.",
+      "type": "string"
+    },
+    "tool": {
+      "description": "Always `forjen`.",
+      "type": "string"
+    },
+    "update_available": {
+      "type": "boolean"
+    },
+    "update_command": {
+      "description": "What updates this installation: the package manager's command, or `forjen self update`.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "installed",
+    "latest",
+    "update_available",
+    "method",
+    "update_command",
+    "checked_at",
+    "cached"
+  ],
+  "title": "SelfCheck",
+  "type": "object"
+}

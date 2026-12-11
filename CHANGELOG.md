@@ -4,7 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
-## [Unreleased]
+## [0.12.0] - 2026-12-11
+
+Skill evolution on a real organization: `forjen-evolve` and `forjen guide evolve`; ingestion keeps the
+sessions of removed worktrees (`lab ingest --recover`); `lab evaluate` counts the description budget per
+receiving repository. Lab contracts gain optional fields (schema 1).
 
 ### Fixed
 
