@@ -420,6 +420,66 @@ fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) 
     assert!(!has(cx, &o, "rollback-house-1.1.0"), "the installed version is not offered");
 }
 
+#[gpui_kit::test]
+fn an_organization_s_packs_are_read_as_it_and_rolled_back_only_at_a_terminal(cx: &mut TestAppContext) {
+    use forjen_desktop_core::request::Request as R;
+    // Pack names are in the organization's namespace: asked without it, FORJEN answers with other names
+    // ("engineering" where acme calls it "house") and refuses the opportunities of a name it lacks.
+    let catalog = r#"{"schema":1,"packs":[{"name":"house","version":"1.1.0","origin":"local","valid":true,"skills":["api"]}]}"#;
+    let history = r#"{"schema":1,"name":"house","installed":{"version":"1.1.0","sha256":"bb"},"entries":[{"at":"2026-12-01","version":"1.0.0","sha256":"aa","event":"added","restorable":true},{"at":"2026-12-02","version":"1.1.0","sha256":"bb","event":"added","restorable":true}]}"#;
+    let gateway = Arc::new(recorded_lab().answer(&for_org("acme", R::PackCatalog), 0, catalog).answer(
+        &for_org("acme", R::PackHistory("house".into())),
+        0,
+        history,
+    ));
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    navigate(cx, &o, Module::Skills);
+    assert_eq!(gateway.asked(&for_org("acme", R::PackCatalog)), 1, "the catalogue is read as acme");
+    assert_eq!(gateway.asked(&args(&R::PackCatalog)), 0, "never as no organization while one is chosen");
+
+    o.hub.update(cx, |hub, cx| hub.select_pack("house".into(), cx));
+    cx.run_until_parked();
+    assert_eq!(gateway.asked(&for_org("acme", R::PackHistory("house".into()))), 1);
+    navigate(cx, &o, Module::Governance);
+    // A change is never made as an organization: the rollback is the person's, at a terminal.
+    assert!(!has(cx, &o, "rollback-house-1.0.0"), "no button rolls back an organization's pack");
+}
+
+#[gpui_kit::test]
+fn a_repository_screen_opens_one_for_the_person_unless_they_are_choosing(cx: &mut TestAppContext) {
+    use forjen_desktop_core::settings::Settings;
+    let project = std::sync::Mutex::new(None::<std::path::PathBuf>);
+    let o = open_shared(cx, Arc::new(recorded_flow()), |dir| {
+        let demo = dir.join("demo");
+        std::fs::create_dir(&demo).unwrap();
+        Settings { projects: vec![demo.clone()], ..Default::default() }.save(dir).unwrap();
+        *project.lock().unwrap() = Some(demo);
+    });
+    let demo = project.into_inner().unwrap().unwrap();
+    // The Overview is not a repository's screen: nothing is opened there.
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project, None));
+
+    navigate(cx, &o, Module::Delivery);
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.selected_project.as_ref(), Some(&demo), "Delivery opens a repository instead of asking for one");
+        assert!(hub.project_reason.as_deref().is_some_and(|r| r.starts_with("demo: ")), "{:?}", hub.project_reason);
+    });
+
+    // The person asks for the list: nothing is opened for them while they choose, on any screen.
+    o.hub.update(cx, |hub, cx| {
+        hub.selected_project = None;
+        hub.project_reason = None;
+        hub.choosing_project = true;
+        cx.notify();
+    });
+    navigate(cx, &o, Module::Pipelines);
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project, None, "choosing is the person's"));
+
+    // What they choose is theirs: no reason is shown for it.
+    o.hub.update(cx, |hub, _| hub.choose_project(demo.clone()));
+    o.hub.read_with(cx, |hub, _| assert!(hub.project_reason.is_none() && !hub.choosing_project));
+}
+
 /// A project the recorded documents describe (no such directory is read: the answers are recorded).
 const DEMO: &str = "/work/demo-api";
 
@@ -685,7 +745,10 @@ fn a_fleet_preview_is_never_applied_to_another_manifest(cx: &mut TestAppContext)
 fn each_area_opens_where_it_was_left(cx: &mut TestAppContext) {
     use crate::actions::{Area, OpenArea};
     let o = open(cx, recorded());
-    assert!(has(cx, &o, "nav-Foundation") && has(cx, &o, "nav-Efficiency") && has(cx, &o, "nav-Evolution"), "the pillars are the sidebar");
+    // Every screen is in the sidebar, under its pillar: one click from any other.
+    for m in Module::ALL {
+        assert!(has(cx, &o, &format!("nav-{m:?}")), "{m:?} is in the sidebar");
+    }
     let area = |cx: &mut TestAppContext, a: Area| {
         cx.update_window(o.window.into(), |_, window, cx| window.dispatch_action(Box::new(OpenArea(a)), cx)).unwrap();
         cx.run_until_parked();

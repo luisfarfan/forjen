@@ -5,7 +5,7 @@ resolver = "3"
 members = ["crates/forjen-desktop-core", "crates/forjen-desktop"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/luisfarfan/forjen"
@@ -21,7 +21,7 @@ forjen-desktop-core = { path = "crates/forjen-desktop-core" }
 # never here, so that only one graphics stack is ever built.
 gpui-kit = { version = "=0.13.0", default-features = false }
 # PRISM UI: the design system of the desktop (tokens, materials, components). The only visual source.
-prism-ui = { version = "=0.3.0", default-features = false }
+prism-ui = { version = "=0.3.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"

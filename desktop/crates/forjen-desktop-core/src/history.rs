@@ -23,6 +23,8 @@ pub struct Filter {
     pub outcome: Option<Outcome>,
     pub provenance: Option<Provenance>,
     pub repo: Option<String>,
+    /// Only runs of these repositories (by name): an organization's. `None` keeps every repository.
+    pub repos: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Filter {
@@ -31,6 +33,9 @@ impl Filter {
             return false;
         }
         if self.repo.as_ref().is_some_and(|repo| *repo != run.code.repo) {
+            return false;
+        }
+        if self.repos.as_ref().is_some_and(|repos| !repos.contains(&run.code.repo)) {
             return false;
         }
         let needle = self.text.trim().to_lowercase();
@@ -254,6 +259,10 @@ mod tests {
         let text = Filter { text: "CCCC".into(), ..Default::default() };
         assert_eq!(history.select(&text), [0]);
         assert_eq!(history.outcomes_since(2.0).get(&Outcome::Failed), Some(&2));
+        let none_of_them = Filter { repos: Some(["elsewhere".to_owned()].into()), ..Default::default() };
+        assert!(history.select(&none_of_them).is_empty(), "an organization's view leaves out the runs of other repositories");
+        let ours = Filter { repos: Some(["forjen".to_owned()].into()), ..Default::default() };
+        assert_eq!(history.select(&ours).len(), 3);
     }
 
     #[test]

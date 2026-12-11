@@ -28,18 +28,23 @@ pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement
                 ))
                 .child(refresh_button("gov-read", entity, hub.lab.fleet.is_loading(), LabDoc::Fleet)),
         )
-        .child(ui::section("Packs on this machine", cx))
-        .child(ui::caption("The packs installed outside any organization. An organization's packs come from its harness: the fleet below says which version each repository has.", cx))
+        .child(ui::section("Packs installed on this machine", cx))
+        .child(ui::caption("As the organization chosen names them. Which version each repository has is the fleet's, below.", cx))
         .child(packs(entity, hub, cx))
         .child(h_flex().justify_between().items_center().child(ui::section("Fleet", cx)).children(fleet_actions(entity, hub)))
         .children(hub.lab.fleet.value().map(|f| fleet_summary(f, cx)))
         .children(fleet_plan(entity, hub, cx))
         .child(fleet_state(hub, cx))
         .children(pack_lint(hub, cx))
-        .child(ui::section(match &repo_path {
-            Some(p) => format!("Approvals and policy of {}", p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())),
-            None => "Approvals and policy of the repository".to_owned(),
-        }, cx))
+        .child(ui::section(
+            match &repo_path {
+                Some(p) => {
+                    format!("Approvals and policy of {}", p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()))
+                }
+                None => "Approvals and policy of the repository".to_owned(),
+            },
+            cx,
+        ))
         .child(repository_policy(repo_path.as_deref(), hub, cx))
 }
 
@@ -206,6 +211,8 @@ fn packs(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
 fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::model::lab::PackEntry, cx: &App) -> impl IntoElement {
     let consumers = hub.lab.fleet.value().map(|f| forjen_desktop_core::governance::consumers(f, &pack.name, &pack.version));
     let history = hub.lab.pack_history.get(&pack.name);
+    // The organization the catalogue was read as (a valid name only), never another.
+    let org = hub.org.org();
     h_flex()
         .gap_4()
         .items_start()
@@ -225,7 +232,20 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
                             .child(ui::body_child(cx).child(e.version.clone()))
                             .child(ui::muted(format!("{} · {}", e.at, fmt::short_id(&e.sha256)), cx))
                             .child(div().flex_1())
-                            .when(can, |this| {
+                            // A change is never made as an organization from here: with one chosen, its pack is
+                            // in its namespace, so the rollback is the person's, at a terminal.
+                            .when(can && org.is_some(), |this| {
+                                this.child(ui::terminal_command(
+                                    format!(
+                                        "FORJEN_ORG={} forjen pack rollback {} --to {}",
+                                        org.as_ref().map(|o| o.as_str()).unwrap_or_default(),
+                                        fmt::shell_word(&pack.name),
+                                        fmt::shell_word(&e.version)
+                                    ),
+                                    cx,
+                                ))
+                            })
+                            .when(can && org.is_none(), |this| {
                                 this.child(
                                     Button::new(SharedString::from(format!("rollback-{}-{}", pack.name, e.version)), "Roll back to this…")
                                         .small()
@@ -275,7 +295,8 @@ fn fleet(f: &FleetReport, cx: &App) -> impl IntoElement {
                         .child(div().flex_1())
                         .child(ui::caption(format!("from {}", or_unknown(&g.owner)), cx)),
                 )
-                .child(h_flex().gap_1().flex_wrap().children(g.repos.iter().map(|r| ui::pill(r.clone(), Tone::Muted, cx))))
+                // Names, not a wall of chips: they are what a person reads to find one.
+                .child(ui::caption(g.repos.join(" · "), cx))
         }))
         .when(!apart.is_empty(), |this| {
             this.child(ui::section(

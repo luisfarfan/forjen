@@ -151,18 +151,6 @@ impl Area {
         }
     }
 
-    pub fn icon(self) -> IconName {
-        match self {
-            Area::Overview => IconName::LayoutDashboard,
-            Area::Foundation => IconName::Building2,
-            Area::Assurance => IconName::CircleCheck,
-            Area::Flow => IconName::Map,
-            Area::Efficiency => IconName::Cpu,
-            Area::Evolution => IconName::RefreshCw,
-            Area::Settings => IconName::Settings,
-        }
-    }
-
     /// Its screens, in the order of its tabs.
     pub fn modules(self) -> impl Iterator<Item = Module> {
         Module::ALL.into_iter().filter(move |m| m.area() == self)

@@ -153,3 +153,100 @@ takes ~6 s): each spinner animates every frame, and five at once cost ~1.5 s of 
 once per organization chosen and ended with its answer (harness status ~6 s, bottlenecks and experiments
 ~0.2 s each, `certified` ~20 ms per repository, one at a time, at most 200); none outlives its answer, and a
 read for an organization no longer chosen is stopped.
+
+## Desktop 0.6.0: an engineering control plane (before and after)
+
+Measured on 2026-12-11 on a MacBook Pro (M5, 18 cores, 48 GB, macOS 27.2), against FORJEN 0.12.0, with the
+real queue and remotes (`ci-vm`, `legion`) and a scratch `FORJEN_DESKTOP_HOME` with the organization
+`proxima` (a harness of 20 repositories). The machine was shared with other work throughout (load average
+7–8), so the figures are compared pairwise, launched back to back. *before* is Desktop 0.5.1 as installed
+(`/Applications/FORJEN.app`), *after* this branch; release builds, gpui-pre.
+
+| | before (0.5.1) | after (0.6.0) |
+|---|---|---|
+| First frame, 3 launches (`FORJEN_DESKTOP_REPORT_STARTUP=1`) | 191 / 137 / 149 ms | 197 / 175 / 149 ms |
+| CPU time over 60 s idle on the Overview, after 25 s | 0.26 s | 0.09 s |
+| Physical footprint (`footprint`) | 90 MB | 106 MB |
+| Idle wake-ups per second · energy impact (`top`) | 6 · 0.2 | 10 · 0.0 |
+| Binary | 23.20 MB | 23.22 MB |
+
+The footprint grows by 16 MB: the sidebar draws every screen (18 items instead of 5), and the Skills,
+Performance and Bottlenecks tables hold their rows. Idle CPU is lower. No WebView, no new dependency.
+
+Screen changes, as the 18 captures in light and dark show (taken with background accessibility actions,
+the window never brought forward): the sidebar names every screen under its pillar, with Settings at its
+foot; the toolbar holds the screen's title and area, the organization and search; machines appear once,
+in the status bar, with one freshness rule. Repositories, Code quality, Delivery and Pipelines open the
+repository with the most recent activity and say why, instead of asking for one. Skills, Performance and
+Bottlenecks are tables (`ui::table`, composed from PRISM's tokens: `docs/prism-upstream.md` 15).
+
+### Liquid Glass: why the sidebar looked grey
+
+PRISM resolves glass correctly here: Settings → "What PRISM draws on this Mac" shows native Liquid Glass
+(`NSGlassEffectView`) on the sidebar, the toolbar capsule and popovers, and *emulated translucency* for
+glass over scrolling content, with PRISM's reason (`NeedsWindowComposition`). The grey comes from the GPUI
+backend. gpui-pre draws the app in one Metal layer and places native views beneath it: a glass view there
+samples only what is behind the window (the desktop), never the app's own content, so in a window capture
+it is a flat panel. PRISM's own gallery on the same Mac, built with gpui-pre, shows the same grey sidebar
+and capsule; built with gpui-fast (window composition), the sidebar is luminous and the toolbar refracts
+the content scrolling beneath it.
+
+gpui-fast was measured against gpui-pre with the same build of this branch (release, scratch home, same
+Mac):
+
+| | gpui-pre (default) | gpui-fast |
+|---|---|---|
+| First frame | 113–123 ms | 125–352 ms |
+| CPU over 60 s idle | 0.00 s (0.20 s with live reading) | 0.46–0.54 s |
+| Idle wake-ups per second | 2 | 184 |
+| Energy impact (`top`) | 0.08 | 0.66 |
+| Physical footprint | 209 MB | 170 MB |
+
+gpui-fast keeps its display link running whenever the window is visible (`start_display_link` in
+gpui-fast-macos 0.1.22), so an idle window wakes 184 times a second: an eightfold energy cost for a window
+that is open all day. gpui-pre stays the default. The glass PRISM resolves is native and correct on both;
+in-window refraction waits for a gpui-fast that pauses its display link when nothing changes, proposed
+upstream. No glass is faked meanwhile.
+
+### Data checked against FORJEN's documents
+
+Each figure on screen was traced to the document it comes from. Fixed in the desktop:
+
+- Skills summed one version of each skill (the lab report counts a skill per version): rein-audit showed
+  6 sessions instead of 109. Versions are now added, and a skill is its name in its pack.
+- The pack catalogue, its history and lint were read without the organization, so the organization's pack
+  names were refused ("no pack named engineering"). They are read as it now; an organization's pack
+  rollback and proposal drafting are shown as the person's terminal command, since a change is never made
+  as an organization.
+- Code quality showed PASS for a `selected`-scope verification, which the contract says is never a
+  certification: PARTIAL now.
+- Delivery showed "0 minutes" of gates per change where FORJEN wrote 0 for no recorded gate: "not on
+  record", with the reason (`docs/engine-gaps.md` 13).
+- Agents headlined 13.7B tokens of which 13.5B were cache reads: tokens without cache reads are the basis
+  everywhere now, cache reads named apart. Its "verifications asked" sat beside the machine's runs of every
+  organization (`lab analyze` does not filter runs: `docs/engine-gaps.md` 11), now labelled so.
+- Verification Flow drew 0 sessions and 0 runs for changes nothing was joined to: "not joined". Its
+  "commit" step is the starting commit, named so. Changes after Commit stay unjoined because the records
+  predate REIN 3.2's `integrated` (0 of 101 archives carry it): no backfill.
+- Runs shows the chosen organization's repositories by default, every organization on request; the
+  Overview's 24 hours are labelled as the machine's, every organization, with the floor stated once.
+
+Not fixed here, recorded as engine gaps: `certified --remote` refuses (exit 126) although its help offers it
+(6, 7); the performance report names machines only by digest (9).
+
+### Independent review
+
+Two reviews ran on the change without the author's conclusions: code (correctness, races, ids, UI-thread
+I/O, contracts) and UX with data honesty (from the captures). Code review: one important finding (drafting
+a proposal from an organization's opportunity went out without the organization) and five minor ones
+(UI-thread `stat` on every notification without an organization, a stale "opened for you" reason, Flow
+joining sessions by the wrong step, same-named skills of two packs merged, the rollback command naming an
+organization the catalogue was not read as); all fixed, with tests. UX review scored 5/10, then 6/10 after
+the first round; its findings and what was done are in the pull request.
+
+### Limitations
+
+- In two of ten capture passes, a screen took 5–30 s to report its selection to the accessibility client
+  while the machine was loaded (load average ~7.5). A 200 s sample of the main thread over two further
+  passes found it idle (no app work); the delay was not reproduced and its cause is not established.
+- The accessibility tree exposes controls, not text or tables (`docs/prism-upstream.md` 13).

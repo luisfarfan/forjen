@@ -20,6 +20,12 @@ impl Tokens {
     pub fn total(&self) -> u64 {
         self.input + self.output + self.cache_read + self.cache_write
     }
+
+    /// What was written and generated: every token but the cache reads, which are most of a long
+    /// session's tokens and cost a fraction of the rest. The basis every token figure on screen uses.
+    pub fn without_cache_reads(&self) -> u64 {
+        self.input + self.output + self.cache_write
+    }
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -79,6 +85,8 @@ pub struct Insight {
 pub struct Usage {
     pub name: String,
     pub version: String,
+    /// For a skill: the pack it came from, when the lab knows it.
+    pub pack: String,
     pub sessions: u32,
     pub invocations: u32,
     /// Sessions where it was available: available and not invoked is not thereby useless.

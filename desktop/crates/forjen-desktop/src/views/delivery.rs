@@ -7,7 +7,7 @@ use std::path::Path;
 use forjen_contract::flow::{Measure, VelocityReport};
 use forjen_desktop_core::delivery;
 use forjen_desktop_core::fmt;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{Button, IconName};
@@ -41,11 +41,7 @@ pub fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &Path, id: &'static st
     h_flex()
         .gap_2()
         .items_center()
-        .child(
-            v_flex()
-                .child(ui::title_child(cx).child(forjen_desktop_core::projects::project_name(&hub.projects(), path)))
-                .child(ui::mono_muted(path.display().to_string(), cx)),
-        )
+        .child(crate::views::quality::project_heading(hub, path, cx))
         .child(div().flex_1())
         .child(crate::views::quality::other_repository(entity, if id == "d-read" { "d-other" } else { "p-other" }))
         .child(
@@ -92,9 +88,10 @@ fn missing(m: &Measure, cx: &App) -> impl IntoElement {
                 .gap_2()
                 .items_center()
                 .child(ui::strong_child(cx).child(delivery::measure_title(&m.name)))
-                .child(ui::pill("absent", Tone::Muted, cx))
+                .child(ui::pill(if delivery::not_recorded(m) { "not on record" } else { "absent" }, Tone::Muted, cx))
                 .child(div().flex_1())
                 .child(ui::muted(format!("{} ({})", fmt::UNKNOWN, m.unit), cx)),
         )
-        .child(ui::muted(m.basis.clone(), cx))
+        .child(ui::muted(delivery::why_absent(m), cx))
+        .when(delivery::not_recorded(m), |this| this.child(ui::caption(format!("What it measures: {}", m.basis), cx)))
 }

@@ -110,8 +110,10 @@ pub struct Executions {
     search: Entity<InputState>,
     outcome: Option<Outcome>,
     provenance: Option<Provenance>,
+    /// With an organization chosen, its repositories' runs only, unless the person asks for every one.
+    every_org: bool,
     table: Entity<TableState<RunTable>>,
-    seen: (u64, usize),
+    seen: (u64, usize, Option<String>),
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,11 +138,18 @@ impl Executions {
             }),
             cx.observe(&hub, |this, _, cx| this.sync(cx)),
         ];
-        Executions { hub, search, outcome: None, provenance: None, table, seen: (u64::MAX, 0), _subscriptions: subscriptions }
+        Executions { hub, search, outcome: None, provenance: None, every_org: false, table, seen: (u64::MAX, 0, None), _subscriptions: subscriptions }
     }
 
     fn filter(&self, cx: &App) -> Filter {
-        Filter { text: self.search.read(cx).value().to_string(), outcome: self.outcome, provenance: self.provenance, repo: None }
+        let hub = self.hub.read(cx);
+        Filter {
+            text: self.search.read(cx).value().to_string(),
+            outcome: self.outcome,
+            provenance: self.provenance,
+            repo: None,
+            repos: if self.every_org { None } else { org_repos(hub) },
+        }
     }
 
     /// Rebuilds the rows when the history changed: a revision that did not move costs nothing.
@@ -148,7 +157,7 @@ impl Executions {
         let hub = self.hub.read(cx);
         let machine = hub.selected_machine.clone();
         let revision = hub.histories.get(&machine).map_or(0, |h| h.history.revision());
-        let key = (revision, machine_key(&machine));
+        let key = (revision, machine_key(&machine), scope_key(hub));
         if key != self.seen {
             self.rebuild(cx);
         } else {
@@ -166,7 +175,7 @@ impl Executions {
             }
             None => (vec![], 0, true),
         };
-        self.seen = (revision, machine_key(&machine));
+        self.seen = (revision, machine_key(&machine), scope_key(hub));
         self.table.update(cx, |t, cx| {
             t.delegate_mut().rows = rows;
             t.delegate_mut().loading = loading;
@@ -204,7 +213,7 @@ impl Executions {
             (Some(Outcome::Active), "Running"),
             (Some(Outcome::Waiting), "Waiting"),
             (Some(Outcome::Failed), "Failed"),
-            (Some(Outcome::Stopped), "Stopped"),
+            (Some(Outcome::Stopped), "Stopped or cancelled"),
             (Some(Outcome::Passed), "Passed"),
         ];
         let chips = outcomes.into_iter().map(|(o, label)| {
@@ -224,6 +233,30 @@ impl Executions {
                     .items_center()
                     .child(ui::muted("Machine", cx))
                     .children(machines)
+                    .when_some(hub.org.name(), |this, org| {
+                        let every = self.every_org;
+                        this.child(ui::muted("Repositories", cx))
+                            .child(
+                                Button::new("runs-scope-org", format!("{org}'s"))
+                                    .small()
+                                    .when(!every, |b| b.primary())
+                                    .when(every, |b| b.ghost())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.every_org = false;
+                                        this.rebuild(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("runs-scope-all", "Every organization")
+                                    .small()
+                                    .when(every, |b| b.primary())
+                                    .when(!every, |b| b.ghost())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.every_org = true;
+                                        this.rebuild(cx);
+                                    })),
+                            )
+                    })
                     .child(div().flex_1())
                     .child(self.history_note(hub, cx)),
             )
@@ -282,6 +315,17 @@ impl Executions {
             })
             .when_some(h.load.problem(), |this, p| this.child(ui::pill(p.message(), Tone::Bad, cx)))
     }
+}
+
+/// The names of the chosen organization's repositories, once its harness was read; `None` without one.
+fn org_repos(hub: &Hub) -> Option<std::collections::BTreeSet<String>> {
+    hub.org.selected.as_ref()?;
+    Some(crate::state::org::in_view(hub)?.into_iter().map(|r| r.name).collect())
+}
+
+/// What the organization filter depends on: the organization, and whether its repositories are known.
+fn scope_key(hub: &Hub) -> Option<String> {
+    hub.org.name().map(|n| format!("{n}:{}", hub.org.docs.status.value().map_or(0, |s| s.repos.len())))
 }
 
 fn machine_key(machine: &Machine) -> usize {

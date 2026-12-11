@@ -30,5 +30,6 @@ pub mod perf;
 pub mod projects;
 pub mod request;
 pub mod settings;
+pub mod skills;
 pub mod source;
 pub mod workspace;

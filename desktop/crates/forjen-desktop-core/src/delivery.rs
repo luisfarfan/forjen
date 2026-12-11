@@ -116,13 +116,37 @@ pub fn number(value: f64) -> String {
 
 /// A measure's figure with its unit; `None` when FORJEN left it absent (shown as absent, never 0).
 pub fn figure(m: &Measure) -> Option<String> {
-    m.value.filter(|v| v.is_finite()).map(|v| format!("{} {}", number(v), m.unit))
+    if not_recorded(m) {
+        return None;
+    }
+    m.value.filter(|v| v.is_finite()).map(|v| match m.unit.as_str() {
+        // Hundreds of thousands are read at a glance as "245.0k", not counted digit by digit.
+        "tokens" => format!("{} tokens", crate::fmt::count(v.max(0.0) as u64)),
+        _ => format!("{} {}", number(v), m.unit),
+    })
+}
+
+/// FORJEN 0.12.0 writes 0 gate minutes per change when no planner gate is recorded in the repository
+/// (its basis reads gates, and none were read): that is "not recorded", never a measured zero. The
+/// contract says a measure is never zero for "unknown" (`docs/engine-gaps.md` 13).
+pub fn not_recorded(m: &Measure) -> bool {
+    m.name.starts_with("verification-") && m.value == Some(0.0)
+}
+
+/// Why a measure has no figure: FORJEN's reason, or the desktop's for a zero that is not a measurement
+/// (FORJEN's definition of the measure is then shown apart).
+pub fn why_absent(m: &Measure) -> String {
+    if not_recorded(m) {
+        format!("No planner gate is recorded in this repository: 0 was written for {} changes, which is not a measurement.", m.count)
+    } else {
+        m.basis.clone()
+    }
 }
 
 /// Its quantiles, when it has them.
 pub fn spread(m: &Measure) -> Option<String> {
     match (m.p50, m.p90) {
-        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {}", number(p50), number(p90))),
+        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {} {}", number(p50), number(p90), m.unit)),
         _ => None,
     }
 }
@@ -238,7 +262,13 @@ mod tests {
         assert_eq!(figure(&zero).as_deref(), Some("0 percent"), "a measured zero is a figure");
         let lead = Measure { value: Some(15.3), p50: Some(10.2), p90: Some(31.7), unit: "hours".into(), ..Default::default() };
         assert_eq!(figure(&lead).as_deref(), Some("15.3 hours"));
-        assert_eq!(spread(&lead).as_deref(), Some("p50 10.2 · p90 31.7"));
+        let gates =
+            Measure { name: "verification-minutes-per-change".into(), value: Some(0.0), unit: "minutes".into(), count: 169, ..Default::default() };
+        assert_eq!(figure(&gates), None, "no gate recorded is not 0 minutes");
+        assert!(why_absent(&gates).starts_with("No planner gate is recorded"));
+        let tokens = Measure { name: "tokens-per-change".into(), value: Some(245_025.0), unit: "tokens".into(), ..Default::default() };
+        assert_eq!(figure(&tokens).as_deref(), Some("245.0k tokens"));
+        assert_eq!(spread(&lead).as_deref(), Some("p50 10.2 · p90 31.7 hours"));
         assert_eq!(measure_title("lead-time"), "Lead time");
         assert_eq!(measure_title("queue-depth"), "queue depth");
     }

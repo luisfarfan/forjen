@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::model::run::{Outcome, Run};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
     pub name: String,
     /// Working trees seen, newest activity first.
@@ -138,6 +138,20 @@ pub fn of_repositories(projects: &[Project], repos: &[(String, PathBuf)]) -> Vec
         .collect()
 }
 
+/// Of `repos`, the one with the most recent run on this machine: a run counts for a repository when one
+/// of its working trees lies under the repository's path. Paths only, never the disk: the window's thread
+/// asks it. `None` when no run names any of them.
+pub fn most_recent(repos: &[&std::path::Path], projects: &[Project]) -> Option<usize> {
+    let activity = |path: &std::path::Path| {
+        projects
+            .iter()
+            .filter(|p| p.worktrees.iter().any(|w| w.starts_with(path)))
+            .filter_map(|p| p.last_activity)
+            .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))))
+    };
+    repos.iter().enumerate().filter_map(|(i, r)| activity(r).map(|t| (t, i))).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +159,18 @@ mod tests {
     fn run(repo: &str, worktree: &str, at: f64, state: &str) -> Run {
         serde_json::from_str(&format!(r#"{{"id":"ab{at}","state":"{state}","requested":{at},"code":{{"repo":"{repo}","worktree":"{worktree}"}}}}"#))
             .unwrap()
+    }
+
+    #[test]
+    fn the_repository_opened_for_a_person_is_the_one_last_worked_on() {
+        let project = |tree: &str, at: Option<f64>| Project { worktrees: vec![PathBuf::from(tree)], last_activity: at, ..Default::default() };
+        let projects = [project("/w/api/.worktrees/a", Some(5.0)), project("/w/web", Some(9.0)), project("/w/old", None)];
+        let (api, web, old) = (std::path::Path::new("/w/api"), std::path::Path::new("/w/web"), std::path::Path::new("/w/old"));
+        assert_eq!(most_recent(&[api, web, old], &projects), Some(1), "the latest run wins");
+        assert_eq!(most_recent(&[api, old], &projects), Some(0), "a worktree under the repository counts for it");
+        assert_eq!(most_recent(&[old], &projects), None, "no run recorded: nothing to prefer");
+        // `/w/web` is not under `/w/we`: a prefix of the text is not a folder above it.
+        assert_eq!(most_recent(&[std::path::Path::new("/w/we")], &projects), None);
     }
 
     #[test]

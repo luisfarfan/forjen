@@ -56,6 +56,15 @@ pub struct Hub {
     pub window_active: bool,
     pub selected_machine: Machine,
     pub selected_project: Option<PathBuf>,
+    /// Why the repository in view was opened when nobody chose it (the most recent activity): said on the
+    /// screen, and cleared when the person chooses one.
+    pub project_reason: Option<String>,
+    /// The person asked for the list of repositories: none is opened for them meanwhile.
+    pub choosing_project: bool,
+    /// What the last search for a repository to open for the person looked at (histories' revisions,
+    /// projects added, organization): an unchanged search that found none is not repeated on every
+    /// notification, since without an organization it asks the disk which working trees still exist.
+    default_project_seen: Option<(Vec<u64>, usize, Option<String>)>,
     /// How the Performance Lab ranks its groups, and which grouping it shows.
     pub perf_rank: forjen_desktop_core::perf::Rank,
     pub perf_by: Option<String>,
@@ -107,6 +116,9 @@ impl Hub {
             window_active: true,
             selected_machine: Machine::Local,
             selected_project: None,
+            project_reason: None,
+            choosing_project: false,
+            default_project_seen: None,
             perf_rank: forjen_desktop_core::perf::Rank::QueueP95,
             perf_by: None,
             last_asked: HashMap::new(),
@@ -314,10 +326,18 @@ impl Hub {
         self.reader.fetch_latest("doctor", key, cx, move |c, k| c.doctor(&caps, &repo, k), |hub, r| hub.doctor.settle(r, SystemTime::now()));
     }
 
+    /// The repository the person chose: nothing was opened for them, and they are no longer choosing.
+    pub fn choose_project(&mut self, path: PathBuf) {
+        self.selected_project = Some(path);
+        self.project_reason = None;
+        self.choosing_project = false;
+    }
+
     /// Opens a pack: its versions are read, and what the sessions say is worth changing in it.
     pub fn select_pack(&mut self, pack: String, cx: &mut Context<Self>) {
         let caps = self.caps.value().cloned();
-        self.lab.refresh_pack_history(&pack, caps, &mut self.reader, cx);
+        let org = self.org.org();
+        self.lab.refresh_pack_history(&pack, caps, org, &mut self.reader, cx);
         let changed = self.lab.selected_pack.as_deref() != Some(pack.as_str());
         self.lab.selected_pack = Some(pack);
         if changed || self.lab.opportunities.value().is_none() {
@@ -483,6 +503,43 @@ impl Hub {
             focus.load_meta(&mut self.reader, cx);
         }
     }
+}
+
+/// The screens read per repository open one when none is chosen: the repository of the organization in
+/// view with the most recent activity in this machine's history, else its first. Never while the person
+/// is choosing, never on another screen. Returns whether one was opened.
+pub fn open_default_project(hub: &mut Hub, cx: &mut Context<Hub>) -> bool {
+    if hub.selected_project.is_some()
+        || hub.choosing_project
+        || !matches!(hub.module, Module::Projects | Module::Quality | Module::Delivery | Module::Pipelines)
+    {
+        return false;
+    }
+    let seen = (hub.histories.revisions(), hub.settings.projects.len(), hub.org.name());
+    if hub.default_project_seen.as_ref() == Some(&seen) {
+        return false;
+    }
+    hub.default_project_seen = Some(seen);
+    let Some(repos) = crate::state::org::in_view(hub) else { return false };
+    // Matched by the paths the history records, never the disk (with an organization chosen, `in_view`
+    // lists its repositories without asking the disk either).
+    let paths: Vec<&std::path::Path> = repos.iter().map(|r| r.path.as_path()).collect();
+    let best = forjen_desktop_core::projects::most_recent(&paths, &hub.projects()).map(|i| &repos[i]);
+    let (path, reason) = match best {
+        Some(r) => (r.path.clone(), format!("{}: the most recent activity on this machine", r.name)),
+        None => match repos.first() {
+            Some(r) => (r.path.clone(), format!("{}: the first listed (no run of any is recorded on this machine)", r.name)),
+            None => return false,
+        },
+    };
+    hub.selected_project = Some(path.clone());
+    hub.project_reason = Some(reason);
+    if hub.repos.get(&path).is_none() {
+        hub.repos.refresh(&path, &mut hub.reader, cx);
+    }
+    refresh_repo_doc(hub, false, cx);
+    cx.notify();
+    true
 }
 
 /// What Delivery or Pipelines shows of the project open: read when it was never read, or `again`. A

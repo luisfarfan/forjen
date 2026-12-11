@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+### Added
+
+- **FORJEN Desktop 0.6.0** (released apart on `desktop-v0.6.0`), no change to FORJEN: an engineering
+  control plane. The sidebar names all 18 screens under their pillars; the toolbar holds the screen, the
+  organization and search; machines show once, in the status bar. Repositories, Code quality, Delivery and
+  Pipelines open the repository with the most recent activity and say why. Skills, Performance and
+  Bottlenecks are tables; Runs shows the organization's repositories, every organization on request;
+  Certification offers each repository's `forjen verify` command. Figures were traced to FORJEN's
+  documents and fixed where they misled: skill use adds every version, packs are read as the organization,
+  a selected-scope pass is PARTIAL, no recorded gate is "not on record" rather than 0, tokens are counted
+  without cache reads, machine-wide figures say so. Settings shows what PRISM draws on the Mac and why the
+  glass looks as it does: gpui-pre stays the backend (gpui-fast refracts in-window content but wakes 184
+  times a second when idle; `desktop/docs/evidence.md`). PRISM UI 0.3.1.
+
 ## [0.12.0] - 2026-12-11
 
 Skill evolution on a real organization: `forjen-evolve` and `forjen guide evolve`; ingestion keeps the

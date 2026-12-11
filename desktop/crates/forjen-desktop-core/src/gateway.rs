@@ -492,12 +492,14 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
         caps.require("pack-catalog")?;
-        self.client.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
+        // Pack names are the organization's (its namespace): read as it, so they are the names its
+        // opportunities, history and lint answer to.
+        self.client.get(self.scoped(Request::PackCatalog), &[0], "pack-catalog", cancel)
     }
 
     pub fn pack_history(&self, caps: &Capabilities, pack: &str, cancel: &CancelToken) -> Result<PackHistory, Problem> {
         caps.require("pack-history")?;
-        self.client.get(Request::PackHistory(pack.into()), &[0], "pack-history", cancel)
+        self.client.get(self.scoped(Request::PackHistory(pack.into())), &[0], "pack-history", cancel)
     }
 
     pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
@@ -555,7 +557,7 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn pack_lint(&self, caps: &Capabilities, pack: &str, repo: &Path, cancel: &CancelToken) -> Result<PackLint, Problem> {
         caps.require("pack-lint")?;
-        self.client.get(Request::PackLint { pack: pack.into(), repo: repo.into() }, &[0, 1], "pack-lint", cancel)
+        self.client.get(self.scoped(Request::PackLint { pack: pack.into(), repo: repo.into() }), &[0, 1], "pack-lint", cancel)
     }
 
     pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {

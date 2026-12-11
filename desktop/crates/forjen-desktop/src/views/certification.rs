@@ -37,7 +37,6 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
                         .on_click(move |_, _, cx| h.update(cx, |hub, cx| certify::refresh(hub, true, cx))),
                 ),
         )
-        .child(legend(cx))
         .child(match (&hub.certification.set, hub.certification.want) {
             (Source::Idle, true) => ui::reading(cx).child(ui::muted("listing the harness's repositories first", cx)).into_any_element(),
             (source, _) => ui::source(source, cx, |set| {
@@ -47,50 +46,27 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         })
 }
 
-fn legend(cx: &App) -> Div {
-    h_flex()
-        .gap_3()
-        .flex_wrap()
-        .child(h_flex().gap_1().child(ui::pill("PASS", Tone::Good, cx)).child(ui::caption("a full verification passed on this tree", cx)))
-        .child(
-            h_flex()
-                .gap_1()
-                .child(ui::pill("not on record", Tone::Muted, cx))
-                .child(ui::caption("none recorded on this machine: not a failure; `forjen verify` there records one", cx)),
-        )
-        .child(h_flex().gap_1().child(ui::pill("BLOCKED", Tone::Bad, cx)).child(ui::caption("FORJEN could not judge it, with its reason", cx)))
-}
-
 fn body(set: &CertificationSet, cx: &App) -> Div {
     let t = set.tally();
     let total = set.repos.len();
+    // One line says the count of each state; the rows say which repository is which.
     ui::stack(cx)
         .child(
             h_flex()
-                .gap_3()
+                .gap_2()
                 .flex_wrap()
-                .child(ui::stat(
-                    "PASS",
-                    t.proven.to_string(),
-                    format!("of {total} repositories, on HEAD's tree"),
-                    if t.proven > 0 { Tone::Good } else { Tone::Muted },
-                    cx,
-                ))
-                .child(ui::stat("Not on record", t.not_on_record.to_string(), "no full pass of this tree recorded here", Tone::Muted, cx))
-                .child(ui::stat(
-                    "BLOCKED",
-                    t.not_judged.to_string(),
-                    "could not be judged",
-                    if t.not_judged > 0 { Tone::Bad } else { Tone::Muted },
-                    cx,
-                )),
+                .items_center()
+                .child(ui::pill(format!("{} PASS", t.proven), if t.proven > 0 { Tone::Good } else { Tone::Muted }, cx))
+                .child(ui::pill(format!("{} not on record", t.not_on_record), Tone::Muted, cx))
+                .child(ui::pill(format!("{} BLOCKED", t.not_judged), if t.not_judged > 0 { Tone::Warn } else { Tone::Muted }, cx))
+                .child(ui::caption(format!("of {total} repositories, each at the exact tree of its HEAD in its main checkout"), cx)),
         )
         .when(set.listed > total, |this| this.child(ui::muted(format!("Only the first {MOST} of {} repositories were asked.", set.listed), cx)))
         .when(total == 0, |this| this.child(ui::muted("No repository to ask about.", cx)))
         .when(total > 0 && t.proven == 0 && t.not_judged == 0, |this| {
             this.child(ui::pending(
                 "No repository has a PASS of its current code recorded here",
-                "This is not a failure: it says no full `forjen verify` (every check, no --only or --static) was run on exactly the code each repository has checked out now. Run one in a repository and it shows PASS here, with its commit and checks.",
+                "Not a failure. A PASS is recorded for the exact tree a full `forjen verify` ran on. Passes recorded in a worktree are for that branch's tree; merging makes a new tree, so the main checkout's HEAD has none until `forjen verify` runs there. A pass from another machine or from CI is not reused: FORJEN keeps each machine's records apart.",
                 cx,
             ))
         })
@@ -115,10 +91,10 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
             )
         }
         Certified::NotOnRecord => (Tone::Muted, String::new()),
-        Certified::NotJudged(why) => (Tone::Bad, why.clone()),
+        Certified::NotJudged(why) => (Tone::Warn, why.clone()),
     };
-    let path = r.path.display().to_string();
-    let open = path.clone();
+    let open = r.path.display().to_string();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     h_flex()
         .id(("certification-row", i))
         .gap_3()
@@ -137,5 +113,16 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
                 .child(ui::strong_child(cx).child(r.name.clone()))
                 .when(!detail.is_empty(), |this| this.child(ui::caption(detail, cx).truncate())),
         )
-        .child(ui::mono_muted(path, cx).truncate())
+        .child(div().max_w(px(320.)).min_w_0().child(ui::mono_muted(fmt::home_path(&r.path, home.as_deref()), cx).truncate()))
+        // The step that records one is the person's: the command, copied, to run where they choose.
+        .when(matches!(r.state, Certified::NotOnRecord), |this| {
+            let command = fmt::verify_command(&r.path);
+            this.child(Button::new(SharedString::from(format!("certification-copy-{i}")), "Copy verify command").small().ghost().on_click(
+                move |_, _, cx| {
+                    // Copying is not opening the repository: the row's own click stays out of it.
+                    cx.stop_propagation();
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                },
+            ))
+        })
 }

@@ -70,8 +70,35 @@ pub fn short_id(id: &str) -> &str {
     id.char_indices().nth(8).map_or(id, |(end, _)| &id[..end])
 }
 
+/// A path as a person reads it: under `home`, from `~`.
+pub fn home_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The command that records a PASS of a repository's current code, quoted for a shell.
+pub fn verify_command(path: &std::path::Path) -> String {
+    let p = path.display().to_string();
+    let safe = p.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~+".contains(c));
+    if safe { format!("forjen verify -C {p}") } else { format!("forjen verify -C '{}'", p.replace('\'', "'\\''")) }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_under_home_reads_from_tilde_and_a_command_is_quoted() {
+        use std::path::Path;
+        let home = Some(Path::new("/Users/ana"));
+        assert_eq!(super::home_path(Path::new("/Users/ana/dev/api"), home), "~/dev/api");
+        assert_eq!(super::home_path(Path::new("/Users/anabel/api"), home), "/Users/anabel/api", "a sibling is not under home");
+        assert_eq!(super::home_path(Path::new("/srv/api"), None), "/srv/api");
+        assert_eq!(super::verify_command(Path::new("/w/api")), "forjen verify -C /w/api");
+        assert_eq!(super::verify_command(Path::new("/w/it's api")), "forjen verify -C '/w/it'\\''s api'");
+    }
+
     use super::*;
 
     #[test]
