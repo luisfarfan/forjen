@@ -9,6 +9,7 @@ use forjen_desktop_core::model::FlowReport;
 use forjen_desktop_core::model::lab::{
     ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal,
 };
+use forjen_desktop_core::request::Org;
 use forjen_desktop_core::source::Source;
 use gpui_kit::{AsyncApp, Context, PathPromptOptions, WeakEntity};
 
@@ -35,8 +36,48 @@ pub enum LabDoc {
 pub struct Scope {
     pub caps: Option<Capabilities>,
     pub days: u32,
-    pub manifest: Option<PathBuf>,
+    pub manifest: Option<FleetManifest>,
     pub pack: Option<String>,
+}
+
+/// A fleet manifest, and the organization it is read as when it is that organization's harness's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FleetManifest {
+    pub path: PathBuf,
+    /// Some for the `fleet.toml` of the chosen organization's harness: read with `FORJEN_ORG`, and changed
+    /// by `forjen harness update`, not applied from here.
+    pub org: Option<Org>,
+}
+
+/// The fleet Governance shows: the manifest named in Settings, else the `fleet.toml` the chosen
+/// organization's harness declares (the file `forjen harness` itself reads), else none. Resolved when
+/// the organization or the settings change (`follow_manifest`), never while drawing.
+pub fn fleet_manifest(hub: &Hub) -> Option<PathBuf> {
+    hub.lab.manifest.as_ref().map(|m| m.path.clone())
+}
+
+/// Whether the fleet in view is the chosen organization's harness's (`FleetManifest::org`).
+pub fn fleet_of_harness(hub: &Hub) -> bool {
+    hub.lab.manifest.as_ref().is_some_and(|m| m.org.is_some())
+}
+
+/// The fleet manifest in view, with the organization it is read as.
+pub fn fleet_scope(hub: &Hub) -> Option<FleetManifest> {
+    hub.lab.manifest.clone()
+}
+
+/// Resolves the fleet manifest again after the organization or the settings changed; the fleet and its
+/// preview of another manifest are forgotten, so an apply is never confirmed on another's dry run.
+pub fn follow_manifest(hub: &mut Hub) {
+    let named = hub.settings.fleet_manifest.clone().map(|path| FleetManifest { path, org: None });
+    let now = named.or_else(|| {
+        let path = hub.org.harness_root()?.join("fleet.toml");
+        path.is_file().then(|| FleetManifest { path, org: hub.org.org() })
+    });
+    if now != hub.lab.manifest {
+        hub.lab.forget_fleet();
+        hub.lab.manifest = now;
+    }
 }
 
 #[derive(Default)]
@@ -51,8 +92,11 @@ pub struct Lab {
     pub flow: Source<FlowReport>,
     /// The versions kept of each pack, read when the pack is opened.
     pub pack_history: BTreeMap<String, Source<PackHistory>>,
-    /// What `fleet apply` would do (its dry run), before the person confirms it.
-    pub fleet_plan: Source<String>,
+    /// What `fleet apply` would do (its dry run) with the manifest it was asked of, before the person
+    /// confirms it.
+    pub fleet_plan: Source<(PathBuf, String)>,
+    /// The fleet manifest in view (`fleet_manifest`).
+    manifest: Option<FleetManifest>,
     /// Experiments compared in this session, by file, newest comparison kept.
     pub experiments: BTreeMap<PathBuf, Source<ExperimentResult>>,
     /// One proposal with its evaluation (the fingerprint a reviewer pins), by id.
@@ -64,6 +108,12 @@ pub struct Lab {
 }
 
 impl Lab {
+    /// Forgets the fleet and its preview: they were of another manifest.
+    pub fn forget_fleet(&mut self) {
+        self.fleet = Source::Idle;
+        self.fleet_plan = Source::Idle;
+    }
+
     pub fn has(&self, doc: LabDoc) -> bool {
         match doc {
             LabDoc::Report => self.report.value().is_some(),
@@ -139,17 +189,26 @@ impl Lab {
     }
 
     /// The fleet needs a manifest; without one, say whether this FORJEN could read it at all.
-    fn refresh_fleet(&mut self, caps: Capabilities, manifest: Option<PathBuf>, reader: &mut Reader, cx: &mut Context<Hub>) {
+    fn refresh_fleet(&mut self, caps: Capabilities, manifest: Option<FleetManifest>, reader: &mut Reader, cx: &mut Context<Hub>) {
         match manifest {
             Some(manifest) => {
                 self.fleet.begin();
-                let key = format!("fleet:{}", manifest.display());
+                let key = format!("fleet:{:?}:{}", manifest.org, manifest.path.display());
+                let asked = manifest.clone();
                 reader.fetch_latest(
                     "fleet",
                     key,
                     cx,
-                    move |c, k| c.lab().fleet(&caps, &manifest, k),
-                    |hub, r| hub.lab.fleet.settle(r, SystemTime::now()),
+                    move |c, k| match &manifest.org {
+                        Some(org) => c.org(org).fleet(&caps, &manifest.path, k),
+                        None => c.lab().fleet(&caps, &manifest.path, k),
+                    },
+                    // A fleet of an organization no longer chosen is not shown for the one chosen now.
+                    move |hub, r| {
+                        if hub.lab.manifest.as_ref() == Some(&asked) {
+                            hub.lab.fleet.settle(r, SystemTime::now());
+                        }
+                    },
                 );
             }
             None => {
@@ -200,13 +259,18 @@ impl Lab {
     /// What `fleet apply` would do with `manifest`.
     pub fn refresh_fleet_plan(&mut self, manifest: &Path, reader: &mut Reader, cx: &mut Context<Hub>) {
         self.fleet_plan.begin();
-        let m = manifest.to_path_buf();
+        let (m, asked) = (manifest.to_path_buf(), manifest.to_path_buf());
         reader.fetch_latest(
             "fleet-plan",
             format!("fleet-plan:{}", manifest.display()),
             cx,
-            move |c, k| c.lab().fleet_dry_run(&m, k),
-            |hub, r| hub.lab.fleet_plan.settle(r, SystemTime::now()),
+            move |c, k| c.lab().fleet_dry_run(&m, k).map(|text| (m, text)),
+            // The preview of another manifest never stands for this one's apply.
+            move |hub, r| {
+                if fleet_manifest(hub).as_ref() == Some(&asked) {
+                    hub.lab.fleet_plan.settle(r, SystemTime::now());
+                }
+            },
         );
     }
 

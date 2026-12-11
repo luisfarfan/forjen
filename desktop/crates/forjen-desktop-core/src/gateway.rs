@@ -342,6 +342,22 @@ impl<G: Gateway> Client<G> {
         self.get(Request::TrustState { repo: repo.into() }, &[0, 1], "approval", cancel)
     }
 
+    /// Whether HEAD's exact tree has a full passing verification on record: 0 with the record, 1 with
+    /// `null` (none on record), 126 when FORJEN could not judge the repository.
+    pub fn certified(&self, caps: &Capabilities, repo: &Path, cancel: &CancelToken) -> Result<crate::certify::Certified, Problem> {
+        use crate::certify::Certified;
+        caps.require("certification")?;
+        let answer = self.gateway.ask(&Request::Certified { repo: repo.into() }, cancel)?;
+        match answer.code {
+            Some(0) => {
+                doc::read(&answer.stdout, "certification").map(|c| Certified::Proven(Box::new(c))).map_err(|e| Problem::Unreadable(e.to_string()))
+            }
+            Some(1) if String::from_utf8_lossy(&answer.stdout).trim() == "null" => Ok(Certified::NotOnRecord),
+            Some(126) => Ok(Certified::NotJudged(answer.message())),
+            code => Err(Problem::Refused { code, message: answer.message() }),
+        }
+    }
+
     /// What `forjen init` would write here in `mode`: its plan, as it prints it for a person.
     pub fn init_plan(&self, repo: &Path, mode: AdoptionMode, cancel: &CancelToken) -> Result<String, Problem> {
         let answer = self.gateway.ask(&Request::InitPlan { repo: repo.into(), mode }, cancel)?;
@@ -515,7 +531,8 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
         caps.require("fleet-report")?;
-        self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1], "fleet-report", cancel)
+        // 126: a repository could not be read, said in the report beside the others.
+        self.client.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1, 126], "fleet-report", cancel)
     }
 
     /// How verification is spent on this machine, from a plan to an integrated change (0.6.0).
@@ -557,6 +574,20 @@ impl<G: Gateway> Organization<'_, G> {
             return Err(Problem::Refused { code: answer.code, message: answer.message() });
         }
         read_doc(&answer, codes, name)
+    }
+
+    /// The tools the harness requires and where each stands: 0 all met, 1 one missing or behind, both
+    /// with the report. Offline; installs nothing.
+    pub fn tools(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<forjen_contract::lifecycle::ToolsReport, Problem> {
+        caps.require("tools-report")?;
+        self.get(Request::ToolsCheck { root: root.into() }, &[0, 1], "tools-report", "tools check", cancel)
+    }
+
+    /// Where each repository of the fleet the harness declares stands, read as this organization (its
+    /// repositories' profiles name it): 0 all current, 1 one drifts, 126 one could not be read.
+    pub fn fleet(&self, caps: &Capabilities, manifest: &Path, cancel: &CancelToken) -> Result<FleetReport, Problem> {
+        caps.require("fleet-report")?;
+        self.get(Request::FleetStatus { manifest: manifest.into() }, &[0, 1, 126], "fleet-report", "fleet status", cancel)
     }
 
     /// Where the harness's repositories stand and the conflicts waiting for a decision. Writes nothing.
@@ -715,5 +746,36 @@ mod tests {
         let spec = cli.spec(&for_acme).unwrap();
         assert_eq!(spec.env, [("FORJEN_ISOLATED_ENGINE".to_owned(), "/q".to_owned()), ("FORJEN_ORG".to_owned(), "acme".to_owned())]);
         assert_eq!(cli.spec(&Request::HarnessStatus { root }).unwrap().env, cli.env, "the next request carries none");
+    }
+
+    #[test]
+    fn an_organization_s_fleet_is_read_as_it_and_a_repository_it_cannot_read_is_in_the_report() {
+        let caps = Capabilities { version: "0.11.1".into(), schemas: vec!["fleet-report".into()], features: vec![] };
+        let doc = r#"{"schema":1,"forjen":"0.11.1","repos":[{"path":"../a","name":"a","state":"unable","packs":[],"changes":[],"kept":[],"problems":["not a git repository"]}]}"#;
+        let acme = Org::new("acme").unwrap();
+        let status = Request::FleetStatus { manifest: "/h/fleet.toml".into() };
+        let asked = recorded_as(&Request::InOrg { org: acme.clone(), request: Box::new(status) }).unwrap();
+        let client = Client::new(Recording::default().answer(&asked, 126, doc));
+        let fleet = client.org(&acme).fleet(&caps, Path::new("/h/fleet.toml"), &CancelToken::new()).expect("exit 126 carries the report");
+        assert_eq!(fleet.repos.len(), 1, "the repository it could not read is said, not the whole fleet refused");
+    }
+
+    #[test]
+    fn certified_keeps_pass_absence_and_blocked_apart() {
+        use crate::certify::Certified;
+        let caps = Capabilities { version: "0.11.1".into(), schemas: vec!["certification".into()], features: vec![] };
+        let doc = r#"{"schema":1,"tree":"t","commit":"c","base":"b","checks":[],"forjen":"0.11.1","certified_at":"2026-12-11T01:35:44Z"}"#;
+        let rec = Recording::default().answer("-C /r/a certified --json", 0, doc).answer("-C /r/b certified --json", 1, "null\n").refuse(
+            "-C /r/c certified --json",
+            126,
+            "forjen: not a git repository",
+        );
+        let client = Client::new(rec);
+        let k = CancelToken::default();
+        assert!(matches!(client.certified(&caps, Path::new("/r/a"), &k), Ok(Certified::Proven(_))));
+        assert_eq!(client.certified(&caps, Path::new("/r/b"), &k), Ok(Certified::NotOnRecord));
+        assert_eq!(client.certified(&caps, Path::new("/r/c"), &k), Ok(Certified::NotJudged("forjen: not a git repository".into())));
+        let old = Capabilities { schemas: vec![], ..caps };
+        assert!(matches!(client.certified(&old, Path::new("/r/a"), &k), Err(Problem::Unsupported { .. })));
     }
 }

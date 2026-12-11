@@ -4,6 +4,26 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+### Added
+
+- **FORJEN Desktop 0.5.0** (released apart on `desktop-v0.5.0`), no change to FORJEN: the window is
+  organized around the four pillars (Overview, Foundation, Assurance, Engineering Flow, Efficiency,
+  Evolution, then Settings), each area's screens as tabs; the organization chosen is the context of every
+  screen, shown in the sidebar. The Overview answers what needs attention and why, where verification
+  time goes, what is proven or blocked and what improvements produced, each from its document and opening
+  its detail, with no score. New: Assurance → Certification (`forjen certified` per repository of the
+  harness: PASS, not on record, BLOCKED, kept apart), the tools a harness requires (`tools check`), the
+  fleet of the chosen organization's harness, and the improvement loop with `forjen-improve`. Verification
+  Flow says gates are unknown, not 0, when no planner's gates were recorded. `desktop/docs/coverage.md`
+  and `desktop/docs/engine-gaps.md` map what is shown and what the engine does not offer yet.
+
+### Fixed
+
+- **FORJEN Desktop 0.5.0**: the fleet report was refused when `fleet status` exited 126 (one repository
+  could not be read), though its report says which; it is now shown with that repository's reason.
+
 ## [0.11.1] - 2026-12-10
 
 A fix to `dead-pointer` for changes that move instruction files. No document, command or default

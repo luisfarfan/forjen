@@ -102,6 +102,15 @@ pub fn step_kinds(repo: &RepoPipelines) -> Vec<(StepKind, u32)> {
     list
 }
 
+/// Whether any planner's gates were read into the report (`rein-…` records). Without them, the gate
+/// totals are not "none": they were never recorded, and `forjen lab ingest --source rein` records them.
+pub fn planner_recorded(r: &FlowReport) -> bool {
+    r.sources.iter().any(|s| s.source.starts_with("rein") && s.records > 0) || r.verifications.iter().any(|v| v.source.starts_with("rein"))
+}
+
+/// The command that records a planner's gates for the flow.
+pub const INGEST_PLANNER: &str = "forjen lab ingest --source rein";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +119,15 @@ mod tests {
 
     fn verification(source: &str, seconds: f64) -> Verification {
         Verification { repo: "api".into(), source: source.into(), seconds, ..Default::default() }
+    }
+
+    #[test]
+    fn gates_never_read_are_not_recorded_rather_than_zero() {
+        use forjen_contract::flow::SourceCount;
+        let engine_only = FlowReport { sources: vec![SourceCount { source: "engine".into(), records: 20752, duplicates: 0 }], ..Default::default() };
+        assert!(!planner_recorded(&engine_only), "an engine-only report has no planner record: its 0 gates are unknown");
+        let with_rein = FlowReport { sources: vec![SourceCount { source: "rein-local".into(), records: 3, duplicates: 0 }], ..Default::default() };
+        assert!(planner_recorded(&with_rein));
     }
 
     #[test]

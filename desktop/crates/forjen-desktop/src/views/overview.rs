@@ -1,15 +1,19 @@
-//! Overview: is everything all right, and if not, what. Judged only from what FORJEN reported.
+//! Overview: how the engineering is, what needs a person and why, where verification time goes, what is
+//! proven or blocked, and what the improvements tried led to. Every block names the document it comes
+//! from and opens the screen with its detail. Nothing is scored; a document not read says so, never 0.
 
 use std::time::SystemTime;
 
+use forjen_desktop_core::brief;
 use forjen_desktop_core::fmt;
-use forjen_desktop_core::overview::{self, Level, Target};
+use forjen_desktop_core::overview::{self, Alert, Level, Target};
 use forjen_desktop_core::request::Machine;
+use forjen_desktop_core::source::Source;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Icon, IconName, ToHsla as _};
+use prism_ui::prelude::{Button, Icon, IconName, ToHsla as _};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -23,74 +27,210 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     let machines: Vec<(String, &_)> = hub.machines().into_iter().filter_map(|m| hub.snapshots.get(&m).map(|s| (m.name().to_owned(), s))).collect();
     let local = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()).map(|h| &h.history);
     let o = overview::assess(&machines, local, now());
-    let tone = ui::level_tone(o.level);
+    let org = hub.org.name();
+    let mut alerts = o.alerts.clone();
+    if let Some(name) = &org {
+        if let Some(status) = hub.org.docs.status.value() {
+            alerts.extend(brief::harness_alerts(name, status));
+        }
+        if let Some(set) = hub.certification.set.value().filter(|s| s.org.as_ref() == Some(name)) {
+            alerts.extend(brief::certification_alert(name, set));
+        }
+    }
+    alerts.sort_by_key(|a| std::cmp::Reverse(a.level));
+    let level = alerts.iter().map(|a| a.level).chain(std::iter::once(o.level)).max().unwrap_or(Level::Unknown);
+    let subtitle = match &org {
+        Some(name) => format!("{name} and this machine's engine, as FORJEN reports them. Each block opens its detail."),
+        None => "This machine's engine, as FORJEN reports it. Choose an organization in the sidebar for its harness, certification and experiments."
+            .to_owned(),
+    };
     ui::screen(cx)
         .child(
             h_flex()
                 .justify_between()
                 .items_end()
-                .child(ui::header("Overview", "The machines, the queue and the last day of work, as FORJEN reports them.", cx))
-                .child(ui::pill(ui::level_text(o.level), tone, cx).solid()),
+                .child(ui::header("How is our engineering?", subtitle, cx))
+                .child(ui::pill(ui::level_text(level), ui::level_tone(level), cx).solid()),
         )
+        .child(v_flex().gap_3().child(ui::section("What needs attention, and why", cx)).child(attention(&alerts, cx)))
+        .child(ui::section("Last 24 hours of verification on this machine", cx))
         .child(day_stats(o.day.as_ref(), cx))
         .child(
             h_flex()
                 .gap_4()
                 .items_start()
-                .child(v_flex().flex_1().min_w_0().gap_3().child(ui::section("Alerts", cx)).child(alerts(&o.alerts, cx)))
-                .child(
-                    v_flex()
-                        .w(px(380.))
-                        .flex_shrink_0()
-                        .gap_3()
-                        .child(ui::section("Machines", cx))
-                        .children(o.machines.iter().map(|m| machine_card(m, cx))),
-                ),
+                .flex_wrap()
+                .child(block("Proven or blocked", "forjen certified, per repository", Module::Certification, certified(hub, cx), cx))
+                .child(block("Where verification time goes", "forjen lab bottlenecks", Module::Bottlenecks, time_goes(hub, cx), cx)),
+        )
+        .child(
+            h_flex()
+                .gap_4()
+                .items_start()
+                .flex_wrap()
+                .child(block("What improvements produced", "forjen lab experiments", Module::Experiments, improvements(hub, cx), cx))
+                .child(block("Machines", "forjen engine snapshot", Module::Machines, machines_block(&o.machines, cx), cx)),
         )
         .child(opportunities(hub, cx))
 }
 
-fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
-    let Some(d) = day else {
-        return h_flex().child(ui::muted("The history of this machine has not been read yet: no count is shown until it is.", cx));
-    };
-    let finished = d.passed + d.failed + d.stopped;
-    // A reading that ends inside the window gives a floor, never a total.
-    let n = |v: usize| if d.complete { v.to_string() } else { format!("≥ {v}") };
-    let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
-    h_flex()
+/// A block of the overview: its question, where it comes from, what it says, and the way to its detail.
+fn block(title: &'static str, from: &'static str, detail: Module, body: AnyElement, cx: &App) -> impl IntoElement {
+    ui::card(SharedString::from(format!("overview-{title}")), cx)
+        .flex_1()
+        .min_w(px(360.))
         .gap_3()
-        .flex_wrap()
-        .child(ui::stat(
-            "Runs, last 24 h",
-            n(d.total),
-            if d.complete {
-                format!("{} observed, not measured", d.observed)
-            } else {
-                "the history read ends inside the day: load older runs in Executions".to_owned()
-            },
-            Tone::Muted,
-            cx,
-        ))
-        .child(ui::stat("Passed", n(d.passed), format!("{} of finished runs", fmt::share(rate)), Tone::Good, cx))
-        .child(ui::stat("Failed (the change)", n(d.failed), "class code or test", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
-        .child(ui::stat(
-            "Machine failures",
-            n(d.machine_failures),
-            format!("{} killed for memory", d.oom),
-            if d.machine_failures > 0 { Tone::Warn } else { Tone::Muted },
-            cx,
-        ))
-        .child(ui::stat("Reused proof", n(d.reused), format!("{} did not run", d.not_run), Tone::Muted, cx))
+        .child(
+            h_flex()
+                .justify_between()
+                .items_start()
+                .child(v_flex().gap_0p5().child(ui::card_title(title, cx)).child(ui::mono_muted(from, cx)))
+                .child(
+                    Button::new(SharedString::from(format!("overview-open-{title}")), detail.title())
+                        .small()
+                        .ghost()
+                        .icon(IconName::ChevronRight)
+                        .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(detail)), cx)),
+                ),
+        )
+        .child(body)
 }
 
-fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
+/// A block being read: a still line, not a spinner. Several blocks read at once for seconds (a harness's
+/// status), and an animation redraws the window on every frame for as long as it runs.
+fn reading(cx: &App) -> Div {
+    ui::h_row(cx).child(ui::muted("Reading…", cx))
+}
+
+/// A block whose document is not read: why, and nothing else (never a zero).
+fn not_read<T>(source: &Source<T>, unread: &str, cx: &App) -> Option<AnyElement> {
+    match source {
+        Source::Ready(_) | Source::Stale { .. } => None,
+        Source::Loading => Some(reading(cx).into_any_element()),
+        Source::Failed(p) => Some(ui::problem(p, cx).into_any_element()),
+        Source::Idle => Some(ui::muted(unread.to_owned(), cx).into_any_element()),
+    }
+}
+
+fn certified(hub: &Hub, cx: &App) -> AnyElement {
+    if hub.certification.want {
+        return reading(cx).child(ui::muted("listing the harness's repositories first", cx)).into_any_element();
+    }
+    if let Some(e) = not_read(&hub.certification.set, "Not read yet: open Certification.", cx) {
+        return e;
+    }
+    let Some(set) = hub.certification.set.value().filter(|s| s.org == hub.org.name()) else { return reading(cx).into_any_element() };
+    let t = set.tally();
+    let scope = if set.org.is_some() { "repositories of the harness" } else { "projects of this machine" };
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(ui::pill(format!("{} PASS", t.proven), if t.proven > 0 { Tone::Good } else { Tone::Muted }, cx))
+                .child(ui::pill(format!("{} not on record", t.not_on_record), Tone::Muted, cx))
+                .child(ui::pill(format!("{} BLOCKED", t.not_judged), if t.not_judged > 0 { Tone::Bad } else { Tone::Muted }, cx)),
+        )
+        .child(ui::caption(
+            format!("Of {} {scope}, at HEAD's exact tree. Not on record is the absence of a full pass, not a failure.", set.repos.len()),
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
+    if hub.org.selected.is_none() {
+        return ui::muted("Bottlenecks are read for an organization: choose one in the sidebar.", cx).into_any_element();
+    }
+    let docs = &hub.org.docs;
+    if let Some(e) = not_read(&docs.bottlenecks, "Not read yet: open Bottlenecks.", cx) {
+        return e;
+    }
+    let Some(r) = docs.bottlenecks.value() else { return reading(cx).into_any_element() };
+    if r.bottlenecks.is_empty() {
+        return ui::muted(format!("No bottleneck in {} runs read.", r.runs), cx).into_any_element();
+    }
+    let kinds = brief::hours_by_kind(r);
+    v_flex()
+        .gap_2()
+        .child(h_flex().gap_2().flex_wrap().children(
+            kinds.iter().map(|(kind, hours, n)| ui::pill(format!("{kind}: {} in {n}", fmt::seconds(hours * 3600.0)), Tone::Muted, cx)),
+        ))
+        .children(r.bottlenecks.iter().take(3).map(|b| {
+            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} · {}", b.repo, b.check) };
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(ui::pill(b.kind.clone(), Tone::Warn, cx))
+                .child(v_flex().min_w_0().flex_1().child(ui::strong_child(cx).child(what).truncate()).child(ui::caption(
+                    format!("{} · {} runs · confidence {}", b.measure, b.runs, b.confidence),
+                    cx,
+                )))
+        }))
+        .child(ui::caption(
+            format!(
+                "FORJEN's order, from {} runs. Kinds overlap (a slow check can also fail), so their hours are never added. What a fix would cost is not measured.",
+                r.runs
+            ),
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn improvements(hub: &Hub, cx: &App) -> AnyElement {
+    if hub.org.selected.is_none() {
+        return ui::muted("Experiments are an organization's: choose one in the sidebar.", cx).into_any_element();
+    }
+    if hub.org.experiments_dir().is_none() {
+        return ui::muted("No experiments folder for this organization: choose one in Experiments.", cx).into_any_element();
+    }
+    let docs = &hub.org.docs;
+    if let Some(e) = not_read(&docs.experiments, "Not read yet: open Experiments.", cx) {
+        return e;
+    }
+    let Some(list) = docs.experiments.value() else { return reading(cx).into_any_element() };
+    let o = brief::outcomes(list);
+    if o.total() == 0 {
+        return ui::muted(
+            "No experiment written down yet. Observe → investigate → experiment → certify → adopt → measure again: Evolution explains the loop.",
+            cx,
+        )
+        .into_any_element();
+    }
+    let count = |label: &str, n: usize, tone: Tone| ui::pill(format!("{n} {label}"), if n > 0 { tone } else { Tone::Muted }, cx);
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(count("adopted", o.adopted, Tone::Good))
+                .child(count("running", o.running, Tone::Info))
+                .child(count("proposed", o.proposed, Tone::Info))
+                .child(count("rejected", o.rejected, Tone::Muted))
+                .child(count("rolled back", o.rolled_back, Tone::Warn))
+                .child(count("without a record", o.unrecorded, Tone::Muted)),
+        )
+        .children(list.experiments.iter().take(3).map(|e| {
+            let status = e.record.as_ref().map_or("no record", |r| r.status.as_str());
+            let after = e.after.as_ref().map_or_else(|| "not measured after".to_owned(), |a| format!("after adoption: {}", a.verdict));
+            h_flex()
+                .gap_2()
+                .child(ui::pill(status.to_owned(), Tone::Muted, cx))
+                .child(ui::muted(format!("{} · {:?} · {after}", e.file, e.result.verdict), cx).truncate())
+        }))
+        .child(ui::caption(format!("{} measured after adoption. A verdict compares runs; it is not a cause.", o.measured_after), cx))
+        .into_any_element()
+}
+
+fn attention(list: &[Alert], cx: &App) -> AnyElement {
     if list.is_empty() {
-        return ui::card("overview-1", cx)
+        return ui::card("overview-calm", cx)
             .child(ui::empty(
                 IconName::CircleCheck,
                 "Nothing needs attention",
-                "No pressure, pause, orphan, pending cleanup or machine failure in what was read.",
+                "No pressure, pause, orphan, pending cleanup, machine failure, harness drift, conflict or blocked certification in what was read.",
                 cx,
             ))
             .into_any_element();
@@ -116,6 +256,8 @@ fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
                     Target::Run { machine, id } => window.dispatch_action(Box::new(OpenRun { machine: machine.clone(), id: id.clone() }), cx),
                     Target::Machine(_) => window.dispatch_action(Box::new(Navigate(Module::Machines)), cx),
                     Target::Executions => window.dispatch_action(Box::new(Navigate(Module::Executions)), cx),
+                    Target::Harness => window.dispatch_action(Box::new(Navigate(Module::Organization)), cx),
+                    Target::Certification => window.dispatch_action(Box::new(Navigate(Module::Certification)), cx),
                 })
                 .child(Icon::new(if a.level == Level::Critical { IconName::CircleX } else { IconName::TriangleAlert }).size(16.).color(color))
                 .child(
@@ -133,41 +275,78 @@ fn alerts(list: &[overview::Alert], cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn machine_card(m: &overview::MachineHealth, cx: &App) -> impl IntoElement {
-    let count = |v: Option<usize>| v.map_or_else(|| fmt::UNKNOWN.to_owned(), |n| n.to_string());
-    let slots = m.slots.map_or_else(|| fmt::UNKNOWN.to_owned(), |(u, t)| format!("{u}/{t}"));
-    ui::card(SharedString::from(format!("overview-machine-{}", m.name)), cx)
-        .gap_2()
-        .child(h_flex().justify_between().child(div().font_semibold().child(m.name.clone())).child(ui::status(
-            ui::level_text(m.level),
-            ui::level_tone(m.level),
+fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
+    let Some(d) = day else {
+        return h_flex().child(ui::muted("The history of this machine has not been read yet: no count is shown until it is.", cx));
+    };
+    let finished = d.passed + d.failed + d.stopped;
+    // A reading that ends inside the window gives a floor, never a total.
+    let n = |v: usize| if d.complete { v.to_string() } else { format!("≥ {v}") };
+    let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
+    let floor = if d.complete { String::new() } else { " · a floor: the history read ends inside the day".to_owned() };
+    // Every figure the same height, whatever its line of context.
+    h_flex()
+        .gap_3()
+        .flex_wrap()
+        .items_stretch()
+        .child(ui::stat("Runs", n(d.total), format!("{} observed, not measured{floor}", d.observed), Tone::Muted, cx))
+        .child(ui::stat("Passed", n(d.passed), format!("{} of finished runs", fmt::share(rate)), Tone::Good, cx))
+        .child(ui::stat("Failed: the change", n(d.failed), "class code or test", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
+        .child(ui::stat(
+            "Failed: the machine",
+            n(d.machine_failures),
+            format!("{} killed for memory; not the change's fault", d.oom),
+            if d.machine_failures > 0 { Tone::Warn } else { Tone::Muted },
             cx,
-        )))
-        .child(ui::kv("Running · waiting", format!("{} · {}", count(m.running), count(m.waiting)), cx))
-        .child(ui::kv("Heavy slots", slots, cx))
-        .child(ui::kv("Memory in use", fmt::share(m.memory_used), cx))
-        .child(ui::meter(SharedString::from(format!("overview-memory-{}", m.name)), m.memory_used, None, cx))
-        .when(m.paused == Some(true), |this| this.child(ui::pill("queue paused", Tone::Warn, cx)))
+        ))
+        .child(ui::stat("Proof reused", n(d.reused), format!("{} did not run", d.not_run), Tone::Muted, cx))
+}
+
+fn machines_block(list: &[overview::MachineHealth], cx: &App) -> AnyElement {
+    let count = |v: Option<usize>| v.map_or_else(|| fmt::UNKNOWN.to_owned(), |n| n.to_string());
+    v_flex()
+        .gap_2()
+        .children(list.iter().map(|m| {
+            let slots = m.slots.map_or_else(|| fmt::UNKNOWN.to_owned(), |(u, t)| format!("{u}/{t}"));
+            v_flex()
+                .gap_1()
+                .child(h_flex().justify_between().child(div().font_semibold().child(m.name.clone())).child(ui::status(
+                    ui::level_text(m.level),
+                    ui::level_tone(m.level),
+                    cx,
+                )))
+                .child(ui::caption(
+                    format!(
+                        "running {} · waiting {} · heavy slots {slots} · memory {}",
+                        count(m.running),
+                        count(m.waiting),
+                        fmt::share(m.memory_used)
+                    ),
+                    cx,
+                ))
+                .child(ui::meter(SharedString::from(format!("overview-memory-{}", m.name)), m.memory_used, None, cx))
+                .when(m.paused == Some(true), |this| this.child(ui::pill("queue paused", Tone::Warn, cx)))
+        }))
+        .into_any_element()
 }
 
 fn opportunities(hub: &Hub, cx: &App) -> AnyElement {
     let Some(report) = hub.lab.report.value() else {
-        let body = if hub.caps.value().is_some_and(|c| c.lab()) {
-            "Open Agents to read the improvement lab's report; its findings appear here."
-        } else {
-            "The improvement lab (FORJEN 0.4.0) finds where time is lost. The installed FORJEN does not offer it yet."
-        };
         return v_flex()
             .gap_3()
-            .child(ui::section("Opportunities", cx))
-            .child(ui::pending("Opportunities for improvement", body, cx))
+            .child(ui::section("What the agents' work says", cx))
+            .child(ui::pending(
+                "The improvement lab's findings",
+                "Read when Engineering Flow › Agents or Efficiency › Performance opens; they appear here after.",
+                cx,
+            ))
             .into_any_element();
     };
     let mut insights = report.insights.clone();
     insights.sort_by(|a, b| b.measure.total_cmp(&a.measure));
     v_flex()
         .gap_3()
-        .child(ui::section("Opportunities", cx))
+        .child(ui::section("What the agents' work says", cx))
         .children(insights.iter().take(5).map(|i| crate::views::lab::insight_row(i, cx)))
         .into_any_element()
 }

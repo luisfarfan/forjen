@@ -187,13 +187,25 @@ fn group_row(g: &Group, cx: &App) -> impl IntoElement {
         })
 }
 
+/// The machines of a report by the names the engines give them (`local`, a remote), with the host id
+/// FORJEN reports; an id no snapshot read names stays an id.
+fn machine_names(hub: &Hub, ids: &[String]) -> String {
+    ids.iter()
+        .map(|id| {
+            let named = hub.machines().into_iter().find(|m| hub.snapshots.get(m).and_then(|s| s.value()).is_some_and(|s| s.host.id == *id));
+            named.map_or_else(|| id.clone(), |m| format!("{} ({})", m.name(), fmt::short_id(id)))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoElement {
     use forjen_desktop_core::perf::ranked;
     let by = hub.perf_by.clone().filter(|b| p.runs.contains_key(b)).or_else(|| p.runs.keys().next().cloned());
     let groups = by.as_ref().and_then(|b| p.runs.get(b)).map(|g| ranked(g, "", hub.perf_rank)).unwrap_or_default();
     v_flex()
         .gap_4()
-        .child(ui::muted(format!("Machines: {}", if p.machines.is_empty() { fmt::UNKNOWN.to_owned() } else { p.machines.join(", ") }), cx))
+        .child(ui::muted(format!("Machines: {}", if p.machines.is_empty() { fmt::UNKNOWN.to_owned() } else { machine_names(hub, &p.machines) }), cx))
         .child(
             h_flex()
                 .gap_1()
@@ -586,8 +598,10 @@ fn fleet_plan(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Option<AnyElement> {
     if matches!(hub.lab.fleet_plan, Source::Idle) {
         return None;
     }
-    Some(ui::source(&hub.lab.fleet_plan, cx, |text| {
-        let plan = hub.settings.fleet_manifest.as_ref().map(|m| forjen_desktop_core::ops::plan_fleet_apply(m, text));
+    Some(ui::source(&hub.lab.fleet_plan, cx, |(manifest, text)| {
+        // The apply is of the manifest the preview was made of, and only while it is still the one in view.
+        let current = crate::state::lab::fleet_manifest(hub).as_ref() == Some(manifest);
+        let plan = current.then(|| forjen_desktop_core::ops::plan_fleet_apply(manifest, text));
         let h = entity.clone();
         ui::card("lab-11", cx)
             .child(ui::card_title("What applying the manifest would change (dry run)", cx))
@@ -608,15 +622,24 @@ fn fleet_plan(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Option<AnyElement> {
 
 /// The fleet's repositories, or why there are none to show.
 fn fleet_state(hub: &Hub, cx: &App) -> AnyElement {
-    match (&hub.settings.fleet_manifest, &hub.lab.fleet) {
+    match (&crate::state::lab::fleet_manifest(hub), &hub.lab.fleet) {
         (None, Source::Failed(p)) => ui::problem(p, cx).into_any_element(),
         (None, _) => ui::pending(
             "No fleet manifest",
-            "Name a fleet manifest in Settings to see which packs each repository has, which are locked and what drifted.",
+            "Choose an organization whose harness declares a fleet.toml, or name a fleet manifest in Settings, to see which packs each repository has, which are locked and what drifted.",
             cx,
         )
         .into_any_element(),
-        (Some(_), source) => ui::source(source, cx, |f| fleet(f, cx).into_any_element()),
+        (Some(_), source) => v_flex()
+            .gap_2()
+            .when(crate::state::lab::fleet_of_harness(hub), |this| {
+                this.child(ui::muted(
+                    "The fleet of the organization's harness, read as the organization. `forjen harness update`, at its root, brings these repositories up to date (Foundation › Harness says what it would change).",
+                    cx,
+                ))
+            })
+            .child(ui::source(source, cx, |f| fleet(f, cx).into_any_element()))
+            .into_any_element(),
     }
 }
 
@@ -681,11 +704,16 @@ fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -
 }
 
 fn fleet_actions(entity: &Entity<Hub>, hub: &Hub) -> Option<Button> {
-    hub.settings.fleet_manifest.as_ref()?;
+    crate::state::lab::fleet_manifest(hub)?;
+    // An organization's harness brings its repositories up to date with `forjen harness update`, at a
+    // terminal: no apply is offered for it here.
+    if crate::state::lab::fleet_of_harness(hub) {
+        return None;
+    }
     let h = entity.clone();
     Some(Button::new("fleet-preview", "Preview distribution").small().outline().loading(hub.lab.fleet_plan.is_loading()).on_click(move |_, _, cx| {
         h.update(cx, |hub, cx| {
-            if let Some(manifest) = hub.settings.fleet_manifest.clone() {
+            if let Some(manifest) = crate::state::lab::fleet_manifest(hub) {
                 hub.lab.refresh_fleet_plan(&manifest, &mut hub.reader, cx);
                 cx.notify();
             }

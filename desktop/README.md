@@ -60,23 +60,22 @@ later; CI runs them against the `forjen` of the same commit and against 0.4.0 bu
 
 ## Screens
 
-| Area | What it shows | Backed by |
-|---|---|---|
-| Overview | health per machine, runs in the last 24 h, alerts (clickable), opportunities | `engine snapshot`, `runs list`, `lab analyze` |
-| Projects | projects found in the history, added by path or by folder; adoption in stages (read, shadow mode, approval, versioned) with previews; an improvement plan from the analysis; rollback | `check`, `verify --static`, `trust`, `init --dry-run`, `init`, `rollback` |
-| Executions | virtualized table of all runs, paged by cursor, filters, search, detail, explanation, live log resumed by position, cancel/withdraw/suspend/continue/priority (never on observed runs or another machine's) | `runs list --cursor`, `runs show/explain`, `runs logs --follow --after`, `engine operate` |
-| Machines | CPU, memory, swap, disk, workers, capacity per profile, queue pause/resume, temporary resources, reservations for other engines, the remotes the queue declares | `engine snapshot` (`--remote`), `engine reservations` |
-| Code Quality | static verdict, debt, hotspots, the quality gate and mutation testing (confirmed and recorded), trend | `verify --static`, `verify`, `mutate`, `runs list` |
-| Agents | requesters from the history; models, tokens, tools from the lab | `runs list`, `lab analyze` |
-| Skills | the packs of the machine and their skills, use in the period, opportunities per pack, a proposal drafted from one | `pack list`, `lab analyze`, `lab opportunities`, `lab propose` |
-| Governance | per pack: versions, consumers in the fleet, rollback to a version kept; fleet state, distribution preview and apply; pack lint, approvals, rule changes | `pack history`, `pack rollback`, `fleet status`, `fleet apply --dry-run`, `fleet apply`, `pack lint`, `trust` |
-| Pipelines | per project: pipelines and their triggers, jobs and the order between them, steps by what they do, references not resolved and why; read from the files, nothing run | `pipeline discover` (0.6.0) |
-| Performance Lab | groups by any grouping ranked by waiting, running, failures or memory; too few runs marked; daily trend; temporary resources, cleanup, reuse; agents, REIN and CI correlated; critical paths; experiments with insufficient evidence said | `lab perf`, `lab analyze`, `lab experiment`, `runs list` |
-| Skill Evolution | proposals with their changes; evaluate and publish after confirmation; the review handed to a person at a terminal; SkillLens and SkillOpt-Sleep through `lab extend` | `lab proposals`, `lab evaluate`, `lab publish` |
-| Verification Flow | where the planner's gates go and why each ran; supervised and CI runs counted apart, never added; proofs made again (measured or not proven); each change traced to its first unknown link; scenarios when FORJEN gives them | `lab flow` (0.6.0) |
-| Delivery | per project: lead time, throughput, releases, change failure, recovery, verification and tokens per change, each with its basis; a measure without evidence absent with its reason, never 0 | `lab velocity` (0.6.0) |
-| Organization | one organization at a time, named in Settings (`name=/harness/root`, a comma and a space between two; a harness root with a comma is refused), every request made with `FORJEN_ORG` set to it and nothing of another kept: Harness (repositories by state, conflicts; an update's plan and a workspace's discovery when asked; repository rows in virtual lists, cards of a plan, conflicts or experiments up to 50 with the count of the rest and the command that lists them), a workspace's checkouts (uncommitted work, harness drift, missing, idle; unknown said as unknown) and inventory (tasks by shape, suites grouped by identity, declared and unknown tools), each read only when asked, Bottlenecks in FORJEN's order with confidence, unknowns, "not measured" cost and risk and runs that open in Executions, Experiments of a folder with their record and verdict | `harness status/plan/discover` (0.5.0), `lab bottlenecks`, `lab experiments`, `harness inventory` (0.8.0), `harness checkouts`, `harness inventory --tasks` (0.9.0) |
-| Settings | binary, remotes, manifest, cadence, theme; diagnostics (`doctor`, features offered); this session's operations; unanswered, reconciled and interrupted operations | local settings, `doctor --json` |
+The sidebar is the constitution's four pillars, with an overview before them and the settings after;
+each area's screens are tabs in the toolbar, and an area opens where it was left (⌘1–⌘7). The
+organization chosen in the sidebar is the context of every organization screen: each of its requests
+carries `FORJEN_ORG`, and an answer for another organization is dropped. `docs/coverage.md` maps every
+capability to its document, screen and the decision it allows; `docs/engine-gaps.md` lists what the
+engine does not offer yet.
+
+| Area | Screens | What a person decides there | Backed by |
+|---|---|---|---|
+| Overview | one | how the engineering is; what needs attention and why (alerts, harness drift and conflicts, blocked certification); where verification time goes; what is proven or blocked; what improvements produced; each block opens its detail. No score | `engine snapshot`, `runs list`, `harness status`, `certified`, `lab bottlenecks`, `lab experiments` |
+| Foundation | Harness · Repositories · Packs & fleet · Skills · Pipelines | where each repository of the harness stands, what an update would change, a workspace's checkouts and inventory, the tools the harness requires; adopting FORJEN in stages and rolling back; packs, versions, consumers, fleet (Settings' manifest, else the harness's `fleet.toml`); skills; what CI declares | `harness status/plan/discover/checkouts/inventory`, `tools check`, `check`, `verify --static`, `trust`, `init`, `rollback`, `pack list/history/rollback/lint`, `fleet status/apply`, `pipeline discover` |
+| Assurance | Certification · Code quality | which repositories' HEAD trees are proven (PASS), have no full pass on record, or could not be judged (BLOCKED); static verdict, debt, hotspots, the gate and mutation testing | `certified`, `verify --static`, `verify`, `mutate`, `check` |
+| Engineering Flow | Verification · Delivery · Agents | where the planner's gates go and what proved again what was proven (unknown, never 0, when no planner's gates were recorded); lead time, throughput, change failure; agents, models, tokens | `lab flow`, `lab velocity`, `lab analyze` |
+| Efficiency | Runs · Machines · Performance · Bottlenecks | queue operations on a run (confirmed, recorded, never on observed or another machine's runs); capacity, pause, reservations; time by any grouping; FORJEN's ranked bottlenecks with their runs | `runs list/show/explain/logs`, `engine snapshot/operate/reservations`, `lab perf`, `lab bottlenecks` |
+| Evolution | Skill proposals · Experiments | drafting, evaluating and publishing skill proposals (review at a terminal); the improvement loop with `forjen-improve` and an agent a person invokes; experiments with their record and verdict | `lab propose/proposals/evaluate/publish`, `lab experiments` |
+| Settings | one | binary, remotes, organizations, manifest, cadence, look; diagnostics; this session's operations | local settings, `doctor --json` |
 
 What FORJEN does not offer yet is shown as such, on a dashed card naming what is missing; see
 [docs/contract-extensions.md](docs/contract-extensions.md).

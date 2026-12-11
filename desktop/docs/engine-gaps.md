@@ -1,0 +1,27 @@
+# What the engine does not offer yet (FORJEN 0.11.1)
+
+The desktop's redesign around the four pillars (Desktop 0.5.0) needed nothing changed in FORJEN. These are
+the places where a question a person asks has no versioned document to answer it. The desktop says so
+on the screen (an unknown is never drawn as 0) and does not work around it: no reading of FORJEN's
+files, no parsing of text that is not a contract, no logic copied from the core. Each is a proposal for
+the engine, decided by a person in its own change; none names an adopter.
+
+Each was checked against `forjen --help`, `forjen <command> --help` and `schemas/*.v1.json` of 0.11.1.
+
+| # | Question | What exists | What is missing | Desktop meanwhile |
+|---|---|---|---|---|
+| 1 | Which organizations are there? | `FORJEN_ORG`, `harness.toml` per root | a command that lists the organizations a machine knows (their roots) | the person names them in Settings (`name=/harness/root`) |
+| 2 | Which planner gate is which engine run, which CI run? | `flow-report` counts each apart and says no identifier joins them | an identifier shared by a gate, the run it started and the CI job of the same tree | the three are counted apart, never added; the screen says why |
+| 3 | Which agent session started which subagent, and which runs belong to each? | `lab-session.subagents` (a count), `runs list --session ID`, `runs list --parent RUN` | a session's parent session id in a printed document (no command prints `lab-session`) | Agents shows models, tokens and tools per requester; no tree is drawn |
+| 4 | What does a shared run cost each agent? | `run.requester`, `run-list.parent` | attribution of one run to several requesters | the cost stays with the run's requester; nothing is split |
+| 5 | What would fixing a bottleneck cost or save? | `bottleneck-report` says it is not measured | an estimate with its basis | "not measured", said in FORJEN's words |
+| 6 | Is each repository of a harness certified, in one read? | `certified -C REPO [REV] [--remote M]`, one repository per process | a harness-wide certification (`harness status` with each repository's HEAD certification, or `certified` over a fleet) | one `certified` per repository, in turn, ~20 ms each, at most 200 |
+| 7 | Was this tree certified on any machine of the fleet? | `certified --remote MACHINE` per machine | one answer across the machines a queue declares | asks this machine's ledger; says "on this machine" |
+| 8 | Is an experiment's verdict better or worse? | `ExperimentVerdict`: `lower`, `higher`, `insufficient-evidence` | the direction that counts as better for the experiment's metric | the verdict is shown in FORJEN's word; never coloured as good or bad |
+
+Not engine gaps, recorded where they belong:
+
+- The window exposes no accessibility tree to macOS (VoiceOver, automation) for GPUI's custom elements:
+  PRISM and GPUI Kit, `docs/prism-upstream.md`.
+- Overview's last 24 hours are a floor ("≥") when the history read (Settings → history limit) ends inside
+  the day: `runs list --since 24` exists; the desktop pages the history instead (Runs → Load older).

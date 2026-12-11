@@ -13,7 +13,7 @@ use forjen_desktop_core::org::{self, OrgDoc, OrgView};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, ControlSize, IconName, SegmentedControl};
+use prism_ui::prelude::{ActivePrism as _, Button, IconName};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -34,11 +34,23 @@ pub(super) fn more(total: usize, command: &str, cx: &App) -> Option<Div> {
 const RUNS_OFFERED: usize = 5;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::header(
-        "Organization",
-        "One organization at a time: its harness, where its verification time went and the experiments written down against it. Each request names the organization; another's answers are never shown here.",
-        cx,
-    );
+    let header = match hub.org.view {
+        OrgView::Harness => ui::header(
+            "Harness",
+            "Where each repository of the organization's harness stands, the conflicts waiting for a decision, what an update would change, and what a workspace holds.",
+            cx,
+        ),
+        OrgView::Bottlenecks => ui::header(
+            "Bottlenecks",
+            "Where the organization's verification time goes, ranked by FORJEN, with the runs behind each. What a fix would cost is not measured, and is said so.",
+            cx,
+        ),
+        OrgView::Experiments => ui::header(
+            "Experiments",
+            "What was tried against a bottleneck, with its record and verdict, so it is not tried again without new evidence.",
+            cx,
+        ),
+    };
     if hub.settings.organizations.is_empty() {
         return ui::screen(cx).child(header).child(no_organization(cx));
     }
@@ -54,7 +66,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
 fn no_organization(cx: &App) -> Div {
     ui::stack(cx)
         .child(ui::empty(
-            IconName::Users,
+            IconName::Building2,
             "Name an organization",
             "Add it in Settings as name=/path/to/its/harness/root. FORJEN does not list organizations yet, so the desktop asks rather than reading FORJEN's files.",
             cx,
@@ -67,47 +79,54 @@ fn no_organization(cx: &App) -> Div {
         ))
 }
 
-/// The organization chosen, the view open, and a button to read the view again.
+/// The organization chosen (changed in the sidebar), what its requests carry, and a button to read the
+/// view again.
 fn selector(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
-    let names: Vec<String> = hub.settings.organizations.iter().map(|o| o.name.clone()).collect();
-    let chosen = hub.org.selected.as_ref().and_then(|s| names.iter().position(|n| *n == s.name)).unwrap_or(0);
-    let (h_org, h_view, h_read) = (entity.clone(), entity.clone(), entity.clone());
-    let picked = names.clone();
-    let orgs = SegmentedControl::new("org-choose").options(names.iter().map(String::as_str)).selected(chosen).size(ControlSize::Small).on_select(
-        move |i, _, cx| {
-            if let Some(name) = picked.get(i).cloned() {
-                h_org.update(cx, |hub, cx| reads::choose(hub, &name, cx));
-            }
-        },
-    );
-    let view_index = OrgView::ALL.iter().position(|v| *v == hub.org.view).unwrap_or(0);
-    let views =
-        SegmentedControl::new("org-view").options(OrgView::ALL.iter().map(|v| v.title())).selected(view_index).size(ControlSize::Small).on_select(
-            move |i, _, cx| {
-                if let Some(view) = OrgView::ALL.get(i).copied() {
-                    h_view.update(cx, |hub, cx| reads::show(hub, view, cx));
-                }
-            },
-        );
+    let h_read = entity.clone();
     let busy = [hub.org.docs.status.is_loading(), hub.org.docs.bottlenecks.is_loading(), hub.org.docs.experiments.is_loading()].contains(&true);
     let entry = hub.org.selected.as_ref();
     let root = entry.and_then(|o| o.harness.as_ref()).map_or_else(|| "no harness root".to_owned(), |p| p.display().to_string());
-    ui::stack(cx)
-        .child(
-            h_flex().gap_3().items_center().flex_wrap().child(orgs).child(views).child(div().flex_1()).child(
-                Button::new("org-read", "Read again")
-                    .small()
-                    .ghost()
-                    .icon(IconName::RefreshCw)
-                    .loading(busy)
-                    .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| reads::refresh(hub, true, cx))),
-            ),
-        )
+    h_flex()
+        .gap_3()
+        .items_center()
+        .flex_wrap()
         .child(ui::mono_muted(format!("FORJEN_ORG={} · harness {root}", entry.map_or("", |o| o.name.as_str())), cx))
         .when(hub.org.org().is_none(), |this| this.child(ui::pill("not a name FORJEN accepts: nothing is asked", Tone::Bad, cx)))
+        .child(div().flex_1())
+        .child(
+            Button::new("org-read", "Read again")
+                .small()
+                .ghost()
+                .icon(IconName::RefreshCw)
+                .loading(busy)
+                .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| reads::refresh(hub, true, cx))),
+        )
 }
 
 // Harness
+
+/// `forjen tools check` in the harness root: each tool on `PATH` against its requirement. Checked, never
+/// installed: a missing or older tool names the command that fixes it.
+fn tools(r: &forjen_contract::lifecycle::ToolsReport, cx: &App) -> Div {
+    if r.tools.is_empty() {
+        return div().child(ui::muted("The harness requires no tool beyond FORJEN ([tools.<name>] in its forjen.toml).", cx));
+    }
+    v_flex().gap_1().children(r.tools.iter().map(|t| {
+        let tone = match t.state.as_str() {
+            "ok" => Tone::Good,
+            "missing" | "outdated" => Tone::Bad,
+            _ => Tone::Warn,
+        };
+        let found = t.version.clone().unwrap_or_else(|| fmt::UNKNOWN.to_owned());
+        let wanted = t.required.clone().unwrap_or_else(|| "any version".to_owned());
+        h_flex()
+            .gap_2()
+            .child(ui::pill(t.state.clone(), tone, cx))
+            .child(ui::strong_child(cx).child(t.name.clone()))
+            .child(ui::caption(format!("found {found} · requires {wanted} · updates: {}", t.update), cx))
+            .when(!t.remedy.is_empty(), |this| this.child(ui::mono_muted(t.remedy.clone(), cx)))
+    }))
+}
 
 fn harness(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let docs = &hub.org.docs;
@@ -121,6 +140,8 @@ fn harness(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let (h_plan, h_disc) = (entity.clone(), entity.clone());
     ui::stack(cx)
         .child(ui::source(&docs.status, cx, |r| report(entity, r, cx).into_any_element()))
+        .child(ui::section("Tools the harness requires", cx))
+        .child(ui::source(&docs.tools, cx, |r| tools(r, cx).into_any_element()))
         .child(ui::section("What an update would change", cx))
         .child(
             h_flex()
@@ -419,14 +440,53 @@ fn experiments(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let Some(_) = folder else {
         return ui::stack(cx)
             .child(ui::empty(
-                IconName::FlaskConical,
+                IconName::FileText,
                 "No experiments folder",
                 "Experiments are TOML files kept in the repository that owns the change. Choose their folder: `forjen lab experiments DIR` reads each, and runs nothing.",
                 cx,
             ))
             .child(bar);
     };
-    ui::stack(cx).child(bar).child(ui::source(&hub.org.docs.experiments, cx, |l| list(l, cx).into_any_element()))
+    ui::stack(cx).child(the_loop(cx)).child(bar).child(ui::source(&hub.org.docs.experiments, cx, |l| list(l, cx).into_any_element()))
+}
+
+/// How an organization improves, step by step, and who does each step. FORJEN measures and certifies;
+/// an agent a person invokes investigates and changes the code; this desktop runs neither.
+fn the_loop(cx: &App) -> impl IntoElement {
+    let steps: [(&str, &str, &str); 6] = [
+        ("Observe", "Bottlenecks ranks where verification time goes, with the runs behind each.", "forjen lab bottlenecks"),
+        (
+            "Investigate",
+            "A person asks their agent (Claude Code, Codex…) to work on one bottleneck with the forjen-improve skill, which follows FORJEN's own guide.",
+            "forjen guide improve",
+        ),
+        (
+            "Experiment",
+            "Write the hypothesis down before measuring: a TOML file in this folder naming the baseline, the candidate and the runs each needs.",
+            "forjen lab experiment FILE",
+        ),
+        ("Certify", "The change passes the repository's full verification on its exact tree.", "forjen verify && forjen certified"),
+        ("Adopt", "A person merges it and records the decision and the rollback in the file's [record].", "status = \"adopted\""),
+        (
+            "Measure again",
+            "After adoption the same comparison runs on the runs since; a verdict compares runs, it is not a cause.",
+            "forjen lab experiments DIR",
+        ),
+    ];
+    ui::card("evolution-loop", cx)
+        .gap_2()
+        .child(ui::card_title("The improvement loop", cx))
+        .child(ui::caption(
+            "Organization process evolves here; packs evolve in Skill proposals (evaluated, reviewed by a person, published); the FORJEN binary evolves by `forjen self check` and `forjen self update`, at a terminal.",
+            cx,
+        ))
+        .children(steps.into_iter().enumerate().map(|(i, (name, what, command))| {
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(div().w(px(120.)).flex_shrink_0().child(ui::strong_child(cx).child(format!("{}. {name}", i + 1))))
+                .child(v_flex().min_w_0().flex_1().gap_0p5().child(ui::muted(what.to_owned(), cx)).child(ui::mono_muted(command.to_owned(), cx)))
+        }))
 }
 
 fn list(l: &ExperimentList, cx: &App) -> Div {

@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use forjen_desktop_core::exec::CancelToken;
 use forjen_desktop_core::gateway::{Organization, Shared};
-use forjen_desktop_core::org::{OrgDoc, OrgDocs, OrgView, Ticket};
+use forjen_desktop_core::org::{OrgDoc, OrgDocs, Ticket};
 use forjen_desktop_core::source::{Problem, Source};
 use gpui_kit::{AsyncApp, Context, PathPromptOptions, WeakEntity};
 
@@ -30,6 +30,11 @@ pub fn read(hub: &mut Hub, doc: OrgDoc, cx: &mut Context<Hub>) {
             } else {
                 fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.plan, move |o, k| o.harness_plan(&caps, &root, k));
             }
+        }
+        OrgDoc::Tools => {
+            let Some(root) = hub.org.harness_root().map(Path::to_path_buf) else { return };
+            let input = Some(root.clone());
+            fetch(hub, doc, ticket, (None, input), cx, |d| &mut d.tools, move |o, k| o.tools(&caps, &root, k));
         }
         OrgDoc::Discovery => {
             let Some(root) = hub.org.workspace.clone() else { return };
@@ -102,11 +107,20 @@ pub fn refresh(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
     }
 }
 
-/// Opens `view` of the organization chosen.
-pub fn show(hub: &mut Hub, view: OrgView, cx: &mut Context<Hub>) {
-    hub.org.view = view;
-    refresh(hub, false, cx);
-    cx.notify();
+/// What the Overview answers from, for the organization chosen: its harness status, bottlenecks and
+/// experiments (each read once, or again with `again`), then the certification of its repositories.
+pub fn overview(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
+    for doc in [OrgDoc::Status, OrgDoc::Bottlenecks, OrgDoc::Experiments] {
+        let possible = match doc {
+            OrgDoc::Status => hub.org.harness_root().is_some(),
+            OrgDoc::Experiments => hub.org.experiments_dir().is_some(),
+            _ => hub.org.selected.is_some(),
+        };
+        if possible && (again || hub.org.docs.idle(doc)) {
+            read(hub, doc, cx);
+        }
+    }
+    crate::state::certify::refresh(hub, again, cx);
 }
 
 /// Chooses the organization named `name`: what was read for the one before is forgotten, and the view
@@ -114,7 +128,14 @@ pub fn show(hub: &mut Hub, view: OrgView, cx: &mut Context<Hub>) {
 pub fn choose(hub: &mut Hub, name: &str, cx: &mut Context<Hub>) {
     let entry = hub.settings.organizations.iter().find(|o| o.name == name).cloned();
     if hub.org.select(entry) {
-        refresh(hub, false, cx);
+        // What was read for the organization before (its certification, a fleet from its harness) is forgotten.
+        crate::state::certify::forget(hub);
+        crate::state::lab::follow_manifest(hub);
+        match hub.module {
+            crate::actions::Module::Certification => crate::state::certify::refresh(hub, false, cx),
+            crate::actions::Module::Overview => overview(hub, false, cx),
+            _ => refresh(hub, false, cx),
+        }
     }
     cx.notify();
 }
@@ -160,7 +181,9 @@ pub fn set_experiments(hub: &mut Hub, dir: PathBuf, cx: &mut Context<Hub>) {
     }
     hub.settings_problem = hub.settings.save(&hub.dir).err();
     let list = hub.settings.organizations.clone();
-    hub.org.reconcile(&list);
+    if hub.org.reconcile(&list) {
+        crate::state::certify::forget(hub);
+    }
     refresh(hub, false, cx);
     cx.notify();
 }

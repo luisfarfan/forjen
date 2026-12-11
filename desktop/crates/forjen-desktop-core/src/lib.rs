@@ -7,10 +7,13 @@
 //! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
 //! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
 //! - [`org`] keeps one organization's harness, bottlenecks and experiments apart from every other's.
+//! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview and Assurance.
 //! - [`workspace`] counts a workspace's checkouts and groups what each repository is made of.
 
 pub mod audit;
+pub mod brief;
 pub mod cadence;
+pub mod certify;
 pub mod delivery;
 pub mod doc;
 pub mod exec;

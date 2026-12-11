@@ -66,6 +66,11 @@ pub fn discover(histories: &[(&str, &[Arc<Run>])], added: &[PathBuf]) -> Vec<Pro
         }
     }
     for path in added {
+        // A folder the history already names under its repository's name is that project, not a second one.
+        if let Some(entry) = seen.values_mut().find(|e| e.worktrees.iter().any(|(p, _)| p == path)) {
+            entry.by_hand = true;
+            continue;
+        }
         let entry = seen.entry(name_of(path)).or_default();
         entry.by_hand = true;
         if !entry.worktrees.iter().any(|(p, _)| p == path) {
@@ -108,6 +113,15 @@ mod tests {
     fn run(repo: &str, worktree: &str, at: f64, state: &str) -> Run {
         serde_json::from_str(&format!(r#"{{"id":"ab{at}","state":"{state}","requested":{at},"code":{{"repo":"{repo}","worktree":"{worktree}"}}}}"#))
             .unwrap()
+    }
+
+    #[test]
+    fn a_folder_added_by_hand_that_the_history_names_is_one_project() {
+        let local: Vec<Arc<Run>> = vec![Arc::new(run("forjen", "/w/periwinkle", 10.0, "passed"))];
+        let projects = discover(&[("local", &local)], &[PathBuf::from("/w/periwinkle")]);
+        assert_eq!(projects.len(), 1, "one path, one project");
+        assert_eq!(projects[0].name, "forjen");
+        assert!(projects[0].added_by_hand);
     }
 
     #[test]

@@ -128,3 +128,28 @@ The earlier review (the first version of the app) and its fixes are in the histo
   of their own, or with the fingerprint of the evaluation they read pinned; never from an agent or from
   the proposal's author. The desktop opens that terminal with the command ready and never approves on
   its own. The identity is the machine user and the terminal FORJEN sees, not a cryptographic signature.
+
+## Desktop 0.5.0: the four pillars (before and after)
+
+Measured on 2026-12-10, on the same machine, against FORJEN 0.11.1, with the real queue (~21.7k runs, the
+remotes `ci-vm` and `legion`) and a scratch `FORJEN_DESKTOP_HOME` with one organization (its harness of 20
+repositories and its experiments folder) and two projects. Each binary was launched with
+`FORJEN_DESKTOP_REPORT_STARTUP=1` and left on the Overview for 40 s; `ps` gave RSS and CPU time,
+`footprint` the physical footprint, and the descendants of the process were sampled for 40 s. *before* is
+`main` at 10c7952 (Desktop 0.4.0), *after* this branch; release builds, gpui-pre. Binary: 22.8 MB before,
+23.0 MB after.
+
+| | before (2 launches) | after, first build (2 launches) | after, as released |
+|---|---|---|---|
+| First frame | 141 / 193 ms | 145 / 147 ms | 135 ms |
+| RSS at 40 s | 132 / 133 MB | 136 / 135 MB | 138 MB |
+| Physical footprint at 40 s | 192 / 103 MB | 212 / 211 MB | 196 MB |
+| CPU time at 20 s / 40 s | 0.29 / 0.38 s; 0.26 / 0.31 s | 1.41 / 1.45 s; 1.94 / 1.98 s | 0.30 / 0.36 s |
+| `forjen` processes started in 40 s | 9; 5 | 13; 15 | 13 |
+
+The first build's Overview drew a spinner in each block while its documents were read (a harness's status
+takes ~6 s): each spinner animates every frame, and five at once cost ~1.5 s of CPU. The released build says
+"Reading…" in still text: CPU back to the baseline. The extra processes are the Overview's new reads, each
+once per organization chosen and ended with its answer (harness status ~6 s, bottlenecks and experiments
+~0.2 s each, `certified` ~20 ms per repository, one at a time, at most 200); none outlives its answer, and a
+read for an organization no longer chosen is stopped.

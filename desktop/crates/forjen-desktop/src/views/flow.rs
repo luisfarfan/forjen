@@ -57,6 +57,19 @@ fn report(r: &FlowReport, cx: &App) -> Div {
 
 fn totals(r: &FlowReport, cx: &App) -> Div {
     let t = &r.totals;
+    // Absence is not zero: without a planner's records, the gate figures are unknown.
+    if !delivery::planner_recorded(r) {
+        let unknown = |label: &str| ui::stat(label, fmt::UNKNOWN, "not recorded", Tone::Muted, cx);
+        return v_flex()
+            .gap_2()
+            .child(h_flex().gap_3().flex_wrap().child(unknown("Changes")).child(unknown("Gate executions")).child(unknown("Time in gates")).child(unknown("Proved again")))
+            .child(ui::pending(
+                "No planner's gates were recorded on this machine",
+                "The figures above are unknown, not zero: the engine's and CI's runs below are all that was read. Record REIN's gates, then read again:",
+                cx,
+            ))
+            .child(ui::terminal_command(delivery::INGEST_PLANNER, cx));
+    }
     let share = delivery::repeated_share(t);
     let repeated_tone = if share.is_some_and(|s| s > 0.1) { Tone::Warn } else { Tone::Muted };
     h_flex()

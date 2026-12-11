@@ -2,6 +2,7 @@
 //! selection are entities.
 
 pub mod agents;
+pub mod certification;
 pub mod delivery;
 pub mod executions;
 pub mod flow;

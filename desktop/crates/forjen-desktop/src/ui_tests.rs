@@ -524,9 +524,15 @@ fn recorded_org(offers_bottlenecks: bool) -> Recording {
         .answer(&for_org("acme", R::LabExperiments { dir: "/work/acme/experiments".into() }), 126, include_str!("../tests/fixtures/experiments.json"))
 }
 
+/// Opens the screen of an organization's view (Harness, Bottlenecks, Experiments).
 fn show(cx: &mut TestAppContext, o: &Opened, view: forjen_desktop_core::org::OrgView) {
-    o.hub.update(cx, |hub, cx| crate::state::org::show(hub, view, cx));
-    cx.run_until_parked();
+    use forjen_desktop_core::org::OrgView;
+    let module = match view {
+        OrgView::Harness => Module::Organization,
+        OrgView::Bottlenecks => Module::Bottlenecks,
+        OrgView::Experiments => Module::Experiments,
+    };
+    navigate(cx, o, module);
 }
 
 #[gpui_kit::test]
@@ -537,12 +543,12 @@ fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut 
     let o = open_shared(cx, gateway.clone(), seed_orgs);
     let acme_status = for_org("acme", R::HarnessStatus { root: "/work/acme-harness".into() });
     let ranked = for_org("acme", R::LabBottlenecks { since_days: 30, experiments: Some("/work/acme/experiments".into()) });
-    assert_eq!(gateway.asked(&acme_status), 0, "nothing is read before the screen opens");
+    // The Overview, the first screen, answers from the organization's cheap documents: status and bottlenecks.
+    assert_eq!((gateway.asked(&acme_status), gateway.asked(&ranked)), (1, 1), "the Overview reads them once");
 
     navigate(cx, &o, Module::Organization);
-    assert!(has(cx, &o, "org-read") && has(cx, &o, "org-plan"), "the selector and the harness drew");
-    assert_eq!(gateway.asked(&acme_status), 1);
-    assert_eq!(gateway.asked(&ranked), 0, "bottlenecks wait for their view");
+    assert!(has(cx, &o, "org-read") && has(cx, &o, "org-plan"), "the harness drew");
+    assert_eq!(gateway.asked(&acme_status), 1, "not read again on the Harness screen");
     o.hub.read_with(cx, |hub, _| {
         let status = hub.org.docs.status.value().expect("acme's status");
         assert_eq!(status.org, "acme");
@@ -585,6 +591,111 @@ fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut 
     o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "acme", cx));
     show(cx, &o, OrgView::Harness);
     assert_eq!(gateway.asked(&acme_status), 2, "choosing acme again reads it again");
+}
+
+#[gpui_kit::test]
+fn certification_is_read_for_the_organization_chosen_and_says_pass_absence_and_blocked_apart(cx: &mut TestAppContext) {
+    use forjen_desktop_core::certify::Tally;
+    let schemas = format!(
+        "{}feature-list\nharness-report\nharness-discovery\nbottleneck-report\nperf-experiment-list\ncertification\n",
+        include_str!("../tests/fixtures/schema.txt")
+    );
+    let record = r#"{"schema":1,"tree":"t1","commit":"c1","base":"b1","checks":[],"forjen":"0.11.1","certified_at":"2026-12-11T01:35:44Z"}"#;
+    let recording = recorded_org(true)
+        .answer("schema", 0, &schemas)
+        .answer("-C /work/api certified --json", 0, record)
+        .answer("-C /work/web certified --json", 1, "null\n")
+        .answer("-C /work/services/catalog certified --json", 1, "null\n")
+        .answer("-C /work/search certified --json", 1, "null\n")
+        .refuse("-C /work/billing certified --json", 126, "forjen: not a git repository");
+    let gateway = Arc::new(recording);
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    navigate(cx, &o, Module::Certification);
+    o.hub.read_with(cx, |hub, _| {
+        let set = hub.certification.set.value().expect("read for acme");
+        assert_eq!(set.org.as_deref(), Some("acme"));
+        assert_eq!(set.tally(), Tally { proven: 1, not_on_record: 3, not_judged: 1 }, "absence is not failure, blocked is apart");
+    });
+    assert_eq!(gateway.asked("-C /work/api certified --json"), 1, "read once, by the Overview or the screen");
+
+    o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "beta", cx));
+    cx.run_until_parked();
+    o.hub.read_with(cx, |hub, _| {
+        let set = hub.certification.set.value().expect("read for beta");
+        assert_eq!(set.org.as_deref(), Some("beta"), "acme's answer is never shown for beta");
+    });
+}
+
+#[gpui_kit::test]
+fn certification_asks_no_repository_this_machine_lacks_and_stops_when_the_status_cannot_be_read(cx: &mut TestAppContext) {
+    use forjen_desktop_core::certify::Tally;
+    use forjen_desktop_core::request::Request as R;
+    let schemas = format!(
+        "{}feature-list\nharness-report\nharness-discovery\nbottleneck-report\nperf-experiment-list\ncertification\n",
+        include_str!("../tests/fixtures/schema.txt")
+    );
+    // Billing is not on this machine: the harness says so, and certification does not ask about it.
+    let absent = include_str!("../tests/fixtures/harness-status.json").replace("\"state\": \"unable\"", "\"state\": \"absent\"");
+    let status = for_org("acme", R::HarnessStatus { root: "/work/acme-harness".into() });
+    let recording = recorded_org(true)
+        .answer("schema", 0, &schemas)
+        .answer(&status, 0, &absent)
+        .answer("-C /work/api certified --json", 1, "null\n")
+        .answer("-C /work/web certified --json", 1, "null\n")
+        .answer("-C /work/services/catalog certified --json", 1, "null\n")
+        .answer("-C /work/search certified --json", 1, "null\n")
+        .refuse(&for_org("beta", R::HarnessStatus { root: "/work/beta-harness".into() }), 2, "forjen: no harness.toml here");
+    let gateway = Arc::new(recording);
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    navigate(cx, &o, Module::Certification);
+    o.hub.read_with(cx, |hub, _| {
+        let set = hub.certification.set.value().expect("read for acme");
+        assert_eq!(set.tally(), Tally { proven: 0, not_on_record: 4, not_judged: 0 }, "an absent clone is not BLOCKED");
+    });
+    assert_eq!(gateway.asked("-C /work/billing certified --json"), 0, "a repository this machine lacks is not asked");
+
+    // Beta's status is refused: certification says why, and nothing asks the status again by itself.
+    o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "beta", cx));
+    cx.run_until_parked();
+    let beta = for_org("beta", R::HarnessStatus { root: "/work/beta-harness".into() });
+    let asked = gateway.asked(&beta);
+    assert!(asked <= 1, "the status is asked once, not again after each refusal: {asked}");
+    o.hub.read_with(cx, |hub, _| {
+        assert!(matches!(hub.certification.set, Source::Failed(_)), "the refusal is said, not waited on");
+        assert!(!hub.certification.want);
+    });
+}
+
+#[gpui_kit::test]
+fn a_fleet_preview_is_never_applied_to_another_manifest(cx: &mut TestAppContext) {
+    let o = open(cx, recorded());
+    o.hub.update(cx, |hub, cx| {
+        hub.settings.fleet_manifest = Some("/work/a/fleet.toml".into());
+        hub.save_settings(cx);
+        hub.lab.fleet_plan.settle(Ok(("/work/a/fleet.toml".into(), "would add pack x".into())), std::time::SystemTime::now());
+        // The manifest changes in Settings: the preview made of the other one is forgotten.
+        hub.settings.fleet_manifest = Some("/work/b/fleet.toml".into());
+        hub.save_settings(cx);
+        assert!(matches!(hub.lab.fleet_plan, Source::Idle), "a preview of /work/a is not offered for /work/b");
+        assert_eq!(crate::state::lab::fleet_manifest(hub).as_deref(), Some(std::path::Path::new("/work/b/fleet.toml")));
+    });
+}
+
+#[gpui_kit::test]
+fn each_area_opens_where_it_was_left(cx: &mut TestAppContext) {
+    use crate::actions::{Area, OpenArea};
+    let o = open(cx, recorded());
+    assert!(has(cx, &o, "nav-Foundation") && has(cx, &o, "nav-Efficiency") && has(cx, &o, "nav-Evolution"), "the pillars are the sidebar");
+    let area = |cx: &mut TestAppContext, a: Area| {
+        cx.update_window(o.window.into(), |_, window, cx| window.dispatch_action(Box::new(OpenArea(a)), cx)).unwrap();
+        cx.run_until_parked();
+    };
+    area(cx, Area::Efficiency);
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, Module::Executions, "an area opens at its first screen"));
+    navigate(cx, &o, Module::Machines);
+    area(cx, Area::Overview);
+    area(cx, Area::Efficiency);
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, Module::Machines, "and then where it was left"));
 }
 
 #[gpui_kit::test]
