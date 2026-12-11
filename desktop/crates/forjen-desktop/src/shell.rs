@@ -10,8 +10,8 @@ use gpui_kit::component::{WindowExt as _, h_flex, notification::Notification, v_
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{
-    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Tabs, Text, ToHsla as _,
-    Toolbar, ToolbarGroup,
+    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Tabs, Text, Toolbar,
+    ToolbarGroup,
 };
 
 use crate::actions::{
@@ -186,18 +186,8 @@ impl Shell {
             .items([Area::Foundation, Area::Assurance, Area::Flow, Area::Efficiency, Area::Evolution].into_iter().map(item));
         let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
-        let (c, t) = (prism.colors(), prism.tokens());
-        let mark = div()
-            .size(px(t.geometry.control_md))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(t.geometry.radius_sm))
-            .bg(c.accent.hsla())
-            .text_color(c.on_accent.hsla())
-            .font_weight(FontWeight::BOLD)
-            .child("F");
+        let t = prism.tokens();
+        let mark = img(crate::brand::symbol(prism.is_dark())).size(px(t.geometry.control_md)).flex_shrink_0();
         let machines = machine_statuses(hub, cx);
         Sidebar::new("forjen-sidebar")
             .width(SIDEBAR_WIDTH)
