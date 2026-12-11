@@ -297,7 +297,11 @@ said to prove little. Splits (`train`, `val`, `test`) are a case's own or a stab
   proposed (`DIR/candidate/...`), compared case by case: mean, difference, 95% bootstrap interval, sign
   test. Any case that gets worse fails. Without answers, replayed cases cannot be judged: exit `126`;
 - **hidden**: characters a reviewer cannot see; **budget**: the pack's budget of descriptions after the
-  change.
+  change, counted as `forjen pack lint` counts it: what each repository of the fleet that receives the
+  pack would carry (the fleet is the `fleet.toml` of the harness root above the pack's source, or above the working directory for an installed pack; tags come
+  from the fleet entry, or from the repository's profile when the entry gives none). It fails when any
+  receiver would carry more than the budget, naming the heaviest. With no harness or fleet it counts
+  every description of the pack, the upper bound, and says so.
 
 The evaluation pins the candidate's digest, the suites' digest and the evaluator's version. Exit `0`
 pass, `1` fail, `126` unable.

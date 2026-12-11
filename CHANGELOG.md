@@ -6,6 +6,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- `forjen lab evaluate`: the **budget** check counts the descriptions each receiving repository of the
+  fleet would carry (the selection `forjen pack lint` makes), not every skill of the pack, so a pack
+  whose repositories are each under `description_chars` no longer fails every proposal. With no fleet it
+  still counts the whole pack and says so.
+
 ### Added
 
 - **FORJEN Desktop 0.5.1** (released apart on `desktop-v0.5.1`), no change to FORJEN: the window finds
