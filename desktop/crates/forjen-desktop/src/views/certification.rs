@@ -27,7 +27,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
             h_flex()
                 .justify_between()
                 .items_start()
-                .child(ui::header("Certification", format!("Whether HEAD's exact tree has a full passing verification on record. {scope}"), cx))
+                .child(ui::header("Certification", format!("Is the current code of each repository proven? PASS means FORJEN ran its full verification on exactly that code and it passed. {scope}"), cx))
                 .child(
                     Button::new("certify-read", "Read again")
                         .small()
@@ -87,6 +87,13 @@ fn body(set: &CertificationSet, cx: &App) -> Div {
         )
         .when(set.listed > total, |this| this.child(ui::muted(format!("Only the first {MOST} of {} repositories were asked.", set.listed), cx)))
         .when(total == 0, |this| this.child(ui::muted("No repository to ask about.", cx)))
+        .when(total > 0 && t.proven == 0 && t.not_judged == 0, |this| {
+            this.child(ui::pending(
+                "No repository has a PASS of its current code recorded here",
+                "This is not a failure: it says no full `forjen verify` (every check, no --only or --static) was run on exactly the code each repository has checked out now. Run one in a repository and it shows PASS here, with its commit and checks.",
+                cx,
+            ))
+        })
         .child(ui::card("certification-list", cx).gap_0().p_0().children(set.ordered().into_iter().enumerate().map(|(i, r)| row(i, r, cx))))
 }
 
@@ -107,7 +114,7 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
                 ),
             )
         }
-        Certified::NotOnRecord => (Tone::Muted, "no full passing verification of HEAD's tree on record".to_owned()),
+        Certified::NotOnRecord => (Tone::Muted, String::new()),
         Certified::NotJudged(why) => (Tone::Bad, why.clone()),
     };
     let path = r.path.display().to_string();
@@ -128,7 +135,7 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
                 .min_w_0()
                 .flex_1()
                 .child(ui::strong_child(cx).child(r.name.clone()))
-                .child(ui::caption(detail, cx).truncate())
-                .child(ui::mono_muted(path, cx).truncate()),
+                .when(!detail.is_empty(), |this| this.child(ui::caption(detail, cx).truncate())),
         )
+        .child(ui::mono_muted(path, cx).truncate())
 }

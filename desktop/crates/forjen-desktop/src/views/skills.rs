@@ -19,7 +19,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::header("Skills", "The packs of this machine and their skills, how agents used them, and what is worth changing.", cx))
+                .child(ui::header("Skills", "Which skills do the agents have, which do they use, and which are worth improving?", cx))
                 .child(refresh_button("skills-read", entity, hub.lab.report.is_loading() || hub.lab.packs.is_loading(), LabDoc::Packs)),
         )
         .children(lab_missing(hub, "Skills", cx))

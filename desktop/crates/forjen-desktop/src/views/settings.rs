@@ -23,6 +23,9 @@ pub struct SettingsView {
     governance: Entity<InputState>,
     days: Entity<InputState>,
     orgs: Entity<InputState>,
+    /// The organizations the field was last filled from: one found meanwhile refills it, so saving never
+    /// drops it.
+    orgs_shown: Vec<forjen_desktop_core::settings::OrgEntry>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -54,8 +57,19 @@ impl SettingsView {
         let days = input(s.lab_days.to_string(), "30", window, cx);
         let orgs =
             input(forjen_desktop_core::settings::orgs_text(&s.organizations), "acme=/path/to/acme-harness, beta=/path/to/beta-harness", window, cx);
-        let subscriptions = vec![cx.observe(&hub, |_, _, cx| cx.notify())];
-        SettingsView { hub, binary, remotes, manifest, governance, days, orgs, _subscriptions: subscriptions }
+        let subscriptions = vec![cx.observe_in(&hub, window, |this: &mut Self, hub, window, cx| {
+            let now = hub.read(cx).settings.organizations.clone();
+            // Refilled only while the field still says what was shown: what the person is typing is kept.
+            let untouched = this.orgs.read(cx).value() == forjen_desktop_core::settings::orgs_text(&this.orgs_shown);
+            if now != this.orgs_shown && untouched {
+                let text = forjen_desktop_core::settings::orgs_text(&now);
+                this.orgs.update(cx, |s, cx| s.set_value(text, window, cx));
+                this.orgs_shown = now;
+            }
+            cx.notify();
+        })];
+        let orgs_shown = s.organizations.clone();
+        SettingsView { hub, binary, remotes, manifest, governance, days, orgs, orgs_shown, _subscriptions: subscriptions }
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

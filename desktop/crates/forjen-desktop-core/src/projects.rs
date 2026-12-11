@@ -107,23 +107,33 @@ pub fn project_name(projects: &[Project], path: &std::path::Path) -> String {
 }
 
 /// An organization's repositories (name, folder on this machine), each with what the history read says of
-/// it: its runs, failures and machines when a run names its folder, none when no run does (a repository
+/// it: its runs, failures and machines when a run names its folder or its repository's name (runs are
+/// usually made in a worktree elsewhere, under the same repository name, matched when no other project has
+/// it), none when no run does (a repository
 /// the history does not name is not a project with nothing to report: its `last_activity` stays unknown).
 pub fn of_repositories(projects: &[Project], repos: &[(String, PathBuf)]) -> Vec<Project> {
     repos
         .iter()
-        .map(|(name, path)| match projects.iter().find(|p| p.worktrees.iter().any(|w| w == path)) {
-            Some(p) => Project { name: name.clone(), worktrees: vec![path.clone()], ..p.clone() },
-            None => Project {
-                name: name.clone(),
-                worktrees: vec![path.clone()],
-                runs: 0,
-                failed: 0,
-                machine_failures: 0,
-                last_activity: None,
-                added_by_hand: false,
-                machines: Vec::new(),
-            },
+        .map(|(name, path)| {
+            // By name only when one project of the history has it: two repositories of that name (two
+            // organizations' `api`) are not told apart, so neither is credited with the other's runs.
+            let by_name = || {
+                let mut named = projects.iter().filter(|p| p.name == *name);
+                named.next().filter(|_| named.next().is_none())
+            };
+            match projects.iter().find(|p| p.worktrees.iter().any(|w| w == path)).or_else(by_name) {
+                Some(p) => Project { name: name.clone(), worktrees: vec![path.clone()], ..p.clone() },
+                None => Project {
+                    name: name.clone(),
+                    worktrees: vec![path.clone()],
+                    runs: 0,
+                    failed: 0,
+                    machine_failures: 0,
+                    last_activity: None,
+                    added_by_hand: false,
+                    machines: Vec::new(),
+                },
+            }
         })
         .collect()
 }
@@ -182,5 +192,9 @@ mod tests {
         assert_eq!((list[0].runs, list[0].failed), (7, 2));
         assert_eq!(list[0].worktrees, [PathBuf::from("/w/api")], "the organization's folder, not another worktree");
         assert_eq!((list[1].runs, list[1].last_activity), (0, None), "a repository no run names has no activity to show");
+        // Runs made in a worktree elsewhere, under the repository's name, are the repository's.
+        let elsewhere = Project { name: "api".into(), worktrees: vec!["/o/hotfix".into()], ..Project::clone(&list[0]) };
+        let list = of_repositories(&[elsewhere], &[("api".into(), "/w/api".into())]);
+        assert_eq!((list[0].runs, list[0].worktrees.clone()), (7, vec![PathBuf::from("/w/api")]));
     }
 }

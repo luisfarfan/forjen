@@ -22,6 +22,9 @@ use crate::ui::{self, Tone};
 
 /// Rows of a repository table shown before it scrolls; the rows themselves are drawn only when in view.
 pub(super) const ROWS_IN_VIEW: usize = 12;
+
+/// Rows of the Harness repository list drawn in the page's own scroll; a longer fleet scrolls inside.
+const ROWS_DRAWN: usize = 60;
 /// Cards of varying height (a plan's repositories, conflicts, experiments) are drawn up to this many; the
 /// rest are counted, with the command that lists them all.
 pub(super) const CARDS_SHOWN: usize = 50;
@@ -37,17 +40,17 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = match hub.org.view {
         OrgView::Harness => ui::header(
             "Harness",
-            "Where each repository of the organization's harness stands, the conflicts waiting for a decision, what an update would change, and what a workspace holds.",
+            "Is every repository in step with the organization's standard? What each one receives, what an update would change, and the conflicts waiting for a decision.",
             cx,
         ),
         OrgView::Bottlenecks => ui::header(
             "Bottlenecks",
-            "Where the organization's verification time goes, ranked by FORJEN, with the runs behind each. What a fix would cost is not measured, and is said so.",
+            "Where is verification time lost? The slowest, failing and longest-waiting checks, ranked by FORJEN, with the runs behind each.",
             cx,
         ),
         OrgView::Experiments => ui::header(
             "Experiments",
-            "What was tried against a bottleneck, with its record and verdict, so it is not tried again without new evidence.",
+            "Did the changes we tried actually help? Each experiment compares runs before and after a change; a verdict compares runs, it does not prove a cause.",
             cx,
         ),
     };
@@ -99,7 +102,7 @@ fn selector(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
         .gap_3()
         .items_center()
         .flex_wrap()
-        .child(ui::mono_muted(format!("FORJEN_ORG={} · harness {root}", entry.map_or("", |o| o.name.as_str())), cx))
+        .child(ui::caption(format!("Organization {} · its harness: {root}", entry.map_or("", |o| o.name.as_str())), cx))
         .when(hub.org.org().is_none(), |this| this.child(ui::pill("not a name FORJEN accepts: nothing is asked", Tone::Bad, cx)))
         .child(div().flex_1())
         .child(
@@ -164,32 +167,46 @@ fn harness(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
                         .loading(docs.plan.is_loading())
                         .on_click(move |_, _, cx| h_plan.update(cx, |hub, cx| reads::read(hub, OrgDoc::Plan, cx))),
                 )
-                .child(ui::caption("`forjen harness plan`: writes nothing, but reads every repository of the fleet (minutes).", cx)),
+                .child(ui::caption("What `forjen harness update` would change in each repository. Writes nothing, but takes a few minutes.", cx)),
         )
         .when(!matches!(docs.plan, forjen_desktop_core::source::Source::Idle), |this| {
             this.child(ui::source(&docs.plan, cx, |r| plan(r, cx).into_any_element()))
         })
-        .child(ui::section("What a workspace holds", cx))
+        .child(ui::section("What the workspace holds", cx))
+        .children(reads::workspace_or_default(hub).map(|w| {
+            let other = entity.clone();
+            h_flex().gap_2().items_center().child(ui::caption(format!("Workspace: {} (the folder the harness is in)", w.display()), cx)).child(
+                Button::new("org-other-workspace", "Other folder…").small().ghost().on_click(move |_, _, cx| {
+                    other.update(cx, |_, cx| {
+                        reads::pick_workspace(&[OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks], cx)
+                    })
+                }),
+            )
+        }))
         .child(
             h_flex()
                 .gap_2()
                 .items_center()
                 .child(
-                    Button::new("org-discover", "Discover a workspace…")
+                    Button::new("org-discover", "Show its repositories")
                         .small()
                         .outline()
                         .icon(IconName::Folder)
                         .loading(docs.discovery.is_loading())
-                        .on_click(move |_, _, cx| h_disc.update(cx, |_, cx| reads::pick_workspace(&[OrgDoc::Discovery], cx))),
+                        .on_click(move |_, _, cx| h_disc.update(cx, |hub, cx| reads::read_workspace(hub, &[OrgDoc::Discovery], cx))),
                 )
-                .child(ui::caption("`forjen harness discover ROOT`: each repository's identity and agent files; nothing is run.", cx)),
+                .child(ui::caption("Each repository's identity and agent files, read; nothing is run.", cx)),
         )
-        .children(hub.org.workspace.as_ref().map(|w| ui::mono_muted(format!("workspace {}", w.display()), cx)))
         .when(!matches!(docs.discovery, forjen_desktop_core::source::Source::Idle), |this| {
             this.child(ui::source(&docs.discovery, cx, |d| discovery(entity, d, cx).into_any_element()))
         })
         .child(super::workspace::checkouts(entity, hub, cx))
         .child(super::workspace::inventory(entity, hub, cx))
+}
+
+fn capitalized(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn state_tone(state: forjen_contract::harness::HarnessState) -> (Tone, &'static str) {
@@ -206,16 +223,19 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
             h_flex()
                 .gap_3()
                 .flex_wrap()
-                .child(ui::stat_in("status", "Harness", word, format!("organization {} · FORJEN {}", r.org, r.forjen), tone, cx))
+                .child(ui::stat_in("status", "The harness", capitalized(word), format!("organization {} · FORJEN {}", r.org, r.forjen), tone, cx))
                 .children(org::by_state(r).into_iter().map(|(s, n)| {
                     let (tone, word) = state_tone(s);
-                    ui::stat_in("status", word, n.to_string(), "repositories", tone, cx)
+                    ui::stat_in("status", &format!("Repositories {word}"), n.to_string(), "of the fleet", tone, cx)
                 }))
                 .child(ui::stat_in(
                     "status",
                     "Conflicts",
                     waiting.to_string(),
-                    format!("waiting for a decision, of {}", r.conflicts.len()),
+                    match r.conflicts.len() - waiting {
+                        0 => "waiting for a decision".to_owned(),
+                        done => format!("waiting for a decision; {done} decided"),
+                    },
                     if waiting > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 )),
@@ -273,7 +293,9 @@ fn repo_table(entity: &Entity<Hub>, count: usize, cx: &App) -> AnyElement {
     let row = row_height(cx);
     let hub = entity.clone();
     div()
-        .h(row * count.min(ROWS_IN_VIEW) as f32)
+        // Every row in the page's own scroll (a list inside a scrolling page hides rows); past a few
+        // hundred it scrolls on its own.
+        .h(row * count.min(ROWS_DRAWN) as f32)
         .child(
             uniform_list("org-repos", count, move |range, _, cx| {
                 let hub = hub.read(cx);

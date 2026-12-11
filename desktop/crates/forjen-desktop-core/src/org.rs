@@ -108,6 +108,8 @@ pub struct OrgState {
     generation: u64,
     /// The person chose this machine (no organization): kept when the settings change.
     this_machine: bool,
+    /// Looking for the organizations of this machine (their harness roots): how many were found.
+    pub finding: Source<usize>,
 }
 
 impl OrgState {
@@ -313,8 +315,113 @@ pub fn verdict_text(verdict: &str) -> &str {
     }
 }
 
+/// At most this many folders are asked whether they are a harness root: each answer takes ~10 ms when
+/// it is not one.
+pub const MAX_PROBED: usize = 60;
+
+/// The folders worth asking whether they are an organization's harness root: the repositories the run
+/// history names, each once, shortest path first (a main checkout before the worktrees under it), at most
+/// [`MAX_PROBED`]. FORJEN has no command that lists organizations; each harness names its own.
+pub fn harness_candidates(roots: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut list: Vec<PathBuf> = roots.into_iter().collect();
+    list.sort_by_key(|p| (p.components().count(), p.clone()));
+    list.dedup();
+    list.truncate(MAX_PROBED);
+    list
+}
+
+/// The main checkout a worktree belongs to, from git's own pointer in it (`.git` is then a file:
+/// `gitdir: <main>/.git/worktrees/<name>`); `root` itself when it is a main checkout or not git's.
+pub fn main_checkout(root: &Path, dot_git: Option<&str>) -> PathBuf {
+    let main = dot_git
+        .and_then(|text| text.trim().strip_prefix("gitdir:"))
+        .and_then(|dir| dir.trim().split_once("/.git/worktrees/"))
+        .map(|(main, _)| PathBuf::from(main));
+    main.filter(|m| m.is_absolute()).unwrap_or_else(|| root.to_path_buf())
+}
+
+/// One organization FORJEN named for a harness root, with its experiments folder when it has one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub org: String,
+    pub harness: PathBuf,
+    pub experiments: Option<PathBuf>,
+}
+
+/// `list` with the organizations found added: one per name, the first harness found for it. An
+/// organization already named keeps what the person set; one named without a harness root gets it.
+pub fn with_found(list: &[OrgEntry], found: &[Found]) -> Vec<OrgEntry> {
+    let mut out = list.to_vec();
+    for f in found {
+        match out.iter_mut().find(|o| o.name == f.org) {
+            Some(entry) if entry.harness.is_none() => {
+                entry.harness = Some(f.harness.clone());
+                entry.experiments = entry.experiments.clone().or_else(|| f.experiments.clone());
+            }
+            Some(_) => {}
+            None => out.push(OrgEntry { name: f.org.clone(), harness: Some(f.harness.clone()), experiments: f.experiments.clone() }),
+        }
+    }
+    out
+}
+
+/// The folder an organization's repositories sit in beside its harness: the harness's parent, only when
+/// the report places every repository there (`../<name>`). Any other layout has no default: the person
+/// chooses the folder, so nothing outside the fleet is read without asking.
+pub fn sibling_workspace(root: &Path, report: &HarnessReport) -> Option<PathBuf> {
+    let beside = |p: &str| p.strip_prefix("../").is_some_and(|n| !n.is_empty() && !n.contains('/') && n != "..");
+    (!report.repos.is_empty() && report.repos.iter().all(|r| beside(&r.path))).then(|| root.parent().map(Path::to_path_buf)).flatten()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_workspace_is_the_harness_folder_only_when_every_repository_sits_beside_it() {
+        use forjen_contract::harness::HarnessRepo;
+        let report = |paths: &[&str]| HarnessReport {
+            repos: paths
+                .iter()
+                .map(|p| HarnessRepo { path: (*p).into(), ..serde_json::from_str(r#"{"path":"x","state":"current"}"#).unwrap() })
+                .collect(),
+            ..serde_json::from_str(r#"{"schema":1,"forjen":"0","org":"acme","state":"current","repos":[]}"#).unwrap()
+        };
+        let root = Path::new("/w/acme-harness");
+        assert_eq!(super::sibling_workspace(root, &report(&["../api", "../web"])), Some(PathBuf::from("/w")));
+        assert_eq!(super::sibling_workspace(root, &report(&["../api", "/elsewhere/web"])), None, "a repository elsewhere: ask");
+        assert_eq!(super::sibling_workspace(root, &report(&["../a/b"])), None);
+        assert_eq!(super::sibling_workspace(root, &report(&[])), None, "no fleet read: ask");
+    }
+
+    #[test]
+    fn organizations_are_found_where_their_harness_is_and_nothing_set_is_overwritten() {
+        use super::{Found, harness_candidates, with_found};
+        use crate::settings::OrgEntry;
+        use std::path::PathBuf;
+        let roots = ["/w/acme-harness/worktrees/x", "/w/api", "/w/acme-harness", "/w/api"].map(PathBuf::from);
+        assert_eq!(
+            harness_candidates(roots),
+            ["/w/acme-harness", "/w/api", "/w/acme-harness/worktrees/x"].map(PathBuf::from),
+            "each once, main checkout before its worktrees"
+        );
+        let found = |org: &str, h: &str| Found { org: org.into(), harness: h.into(), experiments: None };
+        let set = OrgEntry { name: "beta".into(), harness: Some("/mine".into()), experiments: None };
+        let list = with_found(
+            std::slice::from_ref(&set),
+            &[found("acme", "/w/acme-harness"), found("acme", "/w/acme-harness/worktrees/x"), found("beta", "/other")],
+        );
+        assert_eq!(list.len(), 2, "one per name");
+        assert_eq!(list[0], set, "what the person set is kept");
+        assert_eq!(list[1].harness.as_deref(), Some(std::path::Path::new("/w/acme-harness")), "the first harness found");
+        let p = std::path::Path::new;
+        assert_eq!(
+            super::main_checkout(p("/o/hotfix"), Some("gitdir: /w/acme-harness/.git/worktrees/hotfix\n")),
+            p("/w/acme-harness"),
+            "a worktree: its main checkout"
+        );
+        assert_eq!(super::main_checkout(p("/w/acme-harness"), None), p("/w/acme-harness"), "a main checkout: itself");
+        assert_eq!(super::main_checkout(p("/w/x"), Some("gitdir: ../relative/.git/worktrees/x")), p("/w/x"), "nothing guessed");
+    }
+
     use super::*;
     use forjen_contract::harness::HarnessRepo;
 

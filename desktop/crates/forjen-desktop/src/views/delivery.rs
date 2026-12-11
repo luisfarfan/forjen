@@ -20,7 +20,7 @@ use crate::views::quality::choose_project;
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = ui::header(
         "Delivery",
-        "Lead time, throughput, releases, reverts and what verification and agents spent per change, from the integration branch's history.",
+        "How fast do changes reach the main branch, and how often do they break something? Measured from the repository's own git history.",
         cx,
     );
     let Some(path) = hub.selected_project.clone() else {

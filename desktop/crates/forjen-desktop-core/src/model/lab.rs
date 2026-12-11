@@ -225,7 +225,7 @@ pub struct PackState {
     pub owner: String,
 }
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct FleetRepo {
     pub name: String,
     #[serde(default)]
@@ -242,7 +242,7 @@ pub struct FleetRepo {
     pub problems: Vec<String>,
 }
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct FleetReport {
     #[serde(default)]
     pub forjen: String,
