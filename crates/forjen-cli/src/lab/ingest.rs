@@ -109,6 +109,17 @@ struct Tally {
     unknown: BTreeMap<String, usize>,
 }
 
+impl Tally {
+    fn count(&mut self, session: &Session) {
+        self.sessions += 1;
+        match session.placement {
+            Some(forjen_contract::lab::Placement::Recorded) => self.recorded += 1,
+            Some(forjen_contract::lab::Placement::Reflog) => self.reflog += 1,
+            None => {}
+        }
+    }
+}
+
 /// Whether a session read is this organization's.
 enum Belongs {
     Yes,
@@ -302,15 +313,7 @@ fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTr
     let mut tally = Tally { read: 0, unchanged: 0, left: 0, bytes: 0, sessions: 0, unreadable: 0, recorded: 0, reflog: 0, unknown: BTreeMap::new() };
     for found in transcripts(args) {
         let key = collect::digest(&found.path.to_string_lossy());
-        let unchanged = |len: u64, modified: u64| len == found.len && modified == found.modified;
-        let known = seen.get(&key).is_some_and(|(l, m)| unchanged(*l, *m));
-        let left_before =
-            unplaced.get(&key).filter(|(l, m, why)| unchanged(*l, *m) && !(why == NO_FLEET && fleet_now())).map(|(.., why)| why.clone());
-        if !args.recover && (known || left_before.is_some()) {
-            tally.unchanged += 1;
-            if let Some(why) = left_before {
-                *tally.unknown.entry(why).or_default() += 1;
-            }
+        if !args.recover && skip_unchanged(&found, &key, seen, unplaced, &fleet_now, &mut tally) {
             continue;
         }
         if tally.read >= args.max_files || tally.bytes + found.len > args.max_bytes {
@@ -325,15 +328,7 @@ fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTr
         };
         let session = if found.source == collect::claude::SOURCE { collect::claude::read(&text, &ctx) } else { collect::codex::read(&text, &ctx) };
         let belongs = session.as_ref().map_or(Belongs::Yes, |s| placer.take(&s.id));
-        if let Belongs::Unknown(why) = belongs {
-            seen.remove(&key);
-            unplaced.insert(key, (found.len, found.modified, why.to_string()));
-            *tally.unknown.entry(why.to_string()).or_default() += 1;
-            continue;
-        }
-        unplaced.remove(&key);
-        seen.insert(key, (found.len, found.modified));
-        if matches!(belongs, Belongs::No) {
+        if !settle(belongs, key, &found, seen, unplaced, &mut tally) {
             continue;
         }
         let session = session.map(|mut s| {
@@ -342,18 +337,43 @@ fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTr
         });
         match session.and_then(|s| super::clean(s, &mut redactor)) {
             Some(session) => {
-                tally.sessions += 1;
-                match session.placement {
-                    Some(forjen_contract::lab::Placement::Recorded) => tally.recorded += 1,
-                    Some(forjen_contract::lab::Placement::Reflog) => tally.reflog += 1,
-                    None => {}
-                }
+                tally.count(&session);
                 all.insert(session.id.clone(), session);
             }
             None => tally.unreadable += 1,
         }
     }
     tally
+}
+
+/// Whether a transcript is as it was when last read (kept, or left out for a reason that still holds):
+/// then it is counted and not read again. Left out for want of a fleet, it is read once there is one.
+fn skip_unchanged(found: &Found, key: &str, seen: &Seen, unplaced: &Unplaced, fleet_now: &dyn Fn() -> bool, tally: &mut Tally) -> bool {
+    let unchanged = |len: u64, modified: u64| len == found.len && modified == found.modified;
+    let known = seen.get(key).is_some_and(|(l, m)| unchanged(*l, *m));
+    let left_before = unplaced.get(key).filter(|(l, m, why)| unchanged(*l, *m) && !(why == NO_FLEET && fleet_now())).map(|(.., why)| why.clone());
+    if !known && left_before.is_none() {
+        return false;
+    }
+    tally.unchanged += 1;
+    if let Some(why) = left_before {
+        *tally.unknown.entry(why).or_default() += 1;
+    }
+    true
+}
+
+/// Records what was decided of a transcript just read: unknown ones are left out and not taken for
+/// processed; the rest are. True when its session is to be kept.
+fn settle(belongs: Belongs, key: String, found: &Found, seen: &mut Seen, unplaced: &mut Unplaced, tally: &mut Tally) -> bool {
+    if let Belongs::Unknown(why) = belongs {
+        seen.remove(&key);
+        unplaced.insert(key, (found.len, found.modified, why.to_string()));
+        *tally.unknown.entry(why.to_string()).or_default() += 1;
+        return false;
+    }
+    unplaced.remove(&key);
+    seen.insert(key, (found.len, found.modified));
+    !matches!(belongs, Belongs::No)
 }
 
 /// What folding a log did: the uses added, and the uses left out because they are not this organization's.
