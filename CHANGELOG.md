@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+### Changed
+
+- **FORJEN Desktop 0.5.2** (released apart on `desktop-v0.5.2`), no change to FORJEN: FORJEN has its own
+  identity. `brand/` holds the ratchet-F symbol, logotype, lockups, app icons (macOS, Windows, Linux),
+  favicons and social previews with a short guide; the sidebar draws the symbol in place of a boxed "F", the
+  macOS bundle carries the app icon (it had none) and the Linux archive carries hicolor icons with `Icon=`.
+
 ## [0.12.0] - 2026-12-11
 
 Skill evolution on a real organization: `forjen-evolve` and `forjen guide evolve`; ingestion keeps the

@@ -3,7 +3,7 @@
 Built against FORJEN 0.11.1 (`forjen schema --features`: `runs-list-cursor`, `runs-logs-after`,
 `snapshot-remotes`, `lab-propose-expect`, `organizational-harness`, `lab-export-repo`, `pipeline-map`,
 `engineering-flow`, `self-lifecycle`, `harness-tools`, `repo-inventory`, `inventory-tasks`,
-`harness-checkouts`). Desktop 0.5.1. Every row is read through `forjen-desktop-core::gateway` from a
+`harness-checkouts`). Desktop 0.5.2. Every row is read through `forjen-desktop-core::gateway` from a
 versioned document; nothing is read from FORJEN's files, ledger or SQLite.
 
 **Status**: *Implemented* (shown and acted on), *Partial* (shown in part; what is missing is named),
