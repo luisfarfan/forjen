@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use forjen_desktop_core::brief;
 use forjen_desktop_core::fmt;
+use forjen_desktop_core::org;
 use forjen_desktop_core::overview::{self, Alert, Level, Target};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::source::Source;
@@ -13,7 +14,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Button, Icon, IconName, ToHsla as _};
+use prism_ui::prelude::{Button, Icon, IconName, Text, ToHsla as _};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -40,9 +41,17 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     alerts.sort_by_key(|a| std::cmp::Reverse(a.level));
     let level = alerts.iter().map(|a| a.level).chain(std::iter::once(o.level)).max().unwrap_or(Level::Unknown);
     let subtitle = match &org {
-        Some(name) => format!("{name} and this machine's engine, as FORJEN reports them. Each block opens its detail."),
-        None => "This machine's engine, as FORJEN reports it. Choose an organization in the sidebar for its harness, certification and experiments."
+        Some(name) => format!("{name}, as FORJEN sees it from this machine. Click any block for its details."),
+        None => "This machine, as FORJEN sees it. Choose an organization in the sidebar to see its repositories, certification and improvements."
             .to_owned(),
+    };
+    let facts = brief::Facts {
+        org: org.as_deref(),
+        status: hub.org.docs.status.value(),
+        certification: hub.certification.set.value().filter(|s| s.org == org),
+        day: o.day.as_ref(),
+        bottlenecks: hub.org.docs.bottlenecks.value(),
+        experiments: hub.org.docs.experiments.value(),
     };
     ui::screen(cx)
         .child(
@@ -52,6 +61,7 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
                 .child(ui::header("How is our engineering?", subtitle, cx))
                 .child(ui::pill(ui::level_text(level), ui::level_tone(level), cx).solid()),
         )
+        .child(in_short(&brief::summary(&facts), summary_pending(hub), cx))
         .child(v_flex().gap_3().child(ui::section("What needs attention, and why", cx)).child(attention(&alerts, cx)))
         .child(ui::section("Last 24 hours of verification on this machine", cx))
         .child(day_stats(o.day.as_ref(), cx))
@@ -72,6 +82,65 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
                 .child(block("Machines", "forjen engine snapshot", Module::Machines, machines_block(&o.machines, cx), cx)),
         )
         .child(opportunities(hub, cx))
+        .child(how_to_read(cx))
+}
+
+/// Whether a document the summary is built from is still on its way.
+fn summary_pending(hub: &Hub) -> bool {
+    let d = &hub.org.docs;
+    let history = hub.histories.get(&forjen_desktop_core::request::Machine::Local).is_none_or(|h| h.load.is_loading());
+    history || d.status.is_loading() || d.bottlenecks.is_loading() || d.experiments.is_loading() || hub.certification.set.is_loading()
+}
+
+/// The Overview in plain sentences, before any figure: what FORJEN's documents say, one line each.
+fn in_short(lines: &[(Level, String)], reading: bool, cx: &App) -> AnyElement {
+    if lines.is_empty() {
+        let said = if reading {
+            "Reading what FORJEN knows…"
+        } else {
+            "Nothing to sum up: no run in the last 24 hours on this machine, and no organization's documents read."
+        };
+        return ui::muted(said, cx).into_any_element();
+    }
+    ui::card("overview-in-short", cx)
+        .gap_2()
+        .child(ui::strong_child(cx).child("In short"))
+        .children(lines.iter().map(|(level, text)| {
+            let icon = match level {
+                Level::Ok => IconName::CircleCheck,
+                Level::Attention | Level::Critical => IconName::TriangleAlert,
+                Level::Unknown => IconName::Info,
+            };
+            let color = ui::level_tone(*level).status().colors(cx).base;
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(Icon::new(icon).size(14.).color(color))
+                .child(div().flex_1().min_w_0().whitespace_normal().child(Text::body(text.clone())))
+        }))
+        .into_any_element()
+}
+
+/// The words every screen uses, once, in plain language.
+fn how_to_read(cx: &App) -> impl IntoElement {
+    const WORDS: [(&str, &str); 7] = [
+        ("PASS", "FORJEN ran the repository's full verification on exactly this code and it passed. Recorded, with the commit."),
+        ("FAIL", "It ran and something got worse or a check failed. The finding names what to fix."),
+        ("BLOCKED", "FORJEN could not judge it (a tool missing, a folder it cannot read). The reason is shown; it is not a pass."),
+        ("Not on record", "No full verification of this exact code was recorded on this machine yet. Not a failure: `forjen verify` records one."),
+        ("—  (unknown)", "FORJEN has no data for it. Never shown as 0."),
+        ("≥  (at least)", "Only the newest runs are loaded, so the count can be higher. Runs › Load older reads further back."),
+        ("Observed", "A run FORJEN saw but did not supervise (for example, one CI started): counted apart, its time is not measured."),
+    ];
+    ui::card("overview-words", cx).gap_2().child(ui::strong_child(cx).child("How to read these screens")).children(WORDS.iter().map(
+        |(word, meaning)| {
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(div().w(px(130.)).flex_shrink_0().child(ui::strong_child(cx).child(*word)))
+                .child(ui::muted(*meaning, cx))
+        },
+    ))
 }
 
 /// A block of the overview: its question, where it comes from, what it says, and the way to its detail.
@@ -154,25 +223,24 @@ fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
     let kinds = brief::hours_by_kind(r);
     v_flex()
         .gap_2()
-        .child(h_flex().gap_2().flex_wrap().children(
-            kinds.iter().map(|(kind, hours, n)| ui::pill(format!("{kind}: {} in {n}", fmt::seconds(hours * 3600.0)), Tone::Muted, cx)),
-        ))
-        .children(r.bottlenecks.iter().take(3).map(|b| {
-            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} · {}", b.repo, b.check) };
+        .child(
             h_flex()
                 .gap_2()
-                .items_start()
-                .child(ui::pill(b.kind.clone(), Tone::Warn, cx))
-                .child(v_flex().min_w_0().flex_1().child(ui::strong_child(cx).child(what).truncate()).child(ui::caption(
-                    format!("{} · {} runs · confidence {}", b.measure, b.runs, b.confidence),
-                    cx,
-                )))
+                .flex_wrap()
+                .children(kinds.iter().map(|(kind, hours, n)| ui::pill(format!("{kind}: {} in {n}", fmt::seconds(hours * 3600.0)), Tone::Muted, cx))),
+        )
+        .children(r.bottlenecks.iter().take(3).map(|b| {
+            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} · {}", b.repo, b.check) };
+            h_flex().gap_2().items_start().child(ui::pill(b.kind.clone(), Tone::Warn, cx)).child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(ui::strong_child(cx).child(what).truncate())
+                    .child(ui::caption(format!("{} over {} runs · confidence {}", fmt::seconds(b.hours * 3600.0), b.runs, b.confidence), cx)),
+            )
         }))
         .child(ui::caption(
-            format!(
-                "FORJEN's order, from {} runs. Kinds overlap (a slow check can also fail), so their hours are never added. What a fix would cost is not measured.",
-                r.runs
-            ),
+            format!("Ranked by FORJEN from {} runs. A slow check can also fail, so the hours of each kind are not added together.", r.runs),
             cx,
         ))
         .into_any_element()
@@ -214,11 +282,11 @@ fn improvements(hub: &Hub, cx: &App) -> AnyElement {
         )
         .children(list.experiments.iter().take(3).map(|e| {
             let status = e.record.as_ref().map_or("no record", |r| r.status.as_str());
-            let after = e.after.as_ref().map_or_else(|| "not measured after".to_owned(), |a| format!("after adoption: {}", a.verdict));
+            let after = e.after.as_ref().map_or_else(String::new, |a| format!(" · after adoption: {}", org::verdict_text(&a.verdict)));
             h_flex()
                 .gap_2()
                 .child(ui::pill(status.to_owned(), Tone::Muted, cx))
-                .child(ui::muted(format!("{} · {:?} · {after}", e.file, e.result.verdict), cx).truncate())
+                .child(ui::muted(format!("{}: {}{after}", e.result.name(), org::verdict_text(&e.result.verdict)), cx).truncate())
         }))
         .child(ui::caption(format!("{} measured after adoption. A verdict compares runs; it is not a cause.", o.measured_after), cx))
         .into_any_element()
@@ -283,23 +351,23 @@ fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
     // A reading that ends inside the window gives a floor, never a total.
     let n = |v: usize| if d.complete { v.to_string() } else { format!("≥ {v}") };
     let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
-    let floor = if d.complete { String::new() } else { " · a floor: the history read ends inside the day".to_owned() };
+    let floor = if d.complete { String::new() } else { " · at least: older runs not loaded".to_owned() };
     // Every figure the same height, whatever its line of context.
     h_flex()
         .gap_3()
         .flex_wrap()
         .items_stretch()
-        .child(ui::stat("Runs", n(d.total), format!("{} observed, not measured{floor}", d.observed), Tone::Muted, cx))
+        .child(ui::stat("Runs", n(d.total), format!("{} only observed{floor}", d.observed), Tone::Muted, cx))
         .child(ui::stat("Passed", n(d.passed), format!("{} of finished runs", fmt::share(rate)), Tone::Good, cx))
-        .child(ui::stat("Failed: the change", n(d.failed), "class code or test", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
+        .child(ui::stat("Failed: the code", n(d.failed), "a check or a test failed", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
         .child(ui::stat(
             "Failed: the machine",
             n(d.machine_failures),
-            format!("{} killed for memory; not the change's fault", d.oom),
+            format!("infrastructure, not the code ({} out of memory)", d.oom),
             if d.machine_failures > 0 { Tone::Warn } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat("Proof reused", n(d.reused), format!("{} did not run", d.not_run), Tone::Muted, cx))
+        .child(ui::stat("Proof reused", n(d.reused), format!("already proven on the same code; {} not run", d.not_run), Tone::Muted, cx))
 }
 
 fn machines_block(list: &[overview::MachineHealth], cx: &App) -> AnyElement {
@@ -335,11 +403,10 @@ fn opportunities(hub: &Hub, cx: &App) -> AnyElement {
         return v_flex()
             .gap_3()
             .child(ui::section("What the agents' work says", cx))
-            .child(ui::pending(
-                "The improvement lab's findings",
-                "Read when Engineering Flow › Agents or Efficiency › Performance opens; they appear here after.",
-                cx,
-            ))
+            .child(match hub.lab.report.problem() {
+                Some(p) => ui::problem(p, cx).into_any_element(),
+                None => ui::muted("Reading what the agents' sessions say…", cx).into_any_element(),
+            })
             .into_any_element();
     };
     let mut insights = report.insights.clone();

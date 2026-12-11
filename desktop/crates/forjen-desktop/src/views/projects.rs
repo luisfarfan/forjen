@@ -177,12 +177,21 @@ impl Render for ProjectsView {
             .child(ui::header(
                 "Repositories",
                 match hub.org.name() {
-                    Some(org) => format!("{org}'s repositories on this machine, as its harness lists them, with what the run history says of each. Reading one runs none of its commands."),
-                    None => "This machine's projects: discovered from the history of runs, or added by path. Reading one runs none of its commands.".to_owned(),
+                    Some(org) => format!("{org}'s repositories on this machine. Choose one to see its stack, its commands, its debt and how far FORJEN is adopted. Nothing of it is run."),
+                    None => "This machine's projects, found in its run history or added by path. Choose one to see its stack, its commands and its debt. Nothing of it is run.".to_owned(),
                 },
                 cx,
             ))
-            .child(h_flex().gap_6().items_start().flex_1().child(list).child(div().flex_1().min_w_0().child(detail)))
+            .child(
+                h_flex()
+                    .gap_6()
+                    .items_start()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    // The detail scrolls on its own, beside the list: all of it is reachable.
+                    .child(div().id("project-detail").flex_1().min_w_0().h_full().overflow_y_scroll().pb_8().child(detail)),
+            )
     }
 }
 
@@ -273,8 +282,20 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
     };
     let (h_back, p_back) = (entity.clone(), path.to_path_buf());
     let plan_text = repo.plan.value().cloned();
+    // A repository an organization's harness manages is adopted through it, whatever its own files say.
+    let managed = crate::state::org::in_view(entity.read(cx))
+        .and_then(|list| list.into_iter().find(|r| r.path == path).and_then(|r| r.state))
+        .zip(entity.read(cx).org.name());
     ui::card("projects-2", cx)
         .child(ui::card_title("Adoption", cx))
+        .when_some(managed, |this, (state, org)| {
+            let (_, word) = forjen_desktop_core::org::harness_state(state);
+            this.child(ui::kv(
+                "Managed by",
+                format!("{org}'s harness ({word}): `forjen harness update` there keeps it in step. The steps below adopt a repository on its own."),
+                cx,
+            ))
+        })
         .child(stepper(stage, cx))
         .when_some(repo.check.value().map(|c| c.harness.clone()), |this, h| {
             this.child(ui::kv("Agents", if h.agents.is_empty() { fmt::UNKNOWN.to_owned() } else { h.agents.join(", ") }, cx))

@@ -23,8 +23,11 @@ use crate::hub::{Hub, Repo};
 use crate::ui::{self, Tone};
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header =
-        ui::header("Code Quality", "Debt over the limits, hotspots, the static verdict of the working tree, the gate and mutation testing.", cx);
+    let header = ui::header(
+        "Code Quality",
+        "How healthy is a repository's code? Debt over the limits, hotspots, the latest verdict, and whether its tests catch real mistakes (mutation testing).",
+        cx,
+    );
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Quality, "q", cx);
     };

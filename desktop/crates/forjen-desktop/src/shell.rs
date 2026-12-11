@@ -225,11 +225,25 @@ impl Shell {
         let chosen = hub.org.name();
         let list = &hub.settings.organizations;
         let body = if list.is_empty() {
-            div()
-                .id("org-none")
-                .cursor_pointer()
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Settings)), cx))
-                .child(ui::caption("None named: add one in Settings", cx))
+            // Found by itself from the repositories the history names; else one click on its harness folder.
+            let hub = self.hub.clone();
+            let looking = crate::state::discover::looking(hub.read(cx));
+            let said = match &hub.read(cx).org.finding {
+                _ if looking => "Looking for your organization…",
+                Source::Ready(_) | Source::Stale { .. } => "None found in this machine's history.",
+                _ => "No organization chosen.",
+            };
+            v_flex()
+                .gap(px(cx.prism().tokens().spacing.xxs))
+                .child(ui::caption(said, cx))
+                .when(!looking, |this| {
+                    this.child(
+                        Button::new("org-pick", "Choose its harness folder…")
+                            .small()
+                            .outline()
+                            .on_click(move |_, _, cx| hub.update(cx, |_, cx| crate::state::discover::pick(cx))),
+                    )
+                })
                 .into_any_element()
         } else {
             let hub = self.hub.clone();
@@ -353,7 +367,7 @@ impl Shell {
             Module::Quality => views::quality::render(&self.hub, hub, cx).into_any_element(),
             Module::Agents => views::agents::render(hub, cx).into_any_element(),
             Module::Skills => views::skills::render(&self.hub, hub, cx).into_any_element(),
-            Module::Governance => views::lab::governance(&self.hub, hub, cx).into_any_element(),
+            Module::Governance => views::packs::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
             Module::Certification => views::certification::render(&self.hub, hub, cx).into_any_element(),
@@ -389,8 +403,10 @@ impl Render for Shell {
         let toolbar = self.toolbar(hub, cx);
         let content = self.content(hub, cx);
         let status = self.status_bar(hub, cx);
+        // One scroll per screen: a screen opens at its top, not where the previous one was left.
+        let scroll_id = SharedString::from(format!("content-{:?}", hub.module));
         let shell =
-            AppShell::new().toolbar(toolbar).content(div().id("content").size_full().min_h_0().overflow_y_scroll().child(content)).status_bar(status);
+            AppShell::new().toolbar(toolbar).content(div().id(scroll_id).size_full().min_h_0().overflow_y_scroll().child(content)).status_bar(status);
         let shell = if self.collapsed { shell } else { shell.sidebar(self.sidebar(hub, cx)) };
         div()
             .id("forjen-shell")

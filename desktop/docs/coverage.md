@@ -3,7 +3,7 @@
 Built against FORJEN 0.11.1 (`forjen schema --features`: `runs-list-cursor`, `runs-logs-after`,
 `snapshot-remotes`, `lab-propose-expect`, `organizational-harness`, `lab-export-repo`, `pipeline-map`,
 `engineering-flow`, `self-lifecycle`, `harness-tools`, `repo-inventory`, `inventory-tasks`,
-`harness-checkouts`). Desktop 0.5.0. Every row is read through `forjen-desktop-core::gateway` from a
+`harness-checkouts`). Desktop 0.5.1. Every row is read through `forjen-desktop-core::gateway` from a
 versioned document; nothing is read from FORJEN's files, ledger or SQLite.
 
 **Status**: *Implemented* (shown and acted on), *Partial* (shown in part; what is missing is named),
@@ -25,7 +25,7 @@ offer the data: see `engine-gaps.md`).
 
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
-| Organization as global context | Settings (`name=/harness/root`) → `FORJEN_ORG` on each organization request | sidebar (every screen) | which organization every organization screen reads | Implemented |
+| Organization as global context | found from `harness-report` (`harness status` of each project in the run history), or Settings (`name=/harness/root`) → `FORJEN_ORG` on each organization request | sidebar (every screen) | which organization every organization screen reads | Implemented |
 | Harness state, repositories, conflicts | `harness status` → `harness-report` | Foundation › Harness | resolve a conflict, update a repository | Implemented |
 | What an update would change | `harness plan` → `harness-report` | Foundation › Harness (asked: minutes) | run `forjen harness update` | Implemented |
 | A workspace's repositories, checkouts, inventory, tasks | `harness discover/checkouts/inventory [--tasks]` | Foundation › Harness (asked) | which worktree holds uncommitted work; which tools are unknown | Implemented |

@@ -157,6 +157,9 @@ pub struct Settings {
     pub governance_repo: Option<PathBuf>,
     /// The organizations Organization can show, each read with `FORJEN_ORG` set to it.
     pub organizations: Vec<OrgEntry>,
+    /// Organizations were named once (by the person or found): an empty list after that is the person's
+    /// choice, and the desktop does not fill it again by itself.
+    pub organizations_named: bool,
 }
 
 impl Default for Settings {
@@ -175,6 +178,7 @@ impl Default for Settings {
             fleet_manifest: None,
             governance_repo: None,
             organizations: vec![],
+            organizations_named: false,
         }
     }
 }
@@ -202,7 +206,10 @@ impl Settings {
     /// Reads the settings; a missing file is the defaults, a damaged one is reported and not overwritten.
     pub fn load(dir: &Path) -> Result<Settings, String> {
         match std::fs::read_to_string(Self::file(dir)) {
-            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", Self::file(dir).display())),
+            Ok(text) => toml::from_str::<Settings>(&text).map_err(|e| format!("{}: {e}", Self::file(dir).display())).map(|mut s| {
+                s.organizations_named |= !s.organizations.is_empty();
+                s
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(e) => Err(format!("{}: {e}", Self::file(dir).display())),
         }
@@ -303,7 +310,13 @@ mod tests {
         let org = OrgEntry { name: "acme".into(), harness: Some("/h".into()), experiments: Some("/e".into()) };
         let settings = Settings { organizations: vec![org], ..Default::default() };
         settings.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap(), settings);
+        let read = Settings::load(dir.path()).unwrap();
+        assert!(read.organizations_named, "a file that names organizations has named them");
+        assert_eq!(read, Settings { organizations_named: true, ..settings });
+        // Emptied by the person afterwards: still named, so nothing fills it again by itself.
+        let emptied = Settings { organizations: vec![], organizations_named: true, ..Default::default() };
+        emptied.save(dir.path()).unwrap();
+        assert!(Settings::load(dir.path()).unwrap().organizations_named);
     }
 
     #[test]

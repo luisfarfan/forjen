@@ -22,9 +22,9 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
             "Agents",
             match hub.org.org() {
                 Some(org) => {
-                    format!("{}'s sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.", org.as_str())
+                    format!("What did {}'s AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.", org.as_str())
                 }
-                None => "Sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.".to_owned(),
+                None => "What did the AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.".to_owned(),
             },
             cx,
         ))
@@ -78,20 +78,36 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
 
 /// `counts_uses`: the lab counts invocations for skills; for models they are not recorded, so none is said.
 pub fn usage_table(title: &str, rows: &[Usage], counts_uses: bool, cx: &App) -> impl IntoElement {
+    const SHOWN: usize = 40;
+    let (used, idle): (Vec<&Usage>, Vec<&Usage>) = rows.iter().partition(|u| u.sessions > 0 || u.invocations > 0);
     ui::card(SharedString::from(format!("usage-{title}")), cx)
         .child(ui::card_title(title.to_owned(), cx))
-        .when(rows.is_empty(), |this| this.child(ui::muted("None seen in the period.", cx)))
-        .children(rows.iter().map(|u| {
+        .when(used.is_empty(), |this| this.child(ui::muted("None used in the period.", cx)))
+        .children(used.iter().take(SHOWN).map(|u| {
             let version = if u.version.is_empty() { String::new() } else { format!(" {}", u.version) };
-            ui::kv(
-                format!("{}{version}", u.name),
-                {
-                    let uses = if counts_uses { format!(" · {} uses", u.invocations) } else { String::new() };
-                    format!("{} sessions{uses} · {} tokens · {} in trouble", u.sessions, fmt::count(u.tokens.total()), u.troubled)
-                },
-                cx,
-            )
+            // Only what was recorded: a count of 0 that means "not recorded" is left out.
+            let mut facts = vec![format!("{} session{}", u.sessions, if u.sessions == 1 { "" } else { "s" })];
+            if counts_uses {
+                facts.push(format!("used {} time{}", u.invocations, if u.invocations == 1 { "" } else { "s" }));
+            }
+            if u.tokens.total() > 0 {
+                facts.push(format!("{} tokens", fmt::count(u.tokens.total())));
+            }
+            if u.troubled > 0 {
+                facts.push(format!("{} ended interrupted or failing", u.troubled));
+            }
+            ui::kv(format!("{}{version}", u.name), facts.join(" · "), cx)
         }))
+        .when(used.len() > SHOWN, |this| this.child(ui::caption(format!("{} more used, fewer sessions each.", used.len() - SHOWN), cx)))
+        .when(!idle.is_empty(), |this| {
+            let mut names: Vec<&str> = idle.iter().map(|u| u.name.as_str()).collect();
+            names.dedup();
+            this.child(ui::caption(
+                format!("{} available but not used in the period: {}.", idle.len(), names.iter().take(30).copied().collect::<Vec<_>>().join(", "))
+                    + if names.len() > 30 { " …" } else { "" },
+                cx,
+            ))
+        })
 }
 
 #[derive(Default)]

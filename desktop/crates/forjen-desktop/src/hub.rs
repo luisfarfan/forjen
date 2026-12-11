@@ -69,7 +69,7 @@ pub struct Hub {
     stale_lab: bool,
     /// The screen in view was opened while FORJEN's capabilities were still unknown: it reads what it shows
     /// once they arrive.
-    stale_org: bool,
+    pub(crate) stale_org: bool,
     /// Projects discovered, kept until a history or the list added by hand changes.
     projects_memo: std::cell::RefCell<Option<ProjectsMemo>>,
     _quit: Subscription,
@@ -183,6 +183,7 @@ impl Hub {
         if std::mem::take(&mut self.lab.want_opportunities) && self.lab.opportunity_pack().is_some() {
             self.refresh_lab(LabDoc::Opportunities, cx);
         }
+        crate::state::discover::ensure(self, cx);
         if std::mem::take(&mut self.stale_org) {
             self.refresh_visible(cx);
         }
@@ -299,7 +300,7 @@ impl Hub {
         };
         self.lab.refresh(doc, scope, &mut self.reader, cx);
         if doc == LabDoc::Fleet
-            && let Some(repo) = self.settings.governance_repo.clone()
+            && let Some(repo) = crate::state::lab::policy_repo(self)
         {
             self.repos.refresh(&repo, &mut self.reader, cx);
         }
@@ -375,6 +376,7 @@ impl Hub {
     }
 
     pub fn save_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings.organizations_named |= !self.settings.organizations.is_empty();
         self.settings_problem = self.settings.save(&self.dir).err();
         let orgs = self.settings.organizations.clone();
         if self.org.reconcile(&orgs) {
@@ -408,6 +410,7 @@ impl Hub {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
             Module::Overview => {
                 self.ensure_history(&Machine::Local, false, cx);
+                crate::state::lab::ensure_report(self, cx);
                 return crate::state::org::overview(self, false, cx);
             }
             Module::Projects | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),

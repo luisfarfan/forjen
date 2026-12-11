@@ -10,7 +10,7 @@ Each was checked against `forjen --help`, `forjen <command> --help` and `schemas
 
 | # | Question | What exists | What is missing | Desktop meanwhile |
 |---|---|---|---|---|
-| 1 | Which organizations are there? | `FORJEN_ORG`, `harness.toml` per root | a command that lists the organizations a machine knows (their roots) | the person names them in Settings (`name=/harness/root`) |
+| 1 | Which organizations are there? | `FORJEN_ORG`, `harness.toml` per root | a command that lists the organizations a machine knows (their roots) | the desktop asks `harness status` of each project in the run history (main checkout of a worktree) and adopts the ones that name an organization; a harness never run on this machine is named in Settings or chosen from the sidebar |
 | 2 | Which planner gate is which engine run, which CI run? | `flow-report` counts each apart and says no identifier joins them | an identifier shared by a gate, the run it started and the CI job of the same tree | the three are counted apart, never added; the screen says why |
 | 3 | Which agent session started which subagent, and which runs belong to each? | `lab-session.subagents` (a count), `runs list --session ID`, `runs list --parent RUN` | a session's parent session id in a printed document (no command prints `lab-session`) | Agents shows models, tokens and tools per requester; no tree is drawn |
 | 4 | What does a shared run cost each agent? | `run.requester`, `run-list.parent` | attribution of one run to several requesters | the cost stays with the run's requester; nothing is split |

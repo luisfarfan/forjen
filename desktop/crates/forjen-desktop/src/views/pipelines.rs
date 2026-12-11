@@ -18,7 +18,7 @@ use crate::views::quality::choose_project;
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = ui::header(
         "Pipelines",
-        "What the project's CI/CD declares: triggers, jobs and their order, what each step does, and what could not be resolved.",
+        "What does the repository's CI/CD do? Its triggers, jobs and their order, read from its files without running anything.",
         cx,
     );
     let Some(path) = hub.selected_project.clone() else {

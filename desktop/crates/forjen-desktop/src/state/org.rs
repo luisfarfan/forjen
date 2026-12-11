@@ -204,7 +204,7 @@ pub fn ensure_status(hub: &mut Hub, cx: &mut Context<Hub>) {
 }
 
 /// Asks the person for a folder; `then` gets it on the hub.
-fn pick_folder(prompt: &'static str, cx: &mut Context<Hub>, then: impl FnOnce(&mut Hub, PathBuf, &mut Context<Hub>) + 'static) {
+pub fn pick_folder(prompt: &'static str, cx: &mut Context<Hub>, then: impl FnOnce(&mut Hub, PathBuf, &mut Context<Hub>) + 'static) {
     let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(prompt.into()) });
     cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
         let Ok(Ok(Some(paths))) = picked.await else { return };
@@ -221,6 +221,26 @@ pub fn pick_workspace(docs: &'static [OrgDoc], cx: &mut Context<Hub>) {
         hub.org.choose_workspace(dir);
         read_all(hub, docs, cx);
     });
+}
+
+/// The workspace to read: the one chosen, else the folder the harness sits in when its status places
+/// every repository there.
+pub fn workspace_or_default(hub: &Hub) -> Option<PathBuf> {
+    hub.org.workspace.clone().or_else(|| {
+        let root = hub.org.harness_root()?;
+        forjen_desktop_core::org::sibling_workspace(root, hub.org.docs.status.value()?)
+    })
+}
+
+/// Reads `docs` of the workspace in view, asking for a folder only when there is none.
+pub fn read_workspace(hub: &mut Hub, docs: &'static [OrgDoc], cx: &mut Context<Hub>) {
+    match workspace_or_default(hub) {
+        Some(dir) => {
+            hub.org.choose_workspace(dir);
+            read_all(hub, docs, cx);
+        }
+        None => pick_workspace(docs, cx),
+    }
 }
 
 /// Reads `docs` of the workspace chosen.

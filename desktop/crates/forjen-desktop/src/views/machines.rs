@@ -22,7 +22,7 @@ fn now() -> f64 {
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
-        .child(ui::header("Machines", "Capacity, memory, disk and work of each host, read from its own FORJEN. Add hosts in Settings.", cx))
+        .child(ui::header("Machines", "Is each machine healthy, and how busy is it? Memory, disk, queue and work, read from each machine's own FORJEN. Add machines in Settings.", cx))
         .children(hub.machines().into_iter().map(|m| machine(entity, hub, &m, cx)))
         .child(reservations(hub, cx))
         .when(hub.machines().len() == 1, |this| {

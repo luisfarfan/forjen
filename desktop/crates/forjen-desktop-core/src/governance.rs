@@ -82,8 +82,62 @@ pub fn skills_of(catalog: &PackCatalog) -> Vec<(String, String)> {
     catalog.packs.iter().flat_map(|p| p.skills.iter().map(move |s| (p.name.clone(), s.clone()))).collect()
 }
 
+/// Whether a repository of the fleet is shown in a group of [`by_version`]: current (or `ok`) and with a
+/// pack. Every other one is shown on its own, so none goes unnamed.
+pub fn grouped(repo: &crate::model::lab::FleetRepo) -> bool {
+    matches!(repo.state.as_str(), "current" | "ok") && !repo.packs.is_empty()
+}
+
+/// Repositories of a fleet that have the same pack at the same versions: one line instead of one card
+/// per repository.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Same {
+    pub pack: String,
+    pub installed: String,
+    pub locked: String,
+    pub owner: String,
+    pub repos: Vec<String>,
+}
+
+/// The fleet's current repositories grouped by pack and version, most repositories first. A repository
+/// that drifted or could not be judged is not grouped: it is shown on its own.
+pub fn by_version(fleet: &FleetReport) -> Vec<Same> {
+    let mut groups: Vec<Same> = Vec::new();
+    for repo in fleet.repos.iter().filter(|r| grouped(r)) {
+        for p in &repo.packs {
+            match groups.iter_mut().find(|g| g.pack == p.name && g.installed == p.installed && g.locked == p.locked && g.owner == p.owner) {
+                Some(g) => g.repos.push(repo.name.clone()),
+                None => groups.push(Same {
+                    pack: p.name.clone(),
+                    installed: p.installed.clone(),
+                    locked: p.locked.clone(),
+                    owner: p.owner.clone(),
+                    repos: vec![repo.name.clone()],
+                }),
+            }
+        }
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.repos.len()));
+    groups
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repositories_with_the_same_pack_version_are_one_line_and_drift_stays_apart() {
+        use crate::model::lab::{FleetRepo, PackState};
+        let pack = |v: &str| PackState { name: "acme".into(), installed: v.into(), locked: v.into(), owner: "acme-harness".into() };
+        let repo = |n: &str, state: &str, v: &str| FleetRepo { name: n.into(), state: state.into(), packs: vec![pack(v)], ..Default::default() };
+        let f = FleetReport {
+            repos: vec![repo("a", "current", "1.2"), repo("b", "current", "1.2"), repo("c", "current", "1.1"), repo("d", "drift", "1.0")],
+            ..Default::default()
+        };
+        let groups = super::by_version(&f);
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].installed.as_str(), groups[0].repos.clone()), ("1.2", vec!["a".to_owned(), "b".to_owned()]));
+        assert!(groups.iter().all(|g| !g.repos.contains(&"d".to_owned())), "a drifted repository is shown on its own");
+    }
+
     use super::*;
 
     fn fleet() -> FleetReport {

@@ -363,6 +363,19 @@ impl<G: Gateway> Client<G> {
         }
     }
 
+    /// Which organization `root` is the harness of, as `forjen harness status` there says (its
+    /// `harness.toml` names it, so nothing is asked as an organization): `None` when FORJEN finds no
+    /// harness there and prints no report. Writes nothing.
+    pub fn harness_org(&self, caps: &Capabilities, root: &Path, cancel: &CancelToken) -> Result<Option<String>, Problem> {
+        caps.require("harness-report")?;
+        let answer = self.gateway.ask(&Request::HarnessStatus { root: root.into() }, cancel)?;
+        if answer.stdout.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        let report: HarnessReport = read_doc(&answer, &[0, 1, 126], "harness-report")?;
+        Ok(Some(report.org))
+    }
+
     /// What `forjen init` would write here in `mode`: its plan, as it prints it for a person.
     pub fn init_plan(&self, repo: &Path, mode: AdoptionMode, cancel: &CancelToken) -> Result<String, Problem> {
         let answer = self.gateway.ask(&Request::InitPlan { repo: repo.into(), mode }, cancel)?;
@@ -783,6 +796,21 @@ mod tests {
         let scoped = lab.lab_as(Some(&acme)).scoped(Request::LabFlow { since_days: 30 });
         assert_eq!(scoped, Request::InOrg { org: acme, request: Box::new(Request::LabFlow { since_days: 30 }) });
         assert_eq!(lab.lab_as(None).scoped(Request::LabFlow { since_days: 30 }), Request::LabFlow { since_days: 30 }, "this machine: as before");
+    }
+
+    #[test]
+    fn a_harness_names_its_organization_and_any_other_folder_none() {
+        let caps = Capabilities { version: "0.11.1".into(), schemas: vec!["harness-report".into()], features: vec![] };
+        let doc = r#"{"schema":1,"forjen":"0.11.1","org":"acme","state":"current","repos":[]}"#;
+        let rec = Recording::default().answer("-C /w/acme-harness harness status --json", 0, doc).refuse(
+            "-C /w/api harness status --json",
+            126,
+            "forjen: no readable harness.toml in /w/api: run this in the harness root",
+        );
+        let client = Client::new(rec);
+        let k = CancelToken::default();
+        assert_eq!(client.harness_org(&caps, Path::new("/w/acme-harness"), &k), Ok(Some("acme".into())));
+        assert_eq!(client.harness_org(&caps, Path::new("/w/api"), &k), Ok(None), "a repository is not a harness: no organization, no error");
     }
 
     #[test]

@@ -92,8 +92,10 @@ pub fn status(text: impl Into<SharedString>, tone: Tone, _: &App) -> Badge {
 
 pub fn run_state(run: &Run, cx: &App) -> Badge {
     let mut text = run.state_text().to_owned();
-    if let Some(class) = run.class_text().filter(|_| run.outcome() != Outcome::Passed) {
-        text = format!("{text} · {class}");
+    // "cancelled · cancellation" says one thing twice; "code" means the check itself failed.
+    let class = run.class_text().filter(|_| run.outcome() != Outcome::Passed).filter(|c| *c != "cancellation");
+    if let Some(class) = class {
+        text = format!("{text} · {}", if class == "code" { "by the check" } else { class });
     }
     pill(text, outcome_tone(run.outcome()), cx)
 }

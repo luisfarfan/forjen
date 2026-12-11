@@ -28,16 +28,19 @@ const INVENTORY: &[OrgDoc] = &[OrgDoc::Inventory, OrgDoc::InventoryTasks];
 
 /// A button that reads `docs` of the workspace chosen, or asks for one first.
 fn read_button(entity: &Entity<Hub>, hub: &Hub, id: &'static str, (read, pick): (&'static str, &'static str), docs: &'static [OrgDoc]) -> Button {
-    let chosen = hub.org.workspace.is_some();
+    let chosen = reads::workspace_or_default(hub).is_some();
     let loading = docs.iter().any(|d| match d {
         OrgDoc::Checkouts => hub.org.docs.checkouts.is_loading(),
         OrgDoc::Inventory => hub.org.docs.inventory.is_loading(),
         _ => hub.org.docs.inventory_tasks.is_loading(),
     });
     let h = entity.clone();
-    Button::new(id, if chosen { read } else { pick }).small().outline().icon(IconName::Search).loading(loading).on_click(move |_, _, cx| {
-        h.update(cx, |hub, cx| if hub.org.workspace.is_some() { reads::read_all(hub, docs, cx) } else { reads::pick_workspace(docs, cx) })
-    })
+    Button::new(id, if chosen { read } else { pick })
+        .small()
+        .outline()
+        .icon(IconName::Search)
+        .loading(loading)
+        .on_click(move |_, _, cx| h.update(cx, |hub, cx| reads::read_workspace(hub, docs, cx)))
 }
 
 // Checkouts
@@ -50,8 +53,8 @@ pub fn checkouts(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(read_button(entity, hub, "org-checkouts", ("Read its checkouts", "Checkouts of a workspace…"), CHECKOUTS))
-                .child(ui::caption("`forjen harness checkouts ROOT`: every worktree git knows of, read; none is created, moved or removed.", cx)),
+                .child(read_button(entity, hub, "org-checkouts", ("Show every checkout", "Checkouts of a workspace…"), CHECKOUTS))
+                .child(ui::caption("Every copy (worktree) git knows of each repository, with its branch and uncommitted work. Only read: nothing is created, moved or removed.", cx)),
         )
         .when(!matches!(source, Source::Idle), |this| this.child(ui::source(source, cx, |r| checkout_report(entity, r, cx).into_any_element())))
 }
@@ -146,9 +149,9 @@ pub fn inventory(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(read_button(entity, hub, "org-inventory", ("Read its inventory", "Inventory a workspace…"), INVENTORY))
+                .child(read_button(entity, hub, "org-inventory", ("Show what each is made of", "Inventory a workspace…"), INVENTORY))
                 .child(ui::caption(
-                    "`forjen harness inventory ROOT` (and `--tasks`): each repository's files, read; nothing is run or recorded.",
+                    "Each repository's stacks, tasks, test suites and the tools they need, from its own files. Only read: nothing is run.",
                     cx,
                 )),
         )

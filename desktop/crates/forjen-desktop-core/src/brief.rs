@@ -105,8 +105,114 @@ pub fn hours_by_kind(report: &BottleneckReport) -> Vec<(String, f64, usize)> {
     out
 }
 
+/// What the summary at the top of the Overview is made from: each part only if it was read.
+#[derive(Default)]
+pub struct Facts<'a> {
+    pub org: Option<&'a str>,
+    pub status: Option<&'a HarnessReport>,
+    pub certification: Option<&'a CertificationSet>,
+    pub day: Option<&'a crate::overview::Day>,
+    pub bottlenecks: Option<&'a BottleneckReport>,
+    pub experiments: Option<&'a ExperimentList>,
+}
+
+/// The Overview in a few plain sentences, each with how much it calls for attention. A fact not read
+/// gives no sentence (never a 0); a count that is a floor says "at least".
+pub fn summary(f: &Facts) -> Vec<(Level, String)> {
+    let mut out = Vec::new();
+    if let (Some(org), Some(status)) = (f.org, f.status) {
+        out.push(harness_sentence(org, status));
+    }
+    if let Some(set) = f.certification.filter(|s| !s.repos.is_empty()) {
+        out.push(certification_sentence(set));
+    }
+    if let Some(day) = f.day.filter(|d| d.total > 0) {
+        out.push(day_sentence(day));
+    }
+    if let Some(b) = f.bottlenecks.and_then(|r| r.bottlenecks.first()) {
+        let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} › {}", b.repo, b.check) };
+        let days = f.bottlenecks.map_or(0.0, |r| ((r.to - r.from) / 86_400.0).round());
+        out.push((Level::Unknown, format!("The biggest drain on verification time is {what} ({}, {:.1} h in {days} days).", b.kind, b.hours)));
+    }
+    if let Some(list) = f.experiments.filter(|l| !l.experiments.is_empty()) {
+        let o = outcomes(list);
+        out.push((
+            Level::Ok,
+            format!(
+                "Improvements: {} adopted, {} running, {} proposed, {} rejected or rolled back.",
+                o.adopted,
+                o.running,
+                o.proposed,
+                o.rejected + o.rolled_back
+            ),
+        ));
+    }
+    out
+}
+
+fn harness_sentence(org: &str, status: &HarnessReport) -> (Level, String) {
+    let here: Vec<_> = status.repos.iter().filter(|r| r.state != HarnessState::Absent).collect();
+    let current = here.iter().filter(|r| r.state == HarnessState::Current).count();
+    let unable = here.iter().filter(|r| r.state == HarnessState::Unable).count();
+    let behind = here.len() - current - unable;
+    let n = here.len();
+    if n == 0 {
+        return (
+            Level::Unknown,
+            format!("{org}: none of the harness's {} repositories is on this machine, so none could be compared.", status.repos.len()),
+        );
+    }
+    match (behind, unable) {
+        (0, 0) => (Level::Ok, format!("{org}: all {n} repositories on this machine follow the organization's harness.")),
+        (b, 0) => (
+            Level::Attention,
+            format!("{org}: {b} of {n} repositories differ from the organization's harness; Harness says what an update would change."),
+        ),
+        (b, u) => {
+            (Level::Attention, format!("{org}: {b} of {n} repositories differ from the harness and {u} could not be checked; Harness says why."))
+        }
+    }
+}
+
+fn certification_sentence(set: &CertificationSet) -> (Level, String) {
+    let t = set.tally();
+    let n = set.repos.len();
+    let blocked = if t.not_judged > 0 { format!(" {} could not be judged.", t.not_judged) } else { String::new() };
+    let text = match t.proven {
+        0 => format!(
+            "None of the {n} has a passing full verification of its current code recorded on this machine (not a failure: `forjen verify` records one).{blocked}"
+        ),
+        p if p == n => format!("All {n} have a passing full verification of their current code on this machine."),
+        p => format!("{p} of {n} have a passing full verification of their current code on this machine.{blocked}"),
+    };
+    (if t.not_judged > 0 { Level::Attention } else { Level::Unknown }, text)
+}
+
+fn day_sentence(d: &crate::overview::Day) -> (Level, String) {
+    let at_least = if d.complete { "" } else { "at least " };
+    let share =
+        (d.passed * 100).checked_div(d.passed + d.failed + d.stopped).map_or_else(String::new, |p| format!(", {p}% of those that finished passed"));
+    let machine =
+        if d.machine_failures > 0 { format!("; {} failed because of the machine, not the code", d.machine_failures) } else { String::new() };
+    let level = if d.machine_failures > 0 { Level::Attention } else { Level::Ok };
+    let observed =
+        if d.observed > 0 { format!(" ({} of them only observed: started outside FORJEN, not supervised)", d.observed) } else { String::new() };
+    (level, format!("In the last 24 hours {at_least}{} checks are recorded on this machine{observed}{share}{machine}.", d.total))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_summary_says_only_what_was_read_in_plain_words() {
+        use super::{Facts, summary};
+        assert!(summary(&Facts::default()).is_empty(), "nothing read: nothing said, no zero");
+        let day = crate::overview::Day { total: 2000, passed: 660, failed: 340, machine_failures: 61, complete: false, ..Default::default() };
+        let said = summary(&Facts { day: Some(&day), ..Default::default() });
+        assert_eq!(said.len(), 1);
+        assert!(said[0].1.contains("at least 2000 checks are recorded"), "a floor says so: {}", said[0].1);
+        assert!(said[0].1.contains("66%") && said[0].1.contains("61 failed because of the machine"));
+    }
+
     use super::*;
     use crate::model::org::{AfterResult, Bottleneck, ExperimentRecord, ListedExperiment};
     use forjen_contract::harness::HarnessRepo;

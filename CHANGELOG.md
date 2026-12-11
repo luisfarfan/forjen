@@ -8,6 +8,19 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Added
 
+- **FORJEN Desktop 0.5.1** (released apart on `desktop-v0.5.1`), no change to FORJEN: the window finds
+  the organization by itself. With none named in Settings it asks `forjen harness status` of each project
+  in the machine's run history (a worktree counts as its main checkout) and adopts every harness that
+  names an organization, with its `experiments/` folder; what a person set is never overwritten, a list
+  the person emptied stays empty, and with
+  nothing found the sidebar offers to choose the harness folder. Every screen was rewritten in plain words:
+  the Overview opens with "In short" (sentences built only from what was read) and a glossary of PASS,
+  FAIL, BLOCKED, not on record, unknown, "≥" and observed; Packs & fleet shows one line per pack version
+  with its repositories instead of one card per repository; Skills lists the skills used and names the
+  ones not used in one line; Harness reads its workspace from the folder the harness sits in, with every
+  repository in the page's own scroll; Certification explains once what "not on record" means and how a
+  PASS is recorded; Verification Flow says how to read its columns. Each screen opens at its top.
+
 - **FORJEN Desktop 0.5.0** (released apart on `desktop-v0.5.0`), no change to FORJEN: the window is
   organized around the four pillars (Overview, Foundation, Assurance, Engineering Flow, Efficiency,
   Evolution, then Settings), each area's screens as tabs; the organization chosen is the context of every
@@ -29,6 +42,9 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Fixed
 
+- **FORJEN Desktop 0.5.1**: Repositories said "no run of it in the history read" for repositories whose
+  runs happened in a worktree; a history project now also matches by name. The Overview's share of
+  passed runs counts stopped runs. Saving Settings no longer drops an organization found meanwhile.
 - **FORJEN Desktop 0.5.0**: the fleet report was refused when `fleet status` exited 126 (one repository
   could not be read), though its report says which; it is now shown with that repository's reason.
 - **FORJEN Desktop 0.5.0**: the lab's organization-wide reads (`lab analyze`, `lab opportunities`,

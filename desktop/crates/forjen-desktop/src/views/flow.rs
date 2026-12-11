@@ -19,7 +19,7 @@ const CHANGES: usize = 25;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let subtitle = format!(
-        "Every execution of every check over the last {} days: why it ran, what it took, what proved again what was proven, and how far each change is traced.",
+        "How does a change go from plan to production, and where does its verification time go? From the planner's records (REIN) and this machine's runs, last {} days.",
         hub.settings.lab_days
     );
     ui::screen(cx)
@@ -40,11 +40,16 @@ fn report(r: &FlowReport, cx: &App) -> Div {
         .child(ui::caption(sources(r), cx))
         .when(!r.changes.is_empty(), |this| this.child(ui::section("The process, as the changes' records join it", cx)).child(process(r, cx)))
         .child(ui::section("Where the planner's gates go", cx))
+        .child(ui::caption(
+            "Each gate, most time first: times run · time summed · p50 (half the runs took less) · p95 (the slow ones) · served from cache · failed. Under it, why it ran: after a red, again after a green, the gate itself.",
+            cx,
+        ))
         .children(rows(&delivery::costliest(r, true, 12), "No gate of the planner in the window.", cx))
         .child(ui::section("Counted apart, never added", cx))
         .child(apart(r, cx))
         .children(rows(&delivery::costliest(r, false, 5), "No supervised or CI run in the window.", cx))
         .child(ui::section("Proofs made again", cx))
+        .child(ui::caption("The same check run again on code that did not change: time that reusing the first pass would save. \"Measured\" when FORJEN proved the code was the same; \"likely\" when it could not.", cx))
         .when(r.repeats.is_empty(), |this| this.child(ui::muted("No pass was made again on the same code, as far as the records say.", cx)))
         .children(r.repeats.iter().enumerate().map(|(i, p)| repeat(i, p, cx)))
         .child(ui::section(format!("Changes, traced ({})", r.changes.len()), cx))
