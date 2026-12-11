@@ -48,8 +48,9 @@ Stated plainly, so that nobody has to discover them.
   directory, an organization's settings) are carried too and are not seen, and so is what an import
   brings from outside the repository. A rule counts as tied to some paths only under the key its own
   tool reads, and anything doubtful is counted as carried.
-- `dead-pointer` knows a pointer by the file that holds it: renaming an instruction file that already
-  pointed to nothing reports those pointers as new.
+- `dead-pointer` follows a moved instruction file as git's rename detection finds it (`git diff -M`,
+  half the content the same): a file moved and rewritten past that, or moved on disk without `git add`
+  or `git mv`, is a new file, and the pointers to nothing it already had are reported as new.
 - In an Astro component the frontmatter and the scripts are analyzed; expressions inside the markup are
   not (the markup counts for the size of the file and for the names it uses). A script tag that shares
   its line with other markup is read as markup.

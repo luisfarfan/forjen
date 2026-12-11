@@ -115,7 +115,7 @@ fn diagnose_at(ctx: &Ctx, extra_packs: &[String], fresh: bool, reading: &Reading
         (Some(repo), Some(_)) => repo.read(&at, &wanted)?,
         _ => wanted.iter().filter_map(|p| read(p).map(|text| (p.clone(), text))).collect(),
     };
-    let churn = ctx.repo.as_ref().map(|repo| repo.churn(300)).unwrap_or_default();
+    let churn = ctx.repo.as_ref().map(|repo| repo.delivery().churn(300)).unwrap_or_default();
     diagnose::diagnose(&diagnose::Input {
         policy: &policy,
         paths: &paths,

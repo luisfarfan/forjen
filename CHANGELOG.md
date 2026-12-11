@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [Unreleased]
+
+A fix to `dead-pointer` for changes that move instruction files. No document, command or default
+changes.
+
+### Fixed
+
+- `forjen verify`, rule `dead-pointer`: an instruction file the change moves (`git mv`, as git's rename
+  detection finds it) is judged against the file it was. Before, every pointer to nothing it already
+  had was reported `new` at its new path: an organization that moved 1,879 skills into a pack got 172
+  such findings, each dead at the same text before the move. A pointer the moved file gains, or one whose
+  target the change removed or renamed, is still reported. Git is asked about moves only when a pointer
+  looks new.
+
 ## [0.11.0] - 2026-12-10
 
 An organization declares what its adopted repositories carry, and a machine that holds only part of the

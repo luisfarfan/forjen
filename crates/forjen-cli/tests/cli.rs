@@ -200,6 +200,44 @@ fn an_instruction_file_may_not_start_pointing_to_a_file_that_is_not_there() {
 }
 
 #[test]
+fn moving_an_instruction_file_carries_its_pointers_with_it() {
+    let s = Sandbox::project(PROFILE);
+    let skill = "---\nname: x\ndescription: does x\n---\nRead `docs/notes.md`, then change `services/api/main.py` in the consuming repository.\n";
+    s.write("skills/_all/x/SKILL.md", skill);
+    s.commit("docs: a skill");
+    s.git(&["branch", "-f", "main"]);
+    let found = |s: &Sandbox| {
+        let ran = s.forjen(&["verify", "--static", "--base", "main", "--json"]);
+        let dead: Vec<(String, String)> = ran.json()["quality"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule"] == "dead-pointer")
+            .map(|f| (f["path"].as_str().unwrap().to_string(), f["entity"].as_str().unwrap().to_string()))
+            .collect();
+        (ran.code, dead)
+    };
+    let moved = "packs/org/skills/x/SKILL.md";
+    // `services/api/main.py` was dead at the same text before the move: moving the file adds no pointer.
+    fs::create_dir_all(s.repo().join("packs/org/skills/x")).unwrap();
+    s.git(&["mv", "skills/_all/x/SKILL.md", moved]);
+    assert_eq!(found(&s), (0, vec![]));
+    // A pointer the moved file gains is still the change's, and only it.
+    s.write(moved, &format!("{skill}Follow `docs/guide.md`.\n"));
+    s.git(&["add", "-A"]);
+    assert_eq!(found(&s), (1, vec![(moved.to_string(), "docs/guide.md".to_string())]));
+    s.write(moved, skill);
+    s.git(&["add", "-A"]);
+    // Committed, the move is judged the same way.
+    s.commit("refactor: the skill moves into the pack");
+    assert_eq!(found(&s), (0, vec![]));
+    // Removing what the moved file points to is still the change's.
+    fs::remove_file(s.repo().join("docs/notes.md")).unwrap();
+    s.git(&["add", "-A"]);
+    assert_eq!(found(&s), (1, vec![(moved.to_string(), "docs/notes.md".to_string())]));
+}
+
+#[test]
 fn what_every_session_carries_may_not_grow_past_what_the_profile_allows() {
     let s = Sandbox::project(&format!("{PROFILE}\n[rules.session-load]\nmax = 400\n"));
     s.write("AGENTS.md", &"a".repeat(300));
