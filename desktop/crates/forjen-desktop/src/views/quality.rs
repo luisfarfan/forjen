@@ -194,7 +194,12 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
                 r.absent.join(", ")
             )))
         })
-        .children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx)))
+        // FORJEN's own notes: in full when they are the explanation, one quiet line when the sentence above
+        // already says it.
+        .when(r.absent.is_empty(), |this| this.children(r.reasons.iter().take(6).map(|t| ui::muted(t.clone(), cx))))
+        .when(!r.absent.is_empty() && !r.reasons.is_empty(), |this| {
+            this.child(ui::caption(format!("FORJEN's notes: {}", r.reasons.iter().take(6).cloned().collect::<Vec<_>>().join(" · ")), cx))
+        })
         .when(r.quality.findings.is_empty() && r.verdict == Verdict::Pass, |this| {
             this.child(ui::muted("No finding: nothing got worse in what was judged.", cx))
         })

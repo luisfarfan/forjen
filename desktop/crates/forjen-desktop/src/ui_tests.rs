@@ -476,7 +476,7 @@ fn a_repository_screen_opens_one_for_the_person_unless_they_are_choosing(cx: &mu
     o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project, None, "choosing is the person's"));
 
     // What they choose is theirs: no reason is shown for it.
-    o.hub.update(cx, |hub, _| hub.choose_project(demo.clone()));
+    o.hub.update(cx, |hub, _| crate::hub::choose_project(hub, demo.clone()));
     o.hub.read_with(cx, |hub, _| assert!(hub.project_reason.is_none() && !hub.choosing_project));
 }
 

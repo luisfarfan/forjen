@@ -329,13 +329,6 @@ impl Hub {
         self.reader.fetch_latest("doctor", key, cx, move |c, k| c.doctor(&caps, &repo, k), |hub, r| hub.doctor.settle(r, SystemTime::now()));
     }
 
-    /// The repository the person chose: nothing was opened for them, and they are no longer choosing.
-    pub fn choose_project(&mut self, path: PathBuf) {
-        self.selected_project = Some(path);
-        self.project_reason = None;
-        self.choosing_project = false;
-    }
-
     /// Opens a pack: its versions are read, and what the sessions say is worth changing in it.
     pub fn select_pack(&mut self, pack: String, cx: &mut Context<Self>) {
         let caps = self.caps.value().cloned();
@@ -506,6 +499,14 @@ impl Hub {
             focus.load_meta(&mut self.reader, cx);
         }
     }
+}
+
+/// The repository the person chose: nothing was opened for them, and they are no longer choosing. A
+/// function of the hub, like [`open_default_project`]: the two decide the same three fields.
+pub fn choose_project(hub: &mut Hub, path: PathBuf) {
+    hub.selected_project = Some(path);
+    hub.project_reason = None;
+    hub.choosing_project = false;
 }
 
 /// The screens read per repository open one when none is chosen: the repository of the organization in

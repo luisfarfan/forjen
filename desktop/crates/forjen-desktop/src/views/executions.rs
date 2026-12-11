@@ -233,36 +233,7 @@ impl Executions {
                     .items_center()
                     .child(ui::muted("Machine", cx))
                     .children(machines)
-                    .when_some(hub.org.name(), |this, org| {
-                        let every = hub.runs_every_org;
-                        this.child(ui::muted("Repositories", cx))
-                            .child(
-                                Button::new("runs-scope-org", format!("{org}'s"))
-                                    .small()
-                                    .when(!every, |b| b.primary())
-                                    .when(every, |b| b.ghost())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.hub.update(cx, |hub, cx| {
-                                            hub.runs_every_org = false;
-                                            cx.notify();
-                                        });
-                                        this.rebuild(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("runs-scope-all", "Every organization")
-                                    .small()
-                                    .when(every, |b| b.primary())
-                                    .when(!every, |b| b.ghost())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.hub.update(cx, |hub, cx| {
-                                            hub.runs_every_org = true;
-                                            cx.notify();
-                                        });
-                                        this.rebuild(cx);
-                                    })),
-                            )
-                    })
+                    .when_some(hub.org.name(), |this, org| this.children(scope_buttons(org, hub.runs_every_org, cx)))
                     .child(div().flex_1())
                     // Wraps under the controls when the window is narrow, never clipped.
                     .child(self.history_note(hub, cx)),
@@ -322,6 +293,34 @@ impl Executions {
             })
             .when_some(h.load.problem(), |this, p| this.child(ui::pill(p.message(), Tone::Bad, cx)))
     }
+}
+
+/// Which repositories' runs: the chosen organization's, or every organization's (the machine's).
+fn scope_buttons(org: String, every: bool, cx: &Context<Executions>) -> [AnyElement; 3] {
+    let set = |every: bool| {
+        cx.listener(move |this: &mut Executions, _, _, cx| {
+            this.hub.update(cx, |hub, cx| {
+                hub.runs_every_org = every;
+                cx.notify();
+            });
+            this.rebuild(cx);
+        })
+    };
+    [
+        ui::muted("Repositories", cx).into_any_element(),
+        Button::new("runs-scope-org", format!("{org}'s"))
+            .small()
+            .when(!every, |b| b.primary())
+            .when(every, |b| b.ghost())
+            .on_click(set(false))
+            .into_any_element(),
+        Button::new("runs-scope-all", "Every organization")
+            .small()
+            .when(every, |b| b.primary())
+            .when(!every, |b| b.ghost())
+            .on_click(set(true))
+            .into_any_element(),
+    ]
 }
 
 /// The names of the chosen organization's repositories, once its harness was read; `None` without one.

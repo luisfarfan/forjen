@@ -143,6 +143,21 @@ pub fn why_absent(m: &Measure) -> String {
     }
 }
 
+/// What a measure's `count` counts, in its own words: a rate's count is of its events, not of the
+/// changes it is a rate of.
+pub fn observed(m: &Measure) -> String {
+    let n = m.count;
+    let s = if n == 1 { "" } else { "s" };
+    match m.name.as_str() {
+        "lead-time" => format!("{n} merge{s}"),
+        "change-failure-rate" => format!("{n} revert{s} of landed changes"),
+        "recovery-time" => format!("{n} recover{}", if n == 1 { "y" } else { "ies" }),
+        "deployment-frequency" => format!("{n} release{s}"),
+        "throughput" | "tokens-per-change" | "verification-minutes-per-change" => format!("{n} change{s} landed"),
+        _ => format!("{n} observed"),
+    }
+}
+
 /// Its quantiles, when it has them.
 pub fn spread(m: &Measure) -> Option<String> {
     match (m.p50, m.p90) {
@@ -262,6 +277,8 @@ mod tests {
         assert_eq!(figure(&zero).as_deref(), Some("0 percent"), "a measured zero is a figure");
         let lead = Measure { value: Some(15.3), p50: Some(10.2), p90: Some(31.7), unit: "hours".into(), ..Default::default() };
         assert_eq!(figure(&lead).as_deref(), Some("15.3 hours"));
+        let failures = Measure { name: "change-failure-rate".into(), count: 1, ..Default::default() };
+        assert_eq!(observed(&failures), "1 revert of landed changes", "a rate's count is of its events");
         let gates =
             Measure { name: "verification-minutes-per-change".into(), value: Some(0.0), unit: "minutes".into(), count: 169, ..Default::default() };
         assert_eq!(figure(&gates), None, "no gate recorded is not 0 minutes");

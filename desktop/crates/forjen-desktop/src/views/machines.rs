@@ -80,8 +80,12 @@ fn host_stats(m: &Machine, s: &Snapshot, cx: &App) -> Div {
             scope,
             "Cores · load",
             format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
-            h.platform.clone(),
-            Tone::Muted,
+            // A load at or above the cores is a machine with no room: said, not left neutral.
+            match h.load1 {
+                Some(l) if h.cores > 0 && l >= f64::from(h.cores) => format!("{} · load at or above its cores", h.platform),
+                _ => h.platform.clone(),
+            },
+            if h.load1.is_some_and(|l| h.cores > 0 && l >= f64::from(h.cores)) { Tone::Warn } else { Tone::Muted },
             cx,
         ))
         .child(ui::stat_in(

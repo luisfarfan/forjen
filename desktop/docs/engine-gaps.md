@@ -37,5 +37,5 @@ Not engine gaps, recorded where they belong:
   GPUI Kit, `docs/prism-upstream.md` (13).
 - Pack names are the organization's: `pack list`, `pack history` and `lab opportunities` answer with the
   names of the organization in `FORJEN_ORG`, so the desktop reads all three as the organization chosen.
-- Overview's last 24 hours are a floor ("≥") when the history read (Settings → history limit) ends inside
+- Overview's last 24 hours are a floor (said once above the figures) when the history read (`history_limit` in the desktop's settings file) ends inside
   the day: `runs list --since 24` exists; the desktop pages the history instead (Runs → Load older).

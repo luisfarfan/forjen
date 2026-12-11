@@ -145,7 +145,7 @@ impl Shell {
     fn open_project(&mut self, action: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {
         let path = std::path::PathBuf::from(&action.0);
         self.hub.update(cx, |hub, cx| {
-            hub.choose_project(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             hub.set_module(Module::Projects, cx);
             hub.repos.refresh(&path, &mut hub.reader, cx);
         });

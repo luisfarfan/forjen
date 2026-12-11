@@ -51,7 +51,7 @@ impl ProjectsView {
                 hub.settings.projects.push(path.clone());
                 hub.settings_problem = hub.settings.save(&hub.dir).err();
             }
-            hub.choose_project(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             hub.repos.refresh(&path, &mut hub.reader, cx);
         });
     }
@@ -70,7 +70,7 @@ impl ProjectsView {
 
     fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
-            hub.choose_project(path.clone());
+            crate::hub::choose_project(hub, path.clone());
             if hub.repos.get(&path).is_none() {
                 hub.repos.refresh(&path, &mut hub.reader, cx);
             }
@@ -126,7 +126,7 @@ impl ProjectsView {
                         match p.last_activity {
                             Some(t) => format!("{} runs · {} · {}", p.runs, p.machines.join(", "), fmt::ago(t, now())),
                             None if p.added_by_hand => "added by hand".to_owned(),
-                            None => "no run in the history read (Settings › history limit)".to_owned(),
+                            None => "no run in the runs read (Runs › Load older reads further back)".to_owned(),
                         },
                         cx,
                     ))

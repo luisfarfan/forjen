@@ -241,8 +241,13 @@ I/O, contracts) and UX with data honesty (from the captures). Code review: one i
 a proposal from an organization's opportunity went out without the organization) and five minor ones
 (UI-thread `stat` on every notification without an organization, a stale "opened for you" reason, Flow
 joining sessions by the wrong step, same-named skills of two packs merged, the rollback command naming an
-organization the catalogue was not read as); all fixed, with tests. UX review scored 5/10, then 6/10 after
-the first round; its findings and what was done are in the pull request.
+organization the catalogue was not read as); all fixed, with tests. The UX review re-scored the 36 captures
+after each round of fixes: 5/10, 6/10, 7/10, 7/10. Its last findings, fixed after: a pointer to a Settings
+entry the screen does not show, a rate's count read as its sample size, a per-session rate over a base
+other than its headline's, Code quality's two contradicting lines, a saturated machine drawn neutral, and
+paths clipped at the repository's name. Not reached: the 9/10 asked for. What holds it back is named in the
+pull request: the Overview's figures are the machine's, the run history is a window, machines in the
+performance report are digests, bottleneck rows are FORJEN's per kind and have no action of their own.
 
 ### Limitations
 

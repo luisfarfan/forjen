@@ -113,7 +113,7 @@ fn row(i: usize, r: &RepoCertification, cx: &App) -> impl IntoElement {
                 .child(ui::strong_child(cx).child(r.name.clone()))
                 .when(!detail.is_empty(), |this| this.child(ui::caption(detail, cx).truncate())),
         )
-        .child(div().max_w(px(320.)).min_w_0().child(ui::mono_muted(fmt::home_path(&r.path, home.as_deref()), cx).truncate()))
+        .child(div().max_w(px(320.)).min_w_0().child(ui::mono_muted(fmt::short_path(&r.path, home.as_deref(), 40), cx).truncate()))
         // The step that records one is the person's: the command, copied, to run where they choose.
         .when(matches!(r.state, Certified::NotOnRecord), |this| {
             // Verify runs only approved commands: approving them (once, a person's decision) comes first.
