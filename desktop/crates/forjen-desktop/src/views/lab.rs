@@ -439,11 +439,16 @@ pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement 
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::header(
-                    "Skill Evolution",
-                    "Which changes to the agents' skills are proposed, and are they better? Each is drafted, tested against past sessions, reviewed by someone who did not write it, then published.",
-                    cx,
-                ))
+                .gap_4()
+                .child(
+                    ui::header(
+                        "Skill Evolution",
+                        "Which changes to the agents' skills are proposed, and are they better? Each is drafted, tested against past sessions, reviewed by someone who did not write it, then published.",
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
                 .child(refresh_button("proposals-read", entity, hub.lab.proposals.is_loading(), LabDoc::Proposals)),
         )
         .children(lab_missing(hub, "Skill Evolution", cx))

@@ -668,9 +668,9 @@ fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
         )
         .child(ui::kv(format!("Verdict ({})", r.metric()), org::verdict_text(&r.verdict).to_owned(), cx))
         .child(sides(e, cx))
-        .child(ui::kv("Baseline", side(r.baseline_runs, r.baseline_failed, r.baseline_median), cx))
-        .child(ui::kv("Candidate", side(r.candidate_runs, r.candidate_failed, r.candidate_median), cx))
-        .child(ui::kv("p · failures", format!("{} · {}", p(r.p), org::verdict_text(&r.failure_verdict)), cx))
+        .child(ui::kv("Before (baseline)", side(r.baseline_runs, r.baseline_failed, r.baseline_median), cx))
+        .child(ui::kv("After (candidate)", side(r.candidate_runs, r.candidate_failed, r.candidate_median), cx))
+        .child(ui::kv("Chance it is luck (p) · failures", format!("{} · {}", p(r.p), org::verdict_text(&r.failure_verdict)), cx))
         .children(r.confounders.iter().map(|c| ui::caption(format!("Read with: {c} (not a cause)"), cx)))
         .when_some(e.after.as_ref(), |this, a| {
             this.child(ui::kv(

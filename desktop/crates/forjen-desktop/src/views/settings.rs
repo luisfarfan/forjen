@@ -175,14 +175,14 @@ impl Render for SettingsView {
                     .child(field("Fleet manifest", "For Packs & fleet: `forjen fleet status --manifest FILE`. Empty: the fleet.toml of the chosen organization's harness, read as the organization.", &self.manifest, cx))
                     .child(field(
                         "Governance repository",
-                        "Whose approvals and rule changes Governance shows; empty means the project chosen.",
+                        "Whose approvals and rule changes Packs & fleet shows. Empty: the project chosen, else the chosen organization's harness.",
                         &self.governance,
                         cx,
                     ))
                     .child(field("Lab period (days)", "How far back the lab reads (Agents, Skills, Performance).", &self.days, cx))
                     .child(field(
                         "Organizations",
-                        "name=/path/to/its/harness/root, comma separated. Organization reads each with FORJEN_ORG=name; FORJEN has no command that lists them yet.",
+                        "name=/path/to/its/harness/root, comma separated. Found by itself the first time, from the harnesses in this machine's run history; correct or add one here. Each is read with FORJEN_ORG=name.",
                         &self.orgs,
                         cx,
                     ))

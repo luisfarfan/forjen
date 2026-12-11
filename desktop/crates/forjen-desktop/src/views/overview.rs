@@ -112,7 +112,11 @@ fn in_short(lines: &[(Level, String)], reading: bool, cx: &App) -> AnyElement {
                 Level::Unknown => IconName::Info,
             };
             let color = ui::level_tone(*level).status().colors(cx).base;
-            h_flex().gap_2().items_start().child(Icon::new(icon).size(14.).color(color)).child(div().flex_1().child(Text::body(text.clone())))
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(Icon::new(icon).size(14.).color(color))
+                .child(div().flex_1().min_w_0().whitespace_normal().child(Text::body(text.clone())))
         }))
         .into_any_element()
 }

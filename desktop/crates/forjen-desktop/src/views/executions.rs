@@ -253,14 +253,14 @@ impl Executions {
             .gap_2()
             .items_center()
             .child(ui::freshness(&h.load, forjen_desktop_core::cadence::max_age(kind_of(&machine)), cx))
-            .child(ui::muted(format!("{} of {} loaded", fmt::count(shown as u64), fmt::count(h.history.len() as u64)), cx))
+            .child(ui::muted(format!("showing {} of the {} newest runs", fmt::count(shown as u64), fmt::count(h.history.len() as u64)), cx))
             .child(ui::muted(
                 if h.complete {
                     "whole history".to_owned()
                 } else if h.cursors {
-                    "older pages by cursor".to_owned()
+                    "older runs can be loaded".to_owned()
                 } else {
-                    "no cursor on this FORJEN: older runs are read by asking for more".to_owned()
+                    "older runs can be loaded (this FORJEN reads them by asking for more)".to_owned()
                 },
                 cx,
             ))
@@ -298,7 +298,17 @@ impl Render for Executions {
         let toolbar = self.toolbar(hub, cx);
         let table = DataTable::new(&self.table).stripe(true).small();
         let detail = hub.focus.as_ref().map(|f| detail(&hub_entity, f, cx));
-        v_flex().size_full().p_4().gap_3().child(toolbar).child(
+        v_flex()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .child(ui::header(
+                "Runs",
+                "Every check FORJEN ran or saw on the chosen machine, newest first. Select a run to see why it waited, what it used and, while it waits or runs, to change its priority or stop it. \"obs\" marks a run started outside FORJEN: only observed, not measured.",
+                cx,
+            ))
+            .child(toolbar)
+            .child(
             div().flex_1().min_h(px(400.)).h(px(640.)).child(
                 h_resizable("executions")
                     .child(resizable_panel().child(div().size_full().child(table)))
