@@ -2,7 +2,8 @@
 # Builds FORJEN Desktop in release and packages it for this platform into desktop/dist:
 #   macOS: FORJEN.app (bundle, ad hoc signed), FORJEN-Desktop-VERSION-ARCH-apple-darwin.app.zip (what the
 #          release publishes, made with `ditto -c -k --keepParent`) and FORJEN-Desktop-VERSION.dmg;
-#   Linux: forjen-desktop-VERSION-linux-ARCH.tar.gz with the binary, a .desktop entry and the licence.
+#   Linux: forjen-desktop-VERSION-linux-ARCH.tar.gz with the binary, a .desktop entry, its icons and the licence.
+# The app icon comes from ../brand/app-icon (the brand's one owner); nothing here draws or converts it.
 # Signing is ad hoc only (`codesign --sign -`): this project has no Apple Developer ID, so nothing is signed
 # with one or notarised, here or in the release. The release workflow (.github/workflows/desktop-release.yml)
 # keeps a disabled step for both, driven by APPLE_* secrets, for when an identity exists.
@@ -20,6 +21,7 @@ Darwin)
     app=dist/FORJEN.app
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp "$bin" "$app/Contents/MacOS/forjen-desktop"
+    cp ../brand/app-icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
     cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +31,7 @@ Darwin)
   <key>CFBundleDisplayName</key><string>FORJEN</string>
   <key>CFBundleIdentifier</key><string>dev.forjen.desktop</string>
   <key>CFBundleExecutable</key><string>forjen-desktop</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -57,12 +60,15 @@ Linux)
     mkdir -p "$root"
     cp "$bin" "$root/forjen-desktop"
     cp ../LICENSE "$root/" 2>/dev/null || true
+    # The hicolor icons from brand/: copy them to ~/.local/share/icons/hicolor (or /usr/share/icons/hicolor).
+    cp -R ../brand/app-icon/linux "$root/icons"
     cat > "$root/dev.forjen.desktop.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=FORJEN
 Comment=The control center of FORJEN
 Exec=forjen-desktop
+Icon=forjen
 Categories=Development;
 Terminal=false
 StartupWMClass=dev.forjen.desktop

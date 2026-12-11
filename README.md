@@ -1,4 +1,9 @@
-# FORJEN
+<h1 align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo/forjen-horizontal-dark.svg">
+  <img src="brand/logo/forjen-horizontal.svg" alt="FORJEN" height="72">
+</picture>
+</h1>
 
 **Forge better software, engineering discipline for the age of AI.**
 
