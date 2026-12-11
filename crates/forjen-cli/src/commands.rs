@@ -239,6 +239,10 @@ pub fn explain(ctx: &Ctx, rule: Option<&str>) -> Result<i32, String> {
     }
 }
 
+#[cfg(test)]
+#[path = "guide_tests.rs"]
+mod guide_tests;
+
 pub fn guide(ctx: &Ctx, name: &str) -> Result<i32, String> {
     if safe::relative(name).is_err() || name.contains('/') {
         return Err(format!("{name:?} is not the name of a guide"));

@@ -16,8 +16,8 @@ use crate::context::{Ctx, LOCK_FILE, VERSION};
 use crate::materialize::{self, Action, Item, Plan, Planner};
 use crate::pack::{AgentFile, PackFile};
 
-/// The guides an agent gets a skill for: the three ways into a piece of work.
-pub const GUIDES: [&str; 3] = ["start", "improve", "maintain"];
+/// The guides an agent gets a skill for: the three ways into a piece of work, and evolving what agents know.
+pub const GUIDES: [&str; 4] = ["start", "improve", "maintain", "evolve"];
 /// The guides by topic, read on demand with `forjen guide <topic>`.
 pub const TOPICS: [&str; 7] = ["architecture", "design", "testing", "security", "observability", "regressions", "harness"];
 pub const AGENTS: [&str; 2] = ["claude", "codex"];
