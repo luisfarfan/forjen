@@ -57,7 +57,8 @@ pub(super) fn load(dir: &Path) -> Result<Loaded, String> {
 /// The repositories under the workspace roots by identity, read once and only when one is needed.
 struct Search {
     roots: Vec<PathBuf>,
-    index: OnceCell<Vec<(String, PathBuf)>>,
+    /// Each repository found by identity, and whether every root could be read.
+    index: OnceCell<(Vec<(String, PathBuf)>, bool)>,
 }
 
 impl Search {
@@ -70,20 +71,31 @@ impl Search {
     }
 
     fn held_by(&self, id: &str) -> Vec<PathBuf> {
-        let index = self.index.get_or_init(|| {
+        let (index, _) = self.read();
+        index.iter().filter(|(found, _)| found == id).map(|(_, dir)| dir.clone()).collect()
+    }
+
+    /// Whether every root could be read: only then can a repository be said not to be on this machine.
+    fn read_every_root(&self) -> bool {
+        self.read().1
+    }
+
+    fn read(&self) -> &(Vec<(String, PathBuf)>, bool) {
+        self.index.get_or_init(|| {
             let mut all = Vec::new();
+            let mut every = true;
             for root in &self.roots {
-                // A root that cannot be read finds nothing: the repository is then reported lost.
+                // A root that cannot be read finds nothing: a repository not found is then reported lost.
                 let Ok(found) = discover::run(root, &root.display().to_string()) else {
+                    every = false;
                     continue;
                 };
                 all.extend(found.repos.into_iter().filter_map(|r| Some((r.identity?, root.join(r.path)))));
             }
             all.sort();
             all.dedup();
-            all
-        });
-        index.iter().filter(|(found, _)| found == id).map(|(_, dir)| dir.clone()).collect()
+            (all, every)
+        })
     }
 }
 
@@ -91,6 +103,8 @@ pub(super) enum At {
     Here,
     Moved,
     Lost(String),
+    /// Nothing at its fleet path and nothing under the workspace roots with its `id`: not on this machine.
+    Absent(String),
 }
 
 /// A repository of the fleet and the directory it is in.
@@ -103,8 +117,11 @@ pub(super) struct Located<'a> {
 fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located<'a> {
     let dir = loaded.base.join(&entry.path);
     let here = |dir: PathBuf| Located { entry, dir, at: At::Here };
+    let absent = |dir: PathBuf, why: String| Located { entry, dir, at: At::Absent(why) };
+    // Only what is not there at all: a path that cannot be read is not a repository this machine lacks.
+    let missing = std::fs::symlink_metadata(&dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let Some(id) = &entry.id else {
-        return here(dir);
+        return if missing { absent(dir, format!("nothing at {}: not on this machine", entry.path)) } else { here(dir) };
     };
     let found = if identity::checkout(&dir).is_some() { Some(identity::of(&dir)) } else { None };
     let wrong = match found {
@@ -117,6 +134,9 @@ fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located
     let mut elsewhere = search.held_by(id);
     let lost = |why: String| Located { entry, dir: dir.clone(), at: At::Lost(why) };
     match elsewhere.len() {
+        0 if missing && search.read_every_root() => {
+            absent(dir.clone(), format!("nothing at {} and none under the workspace roots has the id {id}: not on this machine", entry.path))
+        }
         0 => lost(format!("{wrong}, and none under the workspace roots has the id {id}")),
         1 => Located { entry, dir: elsewhere.remove(0), at: At::Moved },
         _ => {
@@ -143,6 +163,11 @@ fn plan_of(loaded: &Loaded, at: &Located) -> HarnessRepo {
     let mut repo =
         HarnessRepo { path: entry.path.clone(), id, state: HarnessState::Unable, new_path: None, changes: Vec::new(), problems: Vec::new() };
     if let At::Lost(why) = &at.at {
+        repo.problems.push(why.clone());
+        return repo;
+    }
+    if let At::Absent(why) = &at.at {
+        repo.state = HarnessState::Absent;
         repo.problems.push(why.clone());
         return repo;
     }
@@ -176,13 +201,14 @@ fn worst(states: impl Iterator<Item = HarnessState>) -> HarnessState {
     states.fold(HarnessState::Current, |worst, state| match (worst, state) {
         (HarnessState::Unable, _) | (_, HarnessState::Unable) => HarnessState::Unable,
         (HarnessState::Drift | HarnessState::Moved, _) | (_, HarnessState::Drift | HarnessState::Moved) => HarnessState::Drift,
+        // A repository not on this machine is said, and judges nothing.
         _ => HarnessState::Current,
     })
 }
 
 fn exit_for(state: HarnessState) -> i32 {
     match state {
-        HarnessState::Current => exit::PASS,
+        HarnessState::Current | HarnessState::Absent => exit::PASS,
         HarnessState::Drift | HarnessState::Moved => exit::FAIL,
         HarnessState::Unable => exit::UNABLE,
     }
@@ -221,7 +247,8 @@ pub(super) fn missing_org(org: &str) -> String {
 
 /// A repository whose profile is there and names no organization: a policy conflict that only its owner settles.
 fn lacks_org(at: &Located) -> bool {
-    !matches!(at.at, At::Lost(_)) && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
+    !matches!(at.at, At::Lost(_) | At::Absent(_))
+        && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
 }
 
 /// The pack sources under `packs/` of the harness root.
@@ -388,7 +415,12 @@ fn check(loaded: &Loaded, located: &[Located]) -> Checked {
         for pack in entry.packs.iter().flatten().filter(|p| p.as_str() != "core" && !in_namespace(org, p)) {
             problems.push(format!("the fleet gives it the pack {pack:?}, outside the namespace of {org}"));
         }
-        let Ok(ctx) = Ctx::locate(&at.dir) else {
+        // What fleet.toml says of a repository is judged on every machine; its directory only where it is.
+        let ctx = if matches!(at.at, At::Absent(_)) { None } else { Ctx::locate(&at.dir).ok() };
+        let Some(ctx) = ctx else {
+            if !problems.is_empty() {
+                checked.by_repo.insert(entry.path.clone(), problems);
+            }
             continue;
         };
         let profile = match ctx.profile() {
@@ -479,20 +511,27 @@ pub fn validate(args: &Args, harness_only: bool) -> Result<i32, String> {
         .iter()
         .filter_map(|at| {
             let mut problems = checked.by_repo.get(&at.entry.path).cloned().unwrap_or_default();
-            if let At::Lost(why) = &at.at {
-                problems.push(why.clone());
+            let mut state = HarnessState::Drift;
+            match &at.at {
+                At::Lost(why) => problems.push(why.clone()),
+                // Said, not a disagreement of the harness with itself.
+                At::Absent(why) if problems.is_empty() => {
+                    problems.push(why.clone());
+                    state = HarnessState::Absent;
+                }
+                _ => {}
             }
             (!problems.is_empty()).then(|| HarnessRepo {
                 path: at.entry.path.clone(),
                 id: at.entry.id.clone(),
-                state: HarnessState::Drift,
+                state,
                 new_path: None,
                 changes: Vec::new(),
                 problems,
             })
         })
         .collect();
-    let clean = repos.is_empty() && checked.problems.is_empty() && pending(&checked.conflicts).next().is_none();
+    let clean = repos.iter().all(|r| r.state == HarnessState::Absent) && checked.problems.is_empty() && pending(&checked.conflicts).next().is_none();
     let state = if clean { HarnessState::Current } else { HarnessState::Drift };
     let report = HarnessReport {
         schema: forjen_contract::SCHEMA,
@@ -534,14 +573,18 @@ pub fn status(args: &Args) -> Result<i32, String> {
     finish(&report, args.json, &|r| {
         let count = |s: HarnessState| r.repos.iter().filter(|repo| repo.state == s).count();
         let mut out = format!(
-            "{}: {} repositories: {} current, {} drift, {} moved, {} unable\n{waiting} conflicts pending\n",
+            "{}: {} repositories: {} current, {} drift, {} moved, {} unable, {} not on this machine\n{waiting} conflicts pending\n",
             r.org,
             r.repos.len(),
             count(HarnessState::Current),
             count(HarnessState::Drift),
             count(HarnessState::Moved),
-            count(HarnessState::Unable)
+            count(HarnessState::Unable),
+            count(HarnessState::Absent)
         );
+        for repo in r.repos.iter().filter(|repo| repo.state == HarnessState::Absent) {
+            out.push_str(&format!("absent {}: not on this machine\n", repo.path));
+        }
         out.extend(pending(&r.conflicts).map(conflict_line));
         out
     })?;

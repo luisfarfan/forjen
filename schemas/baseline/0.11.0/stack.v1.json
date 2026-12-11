@@ -1,0 +1,219 @@
+{
+  "$defs": {
+    "CanaryTemplate": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "dirs": {
+          "description": "Directories tried in order; the first that exists holds the sentinel. `.` is the project root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "expect": {
+          "type": "string"
+        },
+        "file": {
+          "description": "File name of the sentinel.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "dirs",
+        "content",
+        "expect"
+      ],
+      "type": "object"
+    },
+    "CheckKind": {
+      "enum": [
+        "build",
+        "format",
+        "lint",
+        "types",
+        "test",
+        "security",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "CommandTemplate": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/ExecClass",
+          "default": "light"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CheckKind"
+        },
+        "run": {
+          "type": "string"
+        },
+        "when_any": {
+          "default": [],
+          "description": "The command applies when any of these holds: a file exists (`pytest.ini`) or contains a text\n(`pyproject.toml~pytest`). Empty: whenever the stack is detected.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "run"
+      ],
+      "type": "object"
+    },
+    "ExecClass": {
+      "enum": [
+        "light",
+        "heavy"
+      ],
+      "type": "string"
+    },
+    "Runner": {
+      "additionalProperties": false,
+      "description": "How commands are launched in a project that uses a given package manager.",
+      "properties": {
+        "exec": {
+          "default": "",
+          "description": "Prefix that runs a tool of the project (`pnpm exec `, `uv run `). Replaces `{exec}` in templates.",
+          "type": "string"
+        },
+        "scripts": {
+          "default": "",
+          "description": "Prefix that runs a declared script (`pnpm run `).",
+          "type": "string"
+        },
+        "when": {
+          "default": "",
+          "description": "File that reveals the package manager (`pnpm-lock.yaml`). Empty: the fallback.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ToolDef": {
+      "additionalProperties": false,
+      "description": "What is known about a tool: how to recognize it in a command and how to tell it worked.",
+      "properties": {
+        "canary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanaryTemplate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The kind of command it runs when no `[[command]]` of a stack says so: a test runner a stack does\nnot propose as a check (an end-to-end runner that needs services) is still what makes a task a\nsuite in `harness inventory`."
+        },
+        "match": {
+          "description": "Expression that recognizes the tool in a command line or a script body.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "description": "Expression whose capture is a count of work done (tests run, files checked).",
+          "type": "string"
+        },
+        "version": {
+          "description": "Command that prints the tool's version, part of the evidence key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "match"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`stacks/<name>.toml`: how to recognize a stack, which commands it usually verifies itself with and how\nto tell that those commands did their work.",
+  "properties": {
+    "command": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CommandTemplate"
+      },
+      "type": "array"
+    },
+    "implied": {
+      "default": [],
+      "description": "Kinds of verification the stack's other commands already give (a compiled language's build\nchecks its types): their absence is not a gap.",
+      "items": {
+        "$ref": "#/$defs/CheckKind"
+      },
+      "type": "array"
+    },
+    "languages": {
+      "default": [],
+      "description": "Language definitions this stack is analyzed with. Empty: findings only.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "lockfiles": {
+      "default": [],
+      "description": "Files that pin the dependencies: when they change, what was proven about a command is stale.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "markers": {
+      "description": "Files whose presence means the stack is there.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "runner": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Runner"
+      },
+      "type": "array"
+    },
+    "tool": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ToolDef"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "markers"
+  ],
+  "title": "StackDef",
+  "type": "object"
+}

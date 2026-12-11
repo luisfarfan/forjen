@@ -87,6 +87,11 @@
           "const": "moved",
           "description": "Not where the fleet lists it, but found by its `id`: `new_path` says where.",
           "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "Not on this machine: nothing at its fleet path, and nothing under the workspace roots has its `id`.\nReported, never a failure: a machine need not hold every repository of the fleet.",
+          "type": "string"
         }
       ]
     }

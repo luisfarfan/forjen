@@ -197,12 +197,13 @@ pub fn harness_state(state: HarnessState) -> (Level, &'static str) {
         HarnessState::Drift => (Level::Attention, "drift"),
         HarnessState::Moved => (Level::Attention, "moved"),
         HarnessState::Unable => (Level::Unknown, "not judged"),
+        HarnessState::Absent => (Level::Unknown, "not on this machine"),
     }
 }
 
 /// The repositories of a report by state, in a fixed order, only the states present.
 pub fn by_state(report: &HarnessReport) -> Vec<(HarnessState, usize)> {
-    [HarnessState::Current, HarnessState::Drift, HarnessState::Moved, HarnessState::Unable]
+    [HarnessState::Current, HarnessState::Drift, HarnessState::Moved, HarnessState::Unable, HarnessState::Absent]
         .into_iter()
         .map(|s| (s, report.repos.iter().filter(|r| r.state == s).count()))
         .filter(|(_, n)| *n > 0)
@@ -385,6 +386,7 @@ mod tests {
         };
         assert_eq!(by_state(&report), [(HarnessState::Current, 2), (HarnessState::Drift, 1)]);
         assert_eq!(harness_state(HarnessState::Unable), (Level::Unknown, "not judged"), "not judged is never shown as current");
+        assert_eq!(harness_state(HarnessState::Absent), (Level::Unknown, "not on this machine"), "nor is a repository this machine lacks");
     }
 
     #[test]

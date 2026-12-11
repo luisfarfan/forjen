@@ -229,6 +229,8 @@ pub struct Enrol {
     pub packs: Vec<String>,
     pub tags: Vec<String>,
     pub org: Option<String>,
+    /// The organization's `[policy] hooks`, when it says one.
+    pub hooks: Option<bool>,
 }
 
 /// The profile `init` proposes: the commands discovery found, for a person to review.
@@ -237,6 +239,9 @@ pub fn proposed_profile(report: &CheckReport, mode: Mode, agents: Vec<String>, e
     profile.harness.packs.extend(enrol.packs.iter().filter(|p| p.as_str() != "core").cloned());
     profile.harness.tags = enrol.tags.clone();
     profile.harness.org = enrol.org.clone();
+    if let Some(hooks) = enrol.hooks {
+        profile.harness.hooks = hooks;
+    }
     profile.harness.mode = mode;
     profile.harness.agents = agents;
     profile.checks = report.proposals.clone();
