@@ -4,6 +4,30 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change
 behaviour; the `schema` number of each document is the compatibility contract.
 
+## [0.11.0] - 2026-12-10
+
+An organization declares what its adopted repositories carry, and a machine that holds only part of the
+fleet updates it without failing. Two documents gain one optional value each, frozen in
+`schemas/baseline/0.11.0/`: `[policy] hooks` in `harness.toml` and the `absent` state in the harness
+report.
+
+### Added
+
+- `[policy] hooks = false` in `harness.toml`: `forjen harness update` adopts a fleet entry with a profile
+  that says `hooks = false`, so no FORJEN hook reaches `.claude/settings*.json` or `.codex/hooks.json`
+  (`--dry-run` says `hooks = false` in its `adopt` line), and `forjen harness validate` reports a profile
+  with hooks on as a `policy:<repo>:hooks` conflict, as it does for `mode`, `agents` and `packs`. Existing
+  profiles are not rewritten. Before, an organization that wanted no hooks had to seed every profile
+  before adoption.
+
+### Changed
+
+- `forjen harness update|plan|status|validate`: a fleet entry with nothing at its `path` and no repository
+  with its `id` under the workspace roots is reported `absent` (`skip <path>: … not on this machine`) and
+  fails nothing. Before, it failed the whole run (exit 1), so a machine holding part of an organization's
+  fleet could not keep the rest in step. A directory at the path with another identity, or several
+  candidates, still fails.
+
 ## [0.10.0] - 2026-12-10
 
 Native harness convergence: an organization's `forjen harness update` keeps the repositories it adopted

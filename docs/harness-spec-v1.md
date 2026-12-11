@@ -51,6 +51,7 @@ rein   = false
 mode   = "versioned"          # the only mode a profile may use
 agents = ["claude", "codex"]  # the only agents a profile may list
 packs  = ["acme"]             # packs every profile must list
+hooks  = false                # no profile may install FORJEN's agent hooks; adopted profiles say hooks = false
 
 [[resolution]]
 conflict = "skill:review"     # the stable id of the conflict
@@ -133,7 +134,7 @@ A conflict has a stable id, and only a `[[resolution]]` in `harness.toml` decide
 | --- | --- |
 | `skill:<n>`, `rule:<n>`, `command:<n>` | two repositories hold one name with different content |
 | `identity:<id>` | two repositories have the same identity |
-| `policy:<repo>:<what>` | a repository's profile contradicts `[policy]`: `what` is `mode`, `agents` or `packs` |
+| `policy:<repo>:<what>` | a repository's profile contradicts `[policy]`: `what` is `mode`, `agents`, `packs` or `hooks` |
 | `policy:<repo>:org` | a repository's profile names no organization; no decision settles it (`resolve` refuses it): add `org = "<org>"` under `[harness]` in its `forjen.toml` |
 
 An unresolved conflict blocks only the item it names. `forjen harness resolve ID CHOICE` records the
@@ -178,7 +179,7 @@ init ─▶ discover ─▶ import ─▶ (resolve) ─▶ validate ─▶ plan 
 | `forjen harness import ROOT` | the harness root | adds each repository to `fleet.toml` and copies the `portable` items into the pack. The repositories are not written to |
 | `forjen harness resolve ID CHOICE` | `harness.toml` | records a decision about a conflict, with `--reason` |
 | `forjen harness validate` | nothing | whether the harness agrees with itself. Exit 1 for an unresolved conflict, a profile that contradicts `[policy]`, a pack item two packs give, a requires/excludes the tags contradict, a pack outside the organization's namespace or a credential in a pack; 126 when `harness.toml` cannot be read |
-| `forjen harness plan` | nothing | each fleet repository and what `update` would change; a repository not at its path is looked for by `id` and reported `moved`. Exit 0 current, 1 a change, 126 not judged |
+| `forjen harness plan` | nothing | each fleet repository and what `update` would change; a repository not at its path is looked for by `id` and reported `moved`; one with nothing at its path and no `id` found under the workspace roots is reported `absent` (`not on this machine`) and fails nothing, while a directory there with another identity, or several candidates, still does. Exit 0 current, 1 a change, 126 not judged |
 | `forjen harness status` | nothing | the repositories by state and the conflicts waiting for a decision |
 | `forjen harness update` | root and repositories | composes what exists: refresh of the templates `harness.lock` records (it creates none: that is `init`), `forjen pack add` of the organization's packs into its namespace (never one older than the installed version, nor one with the installed version and other contents), `forjen init` for a fleet entry with `adopt` and no profile, `forjen fleet apply` for repositories that lag, the new path of a moved repository in `fleet.toml`, and each found repository's inventory in the organization's namespace when its digest changed |
 

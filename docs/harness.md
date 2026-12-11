@@ -220,6 +220,17 @@ namespace for each organization's state under `$FORJEN_HOME/orgs/<org>/`.
   first `update`.
 - [evidence/harness-0.5.md](evidence/harness-0.5.md) is how it was certified, on synthetic organizations.
 
+A machine need not hold every repository of the fleet. A fleet entry with nothing at its `path`, and whose
+`id` no repository under the workspace roots has, is reported `absent` (`skip <path>: … not on this
+machine`) by `plan`, `status`, `validate` and `update`, and fails none of them; nothing is created for it and
+its path in `fleet.toml` is left as it is. A directory at that path with another identity, or several
+candidates for one `id`, still fails: those are a mistake to fix, not a machine without the repository.
+
+`[policy] hooks = false` in `harness.toml` says no repository of the organization installs FORJEN's agent
+hooks: the profiles `update` adopts are written with `hooks = false`, and `validate` reports a profile with
+hooks on as a `policy:<repo>:hooks` conflict. A profile that already exists is not rewritten; its owner
+changes it, or a person resolves the conflict.
+
 ### Every checkout of a repository
 
 `forjen harness checkouts [ROOT] [--json]` lists, for each repository `discover` finds under ROOT, every

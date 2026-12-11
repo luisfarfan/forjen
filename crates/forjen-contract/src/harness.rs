@@ -57,6 +57,10 @@ pub struct Policy {
     /// Packs every profile must list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packs: Vec<String>,
+    /// Whether a profile may install FORJEN's agent hooks. `false`: no profile may, and the profiles
+    /// `harness update` adopts are written with `hooks = false`. Absent: any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<bool>,
 }
 
 impl Policy {
@@ -288,6 +292,9 @@ pub enum HarnessState {
     /// Not where the fleet lists it, but found by its `id`: `new_path` says where.
     Moved,
     Unable,
+    /// Not on this machine: nothing at its fleet path, and nothing under the workspace roots has its `id`.
+    /// Reported, never a failure: a machine need not hold every repository of the fleet.
+    Absent,
 }
 
 /// One repository of the fleet against the harness.

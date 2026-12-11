@@ -55,6 +55,13 @@
             "null"
           ]
         },
+        "hooks": {
+          "description": "Whether a profile may install FORJEN's agent hooks. `false`: no profile may, and the profiles\n`harness update` adopts are written with `hooks = false`. Absent: any.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "mode": {
           "anyOf": [
             {

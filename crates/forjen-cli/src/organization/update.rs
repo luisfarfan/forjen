@@ -257,6 +257,8 @@ struct Adoption {
     mode: Mode,
     packs: Vec<String>,
     tags: Vec<String>,
+    /// `[policy] hooks`: the adopted profile says it.
+    hooks: Option<bool>,
 }
 
 /// The local profile of a repository whose fleet entry says `adopt = "local"`, restated with the tags and
@@ -318,12 +320,13 @@ fn plan_repo(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String],
 }
 
 /// What the fleet entry says to do when FORJEN is not installed in the repository.
-fn unprofiled(entry: &forjen_contract::fleet::FleetRepo, org: &str) -> Do {
+fn unprofiled(entry: &forjen_contract::fleet::FleetRepo, org: &str, hooks: Option<bool>) -> Do {
     match entry.adopt.as_deref() {
         Some(how) => Do::Adopt(Adoption {
             mode: if how == "local" { Mode::Local } else { Mode::Versioned },
             packs: entry.packs.clone().unwrap_or_else(|| vec![org.to_string()]),
             tags: entry.tags.clone().unwrap_or_default(),
+            hooks,
         }),
         None => Do::Skip("FORJEN is not installed there and its fleet entry has no `adopt`".into()),
     }
@@ -443,10 +446,13 @@ fn decide(loaded: &Loaded, at: &Located, worktrees: bool, pending: &[String], sr
     if let At::Lost(why) = &at.at {
         return Err(why.clone());
     }
+    if let At::Absent(why) = &at.at {
+        return Ok((Do::Skip(why.clone()), Vec::new(), None));
+    }
     let org = loaded.manifest.org.as_str();
     let ctx = Ctx::locate(&at.dir)?;
     let Some(profile) = profile_of(&ctx)? else {
-        return Ok((unprofiled(at.entry, org), Vec::new(), None));
+        return Ok((unprofiled(at.entry, org, loaded.manifest.policy.hooks), Vec::new(), None));
     };
     if let Some(theirs) = profile.harness.org.as_deref().filter(|theirs| *theirs != org) {
         return Ok((Do::Left(format!("its profile names the organization {theirs}, not {org}: left alone")), Vec::new(), None));
@@ -612,7 +618,8 @@ fn show_repo(plan: &RepoPlan) {
         }
         Do::Adopt(a) => {
             let mode = if a.mode == Mode::Local { "local" } else { "versioned" };
-            println!("  adopt      {}: forjen init --mode {mode} (packs {:?}, tags {:?})", plan.path, a.packs, a.tags);
+            let hooks = if a.hooks == Some(false) { ", hooks = false" } else { "" };
+            println!("  adopt      {}: forjen init --mode {mode} (packs {:?}, tags {:?}{hooks})", plan.path, a.packs, a.tags);
         }
         Do::Update(changes) => {
             println!("  fleet      {}", plan.path);
@@ -633,7 +640,7 @@ fn adopt(ctx: &Ctx, a: &Adoption, org: &str, src: &Source) -> Result<(), String>
     let _turn = harness::turn(ctx)?;
     source_holds(ctx, src)?;
     let report = crate::commands::diagnose(ctx, &a.packs, false)?;
-    let enrol = Enrol { packs: a.packs.clone(), tags: a.tags.clone(), org: Some(org.to_string()) };
+    let enrol = Enrol { packs: a.packs.clone(), tags: a.tags.clone(), org: Some(org.to_string()), hooks: a.hooks };
     harness::Apply { ctx, dry_run: false, yes: true }.init(&report, Some(a.mode), None, enrol)?;
     if a.mode != Mode::Local {
         return Ok(());
@@ -772,7 +779,7 @@ fn plans(loaded: &Loaded, located: &[Located], args: &Args, src: &Source) -> Res
 
 /// The repositories of the fleet that were found, by their fleet path.
 fn found<'a>(located: &'a [Located]) -> Vec<(String, &'a Path)> {
-    located.iter().filter(|at| !matches!(at.at, At::Lost(_))).map(|at| (at.entry.path.clone(), at.dir.as_path())).collect()
+    located.iter().filter(|at| !matches!(at.at, At::Lost(_) | At::Absent(_))).map(|at| (at.entry.path.clone(), at.dir.as_path())).collect()
 }
 
 /// Records the inventories that changed, read again now that the packs and the repositories are up to

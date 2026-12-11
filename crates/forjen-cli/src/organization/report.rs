@@ -91,6 +91,8 @@ pub(super) enum At {
     Here,
     Moved,
     Lost(String),
+    /// Nothing at its fleet path and nothing under the workspace roots with its `id`: not on this machine.
+    Absent(String),
 }
 
 /// A repository of the fleet and the directory it is in.
@@ -103,8 +105,10 @@ pub(super) struct Located<'a> {
 fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located<'a> {
     let dir = loaded.base.join(&entry.path);
     let here = |dir: PathBuf| Located { entry, dir, at: At::Here };
+    let absent = |dir: PathBuf, why: String| Located { entry, dir, at: At::Absent(why) };
+    let missing = std::fs::symlink_metadata(&dir).is_err();
     let Some(id) = &entry.id else {
-        return here(dir);
+        return if missing { absent(dir, format!("nothing at {}: not on this machine", entry.path)) } else { here(dir) };
     };
     let found = if identity::checkout(&dir).is_some() { Some(identity::of(&dir)) } else { None };
     let wrong = match found {
@@ -117,6 +121,7 @@ fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located
     let mut elsewhere = search.held_by(id);
     let lost = |why: String| Located { entry, dir: dir.clone(), at: At::Lost(why) };
     match elsewhere.len() {
+        0 if missing => absent(dir.clone(), format!("nothing at {} and none under the workspace roots has the id {id}: not on this machine", entry.path)),
         0 => lost(format!("{wrong}, and none under the workspace roots has the id {id}")),
         1 => Located { entry, dir: elsewhere.remove(0), at: At::Moved },
         _ => {
@@ -143,6 +148,11 @@ fn plan_of(loaded: &Loaded, at: &Located) -> HarnessRepo {
     let mut repo =
         HarnessRepo { path: entry.path.clone(), id, state: HarnessState::Unable, new_path: None, changes: Vec::new(), problems: Vec::new() };
     if let At::Lost(why) = &at.at {
+        repo.problems.push(why.clone());
+        return repo;
+    }
+    if let At::Absent(why) = &at.at {
+        repo.state = HarnessState::Absent;
         repo.problems.push(why.clone());
         return repo;
     }
@@ -176,13 +186,14 @@ fn worst(states: impl Iterator<Item = HarnessState>) -> HarnessState {
     states.fold(HarnessState::Current, |worst, state| match (worst, state) {
         (HarnessState::Unable, _) | (_, HarnessState::Unable) => HarnessState::Unable,
         (HarnessState::Drift | HarnessState::Moved, _) | (_, HarnessState::Drift | HarnessState::Moved) => HarnessState::Drift,
+        // A repository not on this machine is said, and judges nothing.
         _ => HarnessState::Current,
     })
 }
 
 fn exit_for(state: HarnessState) -> i32 {
     match state {
-        HarnessState::Current => exit::PASS,
+        HarnessState::Current | HarnessState::Absent => exit::PASS,
         HarnessState::Drift | HarnessState::Moved => exit::FAIL,
         HarnessState::Unable => exit::UNABLE,
     }
@@ -221,7 +232,7 @@ pub(super) fn missing_org(org: &str) -> String {
 
 /// A repository whose profile is there and names no organization: a policy conflict that only its owner settles.
 fn lacks_org(at: &Located) -> bool {
-    !matches!(at.at, At::Lost(_)) && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
+    !matches!(at.at, At::Lost(_) | At::Absent(_)) && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
 }
 
 /// The pack sources under `packs/` of the harness root.
@@ -382,7 +393,7 @@ fn check(loaded: &Loaded, located: &[Located]) -> Checked {
         checked.conflicts.push(conflict(&loaded.manifest, id, between));
     }
     let org = loaded.manifest.org.as_str();
-    for at in located.iter().filter(|at| !matches!(at.at, At::Lost(_))) {
+    for at in located.iter().filter(|at| !matches!(at.at, At::Lost(_) | At::Absent(_))) {
         let entry = at.entry;
         let mut problems = Vec::new();
         for pack in entry.packs.iter().flatten().filter(|p| p.as_str() != "core" && !in_namespace(org, p)) {
@@ -479,20 +490,27 @@ pub fn validate(args: &Args, harness_only: bool) -> Result<i32, String> {
         .iter()
         .filter_map(|at| {
             let mut problems = checked.by_repo.get(&at.entry.path).cloned().unwrap_or_default();
-            if let At::Lost(why) = &at.at {
-                problems.push(why.clone());
+            let mut state = HarnessState::Drift;
+            match &at.at {
+                At::Lost(why) => problems.push(why.clone()),
+                // Said, not a disagreement of the harness with itself.
+                At::Absent(why) if problems.is_empty() => {
+                    problems.push(why.clone());
+                    state = HarnessState::Absent;
+                }
+                _ => {}
             }
             (!problems.is_empty()).then(|| HarnessRepo {
                 path: at.entry.path.clone(),
                 id: at.entry.id.clone(),
-                state: HarnessState::Drift,
+                state,
                 new_path: None,
                 changes: Vec::new(),
                 problems,
             })
         })
         .collect();
-    let clean = repos.is_empty() && checked.problems.is_empty() && pending(&checked.conflicts).next().is_none();
+    let clean = repos.iter().all(|r| r.state == HarnessState::Absent) && checked.problems.is_empty() && pending(&checked.conflicts).next().is_none();
     let state = if clean { HarnessState::Current } else { HarnessState::Drift };
     let report = HarnessReport {
         schema: forjen_contract::SCHEMA,

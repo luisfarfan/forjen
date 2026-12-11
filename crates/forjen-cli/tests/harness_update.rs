@@ -1356,3 +1356,71 @@ fn a_rerun_with_nothing_to_do_never_asks_git_where_the_harness_is() {
     let asked: Vec<&str> = calls.lines().filter(|l| l.contains(&at_harness) && l.contains("HEAD")).collect();
     assert!(asked.is_empty(), "{asked:?}");
 }
+
+/// The harness.toml `harness init` wrote, with `[policy]` saying `text`.
+fn with_policy(w: &World, text: &str) {
+    let path = w.harness().join("harness.toml");
+    let manifest = fs::read_to_string(&path).unwrap();
+    assert!(!manifest.contains("[policy]"), "{manifest}");
+    fs::write(&path, format!("{manifest}\n[policy]\n{text}\n")).unwrap();
+}
+
+#[test]
+fn a_policy_without_hooks_adopts_without_them_and_validate_names_a_profile_that_has_them() {
+    let w = World::new();
+    let a = w.repo("a");
+    w.repo("b");
+    w.install("b");
+    w.init();
+    with_policy(&w, "hooks = false");
+    w.fleet("\n[[repo]]\npath = \"../ws/a\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/b\"\n");
+    let dry = w.at_harness(&["harness", "update", "--dry-run"]);
+    assert!(dry.out.contains("hooks = false"), "the plan says it: {}", dry.out);
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert!(ran.out.contains("../ws/a"), "{}{}", ran.out, ran.err);
+
+    let profile = fs::read_to_string(a.join(".git/forjen/forjen.toml")).unwrap();
+    assert!(profile.contains("hooks = false"), "{profile}");
+    for hooks in [".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"] {
+        let text = fs::read_to_string(a.join(hooks)).unwrap_or_default();
+        assert!(!text.contains("forjen"), "no FORJEN hook in {hooks}: {text}");
+    }
+    assert!(tree(&a).keys().any(|p| p.starts_with(".claude/skills/")), "the rest of the adoption is there");
+
+    // b was installed with hooks: its profile contradicts the policy, which validate names and leaves to a person.
+    let validate = w.at_harness(&["harness", "validate"]);
+    assert_eq!(validate.code, 1, "{}{}", validate.out, validate.err);
+    assert!(validate.out.contains("hooks"), "{}", validate.out);
+    assert!(!validate.out.contains("../ws/a:"), "the adopted one agrees: {}", validate.out);
+}
+
+#[test]
+fn a_repository_this_machine_does_not_have_is_said_and_fails_nothing() {
+    let w = World::new();
+    let a = w.repo("a");
+    w.install("a");
+    let gone = w.repo("gone");
+    let gone_id = id_of(&gone);
+    fs::remove_dir_all(&gone).unwrap();
+    w.init();
+    w.fleet(&format!(
+        "\n[[repo]]\npath = \"../ws/a\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/gone\"\nid = \"{gone_id}\"\nadopt = \"local\"\n\n[[repo]]\npath = \"../ws/never\"\n"
+    ));
+    for args in [&["harness", "plan"][..], &["harness", "validate"], &["harness", "update", "--yes"]] {
+        let ran = w.at_harness(args);
+        assert_eq!(ran.code, 0, "{args:?}: {}{}", ran.out, ran.err);
+        assert!(ran.out.contains("not on this machine"), "{args:?} says it: {}", ran.out);
+    }
+    assert!(!w.ws().join("gone").exists() && !w.ws().join("never").exists(), "nothing is created for them");
+    assert!(clean(&a));
+    let fleet = fs::read_to_string(w.harness().join("fleet.toml")).unwrap();
+    assert!(fleet.contains("path = \"../ws/gone\""), "its path is not rewritten: {fleet}");
+
+    // A directory that is there but is not the repository the fleet names still fails.
+    let other = w.repo("other");
+    fs::rename(&other, w.ws().join("gone")).unwrap();
+    assert_ne!(id_of(&w.ws().join("gone")), gone_id);
+    let ran = w.at_harness(&["harness", "update", "--yes"]);
+    assert_eq!(ran.code, 1, "{}{}", ran.out, ran.err);
+    assert!(!ran.out.contains("../ws/gone: nothing at"), "{}", ran.out);
+}
