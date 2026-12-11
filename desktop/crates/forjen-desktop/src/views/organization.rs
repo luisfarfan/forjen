@@ -54,6 +54,15 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     if hub.settings.organizations.is_empty() {
         return ui::screen(cx).child(header).child(no_organization(cx));
     }
+    // "This machine" chosen: these screens read an organization's harness, so they say which to choose.
+    if hub.org.selected.is_none() {
+        return ui::screen(cx).child(header).child(ui::empty(
+            IconName::Building2,
+            "Choose an organization",
+            "This screen reads an organization's harness (FORJEN_ORG): choose one in the sidebar. With this machine chosen, its projects are in Repositories and its runs in Efficiency.",
+            cx,
+        ));
+    }
     let view = hub.org.view;
     ui::screen(cx).child(header).child(selector(entity, hub, cx)).child(match view {
         OrgView::Harness => harness(entity, hub, cx).into_any_element(),
@@ -211,6 +220,7 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
                     cx,
                 )),
         )
+        .child(distribution(r, cx))
         .children(r.problems.iter().map(|p| ui::pill(p.clone(), Tone::Bad, cx)))
         .when(!r.conflicts.is_empty(), |this| {
             this.child(ui::section("Conflicts", cx)).children(r.conflicts.iter().take(CARDS_SHOWN).map(|c| conflict(c, cx))).children(more(
@@ -219,8 +229,23 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
                 cx,
             ))
         })
-        .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
+        .child(
+            h_flex()
+                .gap_3()
+                .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
+                .child(ui::caption("state · what it receives (packs, from the harness's fleet) · what an update would do · click to open", cx)),
+        )
         .child(repo_table(entity, r.repos.len(), cx))
+}
+
+/// How the harness is distributed: one band, each state's share of the repositories, in FORJEN's words.
+fn distribution(r: &HarnessReport, cx: &App) -> Stateful<Div> {
+    let total = r.repos.len().max(1) as f32;
+    let radius = px(cx.prism().tokens().geometry.radius_xs);
+    h_flex().id("harness-distribution").h(px(8.)).w_full().gap(px(2.)).children(org::by_state(r).into_iter().map(|(state, n)| {
+        let (tone, _) = state_tone(state);
+        div().h_full().rounded(radius).w(relative(n as f32 / total)).bg(ui::tone_color(tone, cx))
+    }))
 }
 
 fn conflict(c: &Conflict, cx: &App) -> impl IntoElement {
@@ -238,7 +263,9 @@ pub(super) fn row_height(cx: &App) -> Pixels {
     px(t.geometry.control_md + t.spacing.xs)
 }
 
-/// A virtual list over the repositories of the status: only the rows in view are drawn.
+/// A virtual list over the repositories of the status: only the rows in view are drawn. Each says where
+/// the repository stands, what it receives (its packs, when the harness's fleet is read) and what an
+/// update would do there; a click opens it in Repositories.
 fn repo_table(entity: &Entity<Hub>, count: usize, cx: &App) -> AnyElement {
     if count == 0 {
         return ui::muted("The fleet lists no repository.", cx).into_any_element();
@@ -249,30 +276,68 @@ fn repo_table(entity: &Entity<Hub>, count: usize, cx: &App) -> AnyElement {
         .h(row * count.min(ROWS_IN_VIEW) as f32)
         .child(
             uniform_list("org-repos", count, move |range, _, cx| {
-                let doc = &hub.read(cx).org.docs.status;
-                let repos: Vec<HarnessRepo> = doc.value().and_then(|r| r.repos.get(range)).map(<[HarnessRepo]>::to_vec).unwrap_or_default();
-                repos.iter().map(|r| repo_row(r, row, cx)).collect()
+                let hub = hub.read(cx);
+                let root = hub.org.harness_root().map(std::path::Path::to_path_buf);
+                let repos: Vec<HarnessRepo> =
+                    hub.org.docs.status.value().and_then(|r| r.repos.get(range.clone())).map(<[HarnessRepo]>::to_vec).unwrap_or_default();
+                let fleet = hub.lab.fleet.value().filter(|_| crate::state::lab::fleet_of_harness(hub));
+                repos
+                    .iter()
+                    .zip(range)
+                    .map(|(r, i)| {
+                        let packs = fleet.and_then(|f| f.repos.iter().find(|x| x.path == r.path)).map(|x| receives(&x.packs));
+                        let folder = root.as_ref().map(|root| forjen_desktop_core::certify::under(root, r.new_path.as_deref().unwrap_or(&r.path)));
+                        repo_row(i, r, packs, folder, row, cx)
+                    })
+                    .collect()
             })
             .h_full(),
         )
         .into_any_element()
 }
 
-fn repo_row(r: &HarnessRepo, height: Pixels, cx: &App) -> Div {
+/// What a repository receives from the harness: each pack at the version installed, and the one the
+/// harness locks when they differ.
+fn receives(packs: &[forjen_desktop_core::model::lab::PackState]) -> String {
+    if packs.is_empty() {
+        return "no pack".to_owned();
+    }
+    packs
+        .iter()
+        .map(|p| {
+            if p.installed == p.locked { format!("{} {}", p.name, p.installed) } else { format!("{} {} (locked {})", p.name, p.installed, p.locked) }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn repo_row(i: usize, r: &HarnessRepo, packs: Option<String>, folder: Option<std::path::PathBuf>, height: Pixels, cx: &App) -> Stateful<Div> {
     let (tone, word) = state_tone(r.state);
     let detail = match (&r.new_path, r.problems.first(), r.changes.len()) {
         (Some(new), _, _) => format!("now at {new}"),
         (None, Some(problem), _) => problem.clone(),
-        (None, None, 0) => String::new(),
-        (None, None, n) => format!("{n} change(s): {}", r.changes.join("; ")),
+        (None, None, 0) => "nothing to update".to_owned(),
+        (None, None, n) => format!("an update would: {}", if n == 1 { r.changes[0].clone() } else { r.changes.join("; ") }),
     };
+    let name = r.path.rsplit('/').next().unwrap_or(&r.path).to_owned();
+    // A repository this machine does not have has no folder to open.
+    let open = folder.filter(|_| r.state != forjen_contract::harness::HarnessState::Absent);
     h_flex()
+        .id(("org-repo", i))
         .h(height)
         .gap_3()
+        .px_1()
         .items_center()
-        .child(ui::body_child(cx).w(px(260.)).flex_shrink_0().truncate().child(r.path.clone()))
+        .rounded(ui::radius(cx))
+        .when_some(open, |this, folder| {
+            this.cursor_pointer().hover(|s| s.bg(ui::hover_fill(cx))).on_click(move |_, window, cx| {
+                window.dispatch_action(Box::new(crate::actions::OpenProject(folder.display().to_string())), cx);
+                window.dispatch_action(Box::new(Navigate(Module::Projects)), cx);
+            })
+        })
+        .child(ui::strong_child(cx).w(px(220.)).flex_shrink_0().truncate().child(name))
         .child(div().w(px(110.)).flex_shrink_0().child(ui::pill(word, tone, cx)))
-        .child(ui::mono_muted(r.id.as_deref().map_or(fmt::UNKNOWN, fmt::short_id).to_owned(), cx).w(px(120.)).flex_shrink_0())
+        .child(ui::muted(packs.unwrap_or_else(|| fmt::UNKNOWN.to_owned()), cx).w(px(260.)).flex_shrink_0().truncate())
         .child(ui::caption(detail, cx).flex_1().min_w_0().truncate())
 }
 
@@ -489,20 +554,83 @@ fn the_loop(cx: &App) -> impl IntoElement {
         }))
 }
 
+/// The experiments by where they stand in the loop: under way first, then decided (adopted, rejected,
+/// rolled back), each with its record.
 fn list(l: &ExperimentList, cx: &App) -> Div {
+    const ORDER: [(&str, &str); 5] = [
+        ("running", "Running: measuring the candidate"),
+        ("proposed", "Proposed: written down, not started"),
+        ("adopted", "Adopted: measured again after"),
+        ("rejected", "Rejected"),
+        ("rolled-back", "Rolled back"),
+    ];
+    let all: Vec<&ListedExperiment> = l.experiments.iter().collect();
+    let of = |status: &str| all.iter().copied().filter(|e| org::experiment_status(e).1 == status).collect::<Vec<_>>();
+    let other: Vec<&ListedExperiment> = all.iter().copied().filter(|e| !ORDER.iter().any(|(s, _)| org::experiment_status(e).1 == *s)).collect();
     ui::stack(cx)
         .when(l.experiments.is_empty(), |this| this.child(ui::muted("No experiment in this folder.", cx)))
-        .children(l.experiments.iter().take(CARDS_SHOWN).map(|e| experiment(e, cx)))
-        .children(more(l.experiments.len(), "forjen lab experiments", cx))
+        .children(ORDER.iter().filter_map(|(status, title)| {
+            let group = of(status);
+            (!group.is_empty()).then(|| {
+                let total = group.len();
+                v_flex()
+                    .gap_2()
+                    .child(ui::section(format!("{title} ({total})"), cx))
+                    .children(group.into_iter().take(CARDS_SHOWN).map(|e| experiment(e, cx)))
+                    .children(more(total, "forjen lab experiments", cx))
+            })
+        }))
+        .when(!other.is_empty(), |this| {
+            this.child(ui::section("Other status", cx)).children(other.into_iter().take(CARDS_SHOWN).map(|e| experiment(e, cx)))
+        })
         .when(!l.problems.is_empty(), |this| {
             this.child(ui::section("Not read as an experiment", cx)).children(l.problems.iter().map(|p| ui::muted(p.clone(), cx)))
         })
 }
 
+/// A median in its metric's unit: megabytes for `peak_rss_mb`, a duration for the `*_seconds` metrics.
+fn in_unit(metric: &str, median: Option<f64>) -> String {
+    match median {
+        Some(m) if metric.ends_with("_mb") => format!("{m:.0} MB"),
+        Some(m) if metric.ends_with("_seconds") || metric.is_empty() => fmt::seconds(m),
+        Some(m) => format!("{m:.2}"),
+        None => fmt::UNKNOWN.to_owned(),
+    }
+}
+
+/// Baseline, candidate and after side by side: each side's median of the experiment's metric as a bar, only where it was
+/// measured. A side without a median is said, never drawn as nothing.
+fn sides(e: &ListedExperiment, cx: &App) -> Div {
+    let r = &e.result;
+    let mut list = vec![("baseline", r.baseline_median, r.baseline_runs), ("candidate", r.candidate_median, r.candidate_runs)];
+    if let Some(a) = &e.after {
+        list.push(("after", a.median, a.runs));
+    }
+    let most = list.iter().filter_map(|(_, m, _)| *m).fold(0.0_f64, f64::max);
+    if most <= 0.0 {
+        // No side measured: the rows below say so; no bar is drawn for nothing.
+        return v_flex();
+    }
+    let radius = px(cx.prism().tokens().geometry.radius_xs);
+    v_flex().gap_1().children(list.into_iter().map(|(side, median, runs)| {
+        let bar = match median.filter(|_| most > 0.0) {
+            Some(m) => div().h(px(8.)).rounded(radius).w(relative((m / most) as f32)).bg(ui::tone_color(Tone::Muted, cx)).into_any_element(),
+            None => ui::caption("no median: too few runs measured", cx).into_any_element(),
+        };
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(ui::caption(side, cx).w(px(70.)).flex_shrink_0())
+            .child(div().flex_1().child(bar))
+            .child(ui::caption(format!("{} · {runs} run(s)", in_unit(&r.metric(), median)), cx).w(px(150.)).flex_shrink_0())
+    }))
+}
+
 fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
     let r = &e.result;
     let (level, status) = org::experiment_status(e);
-    let side = |runs: u32, failed: u32, median: Option<f64>| format!("{} run(s), {failed} failed, median {}", runs, fmt::opt_seconds(median));
+    let metric = r.metric();
+    let side = |runs: u32, failed: u32, median: Option<f64>| format!("{} run(s), {failed} failed, median {}", runs, in_unit(&metric, median));
     let p = |p: Option<f64>| p.map_or_else(|| fmt::UNKNOWN.to_owned(), |p| format!("{p:.3}"));
     let runs: Vec<&str> = r.evidence.iter().map(String::as_str).filter(|id| forjen_desktop_core::request::run_id_ok(id)).collect();
     ui::card(SharedString::from(format!("experiment-{}", e.file)), cx)
@@ -517,6 +645,7 @@ fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
                 .child(ui::mono_muted(e.file.clone(), cx)),
         )
         .child(ui::kv(format!("Verdict ({})", r.metric()), org::verdict_text(&r.verdict).to_owned(), cx))
+        .child(sides(e, cx))
         .child(ui::kv("Baseline", side(r.baseline_runs, r.baseline_failed, r.baseline_median), cx))
         .child(ui::kv("Candidate", side(r.candidate_runs, r.candidate_failed, r.candidate_median), cx))
         .child(ui::kv("p · failures", format!("{} · {}", p(r.p), org::verdict_text(&r.failure_verdict)), cx))

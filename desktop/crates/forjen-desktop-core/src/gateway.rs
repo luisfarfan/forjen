@@ -257,7 +257,12 @@ impl<G: Gateway> Client<G> {
 
     /// The improvement lab, the packs and the fleet: the documents of FORJEN 0.4.
     pub fn lab(&self) -> Lab<'_, G> {
-        Lab { client: self }
+        Lab { client: self, org: None }
+    }
+
+    /// The lab, its organization-wide reads made as `org` when one is chosen.
+    pub fn lab_as<'a>(&'a self, org: Option<&'a Org>) -> Lab<'a, G> {
+        Lab { client: self, org }
     }
 
     /// What one organization's harness and lab say: every request made with `FORJEN_ORG` set to it.
@@ -458,9 +463,20 @@ impl<G: Gateway> Client<G> {
 /// The improvement lab, the packs of the machine and the fleet, read through a [`Client`].
 pub struct Lab<'a, G: Gateway> {
     client: &'a Client<G>,
+    /// The organization the lab's organization-wide reads are made as (`lab analyze`, `lab opportunities`,
+    /// `lab flow` answer for the organization `FORJEN_ORG` names, all of them without it).
+    org: Option<&'a Org>,
 }
 
 impl<G: Gateway> Lab<'_, G> {
+    /// `request` as the organization chosen, when one is.
+    fn scoped(&self, request: Request) -> Request {
+        match self.org {
+            Some(org) => Request::InOrg { org: org.clone(), request: Box::new(request) },
+            None => request,
+        }
+    }
+
     pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {
         caps.require("pack-catalog")?;
         self.client.get(Request::PackCatalog, &[0], "pack-catalog", cancel)
@@ -474,7 +490,7 @@ impl<G: Gateway> Lab<'_, G> {
     pub fn opportunities(&self, caps: &Capabilities, since_days: u32, pack: &str, cancel: &CancelToken) -> Result<Opportunities, Problem> {
         caps.require("lab-opportunities")?;
         let raw: serde_json::Value =
-            self.client.get(Request::LabOpportunities { since_days, pack: pack.to_owned() }, &[0], "lab-opportunities", cancel)?;
+            self.client.get(self.scoped(Request::LabOpportunities { since_days, pack: pack.to_owned() }), &[0], "lab-opportunities", cancel)?;
         let mut found: Opportunities = serde_json::from_value(raw.clone()).map_err(|e| Problem::Unreadable(format!("lab-opportunities: {e}")))?;
         let printed = raw.get("opportunities").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
         for (o, p) in found.opportunities.iter_mut().zip(printed) {
@@ -510,7 +526,7 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
         caps.require("lab-report")?;
-        self.client.get(Request::LabAnalyze { since_days }, &[0], "lab-report", cancel)
+        self.client.get(self.scoped(Request::LabAnalyze { since_days }), &[0], "lab-report", cancel)
     }
 
     pub fn perf_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<PerfReport, Problem> {
@@ -538,7 +554,7 @@ impl<G: Gateway> Lab<'_, G> {
     /// How verification is spent on this machine, from a plan to an integrated change (0.6.0).
     pub fn flow(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<FlowReport, Problem> {
         caps.require("flow-report")?;
-        self.client.get(Request::LabFlow { since_days }, &[0], "flow-report", cancel)
+        self.client.get(self.scoped(Request::LabFlow { since_days }), &[0], "flow-report", cancel)
     }
 
     /// Delivery measured from a repository's history: a measure without evidence is absent, with why.
@@ -758,6 +774,15 @@ mod tests {
         let client = Client::new(Recording::default().answer(&asked, 126, doc));
         let fleet = client.org(&acme).fleet(&caps, Path::new("/h/fleet.toml"), &CancelToken::new()).expect("exit 126 carries the report");
         assert_eq!(fleet.repos.len(), 1, "the repository it could not read is said, not the whole fleet refused");
+    }
+
+    #[test]
+    fn the_lab_s_organization_wide_reads_are_made_as_the_organization_chosen() {
+        let acme = Org::new("acme").unwrap();
+        let lab = Client::new(Recording::default());
+        let scoped = lab.lab_as(Some(&acme)).scoped(Request::LabFlow { since_days: 30 });
+        assert_eq!(scoped, Request::InOrg { org: acme, request: Box::new(Request::LabFlow { since_days: 30 }) });
+        assert_eq!(lab.lab_as(None).scoped(Request::LabFlow { since_days: 30 }), Request::LabFlow { since_days: 30 }, "this machine: as before");
     }
 
     #[test]

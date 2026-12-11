@@ -4,13 +4,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use forjen_desktop_core::gateway::Capabilities;
+use forjen_desktop_core::exec::CancelToken;
+use forjen_desktop_core::gateway::{Capabilities, Shared};
 use forjen_desktop_core::model::FlowReport;
 use forjen_desktop_core::model::lab::{
     ExperimentResult, FleetReport, LabReport, Opportunities, PackCatalog, PackHistory, PackLint, PerfReport, Proposal,
 };
 use forjen_desktop_core::request::Org;
-use forjen_desktop_core::source::Source;
+use forjen_desktop_core::source::{Problem, Source};
 use gpui_kit::{AsyncApp, Context, PathPromptOptions, WeakEntity};
 
 use super::reader::Reader;
@@ -38,6 +39,9 @@ pub struct Scope {
     pub days: u32,
     pub manifest: Option<FleetManifest>,
     pub pack: Option<String>,
+    /// The organization chosen: the lab's organization-wide reads (analysis, opportunities, flow) are
+    /// made as it, and an answer for another is dropped.
+    pub org: Option<Org>,
 }
 
 /// A fleet manifest, and the organization it is read as when it is that organization's harness's.
@@ -108,6 +112,13 @@ pub struct Lab {
 }
 
 impl Lab {
+    /// Forgets what the lab read as the organization before (its analysis, opportunities and flow).
+    pub fn forget_org_reads(&mut self) {
+        self.report = Source::Idle;
+        self.opportunities = Source::Idle;
+        self.flow = Source::Idle;
+    }
+
     /// Forgets the fleet and its preview: they were of another manifest.
     pub fn forget_fleet(&mut self) {
         self.fleet = Source::Idle;
@@ -128,14 +139,15 @@ impl Lab {
 
     /// Reads `doc` again. Nothing is asked before FORJEN said what it offers.
     pub fn refresh(&mut self, doc: LabDoc, scope: Scope, reader: &mut Reader, cx: &mut Context<Hub>) {
-        let Scope { caps, days, manifest, pack } = scope;
+        let Scope { caps, days, manifest, pack, org } = scope;
         let Some(caps) = caps else { return };
         let now = SystemTime::now;
         match doc {
             LabDoc::Report => {
                 self.report.begin();
-                let key = format!("lab:{days}");
-                reader.fetch_latest("lab", key, cx, move |c, k| c.lab().lab_report(&caps, days, k), move |hub, r| hub.lab.report.settle(r, now()));
+                let key = format!("lab:{org:?}:{days}");
+                let job = move |c: &Shared, o: Option<&Org>, k: &CancelToken| c.lab_as(o).lab_report(&caps, days, k);
+                fetch_as_org("lab", key, org, reader, cx, job, |hub| &mut hub.lab.report);
             }
             LabDoc::Perf => {
                 self.perf.begin();
@@ -156,14 +168,9 @@ impl Lab {
             LabDoc::Opportunities => {
                 let Some(pack) = pack else { return };
                 self.opportunities.begin();
-                let key = format!("opportunities:{days}:{pack}");
-                reader.fetch_latest(
-                    "opportunities",
-                    key,
-                    cx,
-                    move |c, k| c.lab().opportunities(&caps, days, &pack, k),
-                    move |hub, r| hub.lab.opportunities.settle(r, now()),
-                );
+                let key = format!("opportunities:{org:?}:{days}:{pack}");
+                let job = move |c: &Shared, o: Option<&Org>, k: &CancelToken| c.lab_as(o).opportunities(&caps, days, &pack, k);
+                fetch_as_org("opportunities", key, org, reader, cx, job, |hub| &mut hub.lab.opportunities);
             }
             LabDoc::Packs => {
                 self.packs.begin();
@@ -181,8 +188,9 @@ impl Lab {
             }
             LabDoc::Flow => {
                 self.flow.begin();
-                let key = format!("flow:{days}");
-                reader.fetch_latest("flow", key, cx, move |c, k| c.lab().flow(&caps, days, k), move |hub, r| hub.lab.flow.settle(r, now()));
+                let key = format!("flow:{org:?}:{days}");
+                let job = move |c: &Shared, o: Option<&Org>, k: &CancelToken| c.lab_as(o).flow(&caps, days, k);
+                fetch_as_org("flow", key, org, reader, cx, job, |hub| &mut hub.lab.flow);
             }
             LabDoc::Fleet => self.refresh_fleet(caps, manifest, reader, cx),
         }
@@ -300,5 +308,37 @@ impl Lab {
             move |c, k| c.lab().proposal(&caps, &i, k),
             move |hub, r| hub.lab.proposal.entry(i2).or_default().settle(r, SystemTime::now()),
         );
+    }
+}
+
+/// Reads one of the lab's organization-wide documents as `org`; the answer is kept only while `org` is
+/// still the organization chosen (a late answer for another is dropped).
+fn fetch_as_org<T: Send + 'static>(
+    slot: &str,
+    key: String,
+    org: Option<Org>,
+    reader: &mut Reader,
+    cx: &mut Context<Hub>,
+    job: impl FnOnce(&Shared, Option<&Org>, &CancelToken) -> Result<T, Problem> + Send + 'static,
+    place: fn(&mut Hub) -> &mut Source<T>,
+) {
+    let asked = org.clone();
+    reader.fetch_latest(
+        slot,
+        key,
+        cx,
+        move |c, k| job(c, org.as_ref(), k),
+        move |hub, r| {
+            if hub.org.org() == asked {
+                place(hub).settle(r, SystemTime::now());
+            }
+        },
+    );
+}
+
+/// Foundation › Harness shows what each repository receives: from the harness's fleet, read once.
+pub fn ensure_harness_fleet(hub: &mut Hub, cx: &mut Context<Hub>) {
+    if fleet_of_harness(hub) && matches!(hub.lab.fleet, Source::Idle) {
+        hub.refresh_lab(LabDoc::Fleet, cx);
     }
 }

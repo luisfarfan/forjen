@@ -137,15 +137,15 @@ repositories and its experiments folder) and two projects. Each binary was launc
 `FORJEN_DESKTOP_REPORT_STARTUP=1` and left on the Overview for 40 s; `ps` gave RSS and CPU time,
 `footprint` the physical footprint, and the descendants of the process were sampled for 40 s. *before* is
 `main` at 10c7952 (Desktop 0.4.0), *after* this branch; release builds, gpui-pre. Binary: 22.8 MB before,
-23.0 MB after.
+23.1 MB after.
 
-| | before (2 launches) | after, first build (2 launches) | after, as released |
-|---|---|---|---|
-| First frame | 141 / 193 ms | 145 / 147 ms | 135 ms |
-| RSS at 40 s | 132 / 133 MB | 136 / 135 MB | 138 MB |
-| Physical footprint at 40 s | 192 / 103 MB | 212 / 211 MB | 196 MB |
-| CPU time at 20 s / 40 s | 0.29 / 0.38 s; 0.26 / 0.31 s | 1.41 / 1.45 s; 1.94 / 1.98 s | 0.30 / 0.36 s |
-| `forjen` processes started in 40 s | 9; 5 | 13; 15 | 13 |
+| | before (2 launches) | after, first build (2 launches) | after, still text (1 launch) | after, every screen done (2 launches) |
+|---|---|---|---|---|
+| First frame | 141 / 193 ms | 145 / 147 ms | 135 ms | 151 / 168 ms |
+| RSS at 40 s | 132 / 133 MB | 136 / 135 MB | 138 MB | 134 / 135 MB |
+| Physical footprint at 40 s | 192 / 103 MB | 212 / 211 MB | 196 MB | 193 / 193 MB |
+| CPU time at 20 s / 40 s | 0.29 / 0.38 s; 0.26 / 0.31 s | 1.41 / 1.45 s; 1.94 / 1.98 s | 0.30 / 0.36 s | 0.29 / 0.38 s; 0.29 / 0.37 s |
+| `forjen` processes started in 40 s | 9; 5 | 13; 15 | 13 | 9; 12 |
 
 The first build's Overview drew a spinner in each block while its documents were read (a harness's status
 takes ~6 s): each spinner animates every frame, and five at once cost ~1.5 s of CPU. The released build says

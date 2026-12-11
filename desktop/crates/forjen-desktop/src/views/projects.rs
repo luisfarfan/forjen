@@ -9,6 +9,7 @@ use forjen_desktop_core::onboarding::{self, Stage};
 use forjen_desktop_core::ops::{plan_adoption, plan_rollback};
 use forjen_desktop_core::projects::Project;
 use forjen_desktop_core::request::AdoptionMode;
+use forjen_desktop_core::source::Source;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -77,7 +78,7 @@ impl ProjectsView {
         });
     }
 
-    fn list(&self, projects: &[Project], selected: Option<&PathBuf>, cx: &Context<Self>) -> impl IntoElement {
+    fn list(&self, projects: &[Project], selected: Option<&PathBuf>, hub_org: Option<String>, empty: String, cx: &Context<Self>) -> impl IntoElement {
         v_flex()
             .id("project-list")
             .w(px(300.))
@@ -85,16 +86,19 @@ impl ProjectsView {
             .h_full()
             .overflow_y_scroll()
             .gap_1()
-            .child(
-                h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(ui::tip(
-                    "project-pick",
-                    "Choose a folder",
-                    IconButton::new("project-pick", IconName::FolderOpen, "Choose a folder to add as a project")
-                        .size(ControlSize::Small)
-                        .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
-                )),
-            )
-            .when(projects.is_empty(), |this| this.child(ui::muted("No project yet: none in the history read, none added.", cx)))
+            // A project added by hand is this machine's: added with this machine chosen.
+            .when(hub_org.is_none(), |this| {
+                this.child(
+                    h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(ui::tip(
+                        "project-pick",
+                        "Choose a folder",
+                        IconButton::new("project-pick", IconName::FolderOpen, "Choose a folder to add as a project")
+                            .size(ControlSize::Small)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
+                    )),
+                )
+            })
+            .when(projects.is_empty(), |this| this.child(ui::muted(empty, cx)))
             .children(projects.iter().map(|p| {
                 let root = p.root().cloned();
                 let active = root.as_ref().is_some_and(|r| Some(r) == selected);
@@ -119,12 +123,11 @@ impl ProjectsView {
                             .when(p.failed > 0, |this| this.child(ui::pill(format!("{} failed", p.failed), Tone::Bad, cx))),
                     )
                     .child(ui::caption(
-                        format!(
-                            "{} runs · {} · {}",
-                            p.runs,
-                            p.machines.join(", "),
-                            p.last_activity.map_or("added by hand".to_owned(), |t| fmt::ago(t, now()))
-                        ),
+                        match p.last_activity {
+                            Some(t) => format!("{} runs · {} · {}", p.runs, p.machines.join(", "), fmt::ago(t, now())),
+                            None if p.added_by_hand => "added by hand".to_owned(),
+                            None => "no run of it in the history read".to_owned(),
+                        },
                         cx,
                     ))
                     .when(root.is_none(), |this| this.child(ui::caption("No working tree on this machine", cx)))
@@ -140,14 +143,30 @@ impl Render for ProjectsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hub_entity = self.hub.clone();
         let hub = hub_entity.read(cx);
-        let projects = hub.projects();
+        // The organization's repositories, or this machine's projects with this machine chosen.
+        let projects = match (&hub.org.selected, crate::state::org::in_view(hub)) {
+            (None, _) => hub.projects(),
+            (Some(_), Some(repos)) => {
+                let repos: Vec<_> = repos.into_iter().map(|r| (r.name, r.path)).collect();
+                forjen_desktop_core::projects::of_repositories(&hub.projects(), &repos)
+            }
+            (Some(_), None) => Vec::new(),
+        };
         let selected = hub.selected_project.clone();
-        let list = self.list(&projects, selected.as_ref(), cx);
+        // Why an organization's list is empty: its status unread, refused, or no repository here.
+        let empty = match (&hub.org.selected, &hub.org.docs.status) {
+            (None, _) => "No project yet: none in the history read, none added.".to_owned(),
+            (Some(e), _) if e.harness.is_none() => "The organization names no harness: its repositories are not known.".to_owned(),
+            (Some(_), Source::Failed(problem)) => format!("The harness status could not be read: {}", problem.message()),
+            (Some(_), Source::Idle | Source::Loading) => "Reading the harness status…".to_owned(),
+            (Some(_), _) => "No repository of the organization's harness is on this machine.".to_owned(),
+        };
+        let list = self.list(&projects, selected.as_ref(), hub.org.name(), empty, cx);
         let detail = match &selected {
             Some(path) => project(&hub_entity, hub, path, cx).into_any_element(),
             None => ui::empty(
                 IconName::Folder,
-                "Choose a project",
+                "Choose a repository",
                 "Its stack, the commands FORJEN found, its debt and how far FORJEN is adopted there.",
                 cx,
             )
@@ -155,7 +174,14 @@ impl Render for ProjectsView {
         };
         ui::screen(cx)
             .size_full()
-            .child(ui::header("Projects", "Discovered from the history of runs, or added by path. Reading a project runs none of its commands.", cx))
+            .child(ui::header(
+                "Repositories",
+                match hub.org.name() {
+                    Some(org) => format!("{org}'s repositories on this machine, as its harness lists them, with what the run history says of each. Reading one runs none of its commands."),
+                    None => "This machine's projects: discovered from the history of runs, or added by path. Reading one runs none of its commands.".to_owned(),
+                },
+                cx,
+            ))
             .child(h_flex().gap_6().items_start().flex_1().child(list).child(div().flex_1().min_w_0().child(detail)))
     }
 }

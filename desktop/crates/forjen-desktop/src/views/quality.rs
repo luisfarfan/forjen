@@ -8,10 +8,11 @@ use std::path::Path;
 use forjen_contract::mutation::MutationReport;
 use forjen_contract::report::Verdict;
 use forjen_desktop_core::fmt;
-use forjen_desktop_core::model::run::Outcome;
+use forjen_desktop_core::model::run::{Outcome, Provenance};
 use forjen_desktop_core::model::{CheckReport, VerifyReport};
 use forjen_desktop_core::ops;
 use forjen_desktop_core::request::Machine;
+use forjen_desktop_core::source::Source;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -32,6 +33,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
         .child(header)
         .child(project_bar(entity, hub, &path, repo, cx))
+        .child(certified(hub, &path, cx))
         .child(ui::muted(
             "The gate and mutation testing run the repository's approved commands through the engine queue; they change no file and no rule.",
             cx,
@@ -59,32 +61,63 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(trend(hub, &path, cx))
 }
 
-/// A screen read per project (Quality, Delivery, Pipelines): the projects to choose from when none is.
+/// A screen read per repository (Quality, Delivery, Pipelines): the repositories in view to choose from
+/// when none is (the organization's, or this machine's projects).
 /// `prefix` keeps each screen's buttons apart.
 pub fn choose_project(hub: &Hub, header: impl IntoElement, module: Module, prefix: &str, cx: &App) -> Div {
-    let projects = hub.projects();
-    let choices = projects.into_iter().filter_map(|p| p.root().cloned()).take(12).map(|root| {
-        let action = OpenProject(root.display().to_string());
-        Button::new(
-            SharedString::from(format!("{prefix}-{}", root.display())),
-            root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        )
-        .small()
-        .outline()
-        .on_click(move |_, window, cx| {
+    let screen = ui::screen(cx).child(header);
+    let Some(repos) = crate::state::org::in_view(hub) else {
+        // The organization's repositories come from its harness status: reading, or why it could not.
+        return screen.child(match &hub.org.docs.status {
+            Source::Failed(p) => ui::problem(p, cx).into_any_element(),
+            _ => ui::muted("Reading the organization's repositories…", cx).into_any_element(),
+        });
+    };
+    let whose = hub.org.name().map_or_else(|| "this machine's projects".to_owned(), |o| format!("{o}'s repositories on this machine"));
+    let choices = repos.into_iter().map(|r| {
+        let action = OpenProject(r.path.display().to_string());
+        Button::new(SharedString::from(format!("{prefix}-{}", r.path.display())), r.name).small().outline().on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(action.clone()), cx);
             window.dispatch_action(Box::new(crate::actions::Navigate(module)), cx);
         })
     });
-    ui::screen(cx)
-        .child(header)
-        .child(ui::empty(
-            module.icon(),
-            "Choose a project",
-            format!("{} is read per project. Pick one discovered from the history, or add one in Projects.", module.title()),
+    screen
+        .child(ui::empty(module.icon(), "Choose a repository", format!("{} is read per repository. One of {whose}:", module.title()), cx))
+        .child(h_flex().gap_2().flex_wrap().justify_center().children(choices))
+}
+
+/// Whether HEAD's exact tree of this repository has a full pass on record, as Certification read it.
+fn certified(hub: &Hub, path: &Path, cx: &App) -> Div {
+    use forjen_desktop_core::certify::Certified;
+    let found = hub.certification.set.value().and_then(|s| s.repos.iter().find(|r| r.path == path));
+    match found.map(|r| &r.state) {
+        Some(Certified::Proven(c)) => ui::h_row(cx).child(ui::pill("PASS", Tone::Good, cx)).child(ui::muted(
+            format!(
+                "HEAD's tree {} (commit {}) passed its full verification {}: {} checks",
+                fmt::short_id(&c.tree),
+                fmt::short_id(&c.commit),
+                c.certified_at,
+                c.checks.len()
+            ),
             cx,
-        ))
-        .child(h_flex().gap_2().flex_wrap().children(choices))
+        )),
+        Some(Certified::NotOnRecord) => ui::h_row(cx)
+            .child(ui::pill("not on record", Tone::Muted, cx))
+            .child(ui::muted("No full pass of HEAD's tree recorded on this machine: run the quality gate to record one.", cx)),
+        Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("BLOCKED", Tone::Bad, cx)).child(ui::muted(why.clone(), cx)),
+        None => ui::h_row(cx).child(ui::muted("Certification of HEAD: not read for this repository (Assurance › Certification reads it).", cx)),
+    }
+}
+
+/// Goes back to the repositories in view, to open another.
+pub fn other_repository(entity: &Entity<Hub>, id: &'static str) -> Button {
+    let hub = entity.clone();
+    Button::new(id, "Other repository").small().ghost().icon(IconName::ChevronLeft).on_click(move |_, _, cx| {
+        hub.update(cx, |hub, cx| {
+            hub.selected_project = None;
+            cx.notify();
+        })
+    })
 }
 
 /// The project's name and path, and what can be run on it. The gate and mutation testing start work on
@@ -104,6 +137,7 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
                 .child(ui::mono_muted(path.display().to_string(), cx)),
         )
         .child(div().flex_1())
+        .child(other_repository(entity, "q-other"))
         .child(
             Button::new("q-read", "Read again")
                 .small()
@@ -117,9 +151,10 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
 
 fn verdict_tone(v: Verdict) -> (Tone, &'static str) {
     match v {
-        Verdict::Pass => (Tone::Good, "pass"),
-        Verdict::Fail => (Tone::Bad, "fail"),
-        Verdict::Unable => (Tone::Warn, "could not be judged"),
+        Verdict::Pass => (Tone::Good, "PASS"),
+        Verdict::Fail => (Tone::Bad, "FAIL"),
+        // FORJEN could not judge it (exit 126): BLOCKED, never a pass.
+        Verdict::Unable => (Tone::Warn, "BLOCKED: could not be judged"),
     }
 }
 
@@ -216,14 +251,21 @@ fn debt(c: &CheckReport, cx: &App) -> impl IntoElement {
 }
 
 /// Verifications of this project per day, from the runs already read: what was measured, nothing guessed.
+/// Supervised runs (FORJEN ran them) are passed or failed; observed ones (FORJEN only saw them) are
+/// counted apart, never as a verdict.
 fn trend(hub: &Hub, path: &Path, cx: &App) -> AnyElement {
     let Some(h) = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()) else {
         return ui::muted("The local history is not read yet.", cx).into_any_element();
     };
     let name = forjen_desktop_core::projects::project_name(&hub.projects(), path);
     let mut days: BTreeMap<i64, (u32, u32)> = BTreeMap::new();
+    let mut observed = 0;
     for run in h.history.runs() {
         if run.code.repo != name || run.check.is_empty() {
+            continue;
+        }
+        if run.provenance != Provenance::Supervised {
+            observed += 1;
             continue;
         }
         let day = (run.requested / 86_400.0).floor() as i64;
@@ -234,14 +276,20 @@ fn trend(hub: &Hub, path: &Path, cx: &App) -> AnyElement {
             _ => {}
         }
     }
+    let read = format!(
+        "From the {} runs of this machine's history read{}.",
+        h.history.len(),
+        if h.complete { "" } else { ", which may end before this repository's older runs: Runs › Load older reads further" }
+    );
     if days.is_empty() {
-        return ui::muted("No verification of this project in the history read.", cx).into_any_element();
+        return ui::muted(format!("No verification of this repository in the history read. {read}"), cx).into_any_element();
     }
     let recent: Vec<_> = days.into_iter().rev().take(30).collect::<Vec<_>>().into_iter().rev().collect();
     let max = recent.iter().map(|(_, (p, f))| p + f).max().unwrap_or(1).max(1) as f32;
     let (green, red) = (ui::tone_color(Tone::Good, cx), ui::tone_color(Tone::Bad, cx));
+    let (passed, failed): (u32, u32) = recent.iter().fold((0, 0), |(a, b), (_, (p, f))| (a + p, b + f));
     ui::card("quality-7", cx)
-        .child(ui::card_title(format!("Passed and failed checks per day, last {} days with activity", recent.len()), cx))
+        .child(ui::card_title(format!("Checks FORJEN ran, per day: the last {} days with activity", recent.len()), cx))
         .child(h_flex().h(px(120.)).items_end().gap_1().children(recent.iter().map(|(_, (p, f))| {
             v_flex()
                 .flex_1()
@@ -250,5 +298,13 @@ fn trend(hub: &Hub, path: &Path, cx: &App) -> AnyElement {
                 .child(div().w_full().h(relative(*f as f32 / max)).bg(red))
                 .child(div().w_full().h(relative(*p as f32 / max)).bg(green))
         })))
+        .child(
+            h_flex()
+                .gap_3()
+                .child(ui::pill(format!("{passed} passed (a reused proof counts)"), Tone::Good, cx))
+                .child(ui::pill(format!("{failed} failed"), Tone::Bad, cx))
+                .when(observed > 0, |this| this.child(ui::pill(format!("{observed} observed, not judged"), Tone::Muted, cx))),
+        )
+        .child(ui::muted(read, cx))
         .into_any_element()
 }

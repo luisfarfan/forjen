@@ -79,8 +79,8 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
                 .child(refresh_button("perf-read", entity, hub.lab.perf.is_loading(), LabDoc::Perf)),
         )
         .children(lab_missing(hub, "The performance lab", cx))
-        .child(ui::section("Last 14 days on this machine", cx))
-        .child(trend(hub, cx))
+        .child(ui::section("Last 14 days on this machine, from the history read", cx))
+        .child(trend(entity, hub, cx))
         .child(ui::source(&hub.lab.perf, cx, |p| perf(entity, hub, p, cx).into_any_element()))
         .when_some(hub.lab.report.value(), |this, r| {
             let measured: Vec<_> = r.insights.iter().filter(|i| !i.kind.contains("skill")).collect();
@@ -104,11 +104,30 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
 
 /// The machine's runs per day, from the history already read: how many, how many failed, and the median
 /// time. A day with too few runs is marked, not compared.
-fn trend(hub: &Hub, cx: &App) -> AnyElement {
+fn trend(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
     let Some(h) = hub.histories.get(&forjen_desktop_core::request::Machine::Local).filter(|h| h.load.value().is_some()) else {
         return ui::muted("The local history is not read yet.", cx).into_any_element();
     };
-    let days = forjen_desktop_core::perf::daily(h.history.runs(), 14, now());
+    let days = forjen_desktop_core::perf::daily(h.history.runs(), 14, now(), h.complete);
+    // Not one whole day read: fourteen empty bars would say nothing. Say what the read covers, and offer
+    // to read further back (the same pages as Runs › Load older).
+    if days.iter().all(|d| !d.read) {
+        let hours = h.history.runs().last().map_or(0.0, |r| (now() - r.requested) / 3_600.0);
+        let hub_entity = entity.clone();
+        return ui::card("lab-2", cx)
+            .child(ui::muted(
+                format!(
+                    "The history read holds the last {} runs, {:.0} hour(s): not one whole day, so no day is drawn or compared.",
+                    h.history.len(),
+                    hours
+                ),
+                cx,
+            ))
+            .child(h_flex().child(Button::new("perf-older", "Read further back").small().outline().loading(h.paging).on_click(move |_, _, cx| {
+                hub_entity.update(cx, |hub, cx| hub.histories.load_more(&forjen_desktop_core::request::Machine::Local, &mut hub.reader, cx))
+            })))
+            .into_any_element();
+    }
     let most = days.iter().map(|d| d.runs).max().unwrap_or(0).max(1);
     let radius = px(cx.prism().tokens().geometry.radius_xs);
     let (neutral, danger, accent, caption) = (
@@ -127,17 +146,25 @@ fn trend(hub: &Hub, cx: &App) -> AnyElement {
         } else {
             accent
         };
+        // A day the history read does not cover is drawn empty: unknown, not a quiet day.
+        let bar = div().w(px(14.)).rounded(radius);
+        let bar = if d.read { bar.h(px(height)).bg(color) } else { bar.h(px(64.)).border_1().border_dashed().border_color(neutral) };
         v_flex()
             .items_center()
             .gap_1()
             .flex_1()
-            .child(div().h(px(64.)).flex().items_end().child(div().w(px(14.)).h(px(height)).rounded(radius).bg(color)))
+            .child(div().h(px(64.)).flex().items_end().child(bar))
             .child(ui::caption("", cx).text_color(caption).child(if d.ago == 0 { "today".to_owned() } else { format!("-{}d", d.ago) }))
     });
     let today = days.first().cloned().unwrap_or_default();
     let others: Vec<_> = days.iter().skip(1).filter(|d| d.enough()).filter_map(|d| d.median_run).collect();
     let usual = if others.is_empty() { None } else { Some(others.iter().sum::<f64>() / others.len() as f64) };
+    let unread = days.iter().filter(|d| !d.read).count();
     let compare = match (today.enough(), today.median_run, usual) {
+        _ if !today.read => format!(
+            "The history read ({} runs) ends inside the last 24 hours: no day is whole, nothing is compared. Runs › Load older reads further back.",
+            h.history.len()
+        ),
         (false, _, _) => format!("Today: {} runs, too few to compare (fewer than {}).", today.runs, forjen_desktop_core::perf::MIN_RUNS),
         (true, Some(t), Some(u)) => format!("Today's median run {} against {} on the other days.", fmt::seconds(t), fmt::seconds(u)),
         _ => "Not enough days with runs to compare.".to_owned(),
@@ -145,7 +172,14 @@ fn trend(hub: &Hub, cx: &App) -> AnyElement {
     ui::card("lab-2", cx)
         .child(h_flex().gap_1().items_end().children(bars))
         .child(ui::muted(compare, cx))
-        .child(ui::muted("Grey: fewer runs than a percentile needs. Red: more than one run in five failed.", cx))
+        .child(ui::muted(
+            if unread > 0 {
+                format!("Grey: fewer runs than a percentile needs. Red: more than one run in five failed. Dashed: {unread} day(s) not in the history read, unknown.")
+            } else {
+                "Grey: fewer runs than a percentile needs. Red: more than one run in five failed.".to_owned()
+            },
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -169,34 +203,28 @@ fn group_row(g: &Group, cx: &App) -> impl IntoElement {
                 .child(ui::muted(format!("peak {}", fmt::opt_megabytes(g.peak_rss_mb)), cx))
                 .when(!enough, |this| this.child(ui::pill("too few runs", Tone::Muted, cx))),
         )
-        .when(g.resources_pending.is_some() || g.cleanup_pending.is_some() || g.temp_dirs.is_some() || g.reused_seconds_saved.is_some(), |this| {
-            this.child(ui::muted(
-                format!(
-                    "temporary dirs {} · disk {} · tmpfs {} · cleaned {} · cleanup pending {} · resources pending {} · reuse saved {} · host disk free (min) {}",
-                    opt_count(g.temp_dirs),
-                    fmt::opt_megabytes(g.resource_disk_mb),
-                    fmt::opt_megabytes(g.resource_tmpfs_mb),
-                    opt_count(g.cleaned),
-                    opt_count(g.cleanup_pending),
-                    opt_count(g.resources_pending),
-                    fmt::opt_seconds(g.reused_seconds_saved),
-                    fmt::opt_megabytes(g.min_host_disk_free_mb),
-                ),
-                cx,
-            ))
-        })
+        .when_some(resource_facts(g), |this, facts| this.child(ui::muted(facts, cx)))
 }
 
-/// The machines of a report by the names the engines give them (`local`, a remote), with the host id
-/// FORJEN reports; an id no snapshot read names stays an id.
-fn machine_names(hub: &Hub, ids: &[String]) -> String {
-    ids.iter()
-        .map(|id| {
-            let named = hub.machines().into_iter().find(|m| hub.snapshots.get(m).and_then(|s| s.value()).is_some_and(|s| s.host.id == *id));
-            named.map_or_else(|| id.clone(), |m| format!("{} ({})", m.name(), fmt::short_id(id)))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// What the group's runs held and left behind, only what was recorded and is not nothing: a line of
+/// zeros and dashes says nothing a person can act on.
+fn resource_facts(g: &Group) -> Option<String> {
+    let count = |label: &str, n: Option<u32>| n.filter(|n| *n > 0).map(|n| format!("{label} {n}"));
+    let size = |label: &str, mb: Option<u64>| mb.filter(|mb| *mb > 0).map(|mb| format!("{label} {}", fmt::opt_megabytes(Some(mb))));
+    let facts: Vec<String> = [
+        count("temporary dirs", g.temp_dirs),
+        size("disk", g.resource_disk_mb),
+        size("tmpfs", g.resource_tmpfs_mb),
+        count("cleaned", g.cleaned),
+        count("cleanup pending", g.cleanup_pending),
+        count("resources pending", g.resources_pending),
+        g.reused_seconds_saved.filter(|s| *s > 0.0).map(|s| format!("reuse saved {}", fmt::seconds(s))),
+        size("host disk free (min)", g.min_host_disk_free_mb),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!facts.is_empty()).then(|| facts.join(" · "))
 }
 
 fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoElement {
@@ -205,7 +233,16 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
     let groups = by.as_ref().and_then(|b| p.runs.get(b)).map(|g| ranked(g, "", hub.perf_rank)).unwrap_or_default();
     v_flex()
         .gap_4()
-        .child(ui::muted(format!("Machines: {}", if p.machines.is_empty() { fmt::UNKNOWN.to_owned() } else { machine_names(hub, &p.machines) }), cx))
+        .child(ui::muted(
+            match p.machines.len() {
+                0 => format!("Machines: {}", fmt::UNKNOWN),
+                n => format!(
+                    "{n} machine(s), named by the lab as digests of their names ({}): the report does not say which is which.",
+                    p.machines.join(", ")
+                ),
+            },
+            cx,
+        ))
         .child(
             h_flex()
                 .gap_1()
@@ -390,10 +427,6 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
                 .into_any_element()
         }))
         .into_any_element()
-}
-
-fn opt_count(n: Option<u32>) -> String {
-    n.map_or(fmt::UNKNOWN.to_owned(), |n| n.to_string())
 }
 
 fn opt_p(p: Option<f64>) -> String {

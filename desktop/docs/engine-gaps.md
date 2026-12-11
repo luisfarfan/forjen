@@ -18,6 +18,14 @@ Each was checked against `forjen --help`, `forjen <command> --help` and `schemas
 | 6 | Is each repository of a harness certified, in one read? | `certified -C REPO [REV] [--remote M]`, one repository per process | a harness-wide certification (`harness status` with each repository's HEAD certification, or `certified` over a fleet) | one `certified` per repository, in turn, ~20 ms each, at most 200 |
 | 7 | Was this tree certified on any machine of the fleet? | `certified --remote MACHINE` per machine | one answer across the machines a queue declares | asks this machine's ledger; says "on this machine" |
 | 8 | Is an experiment's verdict better or worse? | `ExperimentVerdict`: `lower`, `higher`, `insufficient-evidence` | the direction that counts as better for the experiment's metric | the verdict is shown in FORJEN's word; never coloured as good or bad |
+| 9 | Which machine is which in the performance report? | `perf-report` names each machine by a one-way digest of its name | the machine's name, or its engine's, beside the digest | the digests are shown as they are, and the screen says it cannot tell which is which |
+| 10 | Was a change integrated, and which CI run and release carry it? | `flow-report` links `integration`, `ci`, `release`, `production` with their reason when unknown | the integrated commit in the planner's record (REIN), which then joins CI, release and deployment | Engineering Flow draws the process step by step with how many changes each step is known in, and FORJEN's reason where it is not |
+
+Scope the desktop follows, not a gap: `lab analyze`, `lab opportunities`, `lab flow` and `lab bottlenecks`
+answer for the organization in `FORJEN_ORG` (sessions, changes and bottlenecks of another organization are
+not counted), and the desktop reads them as the organization chosen; with "This machine" chosen, the
+screens that need an organization (Harness, Bottlenecks, Experiments) ask for one. `lab perf` and the run
+history are the machine's, whichever organization is chosen, and are labelled so.
 
 Not engine gaps, recorded where they belong:
 

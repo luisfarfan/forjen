@@ -38,6 +38,7 @@ fn report(r: &FlowReport, cx: &App) -> Div {
     ui::stack(cx)
         .child(totals(r, cx))
         .child(ui::caption(sources(r), cx))
+        .when(!r.changes.is_empty(), |this| this.child(ui::section("The process, as the changes' records join it", cx)).child(process(r, cx)))
         .child(ui::section("Where the planner's gates go", cx))
         .children(rows(&delivery::costliest(r, true, 12), "No gate of the planner in the window.", cx))
         .child(ui::section("Counted apart, never added", cx))
@@ -107,13 +108,18 @@ fn apart(r: &FlowReport, cx: &App) -> Div {
             h_flex()
                 .gap_3()
                 .flex_wrap()
-                .child(ui::stat("Supervised runs", fmt::count(u64::from(t.supervised)), fmt::seconds(t.supervised_seconds), Tone::Muted, cx))
-                .child(ui::stat("CI runs", fmt::count(u64::from(t.ci)), fmt::seconds(t.ci_seconds), Tone::Muted, cx)),
+                .child(ui::stat("Supervised runs", fmt::count(u64::from(t.supervised)), took(t.supervised, t.supervised_seconds), Tone::Muted, cx))
+                .child(ui::stat("CI runs", fmt::count(u64::from(t.ci)), took(t.ci, t.ci_seconds), Tone::Muted, cx)),
         )
         .child(ui::muted(
             "Runs the engine supervised and runs CI reported may be the same executions as the gates above: no identifier joins them, so they are never added.",
             cx,
         ))
+}
+
+/// What runs took, summed; no run took nothing rather than "0 ms".
+fn took(runs: u32, seconds: f64) -> String {
+    if runs == 0 { "none in the window".to_owned() } else { format!("{} summed", fmt::seconds(seconds)) }
 }
 
 fn rows(list: &[&Verification], none: &'static str, cx: &App) -> Vec<AnyElement> {
@@ -203,7 +209,25 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
             ),
             cx,
         ))
-        .child(h_flex().gap_1().flex_wrap().children(c.links.iter().map(|l| ui::pill(l.step.clone(), tone(&l.state), cx))))
+        .child(h_flex().gap_1().flex_wrap().items_center().children(c.links.iter().enumerate().map(|(i, l)| {
+            h_flex().gap_1().items_center().when(i > 0, |this| this.child(ui::caption("→", cx))).child(ui::pill(l.step.clone(), tone(&l.state), cx))
+        })))
+        .children(c.tasks.iter().map(|t| {
+            ui::kv(
+                format!("{} · {}", t.id, t.repo),
+                format!(
+                    "{} {} · {} · {} attempt(s) · {} gate(s), {} red · {}",
+                    t.agent,
+                    t.model,
+                    t.status,
+                    t.attempts,
+                    t.gates,
+                    t.red_gates,
+                    fmt::seconds(t.gate_seconds)
+                ),
+                cx,
+            )
+        }))
         .child(ui::muted(
             match chain.gap {
                 Some(l) => format!("Known through {} of {} links; {}: {}", chain.known, chain.total, l.step, l.detail),
@@ -211,6 +235,30 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
             },
             cx,
         ))
+}
+
+/// Plan → task → agent → worktree → commit → integration → CI → release → production, as far as the
+/// records of the changes traced join each step: counted, never judged. A step no record joins says why.
+fn process(r: &FlowReport, cx: &App) -> impl IntoElement {
+    let steps = delivery::steps(r);
+    let gaps: Vec<_> = steps.iter().filter(|s| s.known < s.traced).collect();
+    ui::card("flow-process", cx)
+        .child(h_flex().gap_1().flex_wrap().items_center().children(steps.iter().enumerate().map(|(i, s)| {
+            let tone = match s.known {
+                0 => Tone::Muted,
+                k if k == s.traced => Tone::Good,
+                _ => Tone::Warn,
+            };
+            h_flex().gap_1().items_center().when(i > 0, |this| this.child(ui::caption("→", cx))).child(ui::pill(
+                format!("{} {}/{}", s.step, s.known, s.traced),
+                tone,
+                cx,
+            ))
+        })))
+        .child(ui::caption(format!("Each step: in how many of the {} changes traced a record joins it.", r.changes.len()), cx))
+        .children(gaps.into_iter().map(|s| {
+            ui::kv(format!("{}: not joined in {}", s.step, s.traced - s.known), s.why_not.clone().unwrap_or_else(|| fmt::UNKNOWN.to_owned()), cx)
+        }))
 }
 
 fn scenario(s: &Scenario, cx: &App) -> impl IntoElement {

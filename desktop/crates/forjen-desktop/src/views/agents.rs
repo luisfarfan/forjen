@@ -11,13 +11,23 @@ use forjen_desktop_core::request::Machine;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use prism_ui::prelude::IconName;
 
 use crate::hub::Hub;
 use crate::ui::{self, Tone};
 
 pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
-        .child(ui::header("Agents", "Sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.", cx))
+        .child(ui::header(
+            "Agents",
+            match hub.org.org() {
+                Some(org) => {
+                    format!("{}'s sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.", org.as_str())
+                }
+                None => "Sessions, models, tokens and tool errors as the lab reads them; the runs each requester asked for.".to_owned(),
+            },
+            cx,
+        ))
         .child(match hub.lab.report.value() {
             Some(r) => lab(r, cx).into_any_element(),
             None => v_flex().gap_3().child(ui::source(&hub.lab.report, cx, |_| div().into_any_element())).into_any_element(),
@@ -28,6 +38,18 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
 
 fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
     let t = &r.totals;
+    // No session read is not zero sessions: the lab names what it did not see, below.
+    if t.sessions == 0 {
+        return v_flex()
+            .gap_4()
+            .child(ui::empty(
+                IconName::Bot,
+                "No agent session read for this scope",
+                "Sessions, models and tokens are unknown here, not zero. `forjen lab ingest` records them; then read again.",
+                cx,
+            ))
+            .children(ui::unknowns(&r.not_seen, cx));
+    }
     v_flex()
         .gap_4()
         .child(
@@ -45,12 +67,17 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
                     cx,
                 )),
         )
-        .child(usage_table("Models", &r.models, cx))
+        .child(usage_table("Models", &r.models, false, cx))
         .when(!r.not_seen.is_empty(), |this| this.children(ui::unknowns(&r.not_seen, cx)))
+        .child(ui::caption(
+            "A session's parent or children are not in the lab's report: no session is drawn under another. A run several sessions waited on is not charged to any one of them.",
+            cx,
+        ))
         .child(ui::muted(format!("Sources read: {}", r.sources.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ")), cx))
 }
 
-pub fn usage_table(title: &str, rows: &[Usage], cx: &App) -> impl IntoElement {
+/// `counts_uses`: the lab counts invocations for skills; for models they are not recorded, so none is said.
+pub fn usage_table(title: &str, rows: &[Usage], counts_uses: bool, cx: &App) -> impl IntoElement {
     ui::card(SharedString::from(format!("usage-{title}")), cx)
         .child(ui::card_title(title.to_owned(), cx))
         .when(rows.is_empty(), |this| this.child(ui::muted("None seen in the period.", cx)))
@@ -58,7 +85,10 @@ pub fn usage_table(title: &str, rows: &[Usage], cx: &App) -> impl IntoElement {
             let version = if u.version.is_empty() { String::new() } else { format!(" {}", u.version) };
             ui::kv(
                 format!("{}{version}", u.name),
-                format!("{} sessions · {} uses · {} tokens · {} in trouble", u.sessions, u.invocations, fmt::count(u.tokens.total()), u.troubled),
+                {
+                    let uses = if counts_uses { format!(" · {} uses", u.invocations) } else { String::new() };
+                    format!("{} sessions{uses} · {} tokens · {} in trouble", u.sessions, fmt::count(u.tokens.total()), u.troubled)
+                },
                 cx,
             )
         }))
@@ -94,11 +124,14 @@ fn requesters(hub: &Hub, cx: &App) -> AnyElement {
     let mut rows: Vec<_> = by.into_iter().collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.1.runs));
     ui::card("agents-2", cx)
-        .child(ui::muted(format!("Over the {} runs read. Tokens are not in the run history.", fmt::count(h.history.len() as u64)), cx))
+        .child(ui::muted(format!(
+            "Over the {} runs read. Tokens are not in the run history. Running time is summed over runs that may overlap: it is not elapsed time.",
+            fmt::count(h.history.len() as u64)
+        ), cx))
         .children(rows.iter().take(25).map(|(name, t)| {
             ui::kv(
                 format!("{name} ({})", if t.kind.is_empty() { fmt::UNKNOWN } else { &t.kind }),
-                format!("{} runs · {} failed · {} machine failures · {} running", t.runs, t.failed, t.machine, fmt::seconds(t.seconds)),
+                format!("{} runs · {} failed · {} machine failures · {} running, summed", t.runs, t.failed, t.machine, fmt::seconds(t.seconds)),
                 cx,
             )
         }))

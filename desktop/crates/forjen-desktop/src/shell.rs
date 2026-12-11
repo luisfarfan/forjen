@@ -232,6 +232,11 @@ impl Shell {
                 .child(ui::caption("None named: add one in Settings", cx))
                 .into_any_element()
         } else {
+            let hub = self.hub.clone();
+            // This machine, no organization: its own projects, on every screen.
+            let machine = Chip::new("org-this-machine", "This machine")
+                .selected(chosen.is_none())
+                .on_click(move |_, _, cx| hub.update(cx, crate::state::org::choose_machine));
             h_flex()
                 .flex_wrap()
                 .gap(px(cx.prism().tokens().spacing.xxs))
@@ -241,6 +246,7 @@ impl Shell {
                         .selected(chosen.as_deref() == Some(o.name.as_str()))
                         .on_click(move |_, _, cx| hub.update(cx, |hub, cx| crate::state::org::choose(hub, &name, cx)))
                 }))
+                .child(machine)
                 .into_any_element()
         };
         v_flex().gap(px(cx.prism().tokens().spacing.xxs)).child(ui::section("Organization", cx)).child(body)

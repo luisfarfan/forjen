@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use forjen_contract::harness::HarnessState;
+use forjen_desktop_core::certify;
 use forjen_desktop_core::exec::CancelToken;
 use forjen_desktop_core::gateway::{Organization, Shared};
 use forjen_desktop_core::org::{OrgDoc, OrgDocs, Ticket};
@@ -128,16 +130,77 @@ pub fn overview(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
 pub fn choose(hub: &mut Hub, name: &str, cx: &mut Context<Hub>) {
     let entry = hub.settings.organizations.iter().find(|o| o.name == name).cloned();
     if hub.org.select(entry) {
-        // What was read for the organization before (its certification, a fleet from its harness) is forgotten.
-        crate::state::certify::forget(hub);
-        crate::state::lab::follow_manifest(hub);
-        match hub.module {
-            crate::actions::Module::Certification => crate::state::certify::refresh(hub, false, cx),
-            crate::actions::Module::Overview => overview(hub, false, cx),
-            _ => refresh(hub, false, cx),
-        }
+        changed(hub, cx);
     }
     cx.notify();
+}
+
+/// Chooses this machine, no organization: every screen shows this machine's projects.
+pub fn choose_machine(hub: &mut Hub, cx: &mut Context<Hub>) {
+    if hub.org.choose_machine() {
+        changed(hub, cx);
+    }
+    cx.notify();
+}
+
+/// After the organization in view changed: what was read for the one before (its certification, a fleet
+/// from its harness, the repository open) is forgotten, and the screen open reads what it shows now.
+pub fn changed(hub: &mut Hub, cx: &mut Context<Hub>) {
+    crate::state::certify::forget(hub);
+    crate::state::lab::follow_manifest(hub);
+    hub.lab.forget_org_reads();
+    hub.selected_project = None;
+    hub.refresh_visible(cx);
+}
+
+/// One repository in view: its name, its folder on this machine, and, for an organization's, where its
+/// harness says it stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InView {
+    pub name: String,
+    pub path: PathBuf,
+    pub state: Option<HarnessState>,
+}
+
+/// The repositories in view: the chosen organization's harness repositories this machine has, or, with
+/// this machine chosen, its projects. `None` while the organization's harness status is not read (or
+/// could not be: `hub.org.docs.status` says why).
+pub fn in_view(hub: &Hub) -> Option<Vec<InView>> {
+    let Some(entry) = &hub.org.selected else {
+        let projects = hub.projects().into_iter().filter_map(|p| Some(InView { path: p.root()?.clone(), name: p.name, state: None }));
+        return Some(projects.collect());
+    };
+    let Some(root) = &entry.harness else { return Some(Vec::new()) };
+    let status = hub.org.docs.status.value()?;
+    let repos = status
+        .repos
+        .iter()
+        // A repository this machine does not have has no folder here: its absence is said in Harness.
+        .filter(|r| r.state != HarnessState::Absent)
+        .map(|r| {
+            let path = certify::under(root, r.new_path.as_deref().unwrap_or(&r.path));
+            // The folder's name reads; the identity (`git:…`) is the harness's to show.
+            let name = path.file_name().map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
+            InView { name, path, state: Some(r.state) }
+        });
+    Some(repos.collect())
+}
+
+/// What a screen of one repository at a time needs: the repositories in view and the run history; Code
+/// quality also says whether HEAD's tree is certified (the same read as Certification).
+pub fn refresh_repository_screen(hub: &mut Hub, module: crate::actions::Module, cx: &mut Context<Hub>) {
+    ensure_status(hub, cx);
+    if module == crate::actions::Module::Quality {
+        crate::state::certify::refresh(hub, false, cx);
+    }
+    hub.ensure_history(&forjen_desktop_core::request::Machine::Local, false, cx);
+}
+
+/// Reads the organization's harness status when a screen lists its repositories and it is not read.
+pub fn ensure_status(hub: &mut Hub, cx: &mut Context<Hub>) {
+    if hub.org.harness_root().is_some() && hub.org.docs.idle(OrgDoc::Status) {
+        read(hub, OrgDoc::Status, cx);
+    }
 }
 
 /// Asks the person for a folder; `then` gets it on the hub.

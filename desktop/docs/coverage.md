@@ -30,7 +30,8 @@ offer the data: see `engine-gaps.md`).
 | What an update would change | `harness plan` → `harness-report` | Foundation › Harness (asked: minutes) | run `forjen harness update` | Implemented |
 | A workspace's repositories, checkouts, inventory, tasks | `harness discover/checkouts/inventory [--tasks]` | Foundation › Harness (asked) | which worktree holds uncommitted work; which tools are unknown | Implemented |
 | Tools the harness requires | `tools check` → `tools-report` | Foundation › Harness | install or update a tool (named, never run) | Implemented |
-| Repositories, stack, commands, debt, adoption | `check`, `verify --static`, `trust`, `init --dry-run`, `init`, `rollback` | Foundation › Repositories | adopt in stages; roll back | Implemented |
+| Harness distribution: what each repository receives and why | `harness status` (state per repository) + the harness's fleet `fleet status` (packs, installed and locked) | Foundation › Harness (band of states; per repository its packs, "an update would …", a click opens it) | which repository to update or open | Implemented |
+| Repositories, stack, commands, debt, adoption | `check`, `verify --static`, `trust`, `init --dry-run`, `init`, `rollback` | Foundation › Repositories (the organization's harness repositories on this machine; this machine's projects with "This machine" chosen) | adopt in stages; roll back | Implemented |
 | Packs, versions, consumers, rollback, fleet | `pack list/history/rollback`, `fleet status`, `fleet apply [--dry-run]`, `pack lint` | Foundation › Packs & fleet (fleet from Settings, else the harness's `fleet.toml` read as the organization) | roll a pack back; apply a fleet named in Settings (a harness's fleet is updated by `forjen harness update`) | Implemented |
 | Skills and their use | `pack list`, `lab analyze`, `lab opportunities` | Foundation › Skills | draft a proposal | Implemented |
 | CI/CD as declared | `pipeline discover` → `pipeline-map` | Foundation › Pipelines | see what CI runs and in which order; nothing is run | Implemented |
@@ -42,9 +43,9 @@ offer the data: see `engine-gaps.md`).
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
 | Certification on the exact tree | `certified -C REPO` → `certification` (0: PASS, 1 `null`: not on record, 126: BLOCKED) | Assurance › Certification | verify where nothing is on record; fix what is blocked | Implemented |
-| Static verdict, debt, hotspots | `verify --static`, `check` | Assurance › Code quality | | Implemented |
+| Static verdict, debt, hotspots | `verify --static`, `check` | Assurance › Code quality (HEAD's certification beside the verdict: PASS, FAIL, BLOCKED, not on record) | | Implemented |
 | The full gate and mutation testing | `verify`, `mutate` (confirmed, recorded, through the queue) | Assurance › Code quality | run the gate; find tests that do not catch a mutant | Implemented |
-| Trend of verifications | `run-list` | Assurance › Code quality | | Implemented |
+| Trend of verifications | `run-list` | Assurance › Code quality (supervised runs only; observed runs counted apart) | | Implemented |
 | Backtest of the gate on past commits | `backtest` → `backtest-report` | none | | Not shown: a calibration tool for a person changing a policy (a rule change is its own change) |
 | Certification of another revision, or on another machine's ledger | `certified REV`, `certified --remote MACHINE` | none | | Partial: the screen asks HEAD on this machine's ledger; a tree verified only on a CI machine reads "not on record" here, and the screen says "on this machine" |
 
@@ -52,9 +53,9 @@ offer the data: see `engine-gaps.md`).
 
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
-| Where verification goes, plan to integration | `lab flow` → `flow-report` | Engineering Flow › Verification | which gate repeats proof; which change is traced | Implemented; gates without a planner's records are *unknown*, not 0, with `forjen lab ingest --source rein` |
+| Where verification goes, plan to integration | `lab flow` → `flow-report` (as the organization chosen) | Engineering Flow › Verification: the process plan → task → agent → worktree → commit → integration → CI → release → production, with how many changes each step is known in; per change its chain and its tasks (agent, model, attempts, red gates) | which gate repeats proof; where the trace stops and why | Implemented; gates without a planner's records are *unknown*, not 0, with `forjen lab ingest --source rein` |
 | Delivery (lead time, throughput, change failure) | `lab velocity` → `velocity-report` | Engineering Flow › Delivery | | Implemented; a measure without evidence is absent with its reason |
-| Agents, models, tokens, tools | `lab analyze` → `lab-report` | Engineering Flow › Agents | | Partial: no session → subagent tree (`engine-gaps.md`) |
+| Agents, models, tokens, tools | `lab analyze` → `lab-report` (as the organization chosen) | Engineering Flow › Agents | | Partial: no session → subagent tree (`engine-gaps.md`); no session read is said, not drawn as 0 |
 | Sessions, worktrees and the `rein ship` change owning them | `harness checkouts` | Foundation › Harness (asked) | | Implemented |
 
 ## Efficiency
@@ -63,7 +64,7 @@ offer the data: see `engine-gaps.md`).
 |---|---|---|---|---|
 | Runs, filters, detail, explanation, live log | `runs list --cursor`, `runs show/explain`, `runs logs --follow --after` | Efficiency › Runs | cancel, withdraw, suspend, continue, prioritise (confirmed, recorded; never on observed or another machine's runs) | Implemented |
 | Machines, capacity, queue, reservations, resources | `engine snapshot [--remote]`, `engine reservations`, `resource list` | Efficiency › Machines | pause or resume a queue | Implemented |
-| Where the time goes, by any grouping | `lab perf` → `perf-report`, `lab experiment` | Efficiency › Performance | | Implemented; machines named by their engine's name |
+| Where the time goes, by any grouping | `lab perf` → `perf-report`, `lab experiment` | Efficiency › Performance (14 days from the history read; a day it does not cover is drawn dashed, unknown) | | Implemented; machines are the report's digests (`engine-gaps.md` #9) |
 | Bottlenecks | `lab bottlenecks` → `bottleneck-report` | Efficiency › Bottlenecks | what to investigate | Implemented |
 
 ## Evolution
@@ -71,7 +72,7 @@ offer the data: see `engine-gaps.md`).
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
 | The improvement loop and `forjen-improve` | `forjen guide improve` (named, never run) | Evolution › Experiments | how an agent a person invokes takes a bottleneck through the loop | Implemented (guidance) |
-| Experiments, records, verdicts after adoption | `lab experiments DIR` → `perf-experiment-list` | Evolution › Experiments | adopt, reject, roll back | Implemented |
+| Experiments, records, verdicts after adoption | `lab experiments DIR` → `perf-experiment-list` | Evolution › Experiments (grouped running, proposed, adopted, rejected, rolled back; baseline, candidate and after side by side) | adopt, reject, roll back | Implemented |
 | Skill proposals: draft, evaluate, review, publish | `lab propose/proposals/evaluate/publish`; `lab review` at a terminal | Evolution › Skill proposals | evaluate and publish after a person's review | Implemented |
 | SkillLens, SkillOpt-Sleep | `lab extend NAME` | Evolution › Skill proposals (named) | | Partial: their reports are not a versioned contract |
 | The FORJEN binary's evolution | `self check` (network, cached an hour) → `self-check` | none | | Not shown: reaches the network; the constitution allows it only when a person asks |

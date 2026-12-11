@@ -106,6 +106,28 @@ pub fn project_name(projects: &[Project], path: &std::path::Path) -> String {
         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
+/// An organization's repositories (name, folder on this machine), each with what the history read says of
+/// it: its runs, failures and machines when a run names its folder, none when no run does (a repository
+/// the history does not name is not a project with nothing to report: its `last_activity` stays unknown).
+pub fn of_repositories(projects: &[Project], repos: &[(String, PathBuf)]) -> Vec<Project> {
+    repos
+        .iter()
+        .map(|(name, path)| match projects.iter().find(|p| p.worktrees.iter().any(|w| w == path)) {
+            Some(p) => Project { name: name.clone(), worktrees: vec![path.clone()], ..p.clone() },
+            None => Project {
+                name: name.clone(),
+                worktrees: vec![path.clone()],
+                runs: 0,
+                failed: 0,
+                machine_failures: 0,
+                last_activity: None,
+                added_by_hand: false,
+                machines: Vec::new(),
+            },
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +162,25 @@ mod tests {
         assert_eq!(projects[0].machines, ["local", "legion"]);
         assert_eq!(projects[0].worktrees, [PathBuf::from("/w/api")], "a remote's paths are not this machine's");
         assert!(projects[2].added_by_hand && projects[2].runs == 0);
+    }
+
+    #[test]
+    fn an_organization_s_repositories_carry_what_the_history_says_and_nothing_else() {
+        let seen = Project {
+            name: "api-wt".into(),
+            worktrees: vec!["/w/api".into(), "/w/api-wt".into()],
+            runs: 7,
+            failed: 2,
+            machine_failures: 0,
+            last_activity: Some(10.0),
+            added_by_hand: false,
+            machines: vec!["local".into()],
+        };
+        let other = Project { name: "rein".into(), worktrees: vec!["/w/rein".into()], ..seen.clone() };
+        let list = of_repositories(&[seen, other], &[("api".into(), "/w/api".into()), ("web".into(), "/w/web".into())]);
+        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["api", "web"], "only the organization's, never rein");
+        assert_eq!((list[0].runs, list[0].failed), (7, 2));
+        assert_eq!(list[0].worktrees, [PathBuf::from("/w/api")], "the organization's folder, not another worktree");
+        assert_eq!((list[1].runs, list[1].last_activity), (0, None), "a repository no run names has no activity to show");
     }
 }

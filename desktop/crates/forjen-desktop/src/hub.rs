@@ -295,6 +295,7 @@ impl Hub {
             days: self.settings.lab_days,
             manifest: crate::state::lab::fleet_scope(self),
             pack: self.lab.opportunity_pack(),
+            org: self.org.org(),
         };
         self.lab.refresh(doc, scope, &mut self.reader, cx);
         if doc == LabDoc::Fleet
@@ -378,6 +379,8 @@ impl Hub {
         let orgs = self.settings.organizations.clone();
         if self.org.reconcile(&orgs) {
             crate::state::certify::forget(self);
+            self.lab.forget_org_reads();
+            self.selected_project = None;
         }
         crate::state::lab::follow_manifest(self);
         self.connect(cx);
@@ -400,20 +403,25 @@ impl Hub {
     }
 
     /// What a screen needs the first time it is shown.
-    fn refresh_visible(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_visible(&mut self, cx: &mut Context<Self>) {
         match self.module {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
             Module::Overview => {
                 self.ensure_history(&Machine::Local, false, cx);
                 return crate::state::org::overview(self, false, cx);
             }
-            Module::Projects | Module::Quality => return self.ensure_history(&Machine::Local, false, cx),
+            Module::Projects | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),
             Module::Delivery | Module::Pipelines => {
-                self.ensure_history(&Machine::Local, false, cx);
+                crate::state::org::refresh_repository_screen(self, self.module, cx);
                 return refresh_repo_doc(self, false, cx);
             }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
-            Module::Organization | Module::Bottlenecks | Module::Experiments => return crate::state::org::refresh(self, false, cx),
+            Module::Organization | Module::Bottlenecks | Module::Experiments => {
+                if self.module == Module::Organization {
+                    crate::state::lab::ensure_harness_fleet(self, cx);
+                }
+                return crate::state::org::refresh(self, false, cx);
+            }
             Module::Certification => return crate::state::certify::refresh(self, false, cx),
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
             Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),

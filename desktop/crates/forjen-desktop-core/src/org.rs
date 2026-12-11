@@ -106,12 +106,15 @@ pub struct OrgState {
     /// The workspace discovered last, chosen by the person.
     pub workspace: Option<PathBuf>,
     generation: u64,
+    /// The person chose this machine (no organization): kept when the settings change.
+    this_machine: bool,
 }
 
 impl OrgState {
     /// Chooses `entry`. Another organization, or the same one with another harness root or experiments
     /// folder, forgets everything read; true when it did.
     pub fn select(&mut self, entry: Option<OrgEntry>) -> bool {
+        self.this_machine = false;
         if self.selected == entry {
             return false;
         }
@@ -132,9 +135,20 @@ impl OrgState {
         true
     }
 
+    /// Chooses this machine, no organization: what was read for one is forgotten, and the choice stays
+    /// when the settings change. True when it changed what is shown.
+    pub fn choose_machine(&mut self) -> bool {
+        let changed = self.select(None);
+        self.this_machine = true;
+        changed
+    }
+
     /// After the settings changed: the organization chosen stays if it is still listed (as it is listed
     /// now), else the first one is chosen.
     pub fn reconcile(&mut self, list: &[OrgEntry]) -> bool {
+        if self.this_machine {
+            return false;
+        }
         let kept = self.selected.as_ref().and_then(|s| list.iter().find(|o| o.name == s.name));
         let next = kept.or_else(|| list.iter().find(|o| o.org().is_some())).cloned();
         self.select(next)
@@ -336,6 +350,18 @@ mod tests {
         assert!(!state.accepts(&before));
         assert!(state.reconcile(&[]));
         assert!(state.org().is_none() && state.ticket().is_none(), "none listed: none chosen, nothing read");
+    }
+
+    #[test]
+    fn this_machine_chosen_stays_chosen_when_the_settings_change() {
+        let mut state = OrgState::default();
+        state.reconcile(&[entry("acme", Some("/a"))]);
+        let acme = state.ticket().unwrap();
+        assert!(state.choose_machine(), "the organization's reads are forgotten");
+        assert!(state.org().is_none() && !state.accepts(&acme));
+        assert!(!state.reconcile(&[entry("acme", Some("/a"))]), "saving the settings does not choose an organization back");
+        assert!(state.select(Some(entry("acme", Some("/a")))));
+        assert!(state.reconcile(&[entry("beta", None)]), "an organization chosen again follows the settings as before");
     }
 
     #[test]
