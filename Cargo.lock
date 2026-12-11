@@ -307,7 +307,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forjen-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-contract"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "schemars",
  "serde",
@@ -337,7 +337,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-engine"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "flate2",
  "forjen-contract",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-lab"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "forjen-contract",
  "regex",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "forjen-static"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "forjen-contract",
  "globset",
