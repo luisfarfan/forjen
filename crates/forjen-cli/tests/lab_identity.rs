@@ -234,7 +234,7 @@ fn without_a_record_git_places_a_gone_worktree_only_on_one_repository_of_the_fle
         "1 branch created outside the session's time",
         "1 branch in several repositories",
         "1 branch not in any repository of the fleet",
-        "1 no branch recorded",
+        "1 no branch of its own recorded",
     ] {
         assert!(ran.out.contains(said), "{said}: {}", ran.out);
     }
@@ -259,7 +259,77 @@ fn what_was_left_out_is_let_go_with_the_window() {
     w.transcript("SH", &api.join("gone"), "HEAD");
     w.ingest(&w.path("work"), "a", &[]);
     let unplaced = w.home().join("orgs/a/lab/unplaced.json");
-    assert!(fs::read_to_string(&unplaced).unwrap().contains("no branch recorded"));
+    assert!(fs::read_to_string(&unplaced).unwrap().contains("no branch of its own recorded"));
     w.ingest(&w.path("work"), "a", &["--keep-days", "0"]);
     assert_eq!(fs::read_to_string(&unplaced).unwrap().trim(), "{}");
+}
+
+#[test]
+fn a_branch_of_the_same_name_here_never_takes_a_session_another_lab_recorded() {
+    let w = World::new();
+    let theirs = w.repo("work/theirs", Some("b"));
+    let api = w.repo("work/api", Some("a"));
+    w.harness("a", &["api"]);
+    // b's session, recorded in b's lab, on a branch that a's api also has, created an hour before.
+    let tree = w.worktree(&theirs, "trees/b", "luis/fix-ci", STARTED);
+    w.snapshot(&tree, "b", "SB");
+    w.transcript("SB", &tree, "luis/fix-ci");
+    remove_worktree(&theirs, &tree);
+    let mine = w.worktree(&api, "trees/a", "luis/fix-ci", "2026-12-01T09:30:00Z");
+    remove_worktree(&api, &mine);
+    let ran = w.ingest(&w.path("work"), "a", &[]);
+    assert!(w.kept("a").is_empty(), "{}", ran.out);
+}
+
+#[test]
+fn git_places_nothing_on_a_long_lived_branch_a_cloned_one_or_one_not_written_in_the_session() {
+    let w = World::new();
+    let api = w.repo("work/api", Some("a"));
+    let web = w.repo("work/web", Some("a"));
+    w.harness("a", &["api", "web"]);
+    // `main` is in every clone.
+    w.transcript("SM", &w.path("trees/main"), "main");
+    // An old branch in web and a recent one in api: two repositories have it, so neither is chosen.
+    for (repo, date) in [(&web, "2026-10-01T00:00:00Z"), (&api, "2026-12-01T09:30:00Z")] {
+        let name = repo.file_name().unwrap().to_string_lossy().to_string();
+        let tree = w.worktree(repo, &format!("trees/old-{name}"), "t/both", date);
+        remove_worktree(repo, &tree);
+    }
+    w.transcript("SB", &w.path("trees/old-api"), "t/both");
+    // Created two days before and not written while the session ran.
+    let tree = w.worktree(&api, "trees/idle", "t/idle", "2026-11-29T10:00:00Z");
+    remove_worktree(&api, &tree);
+    w.transcript("SI", &tree, "t/idle");
+    let ran = w.ingest(&w.path("work"), "a", &[]);
+    assert!(w.kept("a").is_empty(), "{}", ran.out);
+    for said in ["1 no branch of its own recorded", "1 branch in several repositories", "1 branch not written while the session ran"] {
+        assert!(ran.out.contains(said), "{said}: {}", ran.out);
+    }
+}
+
+#[test]
+fn a_record_names_the_organization_of_the_repository_not_the_one_exported() {
+    let w = World::new();
+    let free = w.repo("work/free", None);
+    fs::create_dir_all(w.home().join("orgs/a/lab")).unwrap();
+    let payload = format!("{{\"session_id\": \"SF\", \"cwd\": \"{}\"}}", free.display());
+    let ran = w.run(&free, Some("a"), &["lab", "snapshot", "--agent", "claude"], Some(&payload));
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    w.transcript("SF", &free, "main");
+    let ran = w.ingest(&free, "a", &[]);
+    assert!(w.kept("a").is_empty(), "a repository whose profile names no organization is not a's: {}", ran.out);
+}
+
+#[test]
+fn sessions_left_out_for_want_of_a_fleet_are_asked_again_once_there_is_one() {
+    let w = World::new();
+    let api = w.repo("work/api", Some("a"));
+    let tree = w.worktree(&api, "trees/one", "t/one", "2026-12-01T09:30:00Z");
+    w.transcript("S1", &tree, "t/one");
+    remove_worktree(&api, &tree);
+    let ran = w.ingest(w.dir.path(), "a", &[]);
+    assert!(ran.out.contains("no fleet to look in"), "{}", ran.out);
+    w.harness("a", &["api"]);
+    let ran = w.ingest(&w.path("work"), "a", &[]);
+    assert_eq!(w.kept("a").len(), 1, "{}", ran.out);
 }

@@ -40,6 +40,8 @@ pub struct Where<'a> {
     pub branch: &'a str,
     /// Unix seconds of its first record.
     pub started: f64,
+    /// Unix seconds of its last record.
+    pub ended: f64,
 }
 
 /// Where a session belongs, as the lab worked it out.
@@ -230,7 +232,8 @@ impl Builder {
             return None;
         }
         self.session.id = format!("{}:{id}", self.session.source);
-        let seen = Where { session: &self.session.id, cwd: &self.cwd, branch: &self.branch, started: self.session.started };
+        let seen =
+            Where { session: &self.session.id, cwd: &self.cwd, branch: &self.branch, started: self.session.started, ended: self.session.ended };
         if let Some(placed) = (ctx.place)(&seen) {
             self.session.repo = placed.repo;
             self.session.identity = placed.identity;

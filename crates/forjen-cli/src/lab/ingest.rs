@@ -155,47 +155,78 @@ fn fleet_members() -> Vec<Member> {
         .collect()
 }
 
-/// When a branch was created in a repository, by the first line of its reflog. None when git keeps no
-/// reflog of it there (never created, deleted, or a name that is not a plain branch).
-fn branch_created(git_dir: &Path, branch: &str) -> Option<f64> {
+/// What git's reflog says of a branch in a repository: when each entry was written, the first being its
+/// creation, and whether it was created by cloning. None when git keeps no reflog of it there (never created,
+/// deleted, or a name that is not a plain branch).
+struct Reflog {
+    times: Vec<f64>,
+    cloned: bool,
+}
+
+fn reflog(git_dir: &Path, branch: &str) -> Option<Reflog> {
     let plain = !branch.is_empty() && branch.split('/').all(|part| !part.is_empty() && part != "." && part != "..") && !branch.contains('\\');
     if !plain {
         return None;
     }
     let text = forjen_static::safe::read_text(&git_dir.join("logs/refs/heads"), branch, forjen_static::safe::MAX_FILE_BYTES)?;
     // `<old> <new> <name> <email> <seconds> <zone>\t<message>`
-    let head = text.lines().next()?.split('\t').next()?;
-    let mut fields = head.rsplitn(3, ' ');
-    let _zone = fields.next()?;
-    fields.next()?.parse().ok()
+    let entry = |line: &str| -> Option<(f64, bool)> {
+        let (head, message) = line.split_once('\t').unwrap_or((line, ""));
+        let mut fields = head.rsplitn(3, ' ');
+        let _zone = fields.next()?;
+        Some((fields.next()?.parse().ok()?, message.starts_with("clone:")))
+    };
+    let entries: Vec<(f64, bool)> = text.lines().filter_map(entry).collect();
+    let cloned = entries.first()?.1;
+    Some(Reflog { times: entries.into_iter().map(|(at, _)| at).collect(), cloned })
 }
 
-/// Where a session whose directory is gone belonged, by git: its branch created in exactly one member, from
-/// `BRANCH_BEFORE` before the session started to `BRANCH_AFTER` after.
-fn by_reflog<'a>(members: &'a [Member], branch: &str, started: f64) -> Result<&'a Member, &'static str> {
-    if branch.is_empty() || branch == "HEAD" {
-        return Err("no branch recorded");
+/// Branches every clone has: their name says nothing of which repository a session worked in.
+const LONG_LIVED: [&str; 5] = ["HEAD", "main", "master", "develop", "trunk"];
+/// How long before a session's first record git may have last written its branch and still count as
+/// working on it then (a worktree is made just before its session starts).
+const ACTIVE_BEFORE: f64 = 3_600.0;
+
+/// Where a session whose directory is gone belonged, by git, in exactly one member:
+/// - its branch is not a long-lived one, and no other member has it at all;
+/// - it was created there, not by cloning, from `BRANCH_BEFORE` before the session started to
+///   `BRANCH_AFTER` after;
+/// - git wrote it while the session ran (from `ACTIVE_BEFORE` before it started to `BRANCH_AFTER` after it
+///   ended).
+fn by_reflog<'a>(members: &'a [Member], branch: &str, started: f64, ended: f64) -> Result<&'a Member, &'static str> {
+    if branch.is_empty() || LONG_LIVED.contains(&branch) {
+        return Err("no branch of its own recorded");
     }
     if members.is_empty() {
-        return Err("no fleet to look in");
+        return Err(NO_FLEET);
     }
-    let created: Vec<(&Member, f64)> = members.iter().filter_map(|m| Some((m, branch_created(&m.git_dir, branch)?))).collect();
-    if created.is_empty() {
-        return Err("branch not in any repository of the fleet");
+    let found: Vec<(&Member, Reflog)> = members.iter().filter_map(|m| Some((m, reflog(&m.git_dir, branch)?))).collect();
+    let (member, log) = match found.as_slice() {
+        [] => return Err("branch not in any repository of the fleet"),
+        [one] => one,
+        _ => return Err("branch in several repositories"),
+    };
+    let created = log.times.first().copied().unwrap_or(f64::MIN);
+    if log.cloned || !(started - BRANCH_BEFORE..=started + BRANCH_AFTER).contains(&created) {
+        return Err("branch created outside the session's time");
     }
-    let near: Vec<&Member> =
-        created.iter().filter(|(_, at)| (started - BRANCH_BEFORE..=started + BRANCH_AFTER).contains(at)).map(|(m, _)| *m).collect();
-    match near.as_slice() {
-        [one] => Ok(one),
-        [] => Err("branch created outside the session's time"),
-        _ => Err("branch in several repositories"),
+    if !log.times.iter().any(|at| (started - ACTIVE_BEFORE..=ended + BRANCH_AFTER).contains(at)) {
+        return Err("branch not written while the session ran");
     }
+    Ok(member)
 }
+
+/// Said when no fleet was found: not about the session, so it is asked again once there is one.
+const NO_FLEET: &str = "no fleet to look in";
 
 /// With an organization active, a session of another organization's repository, or one that recorded no
 /// repository at all, is not this organization's. With none active, a session of a repository whose profile
-/// names an organization belongs to that one's lab. A session whose directory is gone is placed by what
-/// was recorded as it started, else by git, else it is unknown: never by the name of a path.
+/// names an organization belongs to that one's lab. A session is placed by the organization its
+/// repository's profile named as it started, when that was recorded; else, while its directory exists, by
+/// that directory's repository. Once the directory is gone, with an organization active: a session another
+/// lab recorded is that one's, and the rest are placed by git or left unknown, never by a path or a name
+/// alone. With none active, a gone directory is placed by the repository that contains its path, as before
+/// sessions were recorded.
 struct Placer {
     members: std::cell::OnceCell<Vec<Member>>,
     verdicts: RefCell<BTreeMap<String, Belongs>>,
@@ -222,8 +253,12 @@ impl Placer {
             self.verdicts.borrow_mut().insert(seen.session.to_string(), belongs);
             return Some(collect::Placed { repo: place.repo, identity: place.identity, placement: None });
         }
+        if super::available::recorded_elsewhere(seen.session) {
+            self.verdicts.borrow_mut().insert(seen.session.to_string(), Belongs::No);
+            return None;
+        }
         let members = self.members.get_or_init(fleet_members);
-        match by_reflog(members, seen.branch, seen.started) {
+        match by_reflog(members, seen.branch, seen.started, seen.ended) {
             Ok(member) => {
                 self.verdicts.borrow_mut().insert(seen.session.to_string(), Belongs::Yes);
                 let placement = Some(forjen_contract::lab::Placement::Reflog);
@@ -259,6 +294,7 @@ fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTr
         looked.borrow_mut().entry(key).or_insert_with(|| super::available::skills(cwd, source, &homes)).clone()
     };
     let placer = Placer { members: std::cell::OnceCell::new(), verdicts: RefCell::default() };
+    let fleet_now = || !placer.members.get_or_init(fleet_members).is_empty();
     let place = |seen: &collect::Where| placer.place(seen);
     let ctx = Context { repo_of: &repo_of, max_steps: 4000, available: &available, place: &place };
     let machine = forjen_lab::perf::machine(&forjen_engine::sys::hostname());
@@ -268,7 +304,8 @@ fn read_all(args: &Args, seen: &mut Seen, unplaced: &mut Unplaced, all: &mut BTr
         let key = collect::digest(&found.path.to_string_lossy());
         let unchanged = |len: u64, modified: u64| len == found.len && modified == found.modified;
         let known = seen.get(&key).is_some_and(|(l, m)| unchanged(*l, *m));
-        let left_before = unplaced.get(&key).filter(|(l, m, _)| unchanged(*l, *m)).map(|(.., why)| why.clone());
+        let left_before =
+            unplaced.get(&key).filter(|(l, m, why)| unchanged(*l, *m) && !(why == NO_FLEET && fleet_now())).map(|(.., why)| why.clone());
         if !args.recover && (known || left_before.is_some()) {
             tally.unchanged += 1;
             if let Some(why) = left_before {

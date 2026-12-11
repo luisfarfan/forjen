@@ -82,13 +82,28 @@ pub fn recorded_place(session: &str) -> Option<Place> {
     (inventory.session == session).then_some(inventory.place?)
 }
 
-/// The organization and repository of a working directory as they are now.
+/// Whether another organization's lab on this machine (or the lab of no organization) recorded the session
+/// as it started: then it is that one's, whatever a branch of the same name says here.
+pub fn recorded_elsewhere(session: &str) -> bool {
+    let file = format!("{}.json", collect::digest(session));
+    let mine = inventory_dir();
+    let machine = crate::context::machine_home();
+    let orgs = std::fs::read_dir(machine.join("orgs")).into_iter().flatten().flatten().map(|e| e.path().join("lab").join("inventory"));
+    std::iter::once(machine.join("lab").join("inventory"))
+        .chain(orgs)
+        .filter(|dir| *dir != mine)
+        .any(|dir| super::read_json::<Inventory>(&dir.join(&file)).is_ok_and(|inventory| inventory.session == session))
+}
+
+/// The organization a working directory's repository names in its profile (none: empty), and the
+/// repository, as they are now.
 pub fn place_of(cwd: &str) -> Place {
     let identity = match top(Path::new(cwd)).map(crate::organization::identity::of) {
         Some(crate::organization::identity::Identity::Known(id)) => id,
         _ => String::new(),
     };
-    Place { org: crate::context::organization().unwrap_or_default().to_string(), repo: super::ingest::repository(cwd), identity }
+    let org = crate::context::Ctx::locate(Path::new(cwd)).ok().and_then(|ctx| crate::context::profile_org(&ctx)).unwrap_or_default();
+    Place { org, repo: super::ingest::repository(cwd), identity }
 }
 
 /// The agent's own name for the session, as a hook is given it.

@@ -82,8 +82,14 @@ fn budget_check(p: &Proposal, manifest: &forjen_contract::pack::PackManifest, bu
         return check;
     }
     let items = crate::pack::items::files_of(&p.pack, manifest, after);
+    let whole: u64 = crate::lab::skills_of(&p.pack, after).iter().map(|s| s.description.chars().count() as u64).sum();
     let (mut counts, mut errors) = (Vec::new(), Vec::new());
     for (name, id, tags) in &receivers {
+        // A repository whose tags cannot be read here may get every skill: it is counted for all of them.
+        let Some(tags) = tags else {
+            counts.push((whole, format!("{name} (not readable here: every description counted)")));
+            continue;
+        };
         let mut findings = Vec::new();
         let receiver = forjen_contract::pack::Receiver { repo: name, id, tags, agent: "claude" };
         let (_, used, _) = crate::pack::lint::selection(manifest, &items, &receiver, &mut findings);
@@ -108,10 +114,6 @@ fn budget_check(p: &Proposal, manifest: &forjen_contract::pack::PackManifest, bu
     check
 }
 
-/// The repositories of the harness's fleet that receive `pack`: name, identity and tags, in the order the
-/// fleet lists them. The harness root is the nearest directory above the pack's source (or, for an
-/// installed pack, above the working directory) with a `harness.toml`. A repository the fleet gives no tags is read for its profile's; one that cannot be read
-/// has none. Empty when there is no harness, no fleet, or no repository receives the pack.
 /// What the budget was counted for, named by a digest: judged from where another fleet (or none) is found,
 /// the same proposal would be judged otherwise, and that is said rather than taken for an edit.
 fn fleet_digest(p: &Proposal) -> String {
@@ -119,28 +121,45 @@ fn fleet_digest(p: &Proposal) -> String {
     if receivers.is_empty() {
         return String::new();
     }
-    let listed: BTreeMap<String, String> = receivers.into_iter().map(|(name, id, tags)| (name, format!("{id} {}", tags.join(",")))).collect();
+    let listed: BTreeMap<String, String> = receivers
+        .into_iter()
+        .map(|(name, id, tags)| (name, tags.map_or_else(|| format!("{id} ?"), |tags| format!("{id} {}", tags.join(",")))))
+        .collect();
     proposal::digest(&listed, &[])
 }
 
-fn fleet_receivers(pack: &str, source: &str) -> Vec<(String, String, Vec<String>)> {
+/// The repositories of the harness's fleet that receive `pack`: name, identity and tags, in the order the
+/// fleet lists them. The harness root is the nearest directory above the pack's source (or, for an
+/// installed pack, above the working directory) with a `harness.toml`. Identity and tags are what
+/// installing reads: the repository's root commit and its profile's tags, else the fleet's. Tags are None
+/// when they cannot be known: the repository is not on this machine and the fleet gives none. Empty when
+/// there is no harness, no fleet, or no repository receives the pack.
+type FleetReceiver = (String, String, Option<Vec<String>>);
+
+fn fleet_receivers(pack: &str, source: &str) -> Vec<FleetReceiver> {
     // A pack installed on this machine has no source directory: the harness is the organization's, found
     // from where the command runs.
     let from_source = Path::new(source).ancestors().find(|dir| !source.is_empty() && crate::context::harness_manifest(dir).ok().flatten().is_some());
     let Some(root) = from_source.map(Path::to_path_buf).or_else(crate::lab::harness_root) else { return Vec::new() };
     let Ok((fleet, base)) = crate::fleet::manifest(&root.join("fleet.toml")) else { return Vec::new() };
+    let source_dir = Path::new(source).file_name().and_then(|n| n.to_str()).filter(|_| !source.is_empty());
     fleet
         .repos
         .iter()
-        .filter(|r| r.packs.as_ref().is_none_or(|packs| packs.iter().any(|n| n == pack)))
+        .filter(|r| r.packs.as_ref().is_none_or(|packs| packs.iter().any(|n| n == pack || Some(n.as_str()) == source_dir)))
         .map(|r| {
             let dir = base.join(&r.path);
             let ctx = context::Ctx::locate(&dir).ok();
             let name = ctx.as_ref().map(context::Ctx::repo_name).filter(|n| !n.is_empty()).unwrap_or_else(|| {
                 dir.canonicalize().unwrap_or(dir.clone()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
             });
-            let tags = r.tags.clone().unwrap_or_else(|| ctx.and_then(|c| c.profile().ok().flatten()).map(|p| p.harness.tags).unwrap_or_default());
-            (name, r.id.clone().unwrap_or_default(), tags)
+            let id = match ctx.as_ref().map(|c| crate::organization::identity::of(&c.root)) {
+                Some(crate::organization::identity::Identity::Known(id)) => id,
+                _ => r.id.clone().unwrap_or_default(),
+            };
+            let profile = ctx.and_then(|c| c.profile().ok().flatten()).map(|p| p.harness.tags);
+            let here = dir.is_dir();
+            (name, id, profile.or_else(|| r.tags.clone()).or_else(|| here.then(Vec::new)))
         })
         .collect()
 }
@@ -364,6 +383,16 @@ mod tests {
         let check = budget_check(&p, &manifest, 250, &pack);
         assert_eq!(check.verdict, EvalVerdict::Fail, "the upper bound is never relaxed: {check:?}");
         assert!(check.detail.contains("300 of 250") && check.detail.contains("no fleet found"), "{check:?}");
+    }
+
+    #[test]
+    fn a_receiver_not_on_this_machine_is_counted_for_every_skill() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, manifest, pack) = organization(dir.path(), true);
+        std::fs::remove_dir(dir.path().join("web")).unwrap();
+        let check = budget_check(&p, &manifest, 250, &pack);
+        assert_eq!(check.verdict, EvalVerdict::Fail, "what web may get is not known here: {check:?}");
+        assert!(check.detail.contains("web (not readable here: every description counted) would carry 300"), "{check:?}");
     }
 
     #[test]
