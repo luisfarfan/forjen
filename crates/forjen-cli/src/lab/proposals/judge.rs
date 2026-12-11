@@ -112,10 +112,22 @@ fn budget_check(p: &Proposal, manifest: &forjen_contract::pack::PackManifest, bu
 /// fleet lists them. The harness root is the nearest directory above the pack's source (or, for an
 /// installed pack, above the working directory) with a `harness.toml`. A repository the fleet gives no tags is read for its profile's; one that cannot be read
 /// has none. Empty when there is no harness, no fleet, or no repository receives the pack.
+/// What the budget was counted for, named by a digest: judged from where another fleet (or none) is found,
+/// the same proposal would be judged otherwise, and that is said rather than taken for an edit.
+fn fleet_digest(p: &Proposal) -> String {
+    let receivers = fleet_receivers(&p.pack, &p.source);
+    if receivers.is_empty() {
+        return String::new();
+    }
+    let listed: BTreeMap<String, String> = receivers.into_iter().map(|(name, id, tags)| (name, format!("{id} {}", tags.join(",")))).collect();
+    proposal::digest(&listed, &[])
+}
+
 fn fleet_receivers(pack: &str, source: &str) -> Vec<(String, String, Vec<String>)> {
-    // A pack installed on this machine has no source directory: the harness is the one this command runs in.
-    let start = if source.is_empty() { std::env::current_dir().unwrap_or_default() } else { Path::new(source).to_path_buf() };
-    let Some(root) = start.ancestors().find(|dir| dir.join("harness.toml").is_file()) else { return Vec::new() };
+    // A pack installed on this machine has no source directory: the harness is the organization's, found
+    // from where the command runs.
+    let from_source = Path::new(source).ancestors().find(|dir| !source.is_empty() && crate::context::harness_manifest(dir).ok().flatten().is_some());
+    let Some(root) = from_source.map(Path::to_path_buf).or_else(crate::lab::harness_root) else { return Vec::new() };
     let Ok((fleet, base)) = crate::fleet::manifest(&root.join("fleet.toml")) else { return Vec::new() };
     fleet
         .repos
@@ -186,6 +198,7 @@ fn judge(p: &Proposal, answers_dir: Option<&Path>) -> Result<Evaluation, String>
         at: context::now(),
         pack: pack_digest(&pack),
         evidence,
+        fleet: fleet_digest(p),
         checks: outcome.checks,
         comparison: outcome.comparison,
         level: outcome.level,
@@ -250,6 +263,9 @@ pub(super) fn current(p: &Proposal) -> Result<(Evaluation, String), String> {
     }
     if evidence(&p.id, None)?.1 != evaluation.evidence {
         return stale("the answers it judged");
+    }
+    if fleet_digest(p) != evaluation.fleet {
+        return stale("the fleet that receives the pack (or it is not found from here: run it from the organization's harness root)");
     }
     if evaluation.evaluator != format!("forjen {VERSION}") {
         return stale("FORJEN");

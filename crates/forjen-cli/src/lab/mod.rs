@@ -401,6 +401,17 @@ pub(crate) fn dir() -> PathBuf {
     context::home().join("lab")
 }
 
+/// The organization's harness root: the nearest directory above the current one whose `harness.toml` names
+/// the active organization (any organization when none is active). Where its fleet is, and so which
+/// repositories are the organization's: run the lab from there. None when there is no such directory.
+pub(crate) fn harness_root() -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let active = context::organization();
+    cwd.ancestors()
+        .find(|dir| context::harness_manifest(dir).ok().flatten().is_some_and(|m| active.is_none_or(|org| m.org == org)))
+        .map(Path::to_path_buf)
+}
+
 /// Every session kept, by id.
 pub(crate) fn sessions() -> BTreeMap<String, Session> {
     let text = std::fs::read_to_string(dir().join("sessions.jsonl")).unwrap_or_default();

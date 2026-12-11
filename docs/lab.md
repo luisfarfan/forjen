@@ -55,6 +55,22 @@ passed the filter, or kept by an earlier run), and a use that would start a sess
 out and counted (`N use(s) of skills from the log left out: not this organization's`). With none active,
 every use is folded as before.
 
+**Where a session belongs once its directory is gone.** A working tree is often removed (a worktree
+deleted when its task ends) before its transcript is read. The record `forjen lab snapshot` takes as a
+session starts holds, besides what it had, its `place`: the organization, the repository's name and its
+identity (`git:<root commit>`). A session with such a record is placed by it, wherever its directory went
+(`placement: recorded`); a record of another organization's lab never enters this one. Without a record,
+a session whose directory is gone is placed only on git's word: its branch was created, by the reflog,
+in exactly one repository of the fleet of the organization's harness root (the nearest directory above
+the current one whose `harness.toml` names it; its repositories' profiles must name it too), no more than
+14 days before the session started (`placement: reflog`). No branch, a branch in several repositories, a
+branch no repository of the fleet created (deleted, or of another organization), one created outside that
+time, or no harness root found: the session is left out and counted by reason. A path or a name alone
+never places a session. What is left out is not taken for processed: it is read again when its transcript
+changes, and `lab ingest --recover` reads every transcript in the window again, those an earlier version
+took for processed included, without keeping a session twice. Neither the directory nor the branch is
+kept, only their digests.
+
 **One redaction.** Everything the lab keeps or shows from outside passes through the same redaction, the
 engine's: sessions from any source on their way to the disk (transcripts, the skill log, another
 machine's import), the answers kept as an evaluation's evidence, what an extension printed, and every

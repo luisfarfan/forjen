@@ -118,7 +118,11 @@ impl World {
             child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
         }
         let out = child.wait_with_output().unwrap();
-        Ran { code: out.status.code().unwrap_or(-1), out: String::from_utf8_lossy(&out.stdout).into(), err: String::from_utf8_lossy(&out.stderr).into() }
+        Ran {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into(),
+            err: String::from_utf8_lossy(&out.stderr).into(),
+        }
     }
 
     /// What a session-start hook does: `forjen lab snapshot` with the hook's JSON, in the session's directory.
@@ -226,8 +230,12 @@ fn without_a_record_git_places_a_gone_worktree_only_on_one_repository_of_the_fle
     assert_eq!(kept.len(), 1, "{}", ran.out);
     assert_eq!(kept[0]["id"], "claude-code:SR");
     assert_eq!((kept[0]["repo"].as_str(), kept[0]["placement"].as_str()), (Some("api"), Some("reflog")));
-    for said in ["1 branch created outside the session's time", "1 branch in several repositories", "1 branch not in any repository of the fleet", "1 no branch recorded"]
-    {
+    for said in [
+        "1 branch created outside the session's time",
+        "1 branch in several repositories",
+        "1 branch not in any repository of the fleet",
+        "1 no branch recorded",
+    ] {
         assert!(ran.out.contains(said), "{said}: {}", ran.out);
     }
     // Left out is not processed: an unchanged run still counts them, and `--recover` reads all again

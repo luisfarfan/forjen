@@ -134,12 +134,8 @@ const BRANCH_AFTER: f64 = 300.0;
 /// organization, a harness root above the current directory naming it, or a fleet.
 fn fleet_members() -> Vec<Member> {
     let Some(org) = crate::context::organization() else { return Vec::new() };
-    let Ok(cwd) = std::env::current_dir() else { return Vec::new() };
-    let Some(root) = cwd.ancestors().find(|dir| crate::context::harness_manifest(dir).ok().flatten().is_some_and(|m| m.org == org)) else {
-        return Vec::new();
-    };
-    let Some(text) = forjen_static::safe::read_text(root, "fleet.toml", forjen_static::safe::MAX_FILE_BYTES) else { return Vec::new() };
-    let Ok(fleet) = forjen_contract::fleet::Fleet::from_toml(&text) else { return Vec::new() };
+    let Some(root) = super::harness_root() else { return Vec::new() };
+    let Ok((fleet, root)) = crate::fleet::manifest(&root.join("fleet.toml")) else { return Vec::new() };
     fleet
         .repos
         .iter()
@@ -187,7 +183,8 @@ fn by_reflog<'a>(members: &'a [Member], branch: &str, started: f64) -> Result<&'
     if created.is_empty() {
         return Err("branch not in any repository of the fleet");
     }
-    let near: Vec<&Member> = created.iter().filter(|(_, at)| (started - BRANCH_BEFORE..=started + BRANCH_AFTER).contains(at)).map(|(m, _)| *m).collect();
+    let near: Vec<&Member> =
+        created.iter().filter(|(_, at)| (started - BRANCH_BEFORE..=started + BRANCH_AFTER).contains(at)).map(|(m, _)| *m).collect();
     match near.as_slice() {
         [one] => Ok(one),
         [] => Err("branch created outside the session's time"),
@@ -410,10 +407,7 @@ pub fn run(args: &Args) -> Result<i32, String> {
         );
     }
     if tally.recorded + tally.reflog > 0 {
-        println!(
-            "{} session(s) placed by what was recorded as they started, {} by git once their directory was gone.",
-            tally.recorded, tally.reflog
-        );
+        println!("{} session(s) placed by what was recorded as they started, {} by git once their directory was gone.", tally.recorded, tally.reflog);
     }
     if !tally.unknown.is_empty() {
         let reasons: Vec<String> = tally.unknown.iter().map(|(why, n)| format!("{n} {why}")).collect();

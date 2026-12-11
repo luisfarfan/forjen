@@ -528,6 +528,10 @@ pub struct Evaluation {
     /// Digest of the answers to replayed cases it judged (kept beside the proposal); empty without any.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub evidence: String,
+    /// Digest of the repositories of the fleet that receive the pack (name, identity, tags), which the budget
+    /// is counted for; empty when no fleet was found.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fleet: String,
     pub checks: Vec<EvalCheck>,
     /// The paired comparison of baseline and candidate over the replayed cases, when there were any.
     #[serde(default, skip_serializing_if = "Option::is_none")]

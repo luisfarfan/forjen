@@ -8,6 +8,16 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Fixed
 
+- `forjen lab ingest` no longer loses the sessions of a worktree removed before it was read. `forjen lab
+  snapshot` records the session's place (organization, repository, `git:<root commit>`) as it starts, and
+  ingestion places a session by that record wherever its directory went. Without a record, a session whose
+  directory is gone is placed only when its branch was created, by git's reflog, in exactly one repository
+  of the organization's fleet shortly before it started; otherwise it is left out, counted by reason, and
+  not taken for processed. `--recover` reads again the transcripts an earlier version took for processed.
+  Sessions record `identity` and `placement`; inventories `place` (additive, schema 1).
+- `forjen lab evaluate` pins the fleet the budget was counted for (`fleet`): an evaluation judged from
+  where another fleet, or none, is found is said to be stale instead of failing as edited.
+
 - `forjen lab evaluate`: the **budget** check counts the descriptions each receiving repository of the
   fleet would carry (the selection `forjen pack lint` makes), not every skill of the pack, so a pack
   whose repositories are each under `description_chars` no longer fails every proposal. With no fleet it
