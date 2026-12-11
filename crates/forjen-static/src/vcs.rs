@@ -389,7 +389,22 @@ impl Repo {
         }
     }
 
-    /// How many of the last `commits` commits touched each file: where the code changes most.
+    /// The files the change from `base` to `head` moved, as git's rename detection finds them: new path →
+    /// old path. Only the diff between the two is compared; on the working tree, a move git does not
+    /// track (an untracked new path) is not seen.
+    pub fn renames(&self, base: &str, head: &Rev) -> Result<BTreeMap<String, String>, String> {
+        let mut args = vec!["diff", "--name-status", "-z", "-M", "--diff-filter=R", base];
+        if let Rev::Commit(id) = head {
+            args.push(id);
+        }
+        args.push("--");
+        let raw = self.run(&args).ok_or_else(|| format!("cannot compare {base} with {}", head.label()))?;
+        // `R<score>\0old\0new\0` per move.
+        let fields: Vec<String> = raw.split(|b| *b == 0).map(|f| String::from_utf8_lossy(f).into_owned()).collect();
+        let (entries, _) = fields.as_chunks::<3>();
+        Ok(entries.iter().filter(|[status, ..]| status.starts_with('R')).map(|[_, old, new]| (new.clone(), old.clone())).collect())
+    }
+
     /// The last commits of the checked-out history that have a parent, newest first, following first
     /// parents: `(commit, parent, subject)`.
     pub fn history(&self, last: u32) -> Vec<(String, String, String)> {
@@ -407,21 +422,10 @@ impl Repo {
         text.split('\u{1e}').filter_map(commit).collect()
     }
 
-    /// What the branch's history says about delivery: what landed, and the release tags.
+    /// What the branch's history says about delivery: what landed, the release tags, and where the code
+    /// changes most.
     pub fn delivery(&self) -> Delivery<'_> {
         Delivery(self)
-    }
-
-    pub fn churn(&self, commits: u32) -> BTreeMap<String, u32> {
-        let mut out = BTreeMap::new();
-        let limit = format!("-n{commits}");
-        let Some(raw) = self.run(&["log", &limit, "--no-merges", "--name-only", "--format=", "-z"]) else {
-            return out;
-        };
-        for path in raw.split(|b| *b == 0 || *b == b'\n').filter_map(|p| std::str::from_utf8(p).ok()).filter(|p| !p.is_empty()) {
-            *out.entry(path.to_string()).or_default() += 1;
-        }
-        out
     }
 }
 
@@ -429,6 +433,19 @@ impl Repo {
 pub struct Delivery<'a>(&'a Repo);
 
 impl Delivery<'_> {
+    /// How many of the last `commits` commits touched each file: where the code changes most.
+    pub fn churn(&self, commits: u32) -> BTreeMap<String, u32> {
+        let mut out = BTreeMap::new();
+        let limit = format!("-n{commits}");
+        let Some(raw) = self.0.run(&["log", &limit, "--no-merges", "--name-only", "--format=", "-z"]) else {
+            return out;
+        };
+        for path in raw.split(|b| *b == 0 || *b == b'\n').filter_map(|p| std::str::from_utf8(p).ok()).filter(|p| !p.is_empty()) {
+            *out.entry(path.to_string()).or_default() += 1;
+        }
+        out
+    }
+
     /// What landed on `branch` since a moment, following first parents, newest first, at most `limit`:
     /// each commit, when it was committed, the earliest authoring time of the commits it brought (a
     /// merge brings those of its second parent's side), and the commit it reverts when one of their
@@ -551,7 +568,7 @@ mod tests {
         assert!(ids["src/b.py"].starts_with("w:") && !committed.contains_key("src/b.py"));
         assert_ne!(committed["src/a.py"], repo.content_ids(&commit).unwrap()["src/a.py"]);
         assert!(repo.is_dirty());
-        assert_eq!(repo.churn(10)["src/a.py"], 2);
+        assert_eq!(repo.delivery().churn(10)["src/a.py"], 2);
         assert_eq!(repo.current_branch().as_deref(), Some("topic"));
     }
 

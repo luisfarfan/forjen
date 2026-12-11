@@ -218,6 +218,7 @@ fn pointers_to_nothing(repo: &Repo, rev: &Rev, paths: &[String]) -> Result<BTree
 
 /// `dead-pointer`: after the change, an instruction file sends its reader to a file that is not in the
 /// repository, and before it did not: the pointer is new, or the change removed or renamed its target.
+/// A file the change moved is judged against the file it was: its pointers move with it.
 fn dead_pointers(repo: &Repo, policy: &Policy, rev: &Rev, head: &Rev, head_paths: &[String]) -> Result<Vec<Finding>, String> {
     if !policy.rule("dead-pointer").enabled {
         return Ok(Vec::new());
@@ -227,8 +228,15 @@ fn dead_pointers(repo: &Repo, policy: &Policy, rev: &Rev, head: &Rev, head_paths
         return Ok(Vec::new());
     }
     let was = pointers_to_nothing(repo, rev, &repo.paths(rev)?)?;
-    let new = now.into_iter().filter(|(pointer, _)| !was.contains_key(pointer));
+    let mut new: Vec<_> = now.into_iter().filter(|(pointer, _)| !was.contains_key(pointer)).collect();
+    // Git is asked about moves only when a pointer looks new.
+    let moved = match rev {
+        Rev::Commit(base) if !new.is_empty() => repo.renames(base, head)?,
+        _ => BTreeMap::new(),
+    };
+    new.retain(|((path, raw), _)| !moved.get(path).is_some_and(|source| was.contains_key(&(source.clone(), raw.clone()))));
     Ok(new
+        .into_iter()
         .map(|((path, raw), line)| {
             let mut finding = Finding::new("dead-pointer", &path, line, &raw, State::New);
             finding.detail = format!("points to {raw}, which is not in the repository");
