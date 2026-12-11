@@ -121,7 +121,9 @@ fn locate<'a>(loaded: &Loaded, entry: &'a FleetRepo, search: &Search) -> Located
     let mut elsewhere = search.held_by(id);
     let lost = |why: String| Located { entry, dir: dir.clone(), at: At::Lost(why) };
     match elsewhere.len() {
-        0 if missing => absent(dir.clone(), format!("nothing at {} and none under the workspace roots has the id {id}: not on this machine", entry.path)),
+        0 if missing => {
+            absent(dir.clone(), format!("nothing at {} and none under the workspace roots has the id {id}: not on this machine", entry.path))
+        }
         0 => lost(format!("{wrong}, and none under the workspace roots has the id {id}")),
         1 => Located { entry, dir: elsewhere.remove(0), at: At::Moved },
         _ => {
@@ -232,7 +234,8 @@ pub(super) fn missing_org(org: &str) -> String {
 
 /// A repository whose profile is there and names no organization: a policy conflict that only its owner settles.
 fn lacks_org(at: &Located) -> bool {
-    !matches!(at.at, At::Lost(_) | At::Absent(_)) && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
+    !matches!(at.at, At::Lost(_) | At::Absent(_))
+        && Ctx::locate(&at.dir).ok().and_then(|ctx| ctx.profile().ok().flatten()).is_some_and(|p| p.harness.org.is_none())
 }
 
 /// The pack sources under `packs/` of the harness root.

@@ -337,7 +337,10 @@ fn the_generated_job_passes_in_a_checkout_that_holds_only_the_harness_root() {
     }
     assert!(text(&alone, ".github/workflows/forjen-harness.yml").contains("forjen harness validate --harness-only"));
     ok(&w.forjen(&alone, &["harness", "validate", "--harness-only"]));
-    assert_eq!(w.forjen(&alone, &["harness", "validate"]).code, 1, "the full validation still wants the repositories");
+    // The full validation names each repository it does not find, and a machine without them is no failure.
+    let full = w.forjen(&alone, &["harness", "validate"]);
+    assert_eq!(full.code, 0, "{}", full.all());
+    assert!(full.out.contains("not on this machine"), "{}", full.all());
 }
 
 #[test]

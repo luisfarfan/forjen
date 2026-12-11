@@ -234,7 +234,7 @@ fn a_renamed_repository_is_found_by_its_id_and_reported_moved() {
     fs::create_dir_all(&elsewhere).unwrap();
     fs::rename(w.ws().join("renamed"), elsewhere.join("a2")).unwrap();
     let (_, lost) = w.json(&["harness", "plan", "--json"]);
-    assert_eq!(lost["repos"][0]["state"], "unable", "{lost}");
+    assert_eq!(lost["repos"][0]["state"], "absent", "not under the roots given: not on this machine, as far as plan can tell: {lost}");
     assert!(lost["repos"][0]["problems"][0].as_str().unwrap().contains(&id), "{lost}");
     let (_, found) = w.json(&["harness", "plan", "--json", "--root", "../../elsewhere"]);
     assert_eq!((found["repos"][0]["state"].as_str(), found["repos"][0]["new_path"].as_str()), (Some("moved"), Some("../../elsewhere/a2")), "{found}");
