@@ -701,6 +701,10 @@ fn install_update_uninstall_and_rollback() {
     let codex: Value = serde_json::from_str(&s.read(".codex/hooks.json").unwrap()).unwrap();
     assert_eq!(codex["hooks"]["SessionStart"][0]["hooks"][0]["command"], "forjen hook codex session-start");
     assert!(s.read(".agents/skills/forjen-improve/SKILL.md").unwrap().contains("name: forjen-improve"));
+    for agent in [".claude", ".agents"] {
+        let evolve = s.read(&format!("{agent}/skills/forjen-evolve/SKILL.md")).unwrap();
+        assert!(evolve.starts_with("---\nname: forjen-evolve\n") && evolve.contains("forjen guide evolve"), "{evolve}");
+    }
     assert!(s.forjen(&["update", "--yes"]).out.contains("Nothing to change"));
     assert_eq!(s.forjen(&["doctor"]).code, 1, "the commands are not approved yet");
 
@@ -812,6 +816,7 @@ fn guides_explanations_and_packs() {
         ("security", "Fail closed"),
         ("observability", "Unknown is a value"),
         ("regressions", "Old debt is frozen"),
+        ("evolve", "The judge apart"),
     ] {
         assert!(s.forjen(&["guide", topic]).out.contains(says), "the {topic} guide");
     }

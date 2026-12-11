@@ -64,13 +64,14 @@ actually check anything?*
   loses time, and proposes changes to skills that a person approves before they are published. No
   model is called unless you declare one.
 
-## Three ways in
+## Ways in
 
 | You are… | Run | It guides you to… |
 | --- | --- | --- |
 | **Starting** a project or a new area | `forjen guide start` | a formatter, a linter, types, a first test and boundaries, in that order |
 | **Improving** existing code | `forjen guide improve` | hotspots first, pinned behaviour, moves separate from changes |
 | **Maintaining** a project | `forjen guide maintain` | dependency updates, flaky checks, changing a rule in the open |
+| **Evolving** an organization's skills | `forjen guide evolve` | the lab's cycle: evidence, a candidate, suites kept apart, a person's approval |
 
 The guides are thin on purpose. They ship inside the binary, so they always match the rules the
 installed version enforces.

@@ -35,7 +35,7 @@ fn plain_part(part: &str) -> bool {
 pub const MAX_SKILL_DEPTH: usize = 6;
 
 /// The skills FORJEN itself writes: a pack may not carry these names. Any other `forjen-` name is a team's.
-pub const CORE_SKILLS: &[&str] = &["forjen-start", "forjen-improve", "forjen-maintain", "forjen-harness"];
+pub const CORE_SKILLS: &[&str] = &["forjen-start", "forjen-improve", "forjen-maintain", "forjen-evolve", "forjen-harness"];
 
 pub fn agent_file(path: &str) -> Option<(AgentFile, &str, &str)> {
     let parts: Vec<&str> = path.split('/').collect();

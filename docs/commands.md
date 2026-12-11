@@ -180,9 +180,11 @@ stopped, and by which rules. Always exits `0`; `--json` prints the `backtest-rep
 
 ## `forjen explain [RULE]` · `forjen guide NAME`
 
-The remedy for a rule; a guide. Both come from the packs. The guides: `start`, `improve` and
-`maintain` for a kind of work (each also installed as a skill for the agents), and `architecture`,
-`design`, `testing`, `security`, `observability` and `regressions` by topic, read on demand.
+The remedy for a rule; a guide. Both come from the packs. The guides: `start`, `improve`,
+`maintain` and `evolve` for a kind of work (each also installed as a skill for the agents:
+`forjen-evolve` walks the [lab](lab.md)'s cycle from evidence to a person's publication), and
+`architecture`, `design`, `testing`, `security`, `observability`, `regressions` and `harness` by topic,
+read on demand.
 
 ## `forjen update [--worktrees] [--dry-run] [--yes]` · `forjen rollback` · `forjen uninstall [--purge] [--dry-run] [--yes]`
 

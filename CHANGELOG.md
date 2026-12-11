@@ -21,6 +21,18 @@ behaviour; the `schema` number of each document is the compatibility contract.
   repository in the page's own scroll; Certification explains once what "not on record" means and how a
   PASS is recorded; Verification Flow says how to read its columns. Each screen opens at its top.
 
+- **`forjen-evolve` and `forjen guide evolve`**: a fourth native skill, installed like `forjen-start`,
+  `forjen-improve` and `forjen-maintain` for Claude Code (`.claude/skills`) and Codex (`.agents/skills`)
+  by `forjen init`, `forjen update` and `forjen harness update`. It walks the lab's cycle with the
+  commands that already exist: where the organization, pack, sessions and extensions stand; findings that
+  are defects of code or process kept apart from knowledge; `create`, `modify`, `consolidate` and
+  `retire` judged against the sessions; suites kept apart with held-out cases; a candidate replayed blind
+  by the agent itself, no extension or API needed; SkillOpt-Sleep (`handoff`) and SkillLens only when
+  declared and worth it; the review and publication left to a person; distribution and `pack rollback`.
+  No command, option, document or dependency is added. The AGENTS.md block names the guide, and
+  `forjen-evolve` joins the names a pack may not take: a pack
+  that carries a skill of that name is refused until it renames it. A test holds that every `forjen` command a shipped
+  guide or skill names exists.
 - **FORJEN Desktop 0.5.0** (released apart on `desktop-v0.5.0`), no change to FORJEN: the window is
   organized around the four pillars (Overview, Foundation, Assurance, Engineering Flow, Efficiency,
   Evolution, then Settings), each area's screens as tabs; the organization chosen is the context of every
