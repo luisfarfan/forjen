@@ -24,7 +24,7 @@ and certifies the exact tree that passed. One native binary. No server, no telem
   <img src="docs/assets/readme/overview-light.webp" alt="FORJEN Desktop, Overview: the state of certification, runs and machines for a synthetic organization of eight repositories" width="100%">
 </picture>
 
-<sub>FORJEN Desktop 0.6.0. Every Desktop capture on this page shows a synthetic organization, “acme”.</sub>
+<sub>FORJEN Desktop 0.6.0. Every Desktop capture on this page shows a synthetic organization, “acme”; Machines shows the Mac the demo ran on.</sub>
 
 </div>
 
@@ -113,8 +113,8 @@ over the same CLI. It owns no data. It shows what `forjen` reports, and asks `fo
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/machines-dark.webp"><img src="docs/assets/readme/machines-light.webp" alt="Machines: capacity and queue of the machine"></picture><br><sub><b>Machines.</b> Capacity, queue and health.</sub></td>
 </tr>
 <tr>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/performance-dark.webp"><img src="docs/assets/readme/performance-light.webp" alt="Performance: bottlenecks ranked by time"></picture><br><sub><b>Performance.</b> Bottlenecks, ranked by what they cost.</sub></td>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/experiments-dark.webp"><img src="docs/assets/readme/experiments-light.webp" alt="Experiments: adopted, running and rejected"></picture><br><sub><b>Experiments.</b> What was tried, what it changed, who decided.</sub></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/performance-dark.webp"><img src="docs/assets/readme/performance-light.webp" alt="Performance: waiting and run time by check"></picture><br><sub><b>Performance.</b> Where each check's time goes: waiting or running.</sub></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/experiments-dark.webp"><img src="docs/assets/readme/experiments-light.webp" alt="Experiments: one running and one adopted, with runs before and after"></picture><br><sub><b>Experiments.</b> What was tried, what it changed, who decided.</sub></td>
 </tr>
 </table>
 
@@ -137,7 +137,8 @@ cargo install --locked --path crates/forjen-cli
 ```
 
 You need `git`. No Python, no Node. The Homebrew tap can trail the
-[latest release](https://github.com/luisfarfan/forjen/releases) by a version; the script always takes the newest.
+[latest releases](https://github.com/luisfarfan/forjen/releases), so its Desktop may be older than the 0.6.0 shown here; the
+script always takes the newest CLI.
 Pin a version or a checksum, or use the GitHub Action: [docs/integration.md](docs/integration.md). Later,
 `forjen self update` and `forjen self rollback` move the binary forward and back.
 
@@ -173,7 +174,7 @@ Three kinds of evidence, kept apart on purpose.
 | **Operational** | Counting each gate once cut that adopter's reported planner verification from 43.9 h to 25.0 h: the rest was double counting, not work saved | [engineering flow](docs/evidence/engineering-flow.md) |
 | **Laboratory** | A synthetic fleet of 20 repositories adopts the harness in 2.44 s; running it again takes 1.38 s and writes 0 files | [harness convergence](docs/evidence/harness-convergence.md) |
 | **Laboratory** | 237 conformance cases fix the ratchet's semantics | [conformance](conformance/README.md) |
-| **Estimate** | Ten changes at once: 54.1 min of verification certifying each one, 21.6 min certifying the integrated result. Computed from medians, **never run** | [engineering flow](docs/evidence/engineering-flow.md#ten-changes-at-once-an-estimate---parallel-10) |
+| **Estimate** | Ten changes at once: 54.1 min of verification certifying each one, 21.6 min certifying the integrated result, or 39.6 min if that fails once and must be split. Computed from medians, **never run** | [engineering flow](docs/evidence/engineering-flow.md#ten-changes-at-once-an-estimate---parallel-10) |
 
 ## Status
 
