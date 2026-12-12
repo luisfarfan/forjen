@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560" role="img" aria-label="From a change to evidence, and back to the standard" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>From a change to evidence, and back to the standard</title><desc>Foundation sets the standard, people and agents change code in worktrees, Efficiency queues heavy work per machine, Assurance certifies, Evolution turns recorded evidence into reviewed changes of the standard.</desc>
+<rect x=".5" y=".5" width="799" height="559" rx="16" fill="#FFFFFF" stroke="#DAD9E8"/>
+<rect x="32" y="32" width="352" height="118" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="50" y="64" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">Foundation</text>
+<text x="50" y="88" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">the standard: profiles, packs, skills</text>
+<text x="50" y="109" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">and one harness for every repository</text>
+<text x="366" y="64" font-size="13.5" fill="#5E5CE6" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">forjen harness</text>
+<rect x="416" y="32" width="352" height="118" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="434" y="64" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">People and agents</text>
+<text x="434" y="88" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">Claude Code, Codex, anyone at a terminal,</text>
+<text x="434" y="109" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">each in a worktree of their own</text>
+<rect x="416" y="206" width="352" height="118" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="434" y="238" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">Efficiency</text>
+<text x="434" y="262" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">one queue per machine: heavy commands</text>
+<text x="434" y="283" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">take turns, with a record of each run</text>
+<text x="750" y="238" font-size="13.5" fill="#5E5CE6" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">forjen run</text>
+<rect x="416" y="380" width="352" height="118" rx="12" fill="#5E5CE6" stroke="#5E5CE6" stroke-width="1"/>
+<text x="434" y="412" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="650">Assurance</text>
+<text x="750" y="412" font-size="13.5" fill="#FFFFFF" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">forjen verify</text>
+<text x="434" y="436" font-size="14.5" fill="#FFFFFF" text-anchor="start" font-weight="400">the change is judged, the exact tree</text>
+<text x="434" y="457" font-size="14.5" fill="#FFFFFF" text-anchor="start" font-weight="400">certified, or the finding named</text>
+<rect x="32" y="380" width="352" height="118" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="50" y="412" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">Evidence</text>
+<text x="50" y="436" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">runs, gates, CI, delivery: facts read</text>
+<text x="50" y="457" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">from records, with their sources</text>
+<text x="366" y="412" font-size="13.5" fill="#5E5CE6" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">forjen lab</text>
+<rect x="32" y="206" width="352" height="118" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="50" y="238" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">Evolution</text>
+<text x="50" y="262" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">bottlenecks, experiments, proposals;</text>
+<text x="50" y="283" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">nothing changes without a person</text>
+<text x="366" y="238" font-size="13.5" fill="#5E5CE6" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">forjen lab</text>
+<path d="M384.0 91.0L406.0 91.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M414.0 91.0L403.0 97.0L403.0 85.0z" fill="#5A5C6B"/>
+<path d="M592.0 150.0L592.0 196.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M592.0 204.0L586.0 193.0L598.0 193.0z" fill="#5A5C6B"/>
+<path d="M592.0 324.0L592.0 370.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M592.0 378.0L586.0 367.0L598.0 367.0z" fill="#5A5C6B"/>
+<path d="M416.0 439.0L394.0 439.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M386.0 439.0L397.0 433.0L397.0 445.0z" fill="#5A5C6B"/>
+<path d="M208.0 380.0L208.0 334.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M208.0 326.0L214.0 337.0L202.0 337.0z" fill="#5A5C6B"/>
+<path d="M208.0 206.0L208.0 160.0" fill="none" stroke="#5E5CE6" stroke-width="2" stroke-linejoin="round"/>
+<path d="M208.0 152.0L214.0 163.0L202.0 163.0z" fill="#5E5CE6"/>
+<text x="222" y="184" font-size="14" fill="#5E5CE6" text-anchor="start" font-weight="400">reviewed by a person</text>
+<text x="606" y="184" font-size="14" fill="#5A5C6B" text-anchor="start" font-weight="400">a change</text>
+<text x="606" y="358" font-size="14" fill="#5A5C6B" text-anchor="start" font-weight="400">when there is room</text>
+<text x="32" y="532" font-size="14" fill="#5A5C6B" text-anchor="start" font-weight="400">REIN plans the work and records its gates; FORJEN reads those records. Neither runs the other's job.</text>
+</svg>

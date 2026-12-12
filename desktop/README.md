@@ -7,7 +7,7 @@
 </h1>
 
 The graphical control center of FORJEN: native (Rust, [PRISM UI](https://github.com/luisfarfan/prism-ui)
-`=0.3.0` on [GPUI Kit](https://github.com/longbridge/gpui-kit) `=0.13.0`), local-first, no WebView, no
+`=0.3.1` on [GPUI Kit](https://github.com/longbridge/gpui-kit) `=0.13.0`), local-first, no WebView, no
 JavaScript, no server. It is optional: a workspace of its own, so the `forjen` CLI never builds a
 graphical dependency.
 

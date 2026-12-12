@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" role="img" aria-label="How FORJEN certifies a change" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title>How FORJEN certifies a change</title><desc>A change is compared with the base branch by the ratchet and by proven checks. Three outcomes: pass certifies the exact tree, fail names what got worse, unable is never a pass.</desc>
+<rect x=".5" y=".5" width="799" height="519" rx="16" fill="#FFFFFF" stroke="#DAD9E8"/>
+<rect x="32" y="32" width="736" height="78" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="50" y="64" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">Your change</text>
+<text x="50" y="88" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">the working tree or a commit, against the base branch and its rules</text>
+<path d="M212.0 110.0L212.0 134.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M212.0 142.0L206.0 131.0L218.0 131.0z" fill="#5A5C6B"/>
+<path d="M588.0 110.0L588.0 134.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M588.0 142.0L582.0 131.0L594.0 131.0z" fill="#5A5C6B"/>
+<rect x="32" y="144" width="360" height="128" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="50" y="176" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">1 · The ratchet</text>
+<text x="50" y="200" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">each function against what it was,</text>
+<text x="50" y="221" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">through moves, renames and splits;</text>
+<text x="50" y="242" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">old debt stays, new debt does not pass</text>
+<rect x="408" y="144" width="360" height="128" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<text x="426" y="176" font-size="17" fill="#15161C" text-anchor="start" font-weight="650">2 · Checks that check</text>
+<text x="426" y="200" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">your tests, linters and builds; a pass</text>
+<text x="426" y="221" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">counts once the check proved it works,</text>
+<text x="426" y="242" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">and is reused only on the same content</text>
+<path d="M212.0 272.0L212.0 300.0L400.0 300.0L400.0 320.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M588.0 272.0L588.0 300.0L400.0 300.0L400.0 314.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M400.0 322.0L394.0 311.0L406.0 311.0z" fill="#5A5C6B"/>
+<rect x="250" y="324" width="300" height="52" rx="12" fill="#5E5CE6" stroke="#5E5CE6" stroke-width="1"/>
+<text x="268" y="356" font-size="17" fill="#FFFFFF" text-anchor="start" font-weight="650">forjen verify</text>
+<text x="532" y="356" font-size="14.5" fill="#FFFFFF" text-anchor="end" font-weight="400">one verdict</text>
+<path d="M400.0 376.0L400.0 392.0L148.0 392.0L148.0 398.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M148.0 406.0L142.0 395.0L154.0 395.0z" fill="#5A5C6B"/>
+<rect x="32" y="408" width="232" height="92" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<rect x="32" y="408" width="6" height="92" rx="3" fill="#1F7A4D" stroke="#1F7A4D" stroke-width="1"/>
+<text x="52" y="436" font-size="16.5" fill="#1F7A4D" text-anchor="start" font-weight="700">PASS</text>
+<text x="248" y="436" font-size="13.5" fill="#5A5C6B" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">exit 0</text>
+<text x="52" y="460" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">the exact tree is certified</text>
+<text x="52" y="480" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">by its hash, and remembered</text>
+<path d="M400.0 376.0L400.0 392.0L400.0 392.0L400.0 398.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M400.0 406.0L394.0 395.0L406.0 395.0z" fill="#5A5C6B"/>
+<rect x="284" y="408" width="232" height="92" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<rect x="284" y="408" width="6" height="92" rx="3" fill="#B3372F" stroke="#B3372F" stroke-width="1"/>
+<text x="304" y="436" font-size="16.5" fill="#B3372F" text-anchor="start" font-weight="700">WORSE</text>
+<text x="500" y="436" font-size="13.5" fill="#5A5C6B" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">exit 1</text>
+<text x="304" y="460" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">what, where, what it was</text>
+<text x="304" y="480" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">before, and how to fix it</text>
+<path d="M400.0 376.0L400.0 392.0L652.0 392.0L652.0 398.0" fill="none" stroke="#5A5C6B" stroke-width="2" stroke-linejoin="round"/>
+<path d="M652.0 406.0L646.0 395.0L658.0 395.0z" fill="#5A5C6B"/>
+<rect x="536" y="408" width="232" height="92" rx="12" fill="#F7F7FB" stroke="#DAD9E8" stroke-width="1"/>
+<rect x="536" y="408" width="6" height="92" rx="3" fill="#8A5A00" stroke="#8A5A00" stroke-width="1"/>
+<text x="556" y="436" font-size="16.5" fill="#8A5A00" text-anchor="start" font-weight="700">NOT JUDGED</text>
+<text x="752" y="436" font-size="13.5" fill="#5A5C6B" text-anchor="end" font-weight="400" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">exit 126</text>
+<text x="556" y="460" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">says why; it is never</text>
+<text x="556" y="480" font-size="14.5" fill="#5A5C6B" text-anchor="start" font-weight="400">presented as a pass</text>
+</svg>

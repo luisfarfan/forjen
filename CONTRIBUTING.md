@@ -1,7 +1,7 @@
 # Contributing
 
-Thank you for looking. FORJEN is pre-release and the repository is not public yet; this document
-describes how changes are made so that it is ready when it is.
+Thank you for looking. FORJEN is before 1.0; this document
+describes how changes are made.
 
 ## Build and test
 
