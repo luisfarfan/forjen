@@ -264,19 +264,23 @@ took; the larger scenes are copies of the real document under other names.
 
 | Document | Work of a frame p50 / p95 / p99 | Between frames p50 / p95 / p99 | RSS after |
 |---|---|---|---|
-| real: 255 nodes, 188 relations | 0.81 / 1.25 / 1.92 ms | 7.98 / 8.47 / 9.45 ms | 153 MB |
-| ×4: 1020 nodes, 752 relations | 1.48 / 2.25 / 2.73 ms | 8.27 / 8.96 / 11.88 ms | 159 MB |
-| ×16: 4080 nodes, 3008 relations | 2.73 / 4.01 / 4.44 ms | 8.15 / 8.86 / 9.45 ms | 362 MB |
+| real: 255 nodes, 188 relations, at 120 Hz | 0.81 / 1.25 / 1.92 ms | 7.98 / 8.47 / 9.45 ms | 153 MB |
+| ×4: 1020 nodes, 752 relations, at 120 Hz | 1.48 / 2.25 / 2.73 ms | 8.27 / 8.96 / 11.88 ms | 159 MB |
+| ×16: 4080 nodes, 3008 relations, at 120 Hz (two launches) | 1.59 / 2.44 / 3.11 and 1.82 / 2.75 / 3.25 ms | 8.17 / 8.82 / 10.02 and 8.32 / 8.88 / 10.87 ms | 200–362 MB |
+| ×16, when macOS gave the window 30 Hz | 3.58 / 5.86 / 6.64 ms | 33.33 / 33.68 / 33.81 ms | 200 MB |
 
 *Work* is from the start of the view's render to the end of its painting, on the CPU; the GPU is not in it.
-The interval is the screen's 8.33 ms with its jitter: p50 is 120 frames a second in the three.
+Nothing was selected. In about half the launches with the window behind others macOS asked for a frame every 33 ms
+instead of 8.33: the build before the review and this one, launched in turn, were each given both. There the
+processor runs slower and the work of a frame takes longer, still under 8.33 ms. The first two rows are of the
+build before the review; the ×16 ones of this build.
 
 | | |
 |---|---|
 | Scene and layout, 380 / 1900 / 7600 nodes, p95 | 0.33 / 1.66 / 7.48 ms, only when the document or the question changes |
-| From FORJEN making a document to its being painted | 13–59 ms (5 changes); the first document, 3.4 s after it began to read 20 repositories |
-| From a write to FORJEN's document (`docs/evidence/live-flow.md` of the engine) | p95 531 ms: under 0.6 s in all |
-| CPU with Live open and nothing moving, 20 s | 0.03 s in the desktop; FORJEN's own in the engine's figures |
+| From FORJEN making a document to its being painted | 12–83 ms at 120 Hz, up to 187 ms at 30 Hz; the first document, 3.4 s after it began to read 20 repositories |
+| From a write to FORJEN's document (`docs/evidence/live-flow.md` of the engine) | p95 507 ms: under 0.7 s in all |
+| CPU with Live open and nothing moving, 20 s | 0.00–0.08 s in the desktop; FORJEN's own in the engine's figures |
 | First frame, 3 launches in turn: installed 0.6.0, this build | 183 / 206 / 117 ms, 110 / 82 / 79 ms (the installed one is a signed bundle, this one is not) |
 | RSS on the Overview after 40 s: installed 0.6.0, this build | 137 MB, 144 MB |
 

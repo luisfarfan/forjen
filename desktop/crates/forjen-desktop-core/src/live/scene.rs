@@ -276,7 +276,7 @@ impl<'a> Builder<'a> {
         for repo in repos {
             if used.contains(repo.repo.as_str()) {
                 lanes.push(Lane { repo: repo.repo.clone(), state: repo.state, why: repo.why.clone() });
-            } else if self.view.level == Level::Organization {
+            } else if self.view.level == Level::Organization && !self.narrowed() {
                 quiet.push(repo.repo.clone());
             }
         }
@@ -286,10 +286,16 @@ impl<'a> Builder<'a> {
         (lanes, quiet)
     }
 
+    /// Whether something else than everything was asked for: a repository left out then has nothing that
+    /// matches, which is not to have nothing pending.
+    fn narrowed(&self) -> bool {
+        self.view.only != Only::Everything || !self.view.search.trim().is_empty()
+    }
+
     /// Whether a thing is reason enough to give its repository a lane in the organization's view: a branch
     /// and a working tree with nothing pending are in every repository.
     fn speaks(&self, node: &LiveNode) -> bool {
-        if self.view.level != Level::Organization || self.view.only != Only::Everything || !self.view.search.trim().is_empty() {
+        if self.view.level != Level::Organization || self.narrowed() {
             return true;
         }
         match node.kind {

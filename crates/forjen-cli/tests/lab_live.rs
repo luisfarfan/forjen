@@ -164,7 +164,7 @@ fn an_organization_sees_its_own_repositories_and_counts_the_sessions_of_others()
     assert!(nodes(&flow, "session").is_empty());
     let unknowns = flow["unknowns"].to_string();
     assert!(
-        unknowns.contains("1 director")
+        unknowns.contains("1 repository(ies) left out")
             && !unknowns.contains("theirs")
             && !unknowns.contains("globex")
             && unknowns.contains("gone: ")

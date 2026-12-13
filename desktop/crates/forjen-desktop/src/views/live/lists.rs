@@ -71,7 +71,7 @@ fn outline(drawn: &Drawn) -> Vec<Row> {
         let mut mine: Vec<(usize, &scene::Item)> = scene.items.iter().enumerate().filter(|(_, i)| i.lane == at).collect();
         mine.sort_by(|a, b| a.1.stage.cmp(&b.1.stage).then_with(|| drawn.layout.nodes[a.0].y.total_cmp(&drawn.layout.nodes[b.0].y)));
         rows.extend(mine.into_iter().map(|(i, item)| {
-            let kind = if item.is_group() { String::new() } else { format!("{} ", kind_name(item.kind).0) };
+            let kind = if item.is_group() || item.label == kind_name(item.kind).0 { String::new() } else { format!("{} ", kind_name(item.kind).0) };
             Row::Line {
                 id: item.id.clone(),
                 when: When::Stage(STAGES[item.stage]),

@@ -230,7 +230,9 @@ impl Graph<'_> {
                 .count();
             let (state, why) = if any(LiveState::Blocked) || failed > 0 {
                 let blocked = mine.iter().filter(|n| n.state == LiveState::Blocked).count();
-                (LiveState::Blocked, format!("{blocked} thing(s) wait for someone and {failed} candidate(s) or deployment(s) failed"))
+                let said = [(blocked, "thing(s) wait for someone"), (failed, "candidate(s) or deployment(s) failed")];
+                let said: Vec<String> = said.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+                (LiveState::Blocked, said.join(" and "))
             } else if any(LiveState::Active) {
                 (LiveState::Active, format!("{working} session(s) or agent(s) working"))
             } else if any(LiveState::Waiting) {

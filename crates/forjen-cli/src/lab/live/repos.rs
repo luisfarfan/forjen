@@ -108,8 +108,10 @@ pub fn choose(dirs: &[PathBuf]) -> Result<Chosen, String> {
     }
     if others > 0 {
         // Not which, nor whose: one organization's document does not name another's repositories.
-        let asked = active.map_or("no organization was asked for".into(), |org| format!("{org} was asked for"));
-        unknowns.push(format!("{others} director(y/ies) left out: of another organization or of none, and {asked}"));
+        unknowns.push(match active {
+            Some(org) => format!("{others} repository(ies) left out: not of {org}, which was asked for"),
+            None => format!("{others} repository(ies) left out: each is an organization's, and none was asked for"),
+        });
     }
     unique_names(&mut repos);
     Ok(Chosen { repos, flow, unknowns })

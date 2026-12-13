@@ -175,6 +175,13 @@ fn what_begins_in_one_repository_moves_nothing_in_another() {
 }
 
 #[test]
+fn a_filter_does_not_say_the_rest_has_nothing_pending() {
+    let only = View { only: scene::Only::UnderWay, ..View::default() };
+    assert!(scene::build(&flow(), &only).quiet.is_empty());
+    assert_eq!(scene::build(&flow(), &View::default()).quiet, ["quiet"]);
+}
+
+#[test]
 fn filters_and_search_say_what_matches_and_only_that() {
     let shown = |view: View| scene::build(&flow(), &view).items.iter().flat_map(|i| i.members.clone()).collect::<Vec<_>>();
     let attention = shown(View { only: Only::Attention, ..at(Level::Repository("api".into())) });
@@ -256,6 +263,13 @@ fn what_changed_between_two_readings_is_said_once() {
         [("s1", Some(LiveState::Active), 0), ("tree-a", Some(LiveState::Active), 1), ("p1", None, 0)]
     );
     assert!(changes(&new, &new).is_empty());
+    let source = |state: &str| forjen_contract::live::LiveSource { name: "orca".into(), state: state.into(), newest: None, detail: String::new() };
+    let mut late = new.clone();
+    late.nodes.push(LiveNode { source: "orca".into(), ..node(LiveKind::Pull, "p2", "api", LiveState::Done) });
+    new.sources = vec![source("absent")];
+    assert!(changes(&new, &late).is_empty(), "what a source says the first time it answers was there already");
+    new.sources = vec![source("read")];
+    assert_eq!(changes(&new, &late).len(), 1);
     let mut kept = Default::default();
     (0..100).for_each(|_| remember(&mut kept, said.clone()));
     assert_eq!((kept.len(), kept[0].id.as_str()), (super::KEPT, "s1"));

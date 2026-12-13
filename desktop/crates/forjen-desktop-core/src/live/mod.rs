@@ -126,13 +126,14 @@ const LATE: f64 = 60.;
 /// What `new` says that `old` did not, at the moment `new` was read.
 pub fn changes(old: &LiveFlow, new: &LiveFlow) -> Vec<Change> {
     let before: BTreeMap<&str, &LiveNode> = old.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let read = |flow: &LiveFlow, name: &str| flow.sources.iter().find(|s| s.name == name).is_none_or(|s| s.state == "read");
     let one = |node: &LiveNode| {
         let was = before.get(node.id.as_str());
         let known = |commit: &str| was.is_some_and(|w| w.commits.iter().any(|c| c.commit == commit));
         let commits = if was.is_some() { node.commits.iter().filter(|c| !known(&c.commit)).count() } else { 0 };
         let moved = was.is_none_or(|w| w.state != node.state) || commits > 0;
         // A source that answered late tells of what was there already: that is not news.
-        let old_news = was.is_none() && node.at.is_some_and(|at| at < old.at - LATE);
+        let old_news = was.is_none() && (!read(old, &node.source) || node.at.is_some_and(|at| at < old.at - LATE));
         (moved && !old_news && node.kind != LiveKind::Repository).then(|| Change {
             at: new.at,
             id: node.id.clone(),
