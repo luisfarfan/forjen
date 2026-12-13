@@ -2,7 +2,7 @@
 
 use forjen_contract::live::{LiveCertified, LiveKind, LiveNode, LiveRelation, LiveState};
 
-use super::{Candidate, Graph, Repo, Stage, Tree, node, short, tree_id};
+use super::{Candidate, Graph, Repo, Stage, Tip, Tree, node, short, tree_id};
 
 pub(super) fn branch_id(repo: &str, name: &str) -> String {
     format!("branch:{repo}:{name}")
@@ -122,35 +122,69 @@ impl Graph<'_> {
             let branch = branch_id(&repo.name, &tip.name);
             for candidate in &repo.candidates {
                 let id = candidate_id(&repo.name, candidate);
-                if let Some(basis) = self.reached(repo, &tip.commit, &candidate.commit) {
+                if let Reached::By(basis) = self.reached(repo, &tip.commit, &candidate.commit) {
                     if let Some(one) = self.nodes.get_mut(&id) {
                         (one.state, one.why) = (LiveState::Done, format!("in {}: {basis}", tip.name));
                     }
                     self.join(&id, &branch, LiveRelation::Integrated, basis, "git");
                 }
             }
-            for tree in repo.trees.iter().filter(|t| !t.main) {
-                let Some(last) = produced(tree) else { continue };
-                let basis = self.reached(repo, &tip.commit, last);
-                let said = basis.as_ref().map_or_else(|| "not yet".to_string(), |b| format!("{}: {b}", tip.name));
-                if let Some(one) = self.nodes.get_mut(&tree_id(&tree.path)) {
-                    one.facts.insert("integrated".into(), said);
-                }
-                if let Some(basis) = basis {
-                    self.join(&tree_id(&tree.path), &branch, LiveRelation::Integrated, basis, "git");
-                }
+            repo.trees.iter().filter(|t| !t.main).for_each(|tree| self.work_integrated(repo, tip, &branch, tree));
+        }
+    }
+
+    fn work_integrated(&mut self, repo: &Repo, tip: &Tip, branch: &str, tree: &Tree) {
+        let Some(last) = produced(tree) else { return };
+        let id = tree_id(&tree.path);
+        self.landed.insert(id.clone(), vec![last.to_string()]);
+        let reached = self.reached(repo, &tip.commit, last);
+        let said = match &reached {
+            Reached::By(basis) => format!("{}: {basis}", tip.name),
+            Reached::Not => NOT_YET.to_string(),
+            Reached::Unsaid => "git could not say".into(),
+        };
+        if let Some(one) = self.nodes.get_mut(&id) {
+            one.facts.insert("integrated".into(), said);
+        }
+        if let Reached::By(basis) = reached {
+            self.join(&id, branch, LiveRelation::Integrated, basis, "git");
+        }
+    }
+
+    /// Joins the working trees whose work a commit holds to what that commit is: the production branch, a
+    /// release, a deployment. That a branch was delivered does not say that all that is in it was.
+    pub(super) fn carries(&mut self, repo: &Repo, commit: &str, id: &str) {
+        for tree in repo.trees.iter().filter(|t| !t.main) {
+            let from = tree_id(&tree.path);
+            let names = self.landed.get(&from).cloned().unwrap_or_default();
+            if let Some(held) = names.iter().find(|name| self.git.contains(&repo.name, commit, name) == Some(true)) {
+                self.join(&from, id, LiveRelation::Delivered, format!("{} is in {}", short(held), short(commit)), "git");
             }
         }
     }
 
-    fn reached(&self, repo: &Repo, tip: &str, commit: &str) -> Option<String> {
-        if self.git.contains(&repo.name, tip, commit)? {
-            return Some(format!("{} is in its history", short(commit)));
+    fn reached(&self, repo: &Repo, tip: &str, commit: &str) -> Reached {
+        match self.git.contains(&repo.name, tip, commit) {
+            None => return Reached::Unsaid,
+            Some(true) => return Reached::By(format!("{} is in its history", short(commit))),
+            Some(false) => {}
         }
-        self.git
-            .equivalent(&repo.name, tip, commit)?
-            .then(|| format!("the changes of {} are in it under other commits (rebase or cherry-pick)", short(commit)))
+        match self.git.equivalent(&repo.name, tip, commit) {
+            None => Reached::Unsaid,
+            Some(false) => Reached::Not,
+            Some(true) => Reached::By(format!("the changes of {} are in it under other commits (rebase or cherry-pick)", short(commit))),
+        }
     }
+}
+
+/// What is said of work that git finds nowhere in the integration branch.
+pub(super) const NOT_YET: &str = "not yet";
+
+/// Whether a commit is in a branch: git not knowing is not a no.
+enum Reached {
+    By(String),
+    Not,
+    Unsaid,
 }
 
 /// What a certification of some of a working tree's commits says of it as it is now.

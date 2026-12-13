@@ -138,6 +138,21 @@ fn integration_is_known_by_the_commit_by_its_patch_or_not_at_all() {
     assert!(joined(&flow, "worktree:/wt/rebased", "branch:", LiveRelation::Integrated).unwrap().contains("rebase or cherry-pick"));
     assert_eq!(joined(&flow, "worktree:/wt/open", "branch:", LiveRelation::Integrated), None);
     assert_eq!(by(&flow, "worktree:/wt/open").facts["integrated"], "not yet");
+    let blind = graph::assemble(&facts(vec![repo(vec![tree("open", 'a', Some('e'))])]), &Git { missing: vec!['e'], ..Git::default() });
+    assert_eq!(by(&blind, "worktree:").facts["integrated"], "git could not say", "not knowing is not a no");
+}
+
+#[test]
+fn work_is_delivered_only_where_a_commit_that_holds_it_is() {
+    let trees = vec![tree("out", 'a', Some('b')), tree("waits", 'a', Some('c'))];
+    let mut all = facts(vec![repo(trees)]);
+    all.deliveries = vec![said(DeliveryKind::Deployment, "1", DeliveryState::Succeeded, '1', NOW)];
+    let git = Git { holds: vec![('d', 'b'), ('d', 'c'), ('m', 'b'), ('m', '1'), ('1', 'b')], ..Git::default() };
+    let flow = graph::assemble(&all, &git);
+    for to in ["branch:api:origin/main", "deployment:api:prod"] {
+        assert!(joined(&flow, "worktree:/wt/out", to, LiveRelation::Delivered).is_some(), "{to}");
+        assert_eq!(joined(&flow, "worktree:/wt/waits", to, LiveRelation::Delivered), None, "{to}: integrated is not delivered");
+    }
 }
 
 #[test]
@@ -149,6 +164,11 @@ fn a_squash_is_known_only_by_what_the_provider_says_it_was_merged_as() {
     assert!(joined(&flow, "worktree:/wt/squashed", "pull:", LiveRelation::Offered).is_some());
     assert!(joined(&flow, "pull:api:7", "branch:api:origin/develop", LiveRelation::Integrated).unwrap().contains("in its history"));
     assert_eq!(joined(&flow, "worktree:", "branch:", LiveRelation::Integrated), None, "git alone does not say so, and nor does this");
+    let said_of = by(&flow, "worktree:/wt/squashed").facts["integrated"].clone();
+    assert!(said_of.contains("pull request 7 was merged as fffffffff"), "nor is it called pending: {said_of}");
+    assert_eq!(joined(&flow, "worktree:", "branch:api:origin/main", LiveRelation::Delivered), None);
+    let shipped = graph::assemble(&all, &Git { holds: vec![('d', 'f'), ('m', 'f')], ..Git::default() });
+    assert!(joined(&shipped, "worktree:", "branch:api:origin/main", LiveRelation::Delivered).unwrap().contains("fffffffff"));
     let unfetched = graph::assemble(&all, &Git { missing: vec!['f'], ..Git::default() });
     assert!(joined(&unfetched, "pull:", "branch:", LiveRelation::Integrated).unwrap().contains("not in the branch as last fetched"));
 }
@@ -229,6 +249,39 @@ fn a_candidate_is_as_its_queue_and_its_ci_say() {
     assert_eq!(state("quiet"), LiveState::Unknown, "no verification on record is not a failure, nor a pass");
     assert!(joined(&flow, "worktree:/wt/one", "candidate:api:refs/q/red", LiveRelation::Offered).is_some());
     assert_eq!(by(&flow, "candidate:api:refs/q/green").certified, None, "a pipeline that passed is not a certification");
+}
+
+#[test]
+fn a_workflow_that_failed_is_not_hidden_by_one_still_running() {
+    let of = |name: &str, run: RunView| {
+        let mut run = run;
+        run.requester.ci.insert("workflow".into(), name.into());
+        run
+    };
+    for runs in [["running", "failed"], ["failed", "running"], ["failed", "passed"]] {
+        let mut api = repo(vec![]);
+        api.candidates = vec![candidate("one", 'b', Stage::Offered)];
+        let runs = vec![of("build", ci("r2", 'b', runs[0], "test")), of("lint", ci("r1", 'b', runs[1], "test"))];
+        let flow = graph::assemble(&Facts { runs, ..facts(vec![api]) }, &Git::default());
+        assert_eq!(by(&flow, "candidate:").state, LiveState::Failed);
+    }
+}
+
+#[test]
+fn a_deployment_that_was_replaced_is_never_the_current_one() {
+    let mut all = facts(vec![repo(vec![])]);
+    all.deliveries = vec![
+        // Its provider dates the replaced one when it was replaced: after the one that took its place.
+        said(DeliveryKind::Deployment, "1", DeliveryState::Superseded, 'b', NOW - 90.0),
+        said(DeliveryKind::Deployment, "2", DeliveryState::Succeeded, 'c', NOW - 100.0),
+        said(DeliveryKind::Served, "p", DeliveryState::Observed, 'c', NOW - 50.0),
+    ];
+    assert_eq!(by(&graph::assemble(&all, &Git::default()), "served:").state, LiveState::Passed);
+    all.deliveries[2] = said(DeliveryKind::Served, "p", DeliveryState::Observed, 'b', NOW - 200.0);
+    let flow = graph::assemble(&all, &Git::default());
+    let served = by(&flow, "served:");
+    assert_eq!(served.state, LiveState::Stale, "an answer from before a deployment does not contradict it");
+    assert!(served.why.starts_with("not asked since ccccccccc"), "{}", served.why);
 }
 
 #[test]
@@ -317,14 +370,14 @@ fn a_reflog_tells_what_was_made_from_what_was_visited() {
     let (a, b, c) = (sha('a'), sha('b'), sha('c'));
     let who = "T <t@t>";
     let text = format!(
-        "{z} {a} {who} 10 +0000\n{a} {b} {who} 20 +0000\tcommit: one: two\n{b} {a} {who} 30 +0000\tcheckout: moving from x to y\n{a} {c} {who} 40 +0000\tmerge dev: Fast-forward\n{c} {b} {who} 50 +0000\trebase (pick): three\nbroken\n",
+        "{z} {a} {who} 10 +0000\n{a} {b} {who} 20 +0000\tcommit: one: two\n{b} {a} {who} 30 +0000\tcheckout: moving from x to y\n{a} {c} {who} 40 +0000\tmerge dev: Fast-forward\n{c} {b} {who} 50 +0000\trebase (pick): three\n{b} {c} {who} 60 +0000\tpull --rebase origin dev (pick): four\n{c} {b} {who} 70 +0000\tcherry-pick: fast-forward\n{b} {c} {who} 80 +0000\tpull --rebase origin dev (finish): returning to x\nbroken\n",
         z = "0".repeat(40)
     );
     let log = reflog::read(&text);
-    assert_eq!((log.start.as_str(), log.last), (a.as_str(), Some(50.0)));
+    assert_eq!((log.start.as_str(), log.last), (a.as_str(), Some(80.0)));
     assert_eq!(
         log.made.iter().map(|m| (m.commit.as_str(), m.subject.as_str())).collect::<Vec<_>>(),
-        [(b.as_str(), "one: two"), (b.as_str(), "three")]
+        [(b.as_str(), "one: two"), (b.as_str(), "three"), (c.as_str(), "four")]
     );
 }
 
@@ -375,10 +428,15 @@ fn a_codex_thread_names_the_one_that_started_it() {
     assert_eq!((own.parent.as_str(), own.origin.as_str()), ("", "cli"));
     let event = |kind: &str| json!({"type": "event_msg", "payload": {"type": kind}}).to_string();
     let ended = format!("{}\n{}", event("task_started"), event("task_complete"));
-    assert_eq!(agents::turn(&ended, 1.0).0, LiveState::Idle);
-    assert_eq!(agents::turn(&event("task_started"), 1.0).0, LiveState::Active);
-    assert_eq!(agents::turn(&event("task_started"), 4000.0).0, LiveState::Unknown);
-    assert_eq!(agents::turn(&event("turn_aborted"), 1.0).0, LiveState::Cancelled);
+    assert_eq!(agents::turn(agents::turn_event(&ended), 1.0).0, LiveState::Idle);
+    assert_eq!(agents::turn(agents::turn_event(&event("task_started")), 1.0).0, LiveState::Active);
+    assert_eq!(agents::turn(agents::turn_event(&event("task_started")), 4000.0).0, LiveState::Unknown);
+    assert_eq!(agents::turn(agents::turn_event(&event("turn_aborted")), 1.0).0, LiveState::Cancelled);
+    assert_eq!(agents::turn(None, 1.0).0, LiveState::Unknown, "a record that grows is not a turn");
+    let written = json!({"type": "response_item", "payload": {"type": "message", "text": "\"task_started\" and \"turn_aborted\""}}).to_string();
+    assert_eq!(agents::turn_event(&format!("{ended}\n{written}")), Some(agents::Turn::Ended), "what is written in a turn is not an event");
+    let job = |state: &str| agents::job(&json!({"sessionId": "0123-4567", "state": state}).to_string()).unwrap().state;
+    assert_eq!((job("working"), job("done")), (LiveState::Unknown, LiveState::Done), "a file that says working is not a process at work");
 }
 
 #[test]

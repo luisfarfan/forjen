@@ -21,12 +21,16 @@ pub struct Reflog {
 }
 
 /// The operations that write a commit of their own.
-const MAKES: &[&str] =
-    &["commit", "cherry-pick", "revert", "rebase (pick)", "rebase (reword)", "rebase (squash)", "rebase (fixup)", "rebase (continue)", "am"];
+const MAKES: &[&str] = &["commit", "cherry-pick", "revert", "am"];
+/// The steps of a rebase that write one, whoever ran it (`rebase`, `pull --rebase`…).
+const STEPS: &[&str] = &["(pick)", "(reword)", "(edit)", "(squash)", "(fixup)", "(continue)"];
 
 fn makes(operation: &str, rest: &str) -> bool {
-    let operation = operation.trim_start_matches("rebase -i ").trim();
-    MAKES.contains(&operation) || operation.starts_with("commit (") || (operation.starts_with("merge ") && !rest.contains("Fast-forward"))
+    let operation = operation.trim();
+    let rebase = ["rebase", "pull"].iter().any(|by| operation.starts_with(by)) && STEPS.iter().any(|step| operation.ends_with(step));
+    // `cherry-pick --ff` and a merge that only moves the branch write nothing of their own.
+    let moved = rest.eq_ignore_ascii_case("fast-forward") || rest.contains("Fast-forward");
+    (MAKES.contains(&operation) || operation.starts_with("commit (") || operation.starts_with("merge ") || rebase) && !moved
 }
 
 /// `<old> <new> <name> <email> <seconds> <zone>\t<operation>: <subject>`, the oldest first.

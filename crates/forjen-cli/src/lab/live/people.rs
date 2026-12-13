@@ -23,8 +23,8 @@ const LOOK: f64 = 30.0;
 const STEP: f64 = 15.0;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
-/// A Codex thread, the last line that says how a turn of it went, and its model.
-type ThreadEnd = (agents::Thread, String, String);
+/// A Codex thread, how its last turn went, and its model.
+type ThreadEnd = (agents::Thread, Option<agents::Turn>, String);
 
 pub struct People {
     claude: Vec<PathBuf>,
@@ -39,24 +39,50 @@ pub struct People {
     threads: BTreeMap<PathBuf, (Stamp, Option<ThreadEnd>)>,
     /// The agents of sessions that are closed: read once, and again only if the session is taken up.
     closed: BTreeMap<PathBuf, (Option<Stamp>, Vec<Agent>, u32)>,
+    /// The processes found to be the ones that registered, by number and start: asked once each.
+    same: BTreeSet<(i32, String)>,
 }
 
-fn read(path: &Path) -> Option<String> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    (meta.is_file() && meta.len() <= MAX_FILE).then(|| std::fs::read_to_string(path).ok()).flatten()
+/// A whole file, when it is one: a link, a device or a pipe is not followed, and what grows past the limit
+/// as it is read is not kept.
+pub fn read(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(path).ok()?.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_FILE).then(|| String::from_utf8(bytes).ok()).flatten()
 }
 
-fn piece(path: &Path, from: SeekFrom) -> String {
+/// Whether the process that registered a session still runs: a number given since to another process is not it.
+fn runs(session: &Registered) -> bool {
+    if !forjen_engine::procs::alive(session.pid) {
+        return false;
+    }
+    let said = session.process.split_whitespace().collect::<Vec<_>>().join(" ");
+    let now = if cfg!(target_os = "linux") {
+        forjen_engine::procs::identity(session.pid)
+    } else {
+        // As Claude Code writes it: the same words, in UTC.
+        let ask = ["/bin/ps", "-p", &session.pid.to_string(), "-o", "lstart="].map(str::to_string);
+        let utc = [("TZ".to_string(), "UTC".to_string()), ("LC_ALL".to_string(), "C".to_string())];
+        forjen_engine::sys::run_tool(&ask, &utc, std::time::Duration::from_secs(2))
+            .map(|(_, text)| text.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    // A moment written in another shape proves nothing: only two of one shape that differ do.
+    let alike = |now: &String| now.split(' ').count() == said.split(' ').count();
+    said.is_empty() || now.filter(alike).is_none_or(|now| now == said)
+}
+
+fn piece(path: &Path, from: SeekFrom, most: u64) -> String {
     let mut bytes = Vec::new();
     let read = std::fs::File::open(path).and_then(|mut file| {
         file.seek(from)?;
-        file.take(END).read_to_end(&mut bytes)
+        file.take(most).read_to_end(&mut bytes)
     });
     if read.is_err() { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() }
 }
 
 fn tail(path: &Path, len: u64) -> String {
-    piece(path, SeekFrom::Start(len.saturating_sub(END)))
+    piece(path, SeekFrom::Start(len.saturating_sub(END)), END)
 }
 
 /// The first line of a record, however long: a thread's holds its instructions, which are not kept.
@@ -107,6 +133,7 @@ impl People {
             ends: BTreeMap::new(),
             threads: BTreeMap::new(),
             closed: BTreeMap::new(),
+            same: BTreeSet::new(),
         }
     }
 
@@ -177,7 +204,14 @@ impl People {
             .filter_map(|job| agents::job(&read(&job.join("state.json"))?))
             .map(|job| (job.session.clone(), job))
             .collect();
-        let open: BTreeMap<&str, &Registered> = registered.iter().map(|r| (r.session.as_str(), r)).collect();
+        // One session registered twice was cut short and taken up again: the process that runs is it.
+        let mut open: BTreeMap<&str, (&Registered, bool)> = BTreeMap::new();
+        for one in registered {
+            let runs = self.runs(one);
+            if runs || open.get(one.session.as_str()).is_none_or(|(_, other)| !other) {
+                open.insert(&one.session, (one, runs));
+            }
+        }
         let ids: BTreeSet<String> = self.transcripts.keys().cloned().chain(open.keys().map(|s| (*s).to_string())).collect();
         ids.into_iter()
             .filter(|id| agents::is_session(id))
@@ -185,11 +219,23 @@ impl People {
             .collect()
     }
 
-    fn claude_session(&mut self, id: &str, open: Option<&Registered>, job: Option<&agents::Job>, now: f64) -> Session {
+    fn runs(&mut self, session: &Registered) -> bool {
+        let who = (session.pid, session.process.clone());
+        if self.same.contains(&who) {
+            return forjen_engine::procs::alive(session.pid);
+        }
+        let runs = runs(session);
+        if runs {
+            self.same.insert(who);
+        }
+        runs
+    }
+
+    fn claude_session(&mut self, id: &str, open: Option<(&Registered, bool)>, job: Option<&agents::Job>, now: f64) -> Session {
         let transcript = self.transcripts.get(id).cloned();
         let written = transcript.as_deref().and_then(stamp);
         let (cwd, model) = transcript.as_deref().zip(written).map(|(path, at)| self.ends_of(path, at, now)).unwrap_or_default();
-        let running = open.map(|r| forjen_engine::procs::alive(r.pid));
+        let (open, running) = (open.map(|(r, _)| r), open.map(|(_, runs)| runs));
         let (state, why) = match (open, job) {
             (Some(registered), _) => registered.state(running == Some(true)),
             (None, Some(job)) => (job.state, job.why),
@@ -223,7 +269,7 @@ impl People {
             return (cwd.clone(), model.clone());
         }
         let before = self.ends.get(path).map(|(_, _, cwd, model)| (cwd.clone(), model.clone())).unwrap_or_default();
-        let cwd = if before.0.is_empty() { agents::cwd_in(&piece(path, SeekFrom::Start(0))) } else { before.0 };
+        let cwd = if before.0.is_empty() { agents::cwd_in(&piece(path, SeekFrom::Start(0), END)) } else { before.0 };
         let model = Some(agents::model_in(&tail(path, at.len))).filter(|m| !m.is_empty()).unwrap_or(before.1);
         self.ends.insert(path.into(), (at, now, cwd.clone(), model.clone()));
         (cwd, model)
@@ -295,15 +341,18 @@ impl People {
                 let head = self.threads.get(&path).and_then(|(_, read)| read.as_ref()).map(|(thread, ..)| thread.clone());
                 let read = head.or_else(|| agents::thread(&first_line(&path))).map(|thread| {
                     let end = tail(&path, at.len);
-                    // Only the lines that say how a turn went are held, never what was written in it.
-                    let turns: String = end.lines().rfind(|l| l.contains("\"task_") || l.contains("\"turn_aborted\"")).unwrap_or_default().into();
-                    (thread, turns, agents::codex_model(&end))
+                    // Only how the last turn went is held, never what was written in it. A long turn began
+                    // before the end of its record: what was known of it stands, or it is looked for once.
+                    let before = self.threads.get(&path).and_then(|(_, read)| read.as_ref()).map(|(_, turn, _)| *turn);
+                    let further = || agents::turn_event(&piece(&path, SeekFrom::Start(at.len.saturating_sub(MAX_FILE)), MAX_FILE));
+                    let turn = agents::turn_event(&end).or_else(|| before.unwrap_or_else(further));
+                    (thread, turn, agents::codex_model(&end))
                 });
                 self.threads.insert(path.clone(), (at, read.clone()));
                 read
             });
-            let Some((thread, turns, model)) = read else { continue };
-            let (state, why) = agents::turn(&turns, now - at.seconds());
+            let Some((thread, turn, model)) = read else { continue };
+            let (state, why) = agents::turn(turn, now - at.seconds());
             let last = Some(step(at.seconds()));
             if thread.parent.is_empty() {
                 let session = Session {

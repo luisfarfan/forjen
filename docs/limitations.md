@@ -304,7 +304,11 @@ Stated plainly, so that nobody has to discover them.
 - `lab live` sees this machine. A commit belongs to the working tree it was made in: with two sessions in one
   tree, no record says which made it. Codex records no list of open sessions. An agent that has written
   nothing for five minutes is `unknown`, though it may be waiting on a long command. Orca is asked every
-  thirty seconds and gives no conversation's identifier, so its agents are counted, not joined.
+  thirty seconds and gives no conversation's identifier, so its agents are counted, not joined. A background
+  session whose process is not registered is `unknown`, though its own file still says it works.
+- A question to git is given up after twenty seconds and its answer is then not known. What is uncommitted is
+  counted without the programs a repository's own configuration would run over its files (`filter.*`): where
+  one is set there, a file only that program calls unchanged counts as changed.
 - Branches are as last fetched, and what a provider said as old as the last `lab observe`. A pull request
   merged by squash is joined to its branch only through the commit the provider names. The GitLab adapter is
   tested on answers shaped as its API documents them, not against a live instance.

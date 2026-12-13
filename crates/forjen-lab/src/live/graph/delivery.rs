@@ -141,22 +141,23 @@ impl Graph<'_> {
         self.add(one);
         for target in targets {
             self.join(&target, id, LiveRelation::Verified, format!("commit {}", short(&last.code.commit)), "ledger");
-            self.judge(&target, state);
+            self.judged.entry(target).or_default().push(state);
         }
     }
 
-    /// A candidate is as its CI says until the queue or the branch says more.
-    fn judge(&mut self, id: &str, state: LiveState) {
-        let Some(one) = self.nodes.get_mut(id).filter(|n| n.kind == LiveKind::Candidate) else { return };
-        let holds = matches!(one.state, LiveState::Unknown | LiveState::Passed);
-        if holds && !(one.state == LiveState::Passed && state == LiveState::Passed) {
-            one.state = worst([one.state, state].into_iter().filter(|s| *s != LiveState::Unknown));
-            one.why = match one.state {
-                LiveState::Passed => "CI passed on this commit; it is not integrated".into(),
-                LiveState::Failed => "CI failed on this commit".into(),
-                LiveState::Cancelled => "its CI was cancelled".into(),
-                _ => "CI is running on this commit".into(),
+    /// A candidate is as its CI says, every workflow of it, until the queue or the branch says more.
+    pub(super) fn judge(&mut self) {
+        for (id, states) in std::mem::take(&mut self.judged) {
+            let Some(one) = self.nodes.get_mut(&id).filter(|n| n.kind == LiveKind::Candidate && n.state == LiveState::Unknown) else { continue };
+            let state = worst(states.into_iter().filter(|s| *s != LiveState::Unknown));
+            let why = match state {
+                LiveState::Passed => "CI passed on this commit; it is not integrated",
+                LiveState::Failed => "CI failed on this commit",
+                LiveState::Cancelled => "its CI was cancelled",
+                LiveState::Active | LiveState::Waiting => "CI is running on this commit",
+                _ => continue,
             };
+            (one.state, one.why) = (state, why.into());
         }
     }
 
@@ -167,6 +168,9 @@ impl Graph<'_> {
                 facts.deliveries.iter().filter(|d| !repo.remote.is_empty() && d.repository.eq_ignore_ascii_case(&repo.remote)).collect();
             said.iter().filter(|d| d.kind == DeliveryKind::Pull).for_each(|d| self.pull(repo, d));
             self.linked_pulls(repo);
+            if let Some(tip) = &repo.production {
+                self.carries(repo, &tip.commit, &branch_id(&repo.name, &tip.name));
+            }
             said.iter().filter(|d| d.kind == DeliveryKind::Release).for_each(|d| self.release(repo, d));
             let deployed = self.deployments(repo, &said);
             self.served(repo, &said, &deployed);
@@ -202,6 +206,21 @@ impl Graph<'_> {
                     format!("merged as {}, {seen}", short(&said.merge_commit)),
                     "delivery",
                 );
+                self.landed_as(repo, said);
+            }
+        }
+    }
+
+    /// The work a merged pull request offered is in the branch under the commit the provider names.
+    fn landed_as(&mut self, repo: &Repo, said: &DeliveryObservation) {
+        let id = format!("pull:{}:{}", repo.name, said.name);
+        let of = |edge: &&forjen_contract::live::LiveEdge| edge.relation == LiveRelation::Offered && edge.to == id;
+        let trees: Vec<String> = self.edges.iter().filter(of).map(|e| e.from.clone()).filter(|from| self.landed.contains_key(from)).collect();
+        for tree in trees {
+            self.landed.entry(tree.clone()).or_default().push(said.merge_commit.clone());
+            let unseen = |fact: &&mut String| *fact == super::code::NOT_YET;
+            if let Some(fact) = self.nodes.get_mut(&tree).and_then(|one| one.facts.get_mut("integrated")).filter(unseen) {
+                *fact = format!("not by commit or patch; pull request {} was merged as {}", said.name, short(&said.merge_commit));
             }
         }
     }
@@ -252,7 +271,7 @@ impl Graph<'_> {
 
     /// The last deployment of each environment, and the last that succeeded when it was not that one.
     /// Returns the commit each environment was last deployed with.
-    fn deployments(&mut self, repo: &Repo, said: &[&DeliveryObservation]) -> BTreeMap<String, (String, String)> {
+    fn deployments(&mut self, repo: &Repo, said: &[&DeliveryObservation]) -> BTreeMap<String, Deployed> {
         let mut all: BTreeMap<String, Vec<Deployment>> = BTreeMap::new();
         for one in said.iter().filter(|d| d.kind == DeliveryKind::Deployment).map(|d| Deployment::said(d)) {
             all.entry(one.environment.clone()).or_default().push(one);
@@ -270,15 +289,19 @@ impl Graph<'_> {
         }
         let mut out = BTreeMap::new();
         for (environment, mut list) in all {
-            list.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+            // One that was replaced is never the last, whatever moment its provider gives it.
+            list.sort_by(|a, b| a.replaced.cmp(&b.replaced).then(b.at.total_cmp(&a.at)).then_with(|| a.id.cmp(&b.id)));
             let good = list.iter().position(|d| d.state == LiveState::Passed);
             for (at, one) in list.iter().enumerate().filter(|(at, _)| *at == 0 || Some(*at) == good) {
                 let id = format!("deployment:{}:{environment}:{}", repo.name, one.id);
                 let before = list[at + 1..].iter().find(|d| d.state == LiveState::Passed);
                 self.add(one.node(id.clone(), repo, before.filter(|b| self.goes_back(repo, one, b))));
                 self.carried(repo, &id, &one.commit, one.source);
+                if one.state == LiveState::Passed {
+                    self.carries(repo, &one.commit, &id);
+                }
                 if Some(at) == good {
-                    out.insert(environment.clone(), (id, one.commit.clone()));
+                    out.insert(environment.clone(), Deployed { id, commit: one.commit.clone(), at: one.at });
                 }
             }
         }
@@ -290,7 +313,7 @@ impl Graph<'_> {
         one.commit != before.commit && self.git.contains(&repo.name, &before.commit, &one.commit) == Some(true)
     }
 
-    fn served(&mut self, repo: &Repo, said: &[&DeliveryObservation], deployed: &BTreeMap<String, (String, String)>) {
+    fn served(&mut self, repo: &Repo, said: &[&DeliveryObservation], deployed: &BTreeMap<String, Deployed>) {
         let mut newest: BTreeMap<&str, &DeliveryObservation> = BTreeMap::new();
         for one in said.iter().filter(|d| d.kind == DeliveryKind::Served) {
             let kept = newest.entry(one.environment.as_str()).or_insert(one);
@@ -305,10 +328,13 @@ impl Graph<'_> {
                 _ if self.facts.now - one.observed > SERVED_FRESH => {
                     (LiveState::Stale, "seen more than a day ago: it may serve another revision now".to_string())
                 }
-                Some((_, commit)) if *commit == one.commit => (LiveState::Passed, "it serves the last deployment that succeeded".into()),
-                Some((_, commit)) => (
+                Some(last) if last.commit == one.commit => (LiveState::Passed, "it serves the last deployment that succeeded".into()),
+                Some(last) if one.observed < last.at => {
+                    (LiveState::Stale, format!("not asked since {} was deployed: it served {} before", short(&last.commit), short(&one.commit)))
+                }
+                Some(last) => (
                     LiveState::Blocked,
-                    format!("it serves {}, and the last deployment that succeeded carried {}", short(&one.commit), short(commit)),
+                    format!("it serves {}, and the last deployment that succeeded carried {}", short(&one.commit), short(&last.commit)),
                 ),
                 None => (LiveState::Unknown, "it answered with this revision; no deployment of it is on record here".into()),
             };
@@ -316,15 +342,24 @@ impl Graph<'_> {
             delivered(&mut served, one);
             served.at = Some(one.observed);
             self.add(served);
-            if let Some((from, _)) = expected.filter(|(_, commit)| *commit == one.commit) {
-                self.join(from, &id, LiveRelation::Delivered, format!("the same commit {}", short(&one.commit)), "delivery");
+            if let Some(last) = expected.filter(|last| last.commit == one.commit) {
+                self.join(&last.id, &id, LiveRelation::Delivered, format!("the same commit {}", short(&one.commit)), "delivery");
             }
         }
     }
 }
 
+/// What an environment was last deployed with.
+struct Deployed {
+    id: String,
+    commit: String,
+    at: f64,
+}
+
 struct Deployment<'a> {
     id: String,
+    /// Another took its place since.
+    replaced: bool,
     environment: String,
     commit: String,
     state: LiveState,
@@ -348,6 +383,7 @@ impl Deployment<'_> {
         };
         Deployment {
             id: said.source_id.clone(),
+            replaced: said.state == DeliveryState::Superseded,
             environment: said.environment.clone(),
             commit: said.commit.clone(),
             state,
@@ -362,6 +398,7 @@ impl Deployment<'_> {
     fn ran(run: &RunView, environment: String) -> Deployment<'static> {
         Deployment {
             id: run.id.clone(),
+            replaced: false,
             environment,
             commit: run.code.commit.clone(),
             state: run_state(run.state),

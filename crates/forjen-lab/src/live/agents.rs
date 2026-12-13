@@ -16,6 +16,8 @@ use crate::time;
 pub struct Registered {
     pub session: String,
     pub pid: i32,
+    /// When that process started, as it wrote it: what tells it from one given the same number later.
+    pub process: String,
     pub cwd: String,
     /// `interactive`, `background`…
     pub kind: String,
@@ -53,6 +55,7 @@ pub fn registered(json: &str) -> Option<Registered> {
     is_session(&session).then(|| Registered {
         session,
         pid,
+        process: text(&value, "procStart"),
         cwd: text(&value, "cwd"),
         kind: name(&value, "kind"),
         started: millis(&value, "startedAt"),
@@ -90,7 +93,7 @@ pub fn job(json: &str) -> Option<Job> {
     let value: Value = serde_json::from_str(json).ok()?;
     let session = text(&value, "sessionId");
     let (state, why) = match name(&value, "state").as_str() {
-        "working" | "running" => (LiveState::Active, "a background session, working"),
+        "working" | "running" => (LiveState::Unknown, "last recorded as working, and no process of it is registered"),
         "blocked" => (LiveState::Blocked, "a background session that needs a person"),
         "done" | "completed" => (LiveState::Done, "a background session that finished"),
         "failed" => (LiveState::Failed, "a background session that failed"),
@@ -191,20 +194,37 @@ pub fn thread(first_line: &str) -> Option<Thread> {
     })
 }
 
-/// Where a Codex thread stands by the last turn event in the end of its record. Codex keeps no list of its
-/// open processes: a turn that started and has not ended is taken as working only while the record grows.
-pub fn turn(tail: &str, written: f64) -> (LiveState, &'static str) {
-    let kind = |line: &str| -> Option<String> {
+/// How a turn of Codex went, by the event that says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    Started,
+    Ended,
+    Interrupted,
+}
+
+/// The last turn event in a piece of a record; what is written in a turn is never taken for one.
+pub fn turn_event(piece: &str) -> Option<Turn> {
+    let event = |line: &str| {
         let value: Value = serde_json::from_str(line).ok()?;
         let payload = value.get("payload").filter(|_| value.get("type").and_then(Value::as_str) == Some("event_msg"))?;
-        let kind = text(payload, "type");
-        matches!(kind.as_str(), "task_started" | "task_complete" | "turn_aborted").then_some(kind)
+        match payload.get("type").and_then(Value::as_str)? {
+            "task_started" => Some(Turn::Started),
+            "task_complete" => Some(Turn::Ended),
+            "turn_aborted" => Some(Turn::Interrupted),
+            _ => None,
+        }
     };
-    match tail.lines().rev().find_map(kind).as_deref() {
-        Some("task_complete") => (LiveState::Idle, "its last turn ended; Codex does not record whether the session is still open"),
-        Some("turn_aborted") => (LiveState::Cancelled, "its last turn was interrupted"),
-        _ if written <= QUIET => (LiveState::Active, "a turn started and has not ended, and it is writing its record"),
-        Some(_) => (LiveState::Unknown, "a turn started and never ended, and nothing was written for more than five minutes"),
+    piece.lines().rev().filter(|l| l.contains("\"task_") || l.contains("\"turn_aborted\"")).find_map(event)
+}
+
+/// Where a Codex thread stands. Codex keeps no list of its open processes: a turn that started and has not
+/// ended is taken as working only while the record grows.
+pub fn turn(last: Option<Turn>, written: f64) -> (LiveState, &'static str) {
+    match last {
+        Some(Turn::Ended) => (LiveState::Idle, "its last turn ended; Codex does not record whether the session is still open"),
+        Some(Turn::Interrupted) => (LiveState::Cancelled, "its last turn was interrupted"),
+        Some(Turn::Started) if written <= QUIET => (LiveState::Active, "a turn started and has not ended, and it is writing its record"),
+        Some(Turn::Started) => (LiveState::Unknown, "a turn started and never ended, and nothing was written for more than five minutes"),
         None => (LiveState::Unknown, "its record does not say how its last turn went"),
     }
 }

@@ -25,7 +25,7 @@ for repository in "$@"; do
         */*) ;;
         *) echo "$repository: not OWNER/NAME" >&2; failed=1; continue ;;
     esac
-    if ! said=$(gh api graphql -f query="$query" -F owner="${repository%%/*}" -F name="${repository#*/}" </dev/null); then
+    if ! said=$(gh api graphql -f query="$query" -f owner="${repository%%/*}" -f name="${repository#*/}" </dev/null); then
         echo "$repository: GitHub did not answer" >&2
         failed=1
         continue
@@ -43,6 +43,6 @@ for repository in "$@"; do
           (.deployments.nodes[] | select(.commitOid != null) | common("deployment"; "deployment/\(.databaseId)") + {
               state: ({SUCCESS: "succeeded", FAILURE: "failed", ERROR: "failed", INACTIVE: "superseded", IN_PROGRESS: "running"}[.latestStatus.state // ""] // "pending"),
               name: "\(.databaseId)", commit: .commitOid, environment: .environment,
-              url: ([.latestStatus.logUrl | https] | first // ""), at: ((.latestStatus.createdAt // .createdAt) | seconds)})'
+              url: ([.latestStatus.logUrl | https] | first // ""), at: ((if .latestStatus.state == "INACTIVE" then .createdAt else .latestStatus.createdAt // .createdAt end) | seconds)})'
 done
 exit "$failed"

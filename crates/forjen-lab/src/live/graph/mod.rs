@@ -158,6 +158,11 @@ struct Graph<'a> {
     git: &'a dyn Ancestry,
     nodes: BTreeMap<String, LiveNode>,
     edges: BTreeSet<LiveEdge>,
+    /// What each working tree's work is called in the branches: the last commit made there, and what a
+    /// provider says it was merged as.
+    landed: BTreeMap<String, Vec<String>>,
+    /// What CI said of each commit offered, one state for each workflow.
+    judged: BTreeMap<String, Vec<LiveState>>,
     /// The working trees, by a digest of their path: what planners' records are joined on.
     by_digest: BTreeMap<String, String>,
 }
@@ -262,13 +267,14 @@ impl Graph<'_> {
 
 pub fn assemble(facts: &Facts, git: &dyn Ancestry) -> LiveFlow {
     let by_digest = facts.repos.iter().flat_map(|r| &r.trees).map(|t| (digest(&t.path), t.path.clone())).collect();
-    let mut graph = Graph { facts, git, nodes: BTreeMap::new(), edges: BTreeSet::new(), by_digest };
+    let mut graph = Graph { facts, git, nodes: BTreeMap::new(), edges: BTreeSet::new(), landed: BTreeMap::new(), judged: BTreeMap::new(), by_digest };
     graph.trees();
     graph.branches();
     graph.candidates();
+    graph.integrated();
     graph.deliveries();
     graph.verifications();
-    graph.integrated();
+    graph.judge();
     graph.sessions();
     graph.planned();
     graph.lineage();

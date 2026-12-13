@@ -241,8 +241,8 @@ impl Watch {
         let alive: Vec<Option<bool>> = self.changes.value.iter().map(|c| c.driven).collect();
         let machine = forjen_lab::perf::machine(&forjen_engine::sys::hostname());
         let read = |((file, root), at): (&(PathBuf, String), &Option<Stamp>)| {
-            let at = at.filter(|s| s.seconds() >= since && s.len <= forjen_static::safe::MAX_FILE_BYTES)?.seconds();
-            let text = std::fs::read_to_string(file).ok()?;
+            let at = at.filter(|s| s.seconds() >= since)?.seconds();
+            let text = people::read(file)?;
             let driver = serde_json::from_str::<serde_json::Value>(&text).ok()?.get("driver_pid").and_then(serde_json::Value::as_i64);
             let driven = driver.and_then(|pid| i32::try_from(pid).ok()).filter(|pid| *pid > 1).map(forjen_engine::procs::alive);
             Some(Planned { change: rein::change(&text, root, &machine)?, driven, at })

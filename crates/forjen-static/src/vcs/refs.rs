@@ -1,7 +1,7 @@
 //! What git says of refs and of how two commits relate: read for views of work under way. Answers about
 //! two commits never change, so whoever asks may keep them.
 
-use super::{Repo, command};
+use super::{Repo, command, output};
 
 /// A ref that names a commit, and when that commit was made.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,7 +40,7 @@ impl Repo {
 
     /// Whether `commit` is in the history of `tip`; none when git cannot tell.
     pub fn contains(&self, tip: &str, commit: &str) -> Option<bool> {
-        let status = command(self.root()).args(["merge-base", "--is-ancestor", commit, tip]).output().ok()?.status;
+        let status = output(command(&self.root).args(["merge-base", "--is-ancestor", commit, tip]), self.limit)?.status;
         match status.code() {
             Some(0) => Some(true),
             Some(1) => Some(false),

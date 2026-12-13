@@ -24,6 +24,8 @@ const COMMITS: usize = 20;
 /// uncommitted work of a tree somebody is in is counted again: no file of git says that it changed.
 const AGAIN: f64 = 300.0;
 const COUNT_AGAIN: f64 = 5.0;
+/// How long one question to git may take: past it the answer is not known, and the rest goes on.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Repositories read at once.
 const READERS: usize = 8;
 
@@ -50,11 +52,13 @@ pub struct Chosen {
 /// The repositories of each directory: a harness root stands for itself and its fleet, any other for the
 /// repository that holds it. One whose profile names another organization is left out.
 pub fn choose(dirs: &[PathBuf]) -> Result<Chosen, String> {
+    let active = crate::context::organization();
     let mut flow = FlowRefs::default();
-    let mut unknowns = Vec::new();
+    let (mut unknowns, mut others) = (Vec::new(), 0);
     let mut wanted: Vec<PathBuf> = Vec::new();
     for dir in dirs {
-        if let Some(manifest) = crate::context::harness_manifest(dir)? {
+        // The fleet and the refs of another organization are that one's: not even read for this one.
+        if let Some(manifest) = crate::context::harness_manifest(dir)?.filter(|m| Some(m.org.as_str()) == active) {
             flow = manifest.flow;
             if dir.join("fleet.toml").is_file() {
                 let (fleet, root) = crate::fleet::manifest(&dir.join("fleet.toml"))?;
@@ -63,7 +67,6 @@ pub fn choose(dirs: &[PathBuf]) -> Result<Chosen, String> {
         }
         wanted.push(dir.clone());
     }
-    let active = crate::context::organization();
     let mut seen = BTreeSet::new();
     let mut repos = Vec::new();
     for dir in wanted {
@@ -77,20 +80,17 @@ pub fn choose(dirs: &[PathBuf]) -> Result<Chosen, String> {
         };
         let named = crate::context::profile_org(&ctx).or_else(|| crate::context::harness_manifest(&ctx.root).ok().flatten().map(|m| m.org));
         if named.as_deref() != active {
-            unknowns.push(format!(
-                "{shown}: left out: it is {}, and {} was asked for",
-                named.map_or("no organization's".into(), |o| format!("{o}'s")),
-                active.unwrap_or("none")
-            ));
+            others += 1;
             continue;
         }
         let declared = ctx.profile().ok().flatten().map(|p| p.project.integration_branch).unwrap_or_default();
         let (name, root) = (ctx.repo_name(), ctx.root.clone());
-        let Some((git, common)) = ctx.repo.and_then(|git| git.common_dir().map(|common| (git, common))) else {
+        let Some((mut git, common)) = ctx.repo.and_then(|git| git.common_dir().map(|common| (git, common))) else {
             unknowns.push(format!("{shown}: not a git repository"));
             continue;
         };
         if seen.insert(common.clone()) {
+            git.limit = Some(LIMIT);
             let facts =
                 graph::Repo { name, path: root.display().to_string(), remote: git.remote_name().unwrap_or_default(), ..graph::Repo::default() };
             repos.push(Watched {
@@ -105,6 +105,11 @@ pub fn choose(dirs: &[PathBuf]) -> Result<Chosen, String> {
                 facts,
             });
         }
+    }
+    if others > 0 {
+        // Not which, nor whose: one organization's document does not name another's repositories.
+        let asked = active.map_or("no organization was asked for".into(), |org| format!("{org} was asked for"));
+        unknowns.push(format!("{others} director(y/ies) left out: of another organization or of none, and {asked}"));
     }
     unique_names(&mut repos);
     Ok(Chosen { repos, flow, unknowns })
@@ -209,14 +214,16 @@ impl Watched {
             if !tree.missing {
                 self.history(&mut tree, since);
                 let written = git_dir(&self.common, &tree).and_then(|dir| stamp(&dir.join("index")));
-                let known = counts.get(&tree.path).filter(|(at, when, _)| *at == written && now - when < AGAIN).map(|(.., n)| *n);
+                let proven = |commit: &str| any && self.git.tree_of(commit).is_some_and(|id| store.certification(&id).is_some());
+                tree.head_proven = proven(&tree.head);
+                // What is said to be the exact tree certified is counted now, never remembered.
+                let fresh = |when: &f64| now - when < AGAIN && !tree.head_proven;
+                let known = counts.get(&tree.path).filter(|(at, when, _)| *at == written && fresh(when)).map(|(.., n)| *n);
                 tree.changes = known.unwrap_or_else(|| forjen_static::vcs::changed_paths(Path::new(&tree.path)));
                 if known.is_none() {
                     counts.insert(tree.path.clone(), (written, now, tree.changes));
                 }
-                let proven = |commit: &str| any && self.git.tree_of(commit).is_some_and(|id| store.certification(&id).is_some());
                 let earlier = tree.made.iter().skip(1).take(5).any(|made| proven(&made.commit));
-                tree.head_proven = proven(&tree.head);
                 tree.certified = Some(graph::certified(tree.head_proven, earlier, tree.changes));
             }
             tree
@@ -230,8 +237,9 @@ impl Watched {
     /// main checkout, where work never ends, only those of the window.
     fn history(&self, tree: &mut Tree, since: f64) {
         let log = git_dir(&self.common, tree)
-            .and_then(|dir| std::fs::read_to_string(dir.join("logs/HEAD")).ok())
-            .map(|t| reflog::read(&t))
+            .and_then(|dir| std::fs::read(dir.join("logs/HEAD")).ok())
+            // A subject in another encoding is shown as it can be; its commit is still a commit.
+            .map(|bytes| reflog::read(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default();
         tree.touched = log.last;
         let made: Vec<_> = log.made.into_iter().rev().filter(|m| !tree.main || m.at >= since).collect();
@@ -247,14 +255,14 @@ impl Watched {
         tree.ahead = self.facts.integration.as_ref().and_then(|tip| self.git.ahead(&tip.commit, &tree.head));
     }
 
-    /// Counts again what is uncommitted in the trees somebody works in.
+    /// Counts again what is uncommitted in the trees somebody works in, and in those said to be certified.
     fn count(&mut self, hot: &BTreeSet<String>, now: f64) -> bool {
         if now - self.counted < COUNT_AGAIN {
             return false;
         }
         self.counted = now;
         let mut changed = false;
-        for tree in self.facts.trees.iter_mut().filter(|t| !t.missing && hot.contains(&t.path)) {
+        for tree in self.facts.trees.iter_mut().filter(|t| !t.missing && (t.head_proven || hot.contains(&t.path))) {
             let changes = forjen_static::vcs::changed_paths(Path::new(&tree.path));
             if changes != tree.changes {
                 changed = true;
@@ -282,7 +290,7 @@ const OFFERED: f64 = 3.0 * 86_400.0;
 fn candidates(flow: &FlowRefs, listed: &[Ref], open: &[Ref], since: f64) -> Vec<Candidate> {
     let mut out: BTreeMap<&str, Candidate> = BTreeMap::new();
     for (patterns, stage) in stages(flow) {
-        let mine = |r: &&Ref| patterns.iter().any(|p| r.name.starts_with(p.split('*').next().unwrap_or(p)));
+        let mine = |r: &&Ref| patterns.iter().any(|p| fits(p, &r.name));
         let queued = matches!(stage, Stage::Waiting | Stage::Turn);
         let open = open.iter().filter(|r| queued || r.at >= since - OFFERED);
         for found in open.chain(listed.iter().filter(|r| r.at >= since)).filter(mine) {
@@ -300,6 +308,30 @@ fn candidates(flow: &FlowRefs, listed: &[Ref], open: &[Ref], since: f64) -> Vec<
     list.sort_by(|a, b| b.at.unwrap_or_default().total_cmp(&a.at.unwrap_or_default()).then_with(|| a.reference.cmp(&b.reference)));
     list.truncate(CANDIDATES);
     list
+}
+
+/// Whether a ref is one git lists for a pattern: the ref itself or what is under it, and `*` and `?` within
+/// one part of its name.
+fn fits(pattern: &str, name: &str) -> bool {
+    let part = |p: &str, n: &str| {
+        // The classic two-pointer match: on a mismatch the last `*` takes one character more.
+        let (p, n): (Vec<char>, Vec<char>) = (p.chars().collect(), n.chars().collect());
+        let (mut i, mut j, mut star) = (0, 0, None);
+        while j < n.len() {
+            match p.get(i) {
+                Some('*') => (star, i) = (Some((i, j)), i + 1),
+                Some(c) if *c == '?' || *c == n[j] => (i, j) = (i + 1, j + 1),
+                _ => {
+                    let Some((at, taken)) = star else { return false };
+                    (star, i, j) = (Some((at, taken + 1)), at + 1, taken + 1);
+                }
+            }
+        }
+        p[i..].iter().all(|c| *c == '*')
+    };
+    let (parts, names): (Vec<&str>, Vec<&str>) = (pattern.trim_end_matches('/').split('/').collect(), name.split('/').collect());
+    let whole = if pattern.contains(['*', '?']) { parts.len() == names.len() } else { parts.len() <= names.len() };
+    whole && parts.iter().zip(&names).all(|(p, n)| part(p, n))
 }
 
 /// A ref without the fixed part of the pattern that found it.
@@ -367,5 +399,27 @@ impl Ancestry for Asking<'_> {
 
     fn equivalent(&self, repo: &str, tip: &str, commit: &str) -> Option<bool> {
         self.ask(repo, true, tip, commit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ref_fits_a_pattern_as_git_lists_it() {
+        for (pattern, name, fits_it) in [
+            ("refs/q/waiting/*", "refs/q/waiting/a", true),
+            ("refs/q/waiting/*", "refs/q/waiting-old/a", false),
+            ("refs/q/wait*", "refs/q/waiting", true),
+            ("refs/q/wait*", "refs/q/waiting/a", false),
+            ("refs/q/turn", "refs/q/turn", true),
+            ("refs/q/turn", "refs/q/turns", false),
+            ("refs/q/turn", "refs/q/turn/a", true),
+            ("refs/*/b-*-c", "refs/x/b-1-c-2-c", true),
+            ("refs/*/b-?", "refs/x/b-12", false),
+        ] {
+            assert_eq!(fits(pattern, name), fits_it, "{pattern} {name}");
+        }
     }
 }

@@ -154,7 +154,7 @@ fn following_ends_with_whoever_started_it() {
 fn an_organization_sees_its_own_repositories_and_counts_the_sessions_of_others() {
     let world = World::new();
     world.init("");
-    world.repo("api", &[("forjen.toml", "schema = 1\n[harness]\norg = \"acme\"\n")]);
+    let api = world.repo("api", &[("forjen.toml", "schema = 1\n[harness]\norg = \"acme\"\n")]);
     let theirs = world.repo("theirs", &[("forjen.toml", "schema = 1\n[harness]\norg = \"globex\"\n")]);
     world.fleet("[[repo]]\npath = \"../ws/api\"\n[[repo]]\npath = \"../ws/theirs\"\n[[repo]]\npath = \"../ws/gone\"\n");
     session(&world, &theirs, "busy");
@@ -163,8 +163,24 @@ fn an_organization_sees_its_own_repositories_and_counts_the_sessions_of_others()
     assert!(names.contains(&"api") && !names.contains(&"theirs"), "{names:?}");
     assert!(nodes(&flow, "session").is_empty());
     let unknowns = flow["unknowns"].to_string();
-    assert!(unknowns.contains("theirs: left out") && unknowns.contains("gone: ") && unknowns.contains("1 session(s)"), "{unknowns}");
+    assert!(
+        unknowns.contains("1 director")
+            && !unknowns.contains("theirs")
+            && !unknowns.contains("globex")
+            && unknowns.contains("gone: ")
+            && unknowns.contains("1 session(s)"),
+        "{unknowns}"
+    );
     assert!(!flow["nodes"].to_string().contains(SESSION), "another organization's session is counted, never named");
+
+    // Nor do another organization's refs or fleet decide what is said of this one.
+    git_in(&api, &["update-ref", "refs/remotes/origin/check/x", "HEAD"]);
+    let root = world.work().join("globex");
+    put(&root, "harness.toml", "schema = 1\norg = \"globex\"\n[flow]\ncandidate = [\"refs/remotes/origin/check/*\"]\n");
+    put(&root, "fleet.toml", "schema = 1\n[[repo]]\npath = \"../ws/api\"\n[[repo]]\npath = \"../ws/secret-project\"\n");
+    git_in(&root, &["init", "-q"]);
+    let flow = live(&world, Some("acme"), &["--json", &api.display().to_string(), "globex"]);
+    assert!(nodes(&flow, "candidate").is_empty() && !flow["unknowns"].to_string().contains("secret-project"), "{flow}");
 }
 
 #[test]
@@ -194,13 +210,60 @@ fn a_candidate_is_found_by_the_refs_the_organization_declares() {
 }
 
 #[test]
+fn a_repository_cannot_make_looking_at_it_run_hang_or_fill_the_memory() {
+    let world = World::new();
+    let api = world.repo("api", &[(".gitattributes", "* filter=mine\n"), ("a", "one\n")]);
+    let ran = world.work().join("ran");
+    let program = format!("touch '{}'; cat", ran.display());
+    git_in(&api, &["config", "filter.mine.clean", &program]);
+    git_in(&api, &["config", "filter.mine.required", "true"]);
+    put(&api, "a", "two\n");
+    std::fs::create_dir_all(api.join(".rein/ship")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", api.join(".rein/ship/zero.json")).unwrap();
+    assert!(Command::new("mkfifo").arg(api.join(".rein/ship/pipe.json")).status().unwrap().success());
+    let start = Instant::now();
+    let flow = live(&world, None, &["--json", &api.display().to_string()]);
+    assert!(start.elapsed() < Duration::from_secs(10), "neither a device nor a pipe is read");
+    assert!(nodes(&flow, "worktree")[0]["facts"]["uncommitted"].is_string(), "and what is uncommitted is still counted: {flow}");
+    assert!(!ran.exists(), "no program of the repository ran");
+}
+
+#[test]
+fn a_number_given_to_another_process_is_not_the_session_that_had_it() {
+    let world = World::new();
+    let api = world.repo("api", &[]);
+    let claude = session(&world, &api, "busy");
+    let state = || nodes(&live(&world, None, &["--json", &api.display().to_string()]), "session")[0]["state"].as_str().unwrap().to_string();
+    let file = claude.join("sessions/1.json");
+    let mut said: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let start = if cfg!(target_os = "linux") {
+        let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+        stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap().to_string()
+    } else {
+        let pid = std::process::id().to_string();
+        let out = Command::new("ps").args(["-p", &pid, "-o", "lstart="]).envs([("TZ", "UTC"), ("LC_ALL", "C")]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    said["procStart"] = json!(start);
+    put(&claude, "sessions/1.json", &said.to_string());
+    assert_eq!(state(), "active");
+    let gone = if cfg!(target_os = "linux") { "1".to_string() } else { "Thu Jan 1 00:00:00 2026".into() };
+    said["procStart"] = json!(gone);
+    put(&claude, "sessions/1.json", &said.to_string());
+    assert_eq!(state(), "unknown");
+    said["procStart"] = json!(start);
+    put(&claude, "sessions/2.json", &said.to_string());
+    assert_eq!(state(), "active", "a session taken up again is the process that runs, whichever file is read first");
+}
+
+#[test]
 fn what_a_provider_said_reaches_the_graph_and_is_kept_once() {
     let world = World::new();
     let api = world.repo("api", &[]);
     git_in(&api, &["remote", "add", "origin", "https://example.invalid/acme/api.git"]);
     let commit = head(&api);
     let line = |kind: &str, id: &str, state: &str, environment: &str| {
-        json!({"schema": 1, "source": "gitlab", "source_id": id, "kind": kind, "repository": "acme/api", "state": state, "name": id, "commit": commit, "environment": environment, "at": 1_800_000_000.0, "observed": 1_800_000_000.0}).to_string()
+        json!({"schema": 1, "source": "gitlab", "source_id": id, "kind": kind, "repository": "acme/api", "state": state, "name": id, "commit": commit, "environment": environment, "at": 1_790_000_000.0, "observed": 1_790_000_000.0}).to_string()
     };
     let file = world.work().join("said.jsonl");
     std::fs::write(&file, format!("{}\n{}\n", line("deployment", "9", "succeeded", "prod"), line("served", "prod", "observed", "prod"))).unwrap();
@@ -279,6 +342,8 @@ fn githubs_answers_become_observations_forjen_keeps() {
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["state"].as_str().unwrap().into())
         .collect();
     assert_eq!(states, ["merged", "superseded", "pending"], "a draft is not a release, and a deployment nobody reported on is pending");
+    let replaced: Value = serde_json::from_str(String::from_utf8_lossy(&said.stdout).lines().nth(1).unwrap()).unwrap();
+    assert_eq!(replaced["at"], 1_796_983_200, "a deployment happened when it was made, not when it was replaced");
     std::fs::write(world.work().join("said"), &said.stdout).unwrap();
     assert!(world.forjen(&world.work(), &["lab", "observe", "said"]).out.starts_with("3 of 3"));
 }

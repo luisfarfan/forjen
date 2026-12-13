@@ -129,12 +129,20 @@ installed in an agent, no model is run, nothing is fetched and nothing is writte
 
 **States.** `active` needs evidence of work: a session that says it is busy, an agent whose record grew in
 the last five minutes, a turn that started and did not end. A process, a session or a working tree that
-merely exists is `idle` or `unknown`, with why. The end of a turn is not the end of a session.
+merely exists is `idle` or `unknown`, with why; a process that was given the number of one that ended is not it. The end of a turn is not the end of a session.
 
 **Relations** are made by exact identifiers only and each says its `basis` and `source`. `certified` is
 `exact` only when the tree of the commit was certified and nothing is uncommitted on top; a pipeline that
 passed is a verification, not a certification. Integrated, released, deployed and served are four facts:
-an environment that answers with another commit than its last good deployment is `blocked`, and says both.
+an environment that answers with another commit than its last good deployment is `blocked`, and says both; one
+last asked before that deployment is `stale`.
+
+A working tree is joined (`delivered`) to the production branch and to a deployment only when git says that
+commit holds its last one, or the commit a provider says its pull request was merged as. That a branch was
+released says nothing of what else is in it.
+
+Kinds, states and relations may grow in a later version: whoever reads the document skips a kind or a relation it
+does not know and takes a state it does not know as `unknown`.
 
 **Refs.** In `harness.toml`, what the organization's refs mean (patterns as `git for-each-ref` takes them):
 

@@ -273,8 +273,13 @@ impl DeliveryObservation {
         ] {
             plain(name, text, required)?;
         }
-        if !self.url.is_empty() && !self.url.starts_with("https://") {
-            return Err(format!("url {:?} is not an https address", self.url));
+        // What is refused is not repeated: it may be the very secret it is refused for.
+        let host = self.url.strip_prefix("https://").map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
+        if host.is_some_and(|host| host.contains('@')) {
+            return Err("url carries a user or a password".into());
+        }
+        if !self.url.is_empty() && host.is_none_or(str::is_empty) {
+            return Err("url is not an https address".into());
         }
         let seconds = |at: f64| at.is_finite() && at > 0.0;
         if seconds(self.at) && seconds(self.observed) { Ok(()) } else { Err("at and observed are Unix seconds".into()) }
@@ -283,7 +288,7 @@ impl DeliveryObservation {
 
 fn whole_commit(name: &str, sha: &str) -> Result<(), String> {
     let hex = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if hex { Ok(()) } else { Err(format!("{name} {sha:?} is not a full commit id")) }
+    if hex { Ok(()) } else { Err(format!("{name} is not a full commit id")) }
 }
 
 fn plain(name: &str, text: &str, required: bool) -> Result<(), String> {
