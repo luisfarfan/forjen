@@ -325,8 +325,7 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
     match command {
         ingest @ LabCommand::Ingest { .. } => ingest_sources(ingest),
         LabCommand::Flow { since_days, parallel, json } => flow::flow(since_days, parallel, json),
-        LabCommand::Live(given) => live::command(Path::new(""), given),
-        LabCommand::Observe { file } => live::observe(&file),
+        LabCommand::Live(given) => live::command(given),
         LabCommand::Velocity { dir, branch, since_days, release_tags, json } => {
             flow::velocity(&flow::VelocityArgs { dir, branch, since_days, release_tags, json })
         }
@@ -336,20 +335,24 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
         LabCommand::Experiments { dir, since_days, json } => perf::experiments(&dir, since_days, json),
         LabCommand::Bottlenecks { since_days, experiments, json } => perf::bottlenecks(since_days, experiments.as_deref(), json),
         LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
-        LabCommand::Snapshot { agent } => {
-            use std::io::Read;
-            let mut input = String::new();
-            let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
-            let payload = serde_json::from_str(&input).unwrap_or_default();
-            if let Some(file) = available::record(&agent, &payload, &available::homes()) {
-                eprintln!("forjen: recorded what the session can use ({})", file.display());
-            }
-            Ok(forjen_contract::exit::PASS)
-        }
+        LabCommand::Snapshot { agent } => snapshot(&agent),
+        LabCommand::Observe { file } => live::observe(&file),
         LabCommand::Import { file } => perf::import(&file),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
         change => life(change),
     }
+}
+
+/// `lab snapshot`: what a session can use, from what its agent gives a session-start hook. Never fails.
+fn snapshot(agent: &str) -> Result<i32, String> {
+    use std::io::Read;
+    let mut input = String::new();
+    let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
+    let payload = serde_json::from_str(&input).unwrap_or_default();
+    if let Some(file) = available::record(agent, &payload, &available::homes()) {
+        eprintln!("forjen: recorded what the session can use ({})", file.display());
+    }
+    Ok(exit::PASS)
 }
 
 /// `lab ingest`: the agents' transcripts, and a planner's records when `rein` is among the sources.

@@ -1,6 +1,6 @@
 //! What is being changed and how far it has come in git: working trees, candidates, branches.
 
-use forjen_contract::live::{LiveCertified, LiveKind, LiveRelation, LiveState};
+use forjen_contract::live::{LiveCertified, LiveKind, LiveNode, LiveRelation, LiveState};
 
 use super::{Candidate, Graph, Repo, Stage, Tree, node, short, tree_id};
 
@@ -18,37 +18,35 @@ pub(super) fn produced(tree: &Tree) -> Option<&str> {
     tree.made.first().map(|c| c.commit.as_str())
 }
 
+fn worktree(repo: &Repo, tree: &Tree) -> LiveNode {
+    let folder = tree.path.rsplit('/').next().unwrap_or(&tree.path);
+    let label = if tree.branch.is_empty() { folder } else { &tree.branch };
+    let (state, why) = if tree.missing {
+        (LiveState::Stale, "git still lists it and its directory is gone")
+    } else {
+        (LiveState::Idle, "nothing seen under way here")
+    };
+    let mut one = node(LiveKind::Worktree, tree_id(&tree.path), &repo.name, label.to_string(), (state, why.to_string()), ("git", tree.path.clone()));
+    one.commit.clone_from(&tree.head);
+    one.commits.clone_from(&tree.made);
+    one.certified = tree.certified;
+    one.at = tree.touched;
+    let facts = [
+        ("path", Some(tree.path.clone())),
+        ("main checkout", tree.main.then(|| "yes".into())),
+        ("uncommitted", tree.changes.map(|n| n.to_string())),
+        ("ahead", tree.ahead.map(|n| n.to_string())),
+        ("started from", Some(tree.start.clone()).filter(|s| !s.is_empty())),
+    ];
+    one.facts.extend(facts.into_iter().filter_map(|(name, value)| Some((name.to_string(), value?))));
+    one
+}
+
 impl Graph<'_> {
     pub(super) fn trees(&mut self) {
         let facts = self.facts;
         for repo in &facts.repos {
-            for tree in &repo.trees {
-                let folder = tree.path.rsplit('/').next().unwrap_or(&tree.path);
-                let label = if tree.branch.is_empty() { folder.to_string() } else { tree.branch.clone() };
-                let (state, why) = if tree.missing {
-                    (LiveState::Stale, "git still lists it and its directory is gone".to_string())
-                } else {
-                    (LiveState::Idle, "nothing seen under way here".to_string())
-                };
-                let mut one = node(LiveKind::Worktree, tree_id(&tree.path), &repo.name, label, (state, why), ("git", tree.path.clone()));
-                one.commit.clone_from(&tree.head);
-                one.commits.clone_from(&tree.made);
-                one.certified = tree.certified;
-                one.at = tree.touched;
-                one.facts.insert("path".into(), tree.path.clone());
-                if tree.main {
-                    one.facts.insert("main checkout".into(), "yes".into());
-                }
-                for (name, value) in [("uncommitted", tree.changes), ("ahead", tree.ahead)] {
-                    if let Some(value) = value {
-                        one.facts.insert(name.into(), value.to_string());
-                    }
-                }
-                if !tree.start.is_empty() {
-                    one.facts.insert("started from".into(), tree.start.clone());
-                }
-                self.add(one);
-            }
+            repo.trees.iter().for_each(|tree| self.add(worktree(repo, tree)));
         }
     }
 
@@ -87,17 +85,22 @@ impl Graph<'_> {
                 one.commit.clone_from(&candidate.commit);
                 one.at = candidate.at;
                 self.add(one);
-                for tree in &repo.trees {
-                    if let Some(basis) = self.offers(repo, tree, &candidate.commit) {
-                        self.join(&tree_id(&tree.path), &id, LiveRelation::Offered, basis, "git");
-                    }
-                }
+                self.offered(repo, &candidate.commit, &id, "git");
+            }
+        }
+    }
+
+    /// Joins the working trees whose work a commit offers to what offers it.
+    pub(super) fn offered(&mut self, repo: &Repo, commit: &str, id: &str, source: &str) {
+        for tree in &repo.trees {
+            if let Some(basis) = self.offers(repo, tree, commit) {
+                self.join(&tree_id(&tree.path), id, LiveRelation::Offered, basis, source);
             }
         }
     }
 
     /// Why a commit offers what a working tree produced; none when it does not, or git cannot tell.
-    pub(super) fn offers(&self, repo: &Repo, tree: &Tree, commit: &str) -> Option<String> {
+    fn offers(&self, repo: &Repo, tree: &Tree, commit: &str) -> Option<String> {
         let last = produced(tree)?;
         if last == commit || tree.head == commit {
             return Some(format!("the same commit {}", short(commit)));

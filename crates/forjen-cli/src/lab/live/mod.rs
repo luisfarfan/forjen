@@ -348,8 +348,7 @@ fn print(flow: &LiveFlow, given: &Given) -> std::io::Result<()> {
     out.flush()
 }
 
-pub fn command(dir: &Path, mut given: Given) -> Result<i32, String> {
-    given.dirs = given.dirs.iter().map(|d| dir.join(d)).collect();
+pub fn command(given: Given) -> Result<i32, String> {
     let mut watch = Watch::new(&given)?;
     if watch.chosen.repos.is_empty() {
         return Err(format!("no repository to look at: {}", watch.chosen.unknowns.join("; ")));

@@ -186,11 +186,7 @@ impl Graph<'_> {
         let mut one = node(LiveKind::Pull, id.clone(), &repo.name, format!("#{}", said.name), what, ("delivery", said.key()));
         delivered(&mut one, said);
         self.add(one);
-        for tree in &repo.trees {
-            if let Some(basis) = self.offers(repo, tree, &said.commit) {
-                self.join(&tree_id(&tree.path), &id, LiveRelation::Offered, basis, "delivery");
-            }
-        }
+        self.offered(repo, &said.commit, &id, "delivery");
         let into = repo.integration.iter().chain(&repo.production).find(|tip| tip.name.trim_start_matches("origin/") == said.target);
         if let (DeliveryState::Merged, Some(tip)) = (said.state, into) {
             // The provider says what it was merged as; git, whether the branch fetched here has it.

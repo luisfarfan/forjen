@@ -261,13 +261,9 @@ impl DeliveryObservation {
 
     /// `Ok` when it can be kept: identifiers that are identifiers, an address that is one.
     pub fn check(&self) -> Result<(), String> {
-        let commit = |name: &str, sha: &str| {
-            let hex = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            if hex { Ok(()) } else { Err(format!("{name} {sha:?} is not a full commit id")) }
-        };
-        commit("commit", &self.commit)?;
+        whole_commit("commit", &self.commit)?;
         if !self.merge_commit.is_empty() {
-            commit("merge_commit", &self.merge_commit)?;
+            whole_commit("merge_commit", &self.merge_commit)?;
         }
         for (name, text, required) in [
             ("source", &self.source, true),
@@ -279,21 +275,29 @@ impl DeliveryObservation {
             ("digest", &self.digest, false),
             ("url", &self.url, false),
         ] {
-            if text.is_empty() && required {
-                return Err(format!("{name} is missing"));
-            }
-            if text.len() > 400 || text.chars().any(char::is_control) {
-                return Err(format!("{name} is longer than 400 bytes or holds control characters"));
-            }
+            plain(name, text, required)?;
         }
         if !self.url.is_empty() && !self.url.starts_with("https://") {
             return Err(format!("url {:?} is not an https address", self.url));
         }
-        if !(self.at.is_finite() && self.observed.is_finite() && self.at > 0.0 && self.observed > 0.0) {
-            return Err("at and observed are Unix seconds".into());
-        }
-        Ok(())
+        let seconds = |at: f64| at.is_finite() && at > 0.0;
+        if seconds(self.at) && seconds(self.observed) { Ok(()) } else { Err("at and observed are Unix seconds".into()) }
     }
+}
+
+fn whole_commit(name: &str, sha: &str) -> Result<(), String> {
+    let hex = matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if hex { Ok(()) } else { Err(format!("{name} {sha:?} is not a full commit id")) }
+}
+
+fn plain(name: &str, text: &str, required: bool) -> Result<(), String> {
+    if text.is_empty() && required {
+        return Err(format!("{name} is missing"));
+    }
+    if text.len() > 400 || text.chars().any(char::is_control) {
+        return Err(format!("{name} is longer than 400 bytes or holds control characters"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
