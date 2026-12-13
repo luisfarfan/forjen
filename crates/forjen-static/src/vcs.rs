@@ -61,6 +61,8 @@ pub enum Base {
     Nothing,
 }
 
+pub mod refs;
+
 /// One worktree as `git worktree list --porcelain` gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeRecord {

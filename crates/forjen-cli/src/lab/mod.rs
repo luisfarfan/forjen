@@ -24,6 +24,7 @@ pub(crate) mod available;
 mod extend;
 mod flow;
 mod ingest;
+mod live;
 mod perf;
 mod proposals;
 
@@ -119,6 +120,17 @@ pub enum LabCommand {
         parallel: Option<u32>,
         #[arg(long)]
         json: bool,
+    },
+    /// What is being developed now in some repositories: the sessions of Claude Code and Codex and the
+    /// agents they started, working trees, candidates, verifications, and how far each change has been
+    /// integrated and delivered. Read from the records each tool keeps anyway; with `--follow`, as it happens.
+    Live(live::Given),
+    /// Keep what a provider said of pull requests, releases, deployments and served revisions, for `lab
+    /// live`: one `delivery-observation` per line. FORJEN asks no provider: whoever does writes the lines.
+    Observe {
+        /// A file, or `-` for what is piped in.
+        #[arg(default_value = "-")]
+        file: String,
     },
     /// Delivery measured from a repository's history: lead time, throughput, releases, reverts, and what
     /// verification and agents spent per change. A measure without evidence is absent, with its reason.
@@ -313,6 +325,8 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
     match command {
         ingest @ LabCommand::Ingest { .. } => ingest_sources(ingest),
         LabCommand::Flow { since_days, parallel, json } => flow::flow(since_days, parallel, json),
+        LabCommand::Live(given) => live::command(Path::new(""), given),
+        LabCommand::Observe { file } => live::observe(&file),
         LabCommand::Velocity { dir, branch, since_days, release_tags, json } => {
             flow::velocity(&flow::VelocityArgs { dir, branch, since_days, release_tags, json })
         }

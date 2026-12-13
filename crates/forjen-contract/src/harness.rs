@@ -37,9 +37,44 @@ pub struct HarnessManifest {
     /// What every repository's profile must agree with (`[policy]`).
     #[serde(default, skip_serializing_if = "Policy::is_empty")]
     pub policy: Policy,
+    /// Which refs of its repositories say how far a change has come (`[flow]`).
+    #[serde(default, skip_serializing_if = "FlowRefs::is_empty")]
+    pub flow: FlowRefs,
     /// How each conflict was decided, by a person.
     #[serde(default, rename = "resolution", skip_serializing_if = "Vec::is_empty")]
     pub resolutions: Vec<Resolution>,
+}
+
+/// What the organization's refs mean (`[flow]`), read by `forjen lab live`. Each is a list of patterns as
+/// `git for-each-ref` takes them (`refs/remotes/origin/verification/*`). Nothing is assumed of a
+/// repository whose organization declares none.
+#[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FlowRefs {
+    /// The branch changes integrate into, for the repositories whose profile names none: the first of
+    /// these each one has. Absent: as `forjen verify` finds it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub integration: Vec<String>,
+    /// The branch releases are made from, when it is not the integration branch.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub production: String,
+    /// Commits offered for integration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidate: Vec<String>,
+    /// Candidates that wait for their turn, and the one whose turn it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turn: Vec<String>,
+    /// Candidates that left the queue without being integrated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected: Vec<String>,
+}
+
+impl FlowRefs {
+    pub fn is_empty(&self) -> bool {
+        *self == FlowRefs::default()
+    }
 }
 
 /// What the organization requires of the profile of each repository of its fleet (`[policy]`). A profile
