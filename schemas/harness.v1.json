@@ -1,5 +1,50 @@
 {
   "$defs": {
+    "FlowRefs": {
+      "additionalProperties": false,
+      "description": "What the organization's refs mean (`[flow]`), read by `forjen lab live`. Each is a list of patterns as\n`git for-each-ref` takes them (`refs/remotes/origin/verification/*`). Nothing is assumed of a\nrepository whose organization declares none.",
+      "properties": {
+        "candidate": {
+          "description": "Commits offered for integration.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "integration": {
+          "description": "The branch changes integrate into, for the repositories whose profile names none: the first of\nthese each one has. Absent: as `forjen verify` finds it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "production": {
+          "description": "The branch releases are made from, when it is not the integration branch.",
+          "type": "string"
+        },
+        "rejected": {
+          "description": "Candidates that left the queue without being integrated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "turn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Candidates that wait for their turn, and the one whose turn it is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Integrations": {
       "additionalProperties": false,
       "description": "Opt-in files of the harness root (`[integrations]`).",
@@ -111,6 +156,10 @@
   "additionalProperties": false,
   "description": "`harness.toml`, at the root of an organization's harness.",
   "properties": {
+    "flow": {
+      "$ref": "#/$defs/FlowRefs",
+      "description": "Which refs of its repositories say how far a change has come (`[flow]`)."
+    },
     "integrations": {
       "$ref": "#/$defs/Integrations",
       "description": "What to write besides the harness itself; each is opt-in."

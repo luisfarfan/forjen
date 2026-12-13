@@ -5,6 +5,7 @@ pub mod discover;
 pub mod focus;
 pub mod histories;
 pub mod lab;
+pub mod live;
 pub mod operations;
 pub mod org;
 pub mod reader;

@@ -18,6 +18,7 @@ pub enum Module {
     Certification,
     Quality,
     // Engineering Flow: from a plan to an integrated change.
+    Live,
     Flow,
     Delivery,
     Agents,
@@ -33,7 +34,7 @@ pub enum Module {
 }
 
 impl Module {
-    pub const ALL: [Module; 18] = [
+    pub const ALL: [Module; 19] = [
         Module::Overview,
         Module::Organization,
         Module::Projects,
@@ -42,6 +43,7 @@ impl Module {
         Module::Pipelines,
         Module::Certification,
         Module::Quality,
+        Module::Live,
         Module::Flow,
         Module::Delivery,
         Module::Agents,
@@ -55,7 +57,7 @@ impl Module {
     ];
 
     /// Each screen's title and icon, in the order of [`Module::ALL`] (the order the enum declares).
-    const LOOK: [(&'static str, IconName); 18] = [
+    const LOOK: [(&'static str, IconName); 19] = [
         ("Overview", IconName::LayoutDashboard),
         ("Harness", IconName::Building2),
         ("Repositories", IconName::Folder),
@@ -64,6 +66,7 @@ impl Module {
         ("Pipelines", IconName::GalleryVerticalEnd),
         ("Certification", IconName::CircleCheck),
         ("Code quality", IconName::ChartPie),
+        ("Live", IconName::Play),
         ("Verification", IconName::Map),
         ("Delivery", IconName::Calendar),
         ("Agents", IconName::Bot),
@@ -88,6 +91,7 @@ impl Module {
     pub fn needs(self) -> Option<(&'static str, &'static str)> {
         match self {
             Module::Performance | Module::Evolution => Some(("lab-report", "0.4")),
+            Module::Live => Some(("live-flow", "0.13")),
             Module::Flow => Some(("flow-report", "0.6")),
             Module::Delivery => Some(("velocity-report", "0.6")),
             Module::Pipelines => Some(("pipeline-map", "0.6")),
@@ -102,7 +106,7 @@ impl Module {
             Module::Overview => Area::Overview,
             Module::Organization | Module::Projects | Module::Governance | Module::Skills | Module::Pipelines => Area::Foundation,
             Module::Certification | Module::Quality => Area::Assurance,
-            Module::Flow | Module::Delivery | Module::Agents => Area::Flow,
+            Module::Live | Module::Flow | Module::Delivery | Module::Agents => Area::Flow,
             Module::Executions | Module::Machines | Module::Performance | Module::Bottlenecks => Area::Efficiency,
             Module::Evolution | Module::Experiments => Area::Evolution,
             Module::Settings => Area::Settings,
@@ -144,7 +148,7 @@ impl Area {
             Area::Overview => "How is our engineering, and what needs attention?",
             Area::Foundation => "What standard each repository receives, from where, and what an update would change.",
             Area::Assurance => "Which changes are proven on their exact tree, and what made things worse.",
-            Area::Flow => "How a change goes from a plan to an integrated commit, and what verifying it took.",
+            Area::Flow => "What is being developed now, how far each change has come, and what verifying it took.",
             Area::Efficiency => "Where verification waits, runs, fails and repeats, and on which machine.",
             Area::Evolution => "What was tried, what it changed, and what to improve next, on evidence.",
             Area::Settings => "This desktop: the binary, the organizations, the machines and the look.",

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen engine reservations`: what this engine holds, for another engine on the same machine to count.",
+  "properties": {
+    "reserved_mb": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "workers": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "reserved_mb",
+    "workers"
+  ],
+  "title": "Reservations",
+  "type": "object"
+}

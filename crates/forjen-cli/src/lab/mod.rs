@@ -24,6 +24,7 @@ pub(crate) mod available;
 mod extend;
 mod flow;
 mod ingest;
+mod live;
 mod perf;
 mod proposals;
 
@@ -119,6 +120,17 @@ pub enum LabCommand {
         parallel: Option<u32>,
         #[arg(long)]
         json: bool,
+    },
+    /// What is being developed now in some repositories: the sessions of Claude Code and Codex and the
+    /// agents they started, working trees, candidates, verifications, and how far each change has been
+    /// integrated and delivered. Read from the records each tool keeps anyway; with `--follow`, as it happens.
+    Live(live::Given),
+    /// Keep what a provider said of pull requests, releases, deployments and served revisions, for `lab
+    /// live`: one `delivery-observation` per line. FORJEN asks no provider: whoever does writes the lines.
+    Observe {
+        /// A file, or `-` for what is piped in.
+        #[arg(default_value = "-")]
+        file: String,
     },
     /// Delivery measured from a repository's history: lead time, throughput, releases, reverts, and what
     /// verification and agents spent per change. A measure without evidence is absent, with its reason.
@@ -313,29 +325,41 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
     match command {
         ingest @ LabCommand::Ingest { .. } => ingest_sources(ingest),
         LabCommand::Flow { since_days, parallel, json } => flow::flow(since_days, parallel, json),
+        LabCommand::Live(given) => live::command(given),
         LabCommand::Velocity { dir, branch, since_days, release_tags, json } => {
             flow::velocity(&flow::VelocityArgs { dir, branch, since_days, release_tags, json })
         }
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
+        LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
+        LabCommand::Snapshot { agent } => snapshot(&agent),
+        LabCommand::Observe { file } => live::observe(&file),
+        LabCommand::Import { file } => perf::import(&file),
+        LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
+        other => measured(other),
+    }
+}
+
+/// What was measured of sessions and runs, and the experiments that compare it.
+fn measured(asked: LabCommand) -> Result<i32, String> {
+    match asked {
         LabCommand::Perf { since_days, json } => perf::report(since_days, json),
         LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
         LabCommand::Experiments { dir, since_days, json } => perf::experiments(&dir, since_days, json),
         LabCommand::Bottlenecks { since_days, experiments, json } => perf::bottlenecks(since_days, experiments.as_deref(), json),
-        LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
-        LabCommand::Snapshot { agent } => {
-            use std::io::Read;
-            let mut input = String::new();
-            let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
-            let payload = serde_json::from_str(&input).unwrap_or_default();
-            if let Some(file) = available::record(&agent, &payload, &available::homes()) {
-                eprintln!("forjen: recorded what the session can use ({})", file.display());
-            }
-            Ok(forjen_contract::exit::PASS)
-        }
-        LabCommand::Import { file } => perf::import(&file),
-        LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
         change => life(change),
     }
+}
+
+/// `lab snapshot`: what a session can use, from what its agent gives a session-start hook. Never fails.
+fn snapshot(agent: &str) -> Result<i32, String> {
+    use std::io::Read;
+    let mut input = String::new();
+    let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut input);
+    let payload = serde_json::from_str(&input).unwrap_or_default();
+    if let Some(file) = available::record(agent, &payload, &available::homes()) {
+        eprintln!("forjen: recorded what the session can use ({})", file.display());
+    }
+    Ok(exit::PASS)
 }
 
 /// `lab ingest`: the agents' transcripts, and a planner's records when `rein` is among the sources.

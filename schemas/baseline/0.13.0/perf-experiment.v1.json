@@ -1,0 +1,180 @@
+{
+  "$defs": {
+    "ExperimentRecord": {
+      "additionalProperties": false,
+      "description": "What an experiment led to, kept in its file (`[record]`) whether it worked or not: a rejected\nexperiment is what keeps the next one from repeating it without new evidence.",
+      "properties": {
+        "change": {
+          "description": "The pull request or commit that carries the candidate.",
+          "type": "string"
+        },
+        "decision": {
+          "description": "Who decided what, and why.",
+          "type": "string"
+        },
+        "opportunity": {
+          "description": "The bottleneck it answers: an `id` from `forjen lab bottlenecks`.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "The repository that owns the change (the fix lives there, never in FORJEN).",
+          "type": "string"
+        },
+        "rollback": {
+          "description": "How the candidate is undone.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ExperimentStatus",
+          "default": "proposed"
+        }
+      },
+      "type": "object"
+    },
+    "ExperimentStatus": {
+      "description": "Where an experiment stands.",
+      "oneOf": [
+        {
+          "const": "proposed",
+          "description": "Written down, nothing run yet.",
+          "type": "string"
+        },
+        {
+          "const": "running",
+          "description": "The candidate is being run.",
+          "type": "string"
+        },
+        {
+          "const": "adopted",
+          "description": "A person adopted the candidate.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "A person decided against it: the result, the reasons and the file stay.",
+          "type": "string"
+        },
+        {
+          "const": "rolled-back",
+          "description": "Adopted, then undone.",
+          "type": "string"
+        }
+      ]
+    },
+    "Selector": {
+      "additionalProperties": false,
+      "description": "Which runs a side of an experiment is made of. Every field given must match; none given matches all.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "from": {
+          "description": "Unix seconds: runs requested from, and before.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "requester": {
+          "description": "`agent:claude-code`, `ci:github-actions`, or a kind alone (`ci`).",
+          "type": "string"
+        },
+        "until": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An experiment's file: the experiment, and what it led to. The file, in the repository that owns the\nchange, is the record: FORJEN reads it and never writes it.",
+  "properties": {
+    "after": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Selector"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The runs after the candidate was adopted, read against the baseline the same way: whether the\ngain held once it was the rule. Absent until there is something adopted to measure."
+    },
+    "baseline": {
+      "$ref": "#/$defs/Selector"
+    },
+    "candidate": {
+      "$ref": "#/$defs/Selector"
+    },
+    "hypothesis": {
+      "type": "string"
+    },
+    "metric": {
+      "description": "`run_seconds`, `queue_seconds`, `cpu_seconds` or `peak_rss_mb`.",
+      "type": "string"
+    },
+    "min_runs": {
+      "default": 10,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "record": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExperimentRecord"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the experiment stands, as the people who run it write it down."
+    },
+    "same": {
+      "description": "What both sides must share for a run to be compared: `command` (the same command line, by its\ndigest), `machine`, `requester` (its kind). A run whose value the other side never had is left out,\ncounted in the result's `confounders`. Empty: every selected run is compared, as before 0.9.0.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "name",
+    "hypothesis",
+    "metric",
+    "baseline",
+    "candidate"
+  ],
+  "title": "ExperimentFile",
+  "type": "object"
+}

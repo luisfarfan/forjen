@@ -46,7 +46,9 @@ pub struct FeatureList {
 /// - `repo-inventory`: `harness inventory --json` and the `inventory-report` document, and the
 ///   `repo-inventory` documents `harness update` records in the organization's namespace;
 /// - `inventory-tasks`: `harness inventory --tasks --json` and the `inventory-tasks` document;
-/// - `harness-checkouts`: `harness checkouts [ROOT] --json` and the `checkout-report` document.
+/// - `harness-checkouts`: `harness checkouts [ROOT] --json` and the `checkout-report` document;
+/// - `live-flow`: `lab live [DIR]... --json [--follow]` and the `live-flow` document, `lab observe` and the
+///   `delivery-observation` document, and `[flow]` in `harness.toml`.
 pub const FEATURES: &[&str] = &[
     "runs-list-cursor",
     "runs-logs-after",
@@ -61,6 +63,7 @@ pub const FEATURES: &[&str] = &[
     "repo-inventory",
     "inventory-tasks",
     "harness-checkouts",
+    "live-flow",
 ];
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
@@ -112,6 +115,7 @@ pub const COMMAND_OUTPUTS: &[(&str, &str)] = &[
     ("pipeline discover --json", "pipeline-map"),
     ("lab flow --json", "flow-report"),
     ("lab velocity --json", "velocity-report"),
+    ("lab live --json", "live-flow"),
     ("pack list --json", "pack-catalog"),
     ("pack history --json", "pack-history"),
     ("doctor --json", "doctor-report"),

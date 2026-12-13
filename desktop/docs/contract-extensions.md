@@ -59,6 +59,11 @@ process. A FORJEN that does not list the schema, or answers `unrecognized subcom
 with the installed FORJEN", never a failure. `harness plan` reads every repository (minutes) and
 `harness discover` a whole workspace: both are asked only when the person asks.
 
+## Read by the desktop for the live flow
+
+`live-flow` (`lab live --follow DIR…`, one document per line and per change), since 0.13.0, listed by
+`forjen schema`. Its types accept fields added later. A FORJEN without it gets "needs FORJEN 0.13".
+
 ## Still pending
 
 | # | Extension | Today | Why it waits |

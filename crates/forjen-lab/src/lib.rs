@@ -13,6 +13,7 @@ pub mod evaluate;
 pub mod extension;
 pub mod flow;
 pub mod governance;
+pub mod live;
 pub mod opportunity;
 pub mod perf;
 pub mod proposal;

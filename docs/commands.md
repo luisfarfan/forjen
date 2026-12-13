@@ -428,7 +428,7 @@ pipelines, their triggers, jobs, order, matrices and steps, and what each step r
 reason. Repositories read together resolve each other's actions and workflows. Nothing is run or fetched.
 `--json` prints the `pipeline-map` document. See [engineering-flow.md](engineering-flow.md).
 
-## `forjen lab ingest|snapshot|analyze|perf|flow|velocity|bottlenecks|experiment|experiments|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
+## `forjen lab ingest|snapshot|analyze|perf|flow|live|observe|velocity|bottlenecks|experiment|experiments|export|import|opportunities|propose|proposals|evaluate|review|publish|suite|extend`
 
 See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf --json` the `perf-report`,
 `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
@@ -452,7 +452,9 @@ many the filter left out. `import FILE` merges into the active namespace (see
 
 `ingest --source rein [--rein-root DIR]… [--rein-log-dir DIR]` reads a planner's records (REIN's gate
 logs and ship states) into the lab; `flow [--since-days N] [--parallel N] [--json]` prints the
-`flow-report` and `velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` the `velocity-report`. See
+`flow-report`, `live [DIR]... [--follow] [--since-hours N] [--json]` the `live-flow` (what is being
+developed now; a harness root stands for its fleet), `observe [FILE]` keeps the `delivery-observation`
+lines a provider's adapter wrote, and `velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` the `velocity-report`. See
 [engineering-flow.md](engineering-flow.md).
 
 ## `forjen schema [NAME] [--json]`

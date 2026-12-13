@@ -6,7 +6,23 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-13
+
 ### Added
+
+- **Live engineering flow.** `forjen lab live [DIR]... [--follow]` prints `live-flow`: the sessions of
+  Claude Code and Codex and the agents they started, working trees and what was committed in each,
+  candidates and their queue, verifications, and how far each change is integrated, released, deployed and
+  served, joined by exact identifiers and read from records that exist anyway (no hook, no service, no
+  model, no network). `forjen lab observe` keeps what a provider said (`delivery-observation`);
+  `adapters/github-deliveries.sh`, `gitlab-deliveries.sh` and `served-revision.sh` write it. `[flow]` in
+  `harness.toml` says what an organization's refs mean; **an older FORJEN refuses a `harness.toml` that has
+  it**. Feature `live-flow`; decision `docs/decisions/0004-live-engineering-flow.md`.
+
+- **FORJEN Desktop 0.7.0** (released apart on `desktop-v0.7.0`; needs FORJEN 0.13 for it): **Live**, under
+  Engineering Flow, draws the live flow as a graph, a time line and a list for the organization, a repository or
+  a session, with the path of what is selected and the evidence behind it. Drawn natively, no new dependency;
+  `desktop/docs/live-graph.md`.
 
 - **FORJEN Desktop 0.6.0** (released apart on `desktop-v0.6.0`), no change to FORJEN: an engineering
   control plane. The sidebar names all 18 screens under their pillars; the toolbar holds the screen, the

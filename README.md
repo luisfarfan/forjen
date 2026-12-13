@@ -24,7 +24,7 @@ and certifies the exact tree that passed. One native binary. No server, no telem
   <img src="docs/assets/readme/overview-light.webp" alt="FORJEN Desktop, Overview: the state of certification, runs and machines for a synthetic organization of eight repositories" width="100%">
 </picture>
 
-<sub>FORJEN Desktop 0.6.0. Every Desktop capture on this page shows a synthetic organization, “acme”; Machines shows the Mac the demo ran on.</sub>
+<sub>FORJEN Desktop 0.6.0, and 0.7.0 for Live. Every Desktop capture on this page shows a synthetic organization, “acme”; Machines shows the Mac the demo ran on.</sub>
 
 </div>
 
@@ -103,6 +103,10 @@ verification cost, task by task. REIN is a separate tool, and FORJEN does not ne
 The engineering control plane: a native app (Rust, [PRISM UI](https://github.com/luisfarfan/prism-ui), no WebView)
 over the same CLI. It owns no data. It shows what `forjen` reports, and asks `forjen` to act once you confirm.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/live-dark.webp"><img src="docs/assets/readme/live-light.webp" alt="Live: sessions, agents, working trees, candidates, checks, branches, releases and what is served, for each repository of a synthetic organization" width="100%"></picture>
+
+<sub><b>Live.</b> What is being developed now, as it happens: who works where, and how far each change has got.</sub>
+
 <table>
 <tr>
 <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/certification-view-dark.webp"><img src="docs/assets/readme/certification-view-light.webp" alt="Certification: which repositories have a certified tree"></picture><br><sub><b>Certification.</b> Which exact trees have a pass on record.</sub></td>
@@ -137,7 +141,7 @@ cargo install --locked --path crates/forjen-cli
 ```
 
 You need `git`. No Python, no Node. The Homebrew tap can trail the
-[latest releases](https://github.com/luisfarfan/forjen/releases), so its Desktop may be older than the 0.6.0 shown here; the
+[latest releases](https://github.com/luisfarfan/forjen/releases), so its Desktop may be older than the one shown here; the
 script always takes the newest CLI.
 Pin a version or a checksum, or use the GitHub Action: [docs/integration.md](docs/integration.md). Later,
 `forjen self update` and `forjen self rollback` move the binary forward and back.

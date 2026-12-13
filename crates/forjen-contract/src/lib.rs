@@ -16,6 +16,7 @@ pub mod index;
 pub mod inventory;
 pub mod lab;
 pub mod lifecycle;
+pub mod live;
 pub mod lock;
 pub mod mutation;
 pub mod pack;
@@ -109,6 +110,8 @@ pub fn schemas() -> Vec<(&'static str, String)> {
         ("lab-change", text::<flow::Change>()),
         ("flow-report", text::<flow::FlowReport>()),
         ("velocity-report", text::<flow::VelocityReport>()),
+        ("live-flow", text::<live::LiveFlow>()),
+        ("delivery-observation", text::<live::DeliveryObservation>()),
         ("lab-session", text::<lab::Session>()),
         ("lab-report", text::<lab::LabReport>()),
         ("lab-proposal", text::<lab::Proposal>()),

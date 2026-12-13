@@ -33,7 +33,11 @@ impl std::fmt::Display for DocError {
 
 /// Parses `bytes` as the document `name`. Documents without `schema` (a few bare lists) are accepted.
 pub fn read<T: DeserializeOwned>(bytes: &[u8], name: &'static str) -> Result<T, DocError> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| DocError::NotJson(e.to_string()))?;
+    let value = serde_json::from_slice(bytes).map_err(|e| DocError::NotJson(e.to_string()))?;
+    from_value(value, name)
+}
+
+pub fn from_value<T: DeserializeOwned>(value: serde_json::Value, name: &'static str) -> Result<T, DocError> {
     if let Some(schema) = value.get("schema").and_then(serde_json::Value::as_u64)
         && schema > KNOWN_SCHEMA
     {

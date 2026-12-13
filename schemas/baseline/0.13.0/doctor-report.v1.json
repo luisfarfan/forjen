@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "DoctorCheck": {
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "description": "What was found, for a person; with the command that fixes it when there is one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen doctor --json`: what this machine and this repository are missing, one check at a time.",
+  "properties": {
+    "arch": {
+      "type": "string"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/DoctorCheck"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "os": {
+      "type": "string"
+    },
+    "problems": {
+      "description": "How many checks are not ok: the exit code is 1 when any.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "os",
+    "arch",
+    "checks",
+    "problems"
+  ],
+  "title": "DoctorReport",
+  "type": "object"
+}

@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::safe;
 
@@ -13,6 +14,8 @@ pub struct Repo {
     root: PathBuf,
     /// Asked with the root, in the same run of git: every worktree shares it.
     common: Option<PathBuf>,
+    /// How long one question may take: for whoever keeps asking and would rather not know than wait.
+    pub limit: Option<Duration>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +64,8 @@ pub enum Base {
     Nothing,
 }
 
+pub mod refs;
+
 /// One worktree as `git worktree list --porcelain` gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeRecord {
@@ -75,10 +80,66 @@ pub struct WorktreeRecord {
     pub bare: bool,
 }
 
+/// How long the count of one checkout may take.
+const COUNT_LIMIT: Duration = Duration::from_secs(20);
+
+/// What a command printed, or nothing when it could not run or did not end in time.
+fn output(cmd: &mut Command, limit: Option<Duration>) -> Option<Output> {
+    let Some(limit) = limit else { return cmd.output().ok() };
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    // It is read while it runs, or it would stop with its pipe full. The reader is not waited for past the
+    // limit: something git started could still hold the other end.
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = stdout.read_to_end(&mut bytes).is_ok();
+        let _ = said.send(read.then_some(bytes));
+    });
+    let start = Instant::now();
+    let stdout = heard.recv_timeout(limit).ok().flatten();
+    while stdout.is_some() && start.elapsed() < limit {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(Output { status, stdout: stdout.unwrap_or_default(), stderr: Vec::new() }),
+            Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
+/// The programs a repository's own configuration would have git run over its files as it compares them
+/// (`filter.<name>.clean` and `.process`), switched off. Those of the person's own configuration
+/// (git-lfs, usually) are theirs. None when git could not say, or a name could not be given back to it.
+fn filters_off(dir: &Path) -> Option<Vec<String>> {
+    let mut ask = command(dir);
+    ask.args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\..*\.(clean|process|smudge|required)$"]);
+    let out = output(&mut ask, Some(COUNT_LIMIT))?;
+    if !out.status.success() {
+        return (out.status.code() == Some(1)).then(Vec::new);
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let mut fields = text.split('\0');
+    let mut off = Vec::new();
+    while let (Some(scope), Some(key)) = (fields.next(), fields.next()) {
+        if matches!(scope, "local" | "worktree") {
+            let (driver, _) = key.rsplit_once('.').filter(|(driver, _)| !driver.contains('='))?;
+            off.extend(["clean=", "process=", "required=false"].map(|setting| format!("{driver}.{setting}")));
+        }
+    }
+    Some(off)
+}
+
 /// How many paths of the checkout at `dir` have uncommitted changes, untracked files included; none when
 /// git cannot read it. Takes no lock: reading never writes the index.
 pub fn changed_paths(dir: &Path) -> Option<u32> {
-    let out = command(dir).args(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]).output().ok()?;
+    let mut ask = command(dir);
+    for setting in filters_off(dir)? {
+        ask.arg("-c").arg(setting);
+    }
+    let out = output(ask.args(["status", "--porcelain=v1", "-z", "--untracked-files=normal"]), Some(COUNT_LIMIT))?;
     if !out.status.success() {
         return None;
     }
@@ -120,7 +181,7 @@ impl Repo {
         let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
         let root = lines.next().unwrap_or_default().to_string();
         let common = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
-        Ok(Some(Repo { root: PathBuf::from(root), common }))
+        Ok(Some(Repo { root: PathBuf::from(root), common, limit: None }))
     }
 
     pub fn root(&self) -> &Path {
@@ -128,7 +189,7 @@ impl Repo {
     }
 
     fn run(&self, args: &[&str]) -> Option<Vec<u8>> {
-        let output = command(&self.root).args(args).output().ok()?;
+        let output = output(command(&self.root).args(args), self.limit)?;
         output.status.success().then_some(output.stdout)
     }
 

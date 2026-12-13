@@ -44,6 +44,8 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `lab-gate`, `lab-change` | `forjen lab ingest --source rein` | the lab |
 | `flow-report` | `forjen lab flow --json` | panels |
 | `velocity-report` | `forjen lab velocity --json` | panels |
+| `live-flow` | `forjen lab live --json`, one per line with `--follow` | panels |
+| `delivery-observation` | whoever asks a provider (`adapters/`), one per line | `forjen lab observe` |
 | `perf-experiment`, `perf-experiment-result` | a person · `forjen lab experiment --json` | panels |
 | `schema-index` | `forjen schema --json` | every program that reads the others |
 | `feature-list` | `forjen schema --features` (0.4.1) | programs that use what 0.4.1 added |
@@ -90,6 +92,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `repo-inventory` | `harness inventory [--json] [--history REPO]` and the `inventory-report` document; the `repo-inventory` documents `harness update` records under `orgs/<org>/inventory/` |
 | `inventory-tasks` | `harness inventory --tasks --json` and the `inventory-tasks` document |
 | `harness-checkouts` | `harness checkouts [ROOT] [--json]` and the `checkout-report` document |
+| `live-flow` | `lab live [DIR]... [--follow] [--json]` and the `live-flow` document; `lab observe` and `delivery-observation`; `[flow]` in `harness.toml` |
 
 ### Frozen baselines
 
@@ -104,7 +107,7 @@ an object that a released version prints closed (`additionalProperties: false`):
 that version, FORJEN's own included, refuse fields they do not know, so such an addition goes in a new
 document (as `feature-list` did in 0.4.1). A file FORJEN reads (a pack, a profile) may take new fields:
 an older FORJEN refusing them is expected. 0.4.0 is additive over 0.3.0, 0.4.1 over 0.4.0, 0.5.0 over 0.4.1,
-0.6.0 over 0.5.0, 0.7.0 over 0.6.0, 0.7.1 over 0.7.0, 0.7.2 over 0.7.1, 0.8.0 over 0.7.2, 0.9.0 over 0.8.0, 0.10.0 over 0.9.0, 0.11.0 over 0.10.0, 0.11.1 over 0.11.0 and 0.12.0 over 0.11.1 by that test; their schemas are frozen in
+0.6.0 over 0.5.0, 0.7.0 over 0.6.0, 0.7.1 over 0.7.0, 0.7.2 over 0.7.1, 0.8.0 over 0.7.2, 0.9.0 over 0.8.0, 0.10.0 over 0.9.0, 0.11.0 over 0.10.0, 0.11.1 over 0.11.0, 0.12.0 over 0.11.1 and 0.13.0 over 0.12.0 by that test; their schemas are frozen in
 `schemas/baseline/<version>/`.
 
 The lab's outputs first appear in 0.4.0. `lab opportunities --json` and `lab proposals --json` print a

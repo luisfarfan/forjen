@@ -1,0 +1,1359 @@
+{
+  "$defs": {
+    "Boolean": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "operators": {
+          "default": [],
+          "description": "Empty: every node of this kind is a boolean operator.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Built": {
+      "additionalProperties": false,
+      "description": "What a function builds rather than does. See `LanguageDef::built`.",
+      "properties": {
+        "body": {
+          "description": "Field of the function node holding its body.",
+          "type": "string"
+        },
+        "except": {
+          "default": [],
+          "description": "Properties of the object that are not built here (a spread).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "members": {
+          "description": "Functions that are members of an object: a node kind directly under a parent kind.",
+          "items": {
+            "$ref": "#/$defs/Member"
+          },
+          "type": "array"
+        },
+        "object": {
+          "description": "The object literal kind: every property of one the function returns is built, not done.",
+          "type": "string"
+        },
+        "returns": {
+          "description": "The statement that returns a value.",
+          "type": "string"
+        },
+        "unwrap": {
+          "default": [],
+          "description": "Wrappers to look through when finding the returned object (parentheses, type assertions).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "members",
+        "object",
+        "returns",
+        "body"
+      ],
+      "type": "object"
+    },
+    "Counts": {
+      "additionalProperties": false,
+      "description": "`[counts.<rule>]`: how a language says what each counted rule looks for. Each rule is judged per file\nby the ratchet: the count may not grow.",
+      "properties": {
+        "redefinition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Redefinition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A function or class declared again in the same scope: the first one can never run."
+        },
+        "unannotated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unannotated"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Functions with a parameter that declares no type."
+        },
+        "unused-import": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnusedImport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-variable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnusedVariable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Embedded": {
+      "additionalProperties": false,
+      "description": "A format that holds code of a language among something else. Only the code is analyzed; the lines\naround it count for the size of the file, and a name they mention is used.",
+      "properties": {
+        "data_tag": {
+          "default": "",
+          "description": "An opening tag this pattern matches holds data, not code.",
+          "type": "string"
+        },
+        "elements": {
+          "default": [],
+          "description": "Elements whose bodies are code (`script`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "extension": {
+          "type": "string"
+        },
+        "fence": {
+          "default": "",
+          "description": "The line that opens and closes a block of code at the top of the file (`---`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "extension"
+      ],
+      "type": "object"
+    },
+    "Exports": {
+      "additionalProperties": false,
+      "description": "A module-level list of names (`__all__ = [\"a\", \"b\"]`).",
+      "properties": {
+        "containers": {
+          "description": "Kinds of the list literal that may hold the names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "items": {
+          "description": "Kinds of the string literals inside it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "statements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "statements",
+        "target",
+        "value",
+        "containers",
+        "items"
+      ],
+      "type": "object"
+    },
+    "ImportRules": {
+      "additionalProperties": false,
+      "description": "How import text maps to files, for cycles and boundaries.",
+      "properties": {
+        "calls": {
+          "description": "Calls that load a module (`import(\"x\")`, `require(\"x\")`), tried at the start of the text of the\nnodes listed in `nodes.import_call`. The group `module` is what they load.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cycles": {
+          "default": true,
+          "description": "New import cycles between files of this language are findings. Off where cycles inside a\ncompilation unit are ordinary.",
+          "type": "boolean"
+        },
+        "patterns": {
+          "default": [],
+          "description": "Expressions with a `module` capture (and optionally `names`) applied to the text of each import\nnode. The first that matches is used, for every match it has in the node.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roots": {
+          "default": [],
+          "description": "Directories where absolute module paths start, when the project declares none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "style": {
+          "default": "",
+          "description": "`dotted` (`a.b.c` → `a/b/c`), `path` (`./a/b`) or `rust` (`crate::a::b`).",
+          "type": "string"
+        },
+        "suffixes": {
+          "default": [],
+          "description": "Suffixes tried to turn a module path into a file (`.py`, `/__init__.py`, `.ts`, `/index.ts`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type_only": {
+          "default": "",
+          "description": "An import whose own text matches this only exists for the type checker (`import type`).",
+          "type": "string"
+        },
+        "type_only_under": {
+          "default": "",
+          "description": "An import under a statement whose first line matches this only exists for the type checker\n(`if TYPE_CHECKING:`).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Keep": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent",
+        "field"
+      ],
+      "type": "object"
+    },
+    "Member": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "parent"
+      ],
+      "type": "object"
+    },
+    "MutationCall": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "field"
+      ],
+      "type": "object"
+    },
+    "MutationDef": {
+      "additionalProperties": false,
+      "description": "`[mutation]` of a language definition: the small edits that break logic without breaking syntax, and\nhow a function is found and followed. Kinds and fields are the grammar's.",
+      "properties": {
+        "body": {
+          "description": "Field of a function node holding its body: only what is inside it is mutated.",
+          "type": "string"
+        },
+        "calls": {
+          "default": [],
+          "description": "Nodes that are calls, and the field holding what they call.",
+          "items": {
+            "$ref": "#/$defs/MutationCall"
+          },
+          "type": "array"
+        },
+        "operators": {
+          "default": [],
+          "description": "Tried in this order on every node; a node can yield several mutants.",
+          "items": {
+            "$ref": "#/$defs/MutationOperator"
+          },
+          "type": "array"
+        },
+        "receivers": {
+          "default": [],
+          "description": "Names that stand for the receiver of a method (`self`, `this`): a call through one stays in the class.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip": {
+          "default": [],
+          "description": "Nodes that are never entered: text, annotations, decorators, parameter lists.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "MutationOperator": {
+      "description": "One family of mutants. `name` is the operator shown in findings; `kind` is the node it applies to.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Replaces a token with its counterpart (`<` with `<=`, `and` with `or`, `true` with `false`).\nThe token is the node's child at `field` (every such child), or the node itself without one.",
+          "properties": {
+            "action": {
+              "const": "swap",
+              "type": "string"
+            },
+            "field": {
+              "default": "",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "pairs": {
+              "description": "`[from, to]`; the description is `from → to`.",
+              "items": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "pairs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a condition with its negation: `template` has `{}` where the condition goes. The\ncondition is the node's child at `field`, or its named child number `index`.",
+          "properties": {
+            "action": {
+              "const": "negate",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "field": {
+              "default": "",
+              "type": "string"
+            },
+            "index": {
+              "default": 0,
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "template": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "template",
+            "description"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a prefix operation (`not x`, `!x`) with its operand.",
+          "properties": {
+            "action": {
+              "const": "unwrap",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "prefix": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "prefix",
+            "description"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a number with the number plus one. `suffix`: the literal may end in a type (`10u32`).",
+          "properties": {
+            "action": {
+              "const": "increment",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "suffix": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaces a statement that only makes a call (one of `inner`) with `replacement`.",
+          "properties": {
+            "action": {
+              "const": "remove",
+              "type": "string"
+            },
+            "callee": {
+              "type": "string"
+            },
+            "inner": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "replacement": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "kind",
+            "inner",
+            "callee",
+            "replacement"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Names": {
+      "additionalProperties": false,
+      "description": "How an entity gets its name.",
+      "properties": {
+        "anonymous_are_entities": {
+          "default": false,
+          "description": "Anonymous functions without a named parent are part of their enclosing function, not entities.",
+          "type": "boolean"
+        },
+        "callback_of": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "For anonymous functions passed to a call outside any function: `call kind → field` holding the\ncallee. Route handlers and test bodies registered at module level are entities named after the\ncall that takes them (`app.get callback`).",
+          "type": "object"
+        },
+        "fields": {
+          "default": [],
+          "description": "Fields of the entity node tried in order (`name`, then `type` for a Rust `impl`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from_parent": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "For anonymous functions: `parent kind → field` holding the name (`variable_declarator = \"name\"`).",
+          "type": "object"
+        },
+        "holders": {
+          "description": "Kinds among `from_parent` that also name a callback anywhere under them, when no function is in\nbetween: `total = computed(() => …)` is `total`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "transparent_calls": {
+          "description": "Calls whose callback is not an entity and holds none: the blocks of a test framework\n(`describe`, `it`), which only group what is inside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Nodes": {
+      "additionalProperties": false,
+      "description": "Which syntax nodes play each role. Kinds are the grammar's node kinds.",
+      "properties": {
+        "block": {
+          "default": [],
+          "description": "Statement containers, for the duplication windows.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "boolean": {
+          "default": [],
+          "description": "Boolean operators: a node kind and, when the kind is generic, the operators that count.",
+          "items": {
+            "$ref": "#/$defs/Boolean"
+          },
+          "type": "array"
+        },
+        "boolean_displaced": {
+          "description": "Postfix nodes under which the grammar puts a boolean expression that the language puts around\nthem (`a && b()! >= 0` read as `(a && b())! >= 0`). A boolean operator found directly under one\nis read as standing where the comparison that holds it stands.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "boolean_through": {
+          "description": "Wrappers a boolean expression is read through: one in parentheses inside another is part of the\nsame condition and adds nothing more to the cognitive complexity.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "chain_parents": {
+          "default": [],
+          "description": "A nesting node directly under one of these continues a chain (`else if`) and adds no level.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "class": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cognitive": {
+          "default": [],
+          "description": "Adds 1 plus the current depth (cognitive complexity).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cognitive_flat": {
+          "default": [],
+          "description": "Adds a flat 1 (cognitive complexity): `else`, `elif`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cognitive_same_level": {
+          "description": "Parts of a structure that are read before entering it (the condition of an `if`): what they hold\nis not one level deeper.",
+          "items": {
+            "$ref": "#/$defs/Keep"
+          },
+          "type": "array"
+        },
+        "comment": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "default": [],
+          "description": "Each occurrence adds one path (cyclomatic complexity).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decorators": {
+          "description": "Nodes written before a definition that belong to it: the definition starts at the first one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "docstring_statement": {
+          "default": [],
+          "description": "A statement that is only a string, first in a body, is documentation and not code.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "function": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "import": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "import_call": {
+          "description": "Calls that may load a module: see `imports.calls`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "nesting": {
+          "default": [],
+          "description": "Each occurrence nests what it contains one level deeper.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "signatures": {
+          "description": "Members of a class declared without a body (abstract methods, overloads): they count as methods.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "string": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "wrapper": {
+          "description": "Nodes that wrap a definition with what belongs to it (decorators): the definition's size is the\nwrapper's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "function"
+      ],
+      "type": "object"
+    },
+    "Params": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "default": "",
+          "description": "Field of the function node holding the parameter list.",
+          "type": "string"
+        },
+        "ignore_kinds": {
+          "default": [],
+          "description": "Node kinds inside the list that are not parameters (comments, type parameter lists).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "single_field": {
+          "default": "",
+          "description": "Field holding a single parameter written without a list (`x => x + 1`).",
+          "type": "string"
+        },
+        "skip": {
+          "default": [],
+          "description": "Parameter names that do not count (`self`, `cls`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_only_in_methods": {
+          "default": false,
+          "description": "The names in `skip` are the receiver of a method: in a function that is not one they count.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Position": {
+      "additionalProperties": false,
+      "description": "A node kind and, when it matters, the field of the parent the node sits in.",
+      "properties": {
+        "field": {
+          "default": "",
+          "description": "Empty: any child of `parent`.",
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent"
+      ],
+      "type": "object"
+    },
+    "Redefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "declarations": {
+          "description": "Kinds of the declarations compared.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decorator": {
+          "default": "",
+          "description": "Kind of a decorator, and how to reach its name: each step follows `field` of a node of that kind\nuntil none applies, the text then is the name (`@a.b(c).register` is `register`).",
+          "type": "string"
+        },
+        "decorator_name": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "exempt_decorators": {
+          "default": [],
+          "description": "A declaration with one of these decorators is another version of the same name (an overload, a\nproperty setter), not a redefinition.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "exempt_names": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scopes": {
+          "description": "Nodes whose direct statements are compared, and the field holding them (empty: the node itself).",
+          "items": {
+            "$ref": "#/$defs/Scope"
+          },
+          "type": "array"
+        },
+        "wrapped": {
+          "default": "",
+          "description": "Field of a decorated definition (`nodes.wrapper`) that holds the declaration.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopes",
+        "declarations"
+      ],
+      "type": "object"
+    },
+    "References": {
+      "additionalProperties": false,
+      "description": "What an identifier is where it stands. Anything not listed is a read.",
+      "properties": {
+        "identifiers": {
+          "default": [],
+          "description": "Leaf kinds that are an identifier.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "other": {
+          "default": [],
+          "description": "Places that are not a reference to a variable: member names, keywords, what a definition names,\nthe names an import brings.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "params": {
+          "default": [],
+          "description": "Places that declare a parameter.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "stores": {
+          "default": [],
+          "description": "Places that assign: a write, not a read.",
+          "items": {
+            "$ref": "#/$defs/Position"
+          },
+          "type": "array"
+        },
+        "unpack": {
+          "default": [],
+          "description": "Nodes that unpack: an identifier inside one stands where the node stands (`a, *b = …`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Shape": {
+      "additionalProperties": false,
+      "description": "Normalization for the duplication check: renamed locals and changed literals still match.",
+      "properties": {
+        "identifier": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "keep": {
+          "default": [],
+          "description": "Identifiers that keep their text: the callee of a call, the name of an attribute.",
+          "items": {
+            "$ref": "#/$defs/Keep"
+          },
+          "type": "array"
+        },
+        "literal": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Suppressions": {
+      "additionalProperties": false,
+      "properties": {
+        "justified": {
+          "default": "",
+          "description": "A suppression is justified when the comment also matches this (names its codes and gives a reason).",
+          "type": "string"
+        },
+        "kinds": {
+          "default": [],
+          "description": "Node kinds, besides comments, that may hold a suppression (attributes).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "patterns": {
+          "default": [],
+          "description": "Expressions that find a suppression inside a comment or one of `kinds`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unjustifiable": {
+          "default": "",
+          "description": "A suppression that matches this is never justified, whatever it says (file-wide switches).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "A node that binds a name to a value inside a function.",
+      "properties": {
+        "inside": {
+          "default": [],
+          "description": "Kinds the node must sit in, nearest first (`except … as e` is a target inside a handler).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "description": "Field of the node holding the name (an identifier, not a pattern). Empty: its first named child.",
+          "type": "string"
+        },
+        "requires": {
+          "default": "",
+          "description": "Field that must be present: a declaration without a value binds nothing yet.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Unannotated": {
+      "additionalProperties": false,
+      "description": "Every parameter of a function declares its type (the return type is not required, the receiver of a\nmethod is exempt: `params.skip`). Only functions that are not nested in another are judged.",
+      "properties": {
+        "functions": {
+          "description": "Kinds of the functions judged (a lambda is not).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "typed": {
+          "description": "Kinds of parameters that declare a type.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "functions",
+        "typed"
+      ],
+      "type": "object"
+    },
+    "UnusedImport": {
+      "additionalProperties": false,
+      "description": "A name imported at the top of a file and never mentioned.",
+      "properties": {
+        "alias_field": {
+          "default": "alias",
+          "type": "string"
+        },
+        "aliased": {
+          "default": [],
+          "description": "Nodes that bind a name and may rename it: `name` and, when renamed, `alias`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "binders": {
+          "description": "Nodes that bind a name by themselves: the name is their text up to the first dot.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "containers": {
+          "default": [],
+          "description": "Nodes inside a statement that group the names (`import_clause`, `named_imports`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "explicit_reexport": {
+          "default": false,
+          "description": "`import x as x` says it re-exports: it is not judged.",
+          "type": "boolean"
+        },
+        "exports": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Exports"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The names a module lists as its interface count as mentioned."
+        },
+        "line_of_name": {
+          "default": false,
+          "description": "The finding sits on the line of the name, not of the statement.",
+          "type": "boolean"
+        },
+        "name_field": {
+          "default": "name",
+          "type": "string"
+        },
+        "params_count": {
+          "default": false,
+          "description": "A parameter named like the import counts as a mention (a test fixture imported to be injected).",
+          "type": "boolean"
+        },
+        "skip_fields": {
+          "default": [],
+          "description": "Fields of a statement that name where the import comes from, not what it brings.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_files": {
+          "default": [],
+          "description": "File names (without directory) never judged: a module that exists to re-export.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "statements": {
+          "description": "Statements directly under the root that import names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "strings": {
+          "default": [],
+          "description": "Nodes holding the text of a string literal. A word of any string that is the imported name counts\nas a mention: string annotations, patched targets, documentation.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "statements",
+        "binders"
+      ],
+      "type": "object"
+    },
+    "UnusedVariable": {
+      "additionalProperties": false,
+      "description": "A name assigned inside a function and never read there (nor in what it contains).",
+      "properties": {
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Position"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The call node and the field holding the callee, for `skip_calls`."
+        },
+        "exempt_prefix": {
+          "default": "",
+          "description": "Names that start like this are meant to be unused.",
+          "type": "string"
+        },
+        "functions": {
+          "description": "Kinds of the functions that are scopes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_calls": {
+          "default": [],
+          "description": "A function that calls one of these is not judged: it reads its names by their text.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skip_statements": {
+          "default": [],
+          "description": "A function holding one of these statements is not judged: it rebinds names it does not own.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "functions",
+        "targets"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`lang/<name>.toml`: everything the structural analyzer knows about a language.",
+  "properties": {
+    "blank_string_lines_are_code": {
+      "default": false,
+      "description": "The blank lines inside a string that spans several lines are code, as the rest of the string is.",
+      "type": "boolean"
+    },
+    "body_field": {
+      "default": "body",
+      "description": "Field of a function node that holds its body: where its executable lines begin.",
+      "type": "string"
+    },
+    "built": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Built"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where functions routinely build and return their members (a factory returning an object of\nmethods): what counts as built, so that it is measured on its own and not as the builder's size."
+    },
+    "counts": {
+      "$ref": "#/$defs/Counts",
+      "default": {},
+      "description": "The findings counted per file besides size and complexity. A language without a section simply\nhas none of them (a compiled language leaves them to its compiler)."
+    },
+    "embedded": {
+      "description": "Files of another format that hold this language's code (a component with a script block).",
+      "items": {
+        "$ref": "#/$defs/Embedded"
+      },
+      "type": "array"
+    },
+    "extensions": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "generated_markers": {
+      "default": [],
+      "description": "Text in the first lines of a file that marks it as generated.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "grammar": {
+      "description": "Grammar registered in the binary under this name.",
+      "type": "string"
+    },
+    "grammars": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "description": "Extensions parsed with another registered grammar (`tsx = \"tsx\"`).",
+      "type": "object"
+    },
+    "imports": {
+      "$ref": "#/$defs/ImportRules",
+      "default": {
+        "cycles": false,
+        "patterns": [],
+        "roots": [],
+        "style": "",
+        "suffixes": [],
+        "type_only": "",
+        "type_only_under": ""
+      }
+    },
+    "limits": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "default": {},
+      "description": "Default limits: `limits.<source|test>.<metric>`.",
+      "type": "object"
+    },
+    "mutation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MutationDef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the source of this language is mutated. Without it the language has no mutation testing."
+    },
+    "name": {
+      "type": "string"
+    },
+    "names": {
+      "$ref": "#/$defs/Names",
+      "default": {
+        "anonymous_are_entities": false,
+        "callback_of": {},
+        "fields": [],
+        "from_parent": {}
+      }
+    },
+    "nested_cognitive_counts_in_parent": {
+      "default": false,
+      "description": "What a named function defined inside another does adds to the outer one's cognitive complexity,\none level deeper, besides being measured on its own.",
+      "type": "boolean"
+    },
+    "nodes": {
+      "$ref": "#/$defs/Nodes"
+    },
+    "not_applicable": {
+      "default": [],
+      "description": "Metrics that mean nothing in this language and are never reported.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "params": {
+      "$ref": "#/$defs/Params",
+      "default": {
+        "field": "",
+        "ignore_kinds": [],
+        "single_field": "",
+        "skip": [],
+        "skip_only_in_methods": false
+      }
+    },
+    "references": {
+      "$ref": "#/$defs/References",
+      "default": {
+        "identifiers": [],
+        "other": [],
+        "params": [],
+        "stores": [],
+        "unpack": []
+      },
+      "description": "What an identifier in this language is to the code around it, for the rules that follow names."
+    },
+    "shape": {
+      "$ref": "#/$defs/Shape",
+      "default": {
+        "identifier": [],
+        "keep": [],
+        "literal": []
+      }
+    },
+    "suppressions": {
+      "$ref": "#/$defs/Suppressions",
+      "default": {
+        "justified": "",
+        "kinds": [],
+        "patterns": [],
+        "unjustifiable": ""
+      }
+    },
+    "tests": {
+      "default": [],
+      "description": "Globs of test code.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "grammar",
+    "extensions",
+    "nodes"
+  ],
+  "title": "LanguageDef",
+  "type": "object"
+}

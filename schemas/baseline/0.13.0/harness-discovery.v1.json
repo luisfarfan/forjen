@@ -1,0 +1,195 @@
+{
+  "$defs": {
+    "AgentFile": {
+      "additionalProperties": false,
+      "description": "A file of an agent's configuration found in a repository.",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/KnowledgeClass"
+        },
+        "line": {
+          "description": "For `secret-bearing`: the line that holds the value (never the value).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Relative to the repository.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "sha256 of the contents; absent for a `secret-bearing` file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "class"
+      ],
+      "type": "object"
+    },
+    "Conflict": {
+      "additionalProperties": false,
+      "description": "Two things that cannot both be the organization's.",
+      "properties": {
+        "between": {
+          "description": "The repositories or files in conflict, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`, `policy:<repo>:<what>`.",
+          "type": "string"
+        },
+        "resolved": {
+          "default": false,
+          "description": "A `[[resolution]]` decided it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "between"
+      ],
+      "type": "object"
+    },
+    "DiscoveredRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AgentFile"
+          },
+          "type": "array"
+        },
+        "identity": {
+          "description": "`git:<root commit sha>`; absent when the repository has no commits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Relative to the root that was read.",
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/DiscoveryState"
+        },
+        "technologies": {
+          "default": [],
+          "description": "From the stacks of the core pack and the organization's packs.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "worktrees": {
+          "default": [],
+          "description": "Linked worktrees of this repository, relative to the root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "state"
+      ],
+      "type": "object"
+    },
+    "DiscoveryState": {
+      "description": "What discovery could say about a repository.",
+      "oneOf": [
+        {
+          "const": "found",
+          "description": "Read, with an identity.",
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "Not judged: no commits, unreadable. Never guessed.",
+          "type": "string"
+        }
+      ]
+    },
+    "KnowledgeClass": {
+      "description": "The class of one agent file. Exactly one each; only `portable` can be imported.",
+      "oneOf": [
+        {
+          "enum": [
+            "forjen-owned",
+            "portable",
+            "repo-specific"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "adapter",
+          "description": "Hooks, MCP, settings, scripts, executables: never imported.",
+          "type": "string"
+        },
+        {
+          "const": "secret-bearing",
+          "description": "Holds a credential-shaped value: refused by path and line, the value never shown.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen harness discover --json`: sorted, so one tree gives one document.",
+  "properties": {
+    "conflicts": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Conflict"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/DiscoveredRepo"
+      },
+      "type": "array"
+    },
+    "root": {
+      "description": "The root as given.",
+      "type": "string"
+    },
+    "schema": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "forjen",
+    "root",
+    "repos"
+  ],
+  "title": "HarnessDiscovery",
+  "type": "object"
+}
