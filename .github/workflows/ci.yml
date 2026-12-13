@@ -45,11 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: toolchain (rust-toolchain.toml)
-        run: |
-          for i in 1 2 3 4 5; do rustup toolchain install && break; echo "retry $i"; sleep $((i * 10)); done
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: luisfarfan/cicd/actions/rust-setup@aaeee0ecc8baf418db4a08ccbcf09c3bd860c065 # v0.1.0
       - name: harness tests
         run: cargo test -p forjen-cli --locked --test 'harness_*'
       - name: certification on 200 synthetic repositories
@@ -64,11 +60,7 @@ jobs:
         with:
           fetch-depth: 0 # the ratchet needs the base of the change
           persist-credentials: false
-      - name: toolchain (rust-toolchain.toml)
-        run: |
-          for i in 1 2 3 4 5; do rustup toolchain install && break; echo "retry $i"; sleep $((i * 10)); done
-          rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: luisfarfan/cicd/actions/rust-setup@aaeee0ecc8baf418db4a08ccbcf09c3bd860c065 # v0.1.0
       - name: build
         run: cargo build --locked -p forjen-cli
       # The supply-chain check of the profile needs its tool: one release, by its checksum.
