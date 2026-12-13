@@ -330,15 +330,22 @@ pub fn command(command: LabCommand) -> Result<i32, String> {
             flow::velocity(&flow::VelocityArgs { dir, branch, since_days, release_tags, json })
         }
         LabCommand::Analyze { since_days, json } => analyze::analyze(since_days, json),
-        LabCommand::Perf { since_days, json } => perf::report(since_days, json),
-        LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
-        LabCommand::Experiments { dir, since_days, json } => perf::experiments(&dir, since_days, json),
-        LabCommand::Bottlenecks { since_days, experiments, json } => perf::bottlenecks(since_days, experiments.as_deref(), json),
         LabCommand::Export { since_days, out, repos } => perf::export(since_days, &repos, out.as_deref()),
         LabCommand::Snapshot { agent } => snapshot(&agent),
         LabCommand::Observe { file } => live::observe(&file),
         LabCommand::Import { file } => perf::import(&file),
         LabCommand::Opportunities { pack, source, since_days, json } => analyze::opportunities(&pack, source.as_deref(), since_days, json),
+        other => measured(other),
+    }
+}
+
+/// What was measured of sessions and runs, and the experiments that compare it.
+fn measured(asked: LabCommand) -> Result<i32, String> {
+    match asked {
+        LabCommand::Perf { since_days, json } => perf::report(since_days, json),
+        LabCommand::Experiment { file, since_days, json } => perf::experiment(&file, since_days, json),
+        LabCommand::Experiments { dir, since_days, json } => perf::experiments(&dir, since_days, json),
+        LabCommand::Bottlenecks { since_days, experiments, json } => perf::bottlenecks(since_days, experiments.as_deref(), json),
         change => life(change),
     }
 }
