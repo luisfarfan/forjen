@@ -6,6 +6,7 @@
 //! that looks like another: an edge exists only where two records carry the same identifier, and says
 //! which. What could not be read is in `sources` and `unknowns`, never drawn as absent.
 //!
+//! It is open: a reader ignores a field it does not know, so a newer FORJEN can say more to an older panel.
 //! It is printed, never kept. It holds what `harness checkouts` and `runs list` already print (paths,
 //! branches, commits) and never a prompt, a reply, a tool's input or the title of a conversation.
 
@@ -15,7 +16,6 @@ use serde::{Deserialize, Serialize};
 
 /// `forjen lab live --json`; with `--follow`, one of these per line each time something changed.
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct LiveFlow {
     pub schema: u32,
     pub forjen: String,
@@ -105,7 +105,6 @@ pub enum LiveCertified {
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct LiveNode {
     /// Stable between readings: made of the kind and the identifier its source gives.
     pub id: String,
@@ -141,7 +140,6 @@ pub struct LiveNode {
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct LiveCommit {
     pub commit: String,
     pub at: f64,
@@ -167,7 +165,6 @@ pub enum LiveRelation {
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(deny_unknown_fields)]
 pub struct LiveEdge {
     pub from: String,
     pub to: String,
@@ -178,7 +175,6 @@ pub struct LiveEdge {
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct LiveSource {
     /// `claude-code`, `codex`, `git`, `ledger`, `rein`, `orca`, `delivery`.
     pub name: String,

@@ -129,7 +129,9 @@ impl Graph<'_> {
         let targets = commits.get(&last.code.commit).cloned().unwrap_or_default();
         let repo = targets.iter().find_map(|t| self.nodes.get(t)).map(|n| n.repo.clone()).unwrap_or_default();
         let workflow = last.requester.ci.get("workflow").cloned().unwrap_or_default();
-        let mut one = node(LiveKind::Verification, id.into(), &repo, workflow, (state, why), ("ledger", last.id.clone()));
+        // A workflow runs once for each commit: its name alone would not tell them apart.
+        let label = format!("{workflow} {}", short(&last.code.commit)).trim_end().to_string();
+        let mut one = node(LiveKind::Verification, id.into(), &repo, label, (state, why), ("ledger", last.id.clone()));
         fill(&mut one, last);
         for (name, key) in [("ci run", "run"), ("attempt", "attempt"), ("runner", "runner"), ("event", "event")] {
             if let Some(value) = last.requester.ci.get(key) {
