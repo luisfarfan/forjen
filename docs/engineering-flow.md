@@ -1,12 +1,13 @@
 # Engineering flow
 
-How a change travels from a plan to an integrated commit, and what verifying it costs on the way. Three
+How a change travels from a plan to an integrated commit, and what verifying it costs on the way. Four
 commands read what already exists and run nothing:
 
 | Command | Reads | Prints |
 | --- | --- | --- |
 | `forjen pipeline discover [DIR…] [--json]` | the CI/CD files of repositories | `pipeline-map` |
 | `forjen lab ingest --source rein [--rein-root DIR]…` then `forjen lab flow [--parallel N] [--json]` | a planner's own records (REIN's gate logs and ship states), the engine's runs, the lab's sessions | `flow-report` |
+| `forjen lab live [DIR…] [--follow] [--json]` | the records agents, git, the ledger and providers' adapters leave | `live-flow` |
 | `forjen lab velocity [DIR] [--branch B] [--release-tags GLOB] [--json]` | the branch's first-parent history, release tags, the flow | `velocity-report` |
 
 They are additive: no existing command, document or default changes. `forjen schema --features` lists
@@ -107,6 +108,53 @@ reviewed by a person, and adopted in the planner's own configuration, where it c
 A measure without evidence is absent with its reason, never zero. The last two divide totals: they are
 not joined change by change, because the planner does not record which landed commit a plan became. None of
 these is a cause.
+
+## Live: what is being developed now
+
+`forjen lab live` joins, for one or more repositories (a harness root stands for its fleet), what is under
+way into one graph: repositories, sessions, the agents they started, working trees, candidates,
+verifications, branches, pull requests, releases, deployments and what is served. `--follow` prints the
+document again, one per line, each time it says something new, until its reader goes away. Nothing is
+installed in an agent, no model is run, nothing is fetched and nothing is written in a repository.
+
+| Source | What it gives | What it does not |
+| --- | --- | --- |
+| Claude Code | open sessions with their state; each agent, who started it, its model, its own tree, whether it finished | which session made a commit |
+| Codex | threads, the thread that started each, when a turn started and ended | which sessions are open: a turn that ended is `idle`, never "closed" |
+| git | working trees, what was committed in each (its reflog), how far it is integrated, declared refs | a squash, unless a provider names the commit |
+| the ledger | verifications and CI on a commit, deployments reported as runs, the repositories a session ran in | what ran without `forjen` and was not reported |
+| REIN | the state of each change it ships, whether its driver runs | nothing is missing without it |
+| Orca (`orca worktree ps`) | which tree was made from which, across repositories; linked pull requests | which conversation is in a terminal |
+| `forjen lab observe` | pull requests, releases, deployments, served revisions | anything later than the last time somebody asked |
+
+**States.** `active` needs evidence of work: a session that says it is busy, an agent whose record grew in
+the last five minutes, a turn that started and did not end. A process, a session or a working tree that
+merely exists is `idle` or `unknown`, with why. The end of a turn is not the end of a session.
+
+**Relations** are made by exact identifiers only and each says its `basis` and `source`. `certified` is
+`exact` only when the tree of the commit was certified and nothing is uncommitted on top; a pipeline that
+passed is a verification, not a certification. Integrated, released, deployed and served are four facts:
+an environment that answers with another commit than its last good deployment is `blocked`, and says both.
+
+**Refs.** In `harness.toml`, what the organization's refs mean (patterns as `git for-each-ref` takes them):
+
+```toml
+[flow]
+integration = ["develop"]
+production = "main"
+candidate = ["refs/remotes/origin/verification/*"]
+waiting = ["refs/queue/waiting/*"]
+turn = ["refs/queue/turn"]
+rejected = ["refs/queue/rejected/*"]
+```
+
+**Providers.** FORJEN asks none. The scripts in `adapters/` do, with the session of whoever runs them:
+
+```sh
+adapters/github-deliveries.sh OWNER/NAME | forjen lab observe
+adapters/gitlab-deliveries.sh GROUP/NAME | forjen lab observe
+adapters/served-revision.sh OWNER/NAME prod https://api.example.com/health revision | forjen lab observe
+```
 
 ## What a planner would need to record
 

@@ -44,6 +44,8 @@ the same files are in [`schemas/`](../schemas), and a test fails when one drifts
 | `lab-gate`, `lab-change` | `forjen lab ingest --source rein` | the lab |
 | `flow-report` | `forjen lab flow --json` | panels |
 | `velocity-report` | `forjen lab velocity --json` | panels |
+| `live-flow` | `forjen lab live --json`, one per line with `--follow` | panels |
+| `delivery-observation` | whoever asks a provider (`adapters/`), one per line | `forjen lab observe` |
 | `perf-experiment`, `perf-experiment-result` | a person · `forjen lab experiment --json` | panels |
 | `schema-index` | `forjen schema --json` | every program that reads the others |
 | `feature-list` | `forjen schema --features` (0.4.1) | programs that use what 0.4.1 added |
@@ -90,6 +92,7 @@ machine's FORJEN, which may be older, and falls back when the option is refused 
 | `repo-inventory` | `harness inventory [--json] [--history REPO]` and the `inventory-report` document; the `repo-inventory` documents `harness update` records under `orgs/<org>/inventory/` |
 | `inventory-tasks` | `harness inventory --tasks --json` and the `inventory-tasks` document |
 | `harness-checkouts` | `harness checkouts [ROOT] [--json]` and the `checkout-report` document |
+| `live-flow` | `lab live [DIR]... [--follow] [--json]` and the `live-flow` document; `lab observe` and `delivery-observation`; `[flow]` in `harness.toml` |
 
 ### Frozen baselines
 

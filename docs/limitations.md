@@ -301,7 +301,13 @@ Stated plainly, so that nobody has to discover them.
   branch that only receives such commits has no lead time. Name the remote branch (`--branch origin/main`)
   when the local one is not kept up to date. Verification and tokens per change divide totals; they are not
   joined change by change.
-- FORJEN Desktop does not show these documents yet; they are versioned so it can, in its own change.
+- `lab live` sees this machine. A commit belongs to the working tree it was made in: with two sessions in one
+  tree, no record says which made it. Codex records no list of open sessions. An agent that has written
+  nothing for five minutes is `unknown`, though it may be waiting on a long command. Orca is asked every
+  thirty seconds and gives no conversation's identifier, so its agents are counted, not joined.
+- Branches are as last fetched, and what a provider said as old as the last `lab observe`. A pull request
+  merged by squash is joined to its branch only through the commit the provider names. The GitLab adapter is
+  tested on answers shaped as its API documents them, not against a live instance.
 
 ## Execution engine
 

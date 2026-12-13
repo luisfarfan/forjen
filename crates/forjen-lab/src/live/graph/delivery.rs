@@ -259,12 +259,13 @@ impl Graph<'_> {
         for one in said.iter().filter(|d| d.kind == DeliveryKind::Deployment).map(|d| Deployment::said(d)) {
             all.entry(one.environment.clone()).or_default().push(one);
         }
+        // The run of a deployment the provider also told of, by its address, is that deployment.
+        let told: BTreeSet<&str> = said.iter().filter(|d| d.kind == DeliveryKind::Deployment && !d.url.is_empty()).map(|d| d.url.as_str()).collect();
         let facts = self.facts;
-        for run in facts
-            .runs
-            .iter()
-            .filter(|r| r.requester.ci.get("repository").is_some_and(|r| r.eq_ignore_ascii_case(&repo.remote)) && !repo.remote.is_empty())
-        {
+        let ours =
+            |run: &&RunView| !repo.remote.is_empty() && run.requester.ci.get("repository").is_some_and(|r| r.eq_ignore_ascii_case(&repo.remote));
+        let untold = |run: &&RunView| run.requester.labels.get("url").is_none_or(|url| !told.contains(url.as_str()));
+        for run in facts.runs.iter().filter(ours).filter(untold) {
             if let Some(environment) = deploys(run) {
                 all.entry(environment.clone()).or_default().push(Deployment::ran(run, environment));
             }

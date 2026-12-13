@@ -266,6 +266,22 @@ fn a_rollback_is_a_deployment_older_than_the_one_before_it() {
 }
 
 #[test]
+fn a_deployment_told_twice_is_one() {
+    let mut all = facts(vec![repo(vec![])]);
+    let mut job = ci("r1", 'b', "passed", "deploy");
+    job.requester.labels.extend([("deploy".to_string(), "true".to_string()), ("url".to_string(), "https://example.com/job/1".to_string())]);
+    all.runs = vec![job];
+    let count = |all: &Facts| graph::assemble(all, &Git::default()).nodes.iter().filter(|n| n.id.starts_with("deployment:")).count();
+    assert_eq!(count(&all), 1);
+    let told =
+        DeliveryObservation { url: "https://example.com/job/1".into(), ..said(DeliveryKind::Deployment, "1", DeliveryState::Succeeded, 'b', NOW) };
+    all.deliveries = vec![told.clone()];
+    assert_eq!(count(&all), 1, "the provider's own record, joined by its address");
+    all.deliveries = vec![DeliveryObservation { url: "https://example.com/job/2".into(), ..told }];
+    assert_eq!(count(&all), 2);
+}
+
+#[test]
 fn the_order_the_records_come_in_changes_nothing() {
     let mut all = facts(vec![repo(vec![tree("one", 'a', Some('b')), tree("two", 'a', Some('c'))])]);
     all.deliveries = vec![said(DeliveryKind::Pull, "7", DeliveryState::Open, 'b', NOW), said(DeliveryKind::Pull, "8", DeliveryState::Open, 'c', NOW)];
