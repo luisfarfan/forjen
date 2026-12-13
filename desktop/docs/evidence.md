@@ -255,3 +255,29 @@ performance report are digests, bottleneck rows are FORJEN's per kind and have n
   while the machine was loaded (load average ~7.5). A 200 s sample of the main thread over two further
   passes found it idle (no app work); the delay was not reproduced and its cause is not established.
 - The accessibility tree exposes controls, not text or tables (`docs/prism-upstream.md` 13).
+
+## Live (2026-12-13)
+
+MacBook Pro M5, 120 Hz, release build, gpui-pre, window of 1320 × 860, 20 real repositories of one
+organization. `FORJEN_DESKTOP_REPORT_FRAMES=900` pans and zooms the picture for 900 frames and prints what each
+took; the larger scenes are copies of the real document under other names.
+
+| Document | Work of a frame p50 / p95 / p99 | Between frames p50 / p95 / p99 | RSS after |
+|---|---|---|---|
+| real: 255 nodes, 188 relations | 0.81 / 1.25 / 1.92 ms | 7.98 / 8.47 / 9.45 ms | 153 MB |
+| ×4: 1020 nodes, 752 relations | 1.48 / 2.25 / 2.73 ms | 8.27 / 8.96 / 11.88 ms | 159 MB |
+| ×16: 4080 nodes, 3008 relations | 2.73 / 4.01 / 4.44 ms | 8.15 / 8.86 / 9.45 ms | 362 MB |
+
+*Work* is from the start of the view's render to the end of its painting, on the CPU; the GPU is not in it.
+The interval is the screen's 8.33 ms with its jitter: p50 is 120 frames a second in the three.
+
+| | |
+|---|---|
+| Scene and layout, 380 / 1900 / 7600 nodes, p95 | 0.33 / 1.66 / 7.48 ms, only when the document or the question changes |
+| From FORJEN making a document to its being painted | 13–59 ms (5 changes); the first document, 3.4 s after it began to read 20 repositories |
+| From a write to FORJEN's document (`docs/evidence/live-flow.md` of the engine) | p95 531 ms: under 0.6 s in all |
+| CPU with Live open and nothing moving, 20 s | 0.03 s in the desktop; FORJEN's own in the engine's figures |
+| First frame, 3 launches in turn: installed 0.6.0, this build | 183 / 206 / 117 ms, 110 / 82 / 79 ms (the installed one is a signed bundle, this one is not) |
+| RSS on the Overview after 40 s: installed 0.6.0, this build | 137 MB, 144 MB |
+
+Not measured: GPU time, energy, the other backend (it builds and passes the lint).

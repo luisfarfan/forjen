@@ -218,6 +218,7 @@ impl Capabilities {
                 "flow-report" | "velocity-report" | "pipeline-map" => "0.6.0",
                 "bottleneck-report" | "perf-experiment-list" | "inventory-report" => "0.8.0",
                 "checkout-report" | "inventory-tasks" => "0.9.0",
+                "live-flow" => "0.13.0",
                 _ => "0.4.0",
             };
             Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })
@@ -488,6 +489,22 @@ impl<G: Gateway> Lab<'_, G> {
             Some(org) => Request::InOrg { org: org.clone(), request: Box::new(request) },
             None => request,
         }
+    }
+
+    /// Follows what is being developed under `roots`: each document as FORJEN prints it, until it ends or
+    /// `cancel` is set. A line that cannot be read is handed over as the problem it is.
+    pub fn live(
+        &self,
+        caps: &Capabilities,
+        roots: Vec<PathBuf>,
+        cancel: &CancelToken,
+        on_flow: &mut dyn FnMut(Result<forjen_contract::live::LiveFlow, Problem>) -> Flow,
+    ) -> Result<Option<i32>, Problem> {
+        caps.require("live-flow")?;
+        let request = self.scoped(Request::LabLive { roots });
+        self.client
+            .gateway
+            .follow(&request, cancel, &mut |line| on_flow(doc::read(line.as_bytes(), "live-flow").map_err(|e| Problem::Unreadable(e.to_string()))))
     }
 
     pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {

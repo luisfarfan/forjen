@@ -314,6 +314,11 @@ pub enum Request {
     LabFlow {
         since_days: u32,
     },
+    /// What is being developed now in these repositories or under this harness root (`live-flow`), one
+    /// document per line each time something changes, for as long as it is read.
+    LabLive {
+        roots: Vec<PathBuf>,
+    },
     /// Delivery measured from a repository's history (`velocity-report`).
     LabVelocity {
         repo: PathBuf,
@@ -390,6 +395,14 @@ fn absolute(path: &Path) -> Result<String, String> {
 }
 
 /// `-C ROOT harness COMMAND --json`: these commands are run in the harness root.
+fn live_args(roots: &[PathBuf]) -> Result<Vec<String>, String> {
+    if roots.is_empty() {
+        return Err("lab live: no repository to look at".into());
+    }
+    let dirs = roots.iter().map(|root| absolute(root));
+    ["lab", "live", "--follow"].into_iter().map(|w| Ok(w.to_owned())).chain(dirs).collect()
+}
+
 fn harness_args(root: &Path, command: &str) -> Result<Vec<String>, String> {
     Ok([repo_args(root)?, vec!["harness".into(), command.into(), "--json".into()]].concat())
 }
@@ -429,6 +442,7 @@ impl Request {
             | Request::ToolsCheck { .. }
             | Request::LabBottlenecks { .. }
             | Request::LabExperiments { .. }
+            | Request::LabLive { .. }
             | Request::InOrg { .. } => self.org_argv(),
             Request::PackCatalog
             | Request::PackHistory(_)
@@ -547,6 +561,7 @@ impl Request {
                 let dir = experiments.as_deref().map(|d| absolute(d).map(|d| vec!["--experiments".to_owned(), d])).transpose()?.unwrap_or_default();
                 [words(&["lab", "bottlenecks", "--json", "--since-days"]), vec![since_days.to_string()], dir].concat()
             }
+            Request::LabLive { roots } => live_args(roots)?,
             Request::LabExperiments { dir } => [words(&["lab", "experiments"]), vec![absolute(dir)?], words(&["--json"])].concat(),
             Request::InOrg { request, .. } if request.writes() || matches!(**request, Request::InOrg { .. }) => {
                 return Err("only a read is made for an organization".into());
@@ -706,7 +721,7 @@ impl Request {
             Request::HarnessDiscover { .. } | Request::HarnessInventory { .. } | Request::HarnessInventoryTasks { .. } => LARGE,
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
             Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
-            Request::LabFlow { .. } | Request::PipelineDiscover { .. } => LARGE,
+            Request::LabFlow { .. } | Request::LabLive { .. } | Request::PipelineDiscover { .. } => LARGE,
             _ => SMALL,
         }
     }
@@ -807,6 +822,10 @@ mod tests {
     #[test]
     fn flow_velocity_and_pipelines_are_reads_of_an_absolute_repository() {
         assert_eq!(Request::LabFlow { since_days: 30 }.argv().unwrap(), ["lab", "flow", "--json", "--since-days", "30"]);
+        let live = Request::LabLive { roots: vec!["/h".into()] };
+        assert_eq!(live.argv().unwrap(), ["lab", "live", "--follow", "/h"]);
+        assert!(!live.writes());
+        assert!(Request::LabLive { roots: vec!["--x".into()] }.argv().is_err() && Request::LabLive { roots: vec![] }.argv().is_err());
         let velocity = Request::LabVelocity { repo: "/r".into(), since_days: 14 };
         assert_eq!(velocity.argv().unwrap(), ["lab", "velocity", "/r", "--json", "--since-days", "14"]);
         assert_eq!(Request::PipelineDiscover { repo: "/r".into() }.argv().unwrap(), ["pipeline", "discover", "/r", "--json"]);

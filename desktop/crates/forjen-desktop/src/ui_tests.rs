@@ -15,6 +15,8 @@ use crate::actions::{Module, Navigate};
 use crate::hub::Hub;
 use crate::shell::Shell;
 
+mod live;
+
 const RUN: &str = "f6bc4f9b97951993d03ba48a6b90886e";
 
 fn args(request: &Request) -> String {

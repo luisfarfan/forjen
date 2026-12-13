@@ -43,6 +43,8 @@ pub struct Hub {
     pub focus: Option<Focus>,
     pub repos: Repos,
     pub lab: Lab,
+    /// What is being developed now, followed while its screen is open.
+    pub live: crate::state::live::Live,
     /// The organization chosen and what was read for it, apart from every other organization's.
     pub org: OrgState,
     /// Whether HEAD's tree of each repository in view is certified (Assurance → Certification).
@@ -109,6 +111,7 @@ impl Hub {
             focus: None,
             repos: Repos::default(),
             lab: Lab::default(),
+            live: Default::default(),
             org: OrgState::default(),
             certification: Default::default(),
             doctor: Source::default(),
@@ -227,6 +230,7 @@ impl Hub {
                 }
             }
             Module::Settings => self.refresh_doctor(cx),
+            Module::Live => crate::state::live::restart(self, cx),
             Module::Projects | Module::Quality => {
                 if let Some(path) = self.selected_project.clone() {
                     self.repos.refresh(&path, &mut self.reader, cx);
@@ -422,6 +426,8 @@ impl Hub {
 
     /// What a screen needs the first time it is shown.
     pub fn refresh_visible(&mut self, cx: &mut Context<Self>) {
+        // Followed on its own screen, ended on any other: nothing is followed behind what is shown.
+        crate::state::live::ensure(self, cx);
         match self.module {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
             Module::Overview => {

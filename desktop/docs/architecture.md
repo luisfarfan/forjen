@@ -55,6 +55,11 @@ binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-p
 is used only where offered. A remote may run another FORJEN than this machine; its answers say so (no
 `next`, no `seq`), and log positions are used there when its records carry them.
 
+**The live flow.** `state/live` follows `forjen lab live --follow` while its screen is open, on a thread of its
+own, and ends it when the person leaves, chooses another organization or closes the app. A follow that drops is
+started again six times with a growing pause, then said. The core turns a document into a scene and a layout
+(`live-graph.md`); what a thing means is never worked out here.
+
 **No unnecessary polling.** One timer, only for what the current screen shows live, at the pace of
 the fastest machine on it (`cadence.rs`: slower when the window is in the background, never for
 screens that show nothing live). Live logs stream; nothing polls them.

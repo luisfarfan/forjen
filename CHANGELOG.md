@@ -17,6 +17,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
   `harness.toml` says what an organization's refs mean; **an older FORJEN refuses a `harness.toml` that has
   it**. Feature `live-flow`; decision `docs/decisions/0004-live-engineering-flow.md`.
 
+- **FORJEN Desktop 0.7.0** (released apart on `desktop-v0.7.0`; needs FORJEN 0.13 for it): **Live**, under
+  Engineering Flow, draws the live flow as a graph, a time line and a list for the organization, a repository or
+  a session, with the path of what is selected and the evidence behind it. Drawn natively, no new dependency;
+  `desktop/docs/live-graph.md`.
+
 - **FORJEN Desktop 0.6.0** (released apart on `desktop-v0.6.0`), no change to FORJEN: an engineering
   control plane. The sidebar names all 18 screens under their pillars; the toolbar holds the screen, the
   organization and search; machines show once, in the status bar. Repositories, Code quality, Delivery and

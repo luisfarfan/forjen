@@ -6,6 +6,7 @@
 //! - [`ops`] plans operations for confirmation; [`audit`] records what a person confirmed.
 //! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
 //! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
+//! - [`live`] lays out what is being developed now as a graph (FORJEN 0.13.0).
 //! - [`org`] keeps one organization's harness, bottlenecks and experiments apart from every other's.
 //! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview and Assurance.
 //! - [`workspace`] counts a workspace's checkouts and groups what each repository is made of.
@@ -21,6 +22,7 @@ pub mod fmt;
 pub mod gateway;
 pub mod governance;
 pub mod history;
+pub mod live;
 pub mod model;
 pub mod onboarding;
 pub mod ops;

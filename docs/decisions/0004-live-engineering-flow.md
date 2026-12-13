@@ -25,7 +25,7 @@ served. Where does that come from, who joins it, and what does it cost the agent
    record of each agent it starts; Codex writes when a turn starts and ends; git keeps a reflog per working
    tree; the ledger, REIN's ship states and Orca's own command hold the rest. A hook would add a process
    to every step of every agent to learn what is already on disk. Refuted by measurement, not taste: from
-   a write to the document that says it, p95 is under a second (`docs/evidence.md`).
+   a write to the document that says it, p95 is under a second (`docs/evidence/live-flow.md`).
 3. **A command that takes long, not a service.** `lab live --follow` compares sizes and times of files
    twice a second, reads what changed and prints only what says something new. It ends with whoever
    started it and keeps nothing.

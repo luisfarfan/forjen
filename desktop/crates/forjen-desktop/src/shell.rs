@@ -45,6 +45,7 @@ pub struct Shell {
     executions: Entity<views::executions::Executions>,
     settings: Entity<views::settings::SettingsView>,
     projects: Entity<views::projects::ProjectsView>,
+    live: Entity<views::live::LiveView>,
     notified: usize,
     started: Instant,
     first_frame: Option<f64>,
@@ -63,6 +64,7 @@ impl Shell {
         let executions = cx.new(|cx| views::executions::Executions::new(hub.clone(), window, cx));
         let settings = cx.new(|cx| views::settings::SettingsView::new(hub.clone(), window, cx));
         let projects = cx.new(|cx| views::projects::ProjectsView::new(hub.clone(), window, cx));
+        let live = cx.new(|cx| views::live::LiveView::new(hub.clone(), window, cx));
         let subscriptions = vec![
             cx.observe_in(&hub, window, Self::on_hub),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -72,7 +74,19 @@ impl Shell {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Shell { hub, collapsed: false, focus, executions, settings, projects, notified: 0, started, first_frame: None, _subscriptions: subscriptions }
+        Shell {
+            hub,
+            collapsed: false,
+            focus,
+            executions,
+            settings,
+            projects,
+            live,
+            notified: 0,
+            started,
+            first_frame: None,
+            _subscriptions: subscriptions,
+        }
     }
 
     /// After every change of the hub: tell the person what their operations came to, and follow a live log.
@@ -344,6 +358,7 @@ impl Shell {
             Module::Executions => self.executions.clone().into_any_element(),
             Module::Machines => views::machines::render(&self.hub, hub, cx).into_any_element(),
             Module::Projects => self.projects.clone().into_any_element(),
+            Module::Live => self.live.clone().into_any_element(),
             Module::Quality => views::quality::render(&self.hub, hub, cx).into_any_element(),
             Module::Agents => views::agents::render(hub, cx).into_any_element(),
             Module::Skills => views::skills::render(&self.hub, hub, cx).into_any_element(),
