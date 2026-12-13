@@ -1,0 +1,202 @@
+{
+  "$defs": {
+    "Budgets": {
+      "additionalProperties": false,
+      "description": "Limits on what a pack makes an agent carry. Every agent session pays for them.",
+      "properties": {
+        "description_chars": {
+          "description": "Characters of the descriptions of the skills one repository receives (listed in every session).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rules_bytes": {
+          "description": "Bytes of the rules one repository receives (rules are read in every session).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Distribution": {
+      "additionalProperties": false,
+      "description": "How one item of a pack is distributed.",
+      "properties": {
+        "agents": {
+          "description": "The agents it is written for (`claude`, `codex`). Empty: every agent of the profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "consumers": {
+          "default": [
+            "_all"
+          ],
+          "description": "Repository names or tags that receive it; `_all` for every repository.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "critical": {
+          "description": "A capability the team cannot go without: never retired by a proposal, whatever its use says.",
+          "type": "boolean"
+        },
+        "decision": {
+          "description": "The decision that placed or retired it.",
+          "type": "string"
+        },
+        "excludes": {
+          "description": "Tags a receiving repository must not have, with the same rule.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "origin": {
+          "description": "Where it comes from: `engineering` (written here), `vendored` or `third-party` (changed upstream,\nso the lab proposes no change to it), `repo`.",
+          "type": "string"
+        },
+        "owner": {
+          "description": "Who answers for it, when not the pack's owner.",
+          "type": "string"
+        },
+        "requires": {
+          "description": "Tags a receiving repository must have. A repository that receives it without them is an error,\nnever a silent skip: the tags or the entry are wrong.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "active"
+        },
+        "used_by": {
+          "description": "Other items of the pack, of the same kind, that rely on it: it cannot be retired while one of\nthem is active.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "license": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "description": "Where in its life an item of a pack is. Only an active one is written into repositories.",
+      "oneOf": [
+        {
+          "enum": [
+            "active"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "under-review",
+          "description": "Being judged: kept in the pack, not distributed.",
+          "type": "string"
+        },
+        {
+          "const": "retired",
+          "description": "No longer distributed; a copy FORJEN wrote is removed by the next `update`.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`pack.toml`.",
+  "properties": {
+    "budgets": {
+      "$ref": "#/$defs/Budgets",
+      "description": "What the pack may make an agent read in every session of one repository."
+    },
+    "commands": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Distribution"
+      },
+      "type": "object"
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "executables": {
+      "description": "The scripts of the pack's skills that are written with their execute bits, by path\n(`skills/<name>/scripts/tool`). Each is text that starts with `#!`; any other executable is refused.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "license": {
+      "description": "SPDX identifier of the pack's contents.",
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "owner": {
+      "description": "Who answers for the pack's contents: a team or a person.",
+      "type": "string"
+    },
+    "provenance": {
+      "default": [],
+      "description": "Where the knowledge comes from: nothing enters a pack without provenance.",
+      "items": {
+        "$ref": "#/$defs/Provenance"
+      },
+      "type": "array"
+    },
+    "rules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Distribution"
+      },
+      "type": "object"
+    },
+    "skills": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Distribution"
+      },
+      "description": "Which repositories get each skill (`[skills.<name>]`), rule (`[rules.<name>]`) and command\n(`[commands.<name>]`), and whether it is still active. Without an entry: active, for every one.",
+      "type": "object"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "license"
+  ],
+  "title": "PackManifest",
+  "type": "object"
+}

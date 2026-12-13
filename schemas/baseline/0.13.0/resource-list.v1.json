@@ -1,0 +1,107 @@
+{
+  "$defs": {
+    "ResourceView": {
+      "description": "Something a run created outside its own processes: a container, a database, a directory.",
+      "properties": {
+        "created": {
+          "format": "double",
+          "type": "number"
+        },
+        "disk_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "memory_mb": {
+          "description": "What it was registered to need, in each dimension: memory of its processes, storage on disk,\nand storage in tmpfs.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "released": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "run": {
+          "type": "string"
+        },
+        "state": {
+          "description": "`held`, `released`, `pending` (release failed or ownership not proven) or `lost` (already gone).",
+          "type": "string"
+        },
+        "tmpfs_mb": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "$ref": "#/$defs/Used",
+          "description": "What its adapter last measured, by dimension."
+        }
+      },
+      "required": [
+        "id",
+        "run",
+        "kind",
+        "name",
+        "state",
+        "memory_mb",
+        "disk_mb",
+        "created"
+      ],
+      "type": "object"
+    },
+    "Used": {
+      "description": "What a resource occupies now, by what it occupies it in. The three are different things and are never\nadded up: memory is what its processes hold, disk is storage, and tmpfs is storage that lives in\nmemory (it counts against the machine's memory and cannot be reclaimed until it is deleted). A\ndimension its adapter does not report is absent, never zero.",
+      "properties": {
+        "disk_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tmpfs_mb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "items": {
+    "$ref": "#/$defs/ResourceView"
+  },
+  "title": "Array_of_ResourceView",
+  "type": "array"
+}

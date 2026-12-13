@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a program can ask of this FORJEN beyond reading its documents (`forjen schema --features`, from\n0.4.1). A FORJEN without the command offers none of them. Kept apart from `schema-index`, whose 0.4.0\nshape is closed.",
+  "properties": {
+    "features": {
+      "description": "Names from `FEATURES`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "description": "The version of FORJEN that printed it.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "features"
+  ],
+  "title": "FeatureList",
+  "type": "object"
+}

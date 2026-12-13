@@ -1,0 +1,465 @@
+{
+  "$defs": {
+    "Availability": {
+      "description": "How a session's available skills are known.",
+      "oneOf": [
+        {
+          "const": "observed",
+          "description": "Recorded when the session started (FORJEN's session-start hook, or `forjen lab snapshot`): what it\nhad.",
+          "type": "string"
+        },
+        {
+          "const": "inferred",
+          "description": "Looked at when the session was read, near its end: what is there now, taken for what it had.",
+          "type": "string"
+        }
+      ]
+    },
+    "CommandKind": {
+      "description": "What a command was, as far as its shape tells. Never a judgement of its result.",
+      "oneOf": [
+        {
+          "enum": [
+            "build",
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "verify",
+          "description": "Runs a project's verification: tests, a linter, a type check, `forjen verify`.",
+          "type": "string"
+        },
+        {
+          "const": "rebase",
+          "description": "Rewrites history: `git rebase`, `git merge`, `git cherry-pick`.",
+          "type": "string"
+        },
+        {
+          "const": "vcs",
+          "description": "Any other version control command.",
+          "type": "string"
+        },
+        {
+          "const": "install",
+          "description": "Installs dependencies.",
+          "type": "string"
+        },
+        {
+          "const": "worktree",
+          "description": "Creates, enters or removes a working tree.",
+          "type": "string"
+        },
+        {
+          "const": "wait",
+          "description": "Waits on purpose: `sleep`, a poll.",
+          "type": "string"
+        }
+      ]
+    },
+    "ModelUse": {
+      "additionalProperties": false,
+      "description": "One model a session used, and what it spent.",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/Tokens"
+        },
+        "turns": {
+          "description": "Replies of this model.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "turns",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "Outcome": {
+      "description": "How a session ended, as far as its record shows.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "The last turn ended normally.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "The person or the agent stopped it in the middle of a turn.",
+          "type": "string"
+        }
+      ]
+    },
+    "Placement": {
+      "description": "How the lab knows where a session belongs, when not by looking at its working directory as it read it.",
+      "oneOf": [
+        {
+          "const": "recorded",
+          "description": "Recorded when the session started (`forjen lab snapshot`).",
+          "type": "string"
+        },
+        {
+          "const": "reflog",
+          "description": "Inferred from git once the working directory was gone: the session's branch was created, by its\nreflog, in exactly one repository of the organization's fleet, shortly before the session started.",
+          "type": "string"
+        }
+      ]
+    },
+    "SkillRef": {
+      "additionalProperties": false,
+      "description": "A skill an agent could use in a session: its name, the digest of its `SKILL.md` (its version, the\nsame wherever it is copied), the pack it came from when FORJEN wrote it, and whether the repository or\nthe user gave it.",
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "pack": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "`repo` or `user`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the pack it came from, as the repository's lock records it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "description": "One step of a session, in order. Steps are what the lab reads sequences from.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A command the agent ran in a shell. `shape` is the program and its subcommands, without\narguments; `signals` are what its outcome showed (`oom`, `killed`, `timeout`).",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "failed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/CommandKind"
+            },
+            "seconds": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "shape": {
+              "type": "string"
+            },
+            "signals": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "command",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "at",
+            "shape",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent changed a file (the path is not kept).",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "step": {
+              "const": "edit",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent invoked a skill.",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "name": {
+              "type": "string"
+            },
+            "step": {
+              "const": "skill",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "at",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A tool call that ended in an error the agent saw.",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "step": {
+              "const": "tool-error",
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "at",
+            "tool"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Tokens": {
+      "additionalProperties": false,
+      "description": "Tokens an agent spent, as the agent reported them.",
+      "properties": {
+        "cache_read": {
+          "default": 0,
+          "description": "Read from a prompt cache: paid at a lower price.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "default": 0,
+          "description": "Written to a prompt cache.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ToolStat": {
+      "additionalProperties": false,
+      "description": "Calls of one tool in a session.",
+      "properties": {
+        "calls": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "errors": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seconds": {
+          "description": "Time between the call and its result, summed, where both were recorded.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "calls",
+        "errors",
+        "seconds"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One agent session, normalized. `id` is unique across sources (`<source>:<the agent's id>`).",
+  "properties": {
+    "agent_version": {
+      "description": "The agent's own version, when it says.",
+      "type": "string"
+    },
+    "availability": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Availability"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Whether `available` was recorded when the session started or inferred when it was read."
+    },
+    "available": {
+      "description": "The skills the agent could use where the session worked, as found when it was read.",
+      "items": {
+        "$ref": "#/$defs/SkillRef"
+      },
+      "type": "array"
+    },
+    "available_at": {
+      "description": "When `available` was looked at (Unix seconds); absent when nobody looked. Far from the session's\nend it says little about what the session had.",
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "branch": {
+      "description": "A digest of the branch: sessions on one branch are told apart without its name.",
+      "type": "string"
+    },
+    "ended": {
+      "format": "double",
+      "type": "number"
+    },
+    "id": {
+      "type": "string"
+    },
+    "identity": {
+      "description": "The repository's identity (`git:<root commit>`), when known: it survives a rename or a move.",
+      "type": "string"
+    },
+    "machine": {
+      "description": "A digest of the name of the machine it ran on: sessions of several machines are told apart without\nnaming them.",
+      "type": "string"
+    },
+    "models": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ModelUse"
+      },
+      "type": "array"
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome",
+      "default": "unknown"
+    },
+    "placement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Placement"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How `repo` is known when its working directory was not there to look at; absent when it was."
+    },
+    "repo": {
+      "description": "The repository's directory name; never the full path.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "description": "The collector that read it: `claude-code`, `codex`, or an adapter's name.",
+      "type": "string"
+    },
+    "started": {
+      "description": "Unix seconds of the first and the last record.",
+      "format": "double",
+      "type": "number"
+    },
+    "steps": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "type": "array"
+    },
+    "subagents": {
+      "default": 0,
+      "description": "Sessions a subagent ran inside this one.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "task": {
+      "description": "A task the session names in a form the adapter knows (a ticket id from the branch), else empty.",
+      "type": "string"
+    },
+    "tools": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ToolStat"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "truncated": {
+      "default": false,
+      "description": "Steps beyond the limit of one record were not kept: the counts above still include them.",
+      "type": "boolean"
+    },
+    "worktree": {
+      "description": "A digest of the working directory: worktrees of one repository are told apart without naming them.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "source",
+    "started",
+    "ended"
+  ],
+  "title": "Session",
+  "type": "object"
+}

@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "DeliveryKind": {
+      "enum": [
+        "pull",
+        "release",
+        "deployment",
+        "served"
+      ],
+      "type": "string"
+    },
+    "DeliveryState": {
+      "oneOf": [
+        {
+          "enum": [
+            "open",
+            "merged",
+            "closed",
+            "pending",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "superseded",
+          "description": "A deployment another one replaced.",
+          "type": "string"
+        },
+        {
+          "const": "observed",
+          "description": "A release that exists, or a revision that was seen being served.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What a provider said of one pull request, release or deployment, or what an environment answered\nwhen asked which revision it serves. `forjen lab observe` reads one per line; whoever asks the\nprovider writes them, so FORJEN reaches no network and holds no credential for it.",
+  "properties": {
+    "at": {
+      "description": "Unix seconds it happened, and it was asked.",
+      "format": "double",
+      "type": "number"
+    },
+    "commit": {
+      "description": "The full commit: a pull request's head, what a release or deployment carries, what is served.",
+      "type": "string"
+    },
+    "digest": {
+      "description": "The digest of the artifact released, deployed or served.",
+      "type": "string"
+    },
+    "environment": {
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/DeliveryKind"
+    },
+    "merge_commit": {
+      "description": "The commit a pull request was merged as.",
+      "type": "string"
+    },
+    "name": {
+      "description": "A pull request's number, a release's tag, a deployment's identifier.",
+      "type": "string"
+    },
+    "observed": {
+      "format": "double",
+      "type": "number"
+    },
+    "repository": {
+      "description": "The repository as its remote names it (`owner/name`, any depth of groups).",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "source": {
+      "description": "Who said it: `github`, `gitlab`, or an adopter's own name for its probe.",
+      "type": "string"
+    },
+    "source_id": {
+      "description": "Stable there: saying it again replaces what was said before.",
+      "type": "string"
+    },
+    "state": {
+      "$ref": "#/$defs/DeliveryState"
+    },
+    "target": {
+      "description": "The branch a pull request goes to.",
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "source",
+    "source_id",
+    "kind",
+    "repository",
+    "state",
+    "name",
+    "commit",
+    "at",
+    "observed"
+  ],
+  "title": "DeliveryObservation",
+  "type": "object"
+}

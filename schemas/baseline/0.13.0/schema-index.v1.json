@@ -1,0 +1,79 @@
+{
+  "$defs": {
+    "CommandOutput": {
+      "additionalProperties": false,
+      "description": "A command that prints a document, and which.",
+      "properties": {
+        "command": {
+          "description": "As typed, without `forjen`: `verify --json`, `lab perf --json`.",
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "document"
+      ],
+      "type": "object"
+    },
+    "Document": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "sha256 of its JSON Schema as `forjen schema NAME` prints it: it changes when the shape does.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The `schema` its documents carry.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "sha256"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "commands": {
+      "items": {
+        "$ref": "#/$defs/CommandOutput"
+      },
+      "type": "array"
+    },
+    "documents": {
+      "items": {
+        "$ref": "#/$defs/Document"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "description": "The version of FORJEN that printed it.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "documents",
+    "commands"
+  ],
+  "title": "SchemaIndex",
+  "type": "object"
+}

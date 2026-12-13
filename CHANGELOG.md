@@ -6,6 +6,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-13
+
 ### Added
 
 - **Live engineering flow.** `forjen lab live [DIR]... [--follow]` prints `live-flow`: the sessions of

@@ -1,0 +1,602 @@
+{
+  "$defs": {
+    "ChangeTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "audit": {
+          "default": "",
+          "type": "string"
+        },
+        "change": {
+          "type": "string"
+        },
+        "gate_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "gates": {
+          "description": "Gates of the change, the seconds its slots ran, and of those the tests.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "links": {
+          "description": "Each link of the chain, `known` or `unknown` with the reason.",
+          "items": {
+            "$ref": "#/$defs/Link"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "repos": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "root": {
+          "type": "string"
+        },
+        "run": {
+          "default": "",
+          "type": "string"
+        },
+        "runs": {
+          "description": "Runs the engine supervised or CI reported for its commits or trees.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "sessions": {
+          "description": "Sessions of agents in its working trees (joined by the tree's digest), their hours and tokens.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "span_seconds": {
+          "description": "From its first known moment to its last.",
+          "format": "double",
+          "type": "number"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskTrace"
+          },
+          "type": "array"
+        },
+        "test_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "change",
+        "root",
+        "phase",
+        "repos",
+        "tasks",
+        "gates",
+        "gate_seconds",
+        "test_seconds",
+        "span_seconds",
+        "sessions",
+        "session_seconds",
+        "tokens",
+        "runs",
+        "links"
+      ],
+      "type": "object"
+    },
+    "Concurrency": {
+      "additionalProperties": false,
+      "properties": {
+        "by_repo": {
+          "description": "Changes under way at once, by repository: the most for each.",
+          "items": {
+            "$ref": "#/$defs/RepoConcurrency"
+          },
+          "type": "array"
+        },
+        "max_changes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_changes",
+        "by_repo"
+      ],
+      "type": "object"
+    },
+    "FlowTotals": {
+      "additionalProperties": false,
+      "properties": {
+        "cached": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ci": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ci_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "executions": {
+          "description": "Executions of the planner's gates. Runs the engine supervised and runs CI reported are counted\napart (`supervised`, `ci`), never added to these: a gate's check that runs under `forjen run` is\nseen by both, and no identifier they share tells which run was which gate.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gates": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repeated_seconds": {
+          "description": "Seconds of passes that repeated a pass (both bases).",
+          "format": "double",
+          "type": "number"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "supervised": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "supervised_seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "gates",
+        "executions",
+        "cached",
+        "failed",
+        "seconds",
+        "repeated_seconds",
+        "changes",
+        "supervised",
+        "supervised_seconds",
+        "ci",
+        "ci_seconds"
+      ],
+      "type": "object"
+    },
+    "Link": {
+      "additionalProperties": false,
+      "description": "One step of organization → repository → plan → task → agent → worktree → commit → integration → CI →\nrelease → production.",
+      "properties": {
+        "detail": {
+          "description": "The identifier that joins it (a run id, a commit) or why it cannot be joined.",
+          "type": "string"
+        },
+        "state": {
+          "description": "`known` or `unknown`.",
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "state",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "additionalProperties": false,
+      "properties": {
+        "executions": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "description": "`task-gate`, `task-retry-after-red`, `task-again-after-green`, `full-gate`, `full-retry-after-red`,\n`full-again-after-green`, `local`, `supervised`, `ci`.",
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "reason",
+        "executions",
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "Repeat": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "description": "`same-code` (measured: the records name the same commit or evidence key), `no-task-between`\n(a full gate passed again with no task gate in between: likely the same code, not proven).",
+          "type": "string"
+        },
+        "change": {
+          "default": "",
+          "type": "string"
+        },
+        "executions": {
+          "description": "Executions that repeated a pass, and their seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next_step": {
+          "description": "What would make the repetition provable or avoidable.",
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "slot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "basis",
+        "repo",
+        "slot",
+        "executions",
+        "seconds",
+        "next_step"
+      ],
+      "type": "object"
+    },
+    "RepoConcurrency": {
+      "additionalProperties": false,
+      "properties": {
+        "max_changes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "max_changes"
+      ],
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "description": "An estimate from measured medians, never a measurement: what N changes in one repository would spend\non verification as the records show it done, and as it could be done without weakening it.",
+      "properties": {
+        "candidate_seconds": {
+          "description": "Task gates as recorded, one full gate on the integrated candidate of all N, and no full gate run\nagain on code it already passed.",
+          "format": "double",
+          "type": "number"
+        },
+        "candidate_with_failure_seconds": {
+          "description": "The same, when the integrated candidate fails once and the culprit is found by halving.",
+          "format": "double",
+          "type": "number"
+        },
+        "changes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "conditions": {
+          "description": "What has to hold for the candidate to be as safe as the recorded policy.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "full_gates": {
+          "format": "double",
+          "type": "number"
+        },
+        "full_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "recorded_seconds": {
+          "description": "N changes as recorded: each its task gates and its own full gates.",
+          "format": "double",
+          "type": "number"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "sample": {
+          "description": "Changes of the window the medians come from.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "task_seconds": {
+          "description": "Medians per change: seconds of task gates that ran, full gates, and seconds of one full gate.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "repo",
+        "changes",
+        "sample",
+        "task_seconds",
+        "full_gates",
+        "full_seconds",
+        "recorded_seconds",
+        "candidate_seconds",
+        "candidate_with_failure_seconds",
+        "conditions"
+      ],
+      "type": "object"
+    },
+    "SourceCount": {
+      "additionalProperties": false,
+      "properties": {
+        "duplicates": {
+          "default": 0,
+          "description": "Records of this source that another source already counted (the same execution seen twice).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "records"
+      ],
+      "type": "object"
+    },
+    "TaskTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "default": "",
+          "type": "string"
+        },
+        "attempts": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gate_seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "gates": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "type": "string"
+        },
+        "red_gates": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "repo",
+        "status",
+        "attempts",
+        "gates",
+        "red_gates",
+        "gate_seconds"
+      ],
+      "type": "object"
+    },
+    "Verification": {
+      "additionalProperties": false,
+      "properties": {
+        "cached": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executions": {
+          "description": "Executions that ran, those served from the planner's cache, and the failures among those that ran.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failed": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "p50": {
+          "format": "double",
+          "type": "number"
+        },
+        "p95": {
+          "format": "double",
+          "type": "number"
+        },
+        "reasons": {
+          "description": "Why they ran, each reason with its executions and seconds.",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "seconds": {
+          "format": "double",
+          "type": "number"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "source": {
+          "description": "`rein-ship`, `rein-local`, `engine`, `ci`.",
+          "type": "string"
+        },
+        "tier": {
+          "description": "`task`, `full`, or the engine's `label` for a supervised run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "slot",
+        "tier",
+        "source",
+        "executions",
+        "cached",
+        "failed",
+        "seconds",
+        "p50",
+        "p95",
+        "reasons"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab flow --json`.",
+  "properties": {
+    "changes": {
+      "description": "Each change, traced through the identifiers its records share.",
+      "items": {
+        "$ref": "#/$defs/ChangeTrace"
+      },
+      "type": "array"
+    },
+    "concurrency": {
+      "$ref": "#/$defs/Concurrency",
+      "description": "How many changes and gates were under way at once, at most."
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "repeats": {
+      "description": "Proofs made again: measured where the records say the code was the same, otherwise listed as\ncandidates with what is missing to know.",
+      "items": {
+        "$ref": "#/$defs/Repeat"
+      },
+      "type": "array"
+    },
+    "scenarios": {
+      "description": "What a number of changes at once would cost under the recorded policy and under certification\nonce per integrated candidate, when `--parallel N` asked for it.",
+      "items": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "since": {
+      "description": "Unix seconds of the window read.",
+      "format": "double",
+      "type": "number"
+    },
+    "sources": {
+      "description": "How many records each source gave, after their duplicates were removed.",
+      "items": {
+        "$ref": "#/$defs/SourceCount"
+      },
+      "type": "array"
+    },
+    "totals": {
+      "$ref": "#/$defs/FlowTotals",
+      "description": "Totals over the window."
+    },
+    "unknowns": {
+      "description": "What these records cannot say, and why.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "until": {
+      "format": "double",
+      "type": "number"
+    },
+    "verifications": {
+      "description": "Every verification, by repository, slot, tier and source.",
+      "items": {
+        "$ref": "#/$defs/Verification"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "since",
+    "until",
+    "sources",
+    "verifications",
+    "repeats",
+    "changes",
+    "concurrency",
+    "totals",
+    "unknowns"
+  ],
+  "title": "FlowReport",
+  "type": "object"
+}
