@@ -38,7 +38,12 @@ No dependency was added. The comparison is by what each does (their documentatio
 places bands and fixed columns, so there was nothing equal to time.
 
 What follows from it, each with its test in `live/tests.rs`: the same scene is the same picture whatever the
-order it was told in; nothing overlaps; a change in a band moves nothing in the bands above it.
+order it was told in; nothing overlaps; a change in a band moves nothing in the bands above it. At the
+Organization level the eight columns are always there, so what begins in one repository moves nothing in another;
+in a Repository or a Session a column appears with the first thing in it.
+
+The path of what is selected follows what led to it and what came of it, and stops at a branch: that its work is
+in a branch says nothing of what else that branch delivered. How far it went is FORJEN's own relation.
 
 ## Drawing
 
@@ -47,7 +52,9 @@ the picture gets smaller a thing keeps its name and its state and loses its deta
 always a word as well as a colour. Nothing moves by itself: the one animation is the camera going where a
 person asked, 180 ms, none with *reduce motion*. The picture frames itself until a person moves it.
 
-The canvas says its selection as its accessible name. macOS accessibility does not expose what is painted
-(`prism-upstream.md` 13): List is the way to read it there.
+The keyboard goes to the graph, the time line or the list when the screen opens and back when it is left: arrows
+move, Enter opens, Escape goes back. The canvas says its selection as its accessible name, and rows have the role
+of list items. macOS accessibility does not expose what is painted (`prism-upstream.md` 13): List is the way to
+read it there. It was checked by its tree, not yet by a person with VoiceOver.
 
 Figures: `evidence.md`, "Live".

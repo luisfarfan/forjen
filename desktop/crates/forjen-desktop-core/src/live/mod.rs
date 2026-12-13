@@ -9,7 +9,11 @@ mod tests;
 
 use std::collections::{BTreeMap, VecDeque};
 
-use forjen_contract::live::{LiveFlow, LiveKind, LiveNode, LiveState};
+use forjen_contract::live::{LiveCertified, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveState};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::doc::{self, DocError};
 
 /// Changes kept to be shown, the newest first.
 pub const KEPT: usize = 200;
@@ -77,6 +81,43 @@ pub struct Change {
     pub now: LiveState,
     /// Commits made since.
     pub commits: usize,
+}
+
+/// Reads a document, of a newer FORJEN too: what is of a kind this version does not know is left out and
+/// counted, and a state it does not know is unknown. One new word never hides the rest.
+pub fn read(bytes: &[u8]) -> Result<LiveFlow, DocError> {
+    let mut value: Value = serde_json::from_slice(bytes).map_err(|e| DocError::NotJson(e.to_string()))?;
+    let mut left_out = 0;
+    if let Some(nodes) = value.get_mut("nodes").and_then(Value::as_array_mut) {
+        let before = nodes.len();
+        nodes.iter_mut().for_each(|node| {
+            forget::<LiveState>(node, "state", "unknown".into());
+            forget::<Option<LiveCertified>>(node, "certified", Value::Null);
+        });
+        nodes.retain(|node| known::<LiveKind>(node.get("kind")));
+        left_out += before - nodes.len();
+    }
+    if let Some(edges) = value.get_mut("edges").and_then(Value::as_array_mut) {
+        let before = edges.len();
+        edges.retain(|edge| known::<LiveRelation>(edge.get("relation")));
+        left_out += before - edges.len();
+    }
+    let mut flow: LiveFlow = doc::from_value(value, "live-flow")?;
+    if left_out > 0 {
+        flow.unknowns.push(format!("{left_out} thing(s) or relation(s) of a kind this version of the desktop does not know: not shown"));
+    }
+    Ok(flow)
+}
+
+/// Whether a word is one this version knows. A missing one is left for the reading to name.
+fn known<T: DeserializeOwned>(word: Option<&Value>) -> bool {
+    word.is_none_or(|w| T::deserialize(w).is_ok())
+}
+
+fn forget<T: DeserializeOwned>(of: &mut Value, name: &str, instead: Value) {
+    if !known::<T>(of.get(name)) {
+        of[name] = instead;
+    }
 }
 
 /// How long before the last reading something may have happened and still be new, in seconds.

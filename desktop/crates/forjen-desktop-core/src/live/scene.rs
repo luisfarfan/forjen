@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use forjen_contract::live::{LiveEdge, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveState};
+use forjen_contract::live::{LiveFlow, LiveKind, LiveNode, LiveRelation, LiveState};
 
 use super::{kind_name, weight};
 
@@ -63,6 +63,16 @@ pub struct Item {
 }
 
 impl Item {
+    /// What is said under its name: whether its exact tree is certified, its checks, and what is its own.
+    pub fn says(&self) -> String {
+        let [passed, failed, open] = self.checks;
+        let checks = [(passed, "passed"), (failed, "not passed"), (open, "running")];
+        let checks: Vec<String> = checks.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
+        let certified = self.certified.then(|| "certified".to_string());
+        let checks = (!checks.is_empty()).then(|| format!("checks: {}", checks.join(", ")));
+        certified.into_iter().chain(checks).chain([self.detail.clone()]).collect::<Vec<_>>().join(" · ")
+    }
+
     pub fn is_group(&self) -> bool {
         self.members.len() > 1 || self.id.starts_with("group:")
     }
@@ -119,19 +129,21 @@ fn stage(node: &LiveNode, production: &BTreeSet<&str>) -> usize {
 }
 
 /// Everything a thing's work came from and reached, following the relations both ways without turning
-/// back: what started it and what it led to, never its siblings.
-pub fn path(edges: &[LiveEdge], from: &str) -> BTreeSet<String> {
+/// back: what started it and what it led to, never its siblings. A branch is where it stops: that a branch
+/// is released does not say that everything in it was, only FORJEN's own relation of this thing does.
+pub fn path(flow: &LiveFlow, from: &str) -> BTreeSet<String> {
+    let branches: BTreeSet<&str> = flow.nodes.iter().filter(|n| n.kind == LiveKind::Branch).map(|n| n.id.as_str()).collect();
     let mut out = BTreeSet::from([from.to_string()]);
     for forward in [true, false] {
         let mut beside: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for edge in edges {
+        for edge in &flow.edges {
             let (here, there) = if forward { (&edge.from, &edge.to) } else { (&edge.to, &edge.from) };
             beside.entry(here).or_default().push(there);
         }
         let mut next = vec![from];
         while let Some(id) = next.pop() {
             for there in beside.get(id).into_iter().flatten() {
-                if out.insert((*there).to_string()) {
+                if out.insert((*there).to_string()) && !branches.contains(there) {
                     next.push(there);
                 }
             }
@@ -232,7 +244,7 @@ impl<'a> Builder<'a> {
                 let mine = self.flow.nodes.iter().filter(|n| n.repo == *name).map(|n| n.id.clone());
                 Some(mine.chain(self.reaching(name).into_iter().map(str::to_owned)).collect())
             }
-            Level::Session(id) => Some(path(&self.flow.edges, id)),
+            Level::Session(id) => Some(path(self.flow, id)),
         }
     }
 
@@ -281,7 +293,8 @@ impl<'a> Builder<'a> {
             return true;
         }
         match node.kind {
-            LiveKind::Branch | LiveKind::Verification => false,
+            // One with nothing going on is in every repository; one that runs or failed is news.
+            LiveKind::Branch | LiveKind::Verification => under_way(node.state) || needs_attention(node.state),
             LiveKind::Worktree => node.state != LiveState::Idle || pending(node),
             _ => true,
         }
@@ -327,7 +340,11 @@ impl<'a> Builder<'a> {
             kind: node.kind,
             lane,
             stage: stage(node, &self.production),
-            label: node.label.clone(),
+            label: match node.label.split_once('/') {
+                // Which remote a branch is of takes the room of its name.
+                Some((_, name)) if node.kind == LiveKind::Branch && self.view.level == Level::Organization => name.to_string(),
+                _ => node.label.clone(),
+            },
             detail: detail(node),
             state: node.state,
             members: vec![node.id.clone()],
@@ -374,7 +391,9 @@ impl<'a> Builder<'a> {
             let (Some(from), Some(to)) = (at(&edge.from), at(&edge.to)) else { continue };
             // A branch's own checks are said on the branch: an arrow back would cross everything.
             let back = edge.relation == LiveRelation::Verified && items[from].stage > items[to].stage;
-            if from != to && !back {
+            // What a tree's work reached past its branch lights on its path; its arrow would run along the branch's.
+            let along = edge.relation == LiveRelation::Delivered && items[from].stage < INTEGRATED;
+            if from != to && !back && !along {
                 links.entry((from, to)).and_modify(|l| l.count += 1).or_insert(Link { from, to, relation: edge.relation, count: 1 });
             }
         }

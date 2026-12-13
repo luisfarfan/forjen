@@ -24,13 +24,21 @@ fn the_live_flow_is_followed_only_on_its_screen_and_for_the_organization_chosen(
         assert_eq!(said.first(), Some(&("session:1", 0)), "the turn that ended is said");
         assert_eq!(hub.live.flow.value().map(|f| f.org.as_str()), Some("acme"));
     });
+    cx.executor().advance_clock(std::time::Duration::from_secs(600));
+    cx.run_until_parked();
+    assert_eq!(gateway.asked(&live_of("acme")), 7, "one that keeps ending is started again six times, then said");
+    o.hub.read_with(cx, |hub, _| assert!(hub.live.flow.problem().is_some() && hub.live.flow.value().is_some(), "over what was last known"));
     navigate(cx, &o, Module::Overview);
     let asked = gateway.asked(&live_of("acme"));
     cx.executor().advance_clock(std::time::Duration::from_secs(60));
     cx.run_until_parked();
     o.hub.read_with(cx, |hub, _| assert!(!hub.live.following(), "leaving the screen ends it"));
     assert_eq!(gateway.asked(&live_of("acme")), asked, "and nothing starts it again");
+    let changes = o.hub.read_with(cx, |hub, _| hub.live.changes.len());
     navigate(cx, &o, Module::Live);
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.live.changes.len(), changes + 1, "what changed while nobody looked is not news: only what was seen to")
+    });
     o.hub.update(cx, |hub, cx| crate::state::org::choose(hub, "beta", cx));
     cx.run_until_parked();
     o.hub.read_with(cx, |hub, _| {
@@ -66,6 +74,26 @@ fn the_live_flow_is_gone_through_by_level_by_list_and_by_key(cx: &mut TestAppCon
         cx.run_until_parked();
     }
     assert!(has(cx, &o, "live-canvas") && !has(cx, &o, "live-repo"), "escape leaves what is selected, then the level");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_alone_goes_through_the_live_flow(cx: &mut TestAppContext) {
+    let o = open_with(cx, recorded_live(), seed_orgs);
+    navigate(cx, &o, Module::Live);
+    let press = |cx: &mut TestAppContext, keys: &[&str]| {
+        for key in keys {
+            cx.simulate_keystrokes(o.window.into(), key);
+            cx.run_until_parked();
+        }
+    };
+    press(cx, &["down", "enter"]);
+    assert!(has(cx, &o, "live-repo") || has(cx, &o, "live-session"), "the graph took the keyboard when it opened");
+    press(cx, &["escape", "escape"]);
+    click(cx, &o, "live-list");
+    press(cx, &["down"]);
+    assert!(has(cx, &o, "live-follow-one"), "the first row under its repository");
+    press(cx, &["down", "up", "enter"]);
+    assert!(has(cx, &o, "live-session"));
 }
 
 #[gpui_kit::test]

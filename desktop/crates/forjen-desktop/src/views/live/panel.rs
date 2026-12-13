@@ -46,6 +46,7 @@ fn link(id: impl Into<ElementId>, to: &LiveNode, why: String, cx: &Context<LiveV
     let target = to.id.clone();
     v_flex()
         .id(id)
+        .role(Role::Button)
         .aria_label(format!("{} {}, {}: {why}", kind_name(to.kind).0, to.label, state_name(to.state)))
         .px(px(t.spacing.xs))
         .py(px(t.spacing.xxs))
@@ -146,9 +147,12 @@ fn says(relation: LiveRelation, outwards: bool) -> &'static str {
 
 fn relations(one: &LiveNode, flow: &LiveFlow, cx: &Context<LiveView>) -> Div {
     let of = flow.edges.iter().filter_map(|e| {
-        let (outwards, other) = if e.from == one.id { (true, &e.to) } else { (false, &e.from) };
-        let mine = e.from == one.id || e.to == one.id;
-        Some((e, outwards, node(flow, other).filter(|_| mine)?))
+        let (outwards, other) = match () {
+            () if e.from == one.id => (true, &e.to),
+            () if e.to == one.id => (false, &e.from),
+            () => return None,
+        };
+        Some((e, outwards, node(flow, other)?))
     });
     let all: Vec<_> = of.collect();
     let count = all.len();

@@ -14,7 +14,7 @@ use super::scene::{STAGES, Scene};
 /// The picture's measures, in points at zoom 1.
 pub const NODE: (f32, f32) = (192., 52.);
 /// How wide a thing that is a count and a word is.
-const COUNT: f32 = 148.;
+const COUNT: f32 = 136.;
 pub const COLUMN_GAP: f32 = 44.;
 pub const ROW_GAP: f32 = 12.;
 pub const LANE_HEAD: f32 = 34.;
@@ -61,7 +61,9 @@ fn node_width(scene: &Scene) -> f32 {
 pub fn place(scene: &Scene) -> Layout {
     let mut used = [false; STAGES.len()];
     scene.items.iter().for_each(|i| used[i.stage] = true);
-    // A stage nobody reached takes no room; the order of the rest never changes.
+    // In the organization every stage keeps its place: what begins in one repository moves nothing in another.
+    // Elsewhere one nobody reached takes no room; the order of the rest never changes.
+    used.iter_mut().for_each(|u| *u |= scene.counts);
     let columns: Vec<(usize, f32)> = (0..STAGES.len())
         .filter(|s| used[*s])
         .enumerate()

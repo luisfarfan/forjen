@@ -504,7 +504,7 @@ impl<G: Gateway> Lab<'_, G> {
         let request = self.scoped(Request::LabLive { roots });
         self.client
             .gateway
-            .follow(&request, cancel, &mut |line| on_flow(doc::read(line.as_bytes(), "live-flow").map_err(|e| Problem::Unreadable(e.to_string()))))
+            .follow(&request, cancel, &mut |line| on_flow(crate::live::read(line.as_bytes()).map_err(|e| Problem::Unreadable(e.to_string()))))
     }
 
     pub fn pack_catalog(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<PackCatalog, Problem> {

@@ -91,10 +91,9 @@ impl LiveView {
             .test_support()
             .size_full()
             .overflow_hidden()
-            .track_focus(&self.focus)
+            .role(Role::GraphicsDocument)
             .aria_label(said)
             .cursor(if self.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::Arrow })
-            .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(Self::scrolled))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 let (x, y) = this.local(event.position);
@@ -368,7 +367,7 @@ impl Frame {
             let end = self.write(state_name(item.state), (left, top + line), room, state, window, cx);
             if !self.drawn.scene.counts {
                 let more = (self.ink.small, self.ink.second.opacity(fade), false);
-                self.write(&format!("· {}", under(item)), (end + 4. / self.camera.zoom, top + line), left + room - end - 8., more, window, cx);
+                self.write(&format!("· {}", item.says()), (end + 4. / self.camera.zoom, top + line), left + room - end - 8., more, window, cx);
             }
             return;
         }
@@ -378,7 +377,7 @@ impl Frame {
         let end = self.at(rect.x + rect.w - 8. - taken, rect.y + 9.);
         let _ = state.paint(end, px(self.scaled(14.)), TextAlign::Left, None, window, cx);
         self.write(&item.label, (left, rect.y + 7.), room - taken - 8., (self.ink.size, self.ink.text.opacity(fade), true), window, cx);
-        self.write(&under(item), (left, rect.y + 28.), room, (self.ink.small, self.ink.second.opacity(fade), false), window, cx);
+        self.write(&item.says(), (left, rect.y + 28.), room, (self.ink.small, self.ink.second.opacity(fade), false), window, cx);
     }
 
     /// Writes one line at a place of the picture, cut to `room`. Returns where it ends.
@@ -408,19 +407,4 @@ impl Frame {
         let end = line.index_for_x(px((room - size * 0.8).max(0.))).unwrap_or(0);
         shape(format!("{}…", text[..end].trim_end()))
     }
-}
-
-fn under(item: &Item) -> String {
-    let [passed, failed, open] = item.checks;
-    let checks = [(passed, "passed"), (failed, "not passed"), (open, "running")];
-    let checks: Vec<String> = checks.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
-    let mut parts = Vec::new();
-    if item.certified {
-        parts.push("certified".to_string());
-    }
-    if !checks.is_empty() {
-        parts.push(format!("checks: {}", checks.join(", ")));
-    }
-    parts.push(item.detail.clone());
-    parts.join(" · ")
 }

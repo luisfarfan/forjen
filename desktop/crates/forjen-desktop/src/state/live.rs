@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use forjen_contract::live::LiveFlow;
 use forjen_desktop_core::exec::{CancelToken, Flow};
@@ -22,6 +22,8 @@ use crate::hub::Hub;
 const MACHINE_REPOS: usize = 30;
 /// Attempts to start again a follow that ended by itself, before saying it stopped.
 const ATTEMPTS: u32 = 6;
+/// How long a follow has to last for the next one that ends to be counted from the first again.
+const LASTED: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Asked {
@@ -37,13 +39,22 @@ pub struct Live {
     /// Bumped with each document, so that what is drawn from it is made again only then.
     pub revision: u64,
     asked: Option<Asked>,
+    /// What the document held answers: kept when the screen is left, to be shown again with its age.
+    shows: Option<Asked>,
     stop: Option<CancelToken>,
+    /// FORJEN said something since it was last started: before that, what is shown is from another time.
+    answered: bool,
     attempt: u32,
 }
 
 impl Live {
     /// Whether FORJEN is being followed now: what is shown is as it happens.
     pub fn following(&self) -> bool {
+        self.started() && self.answered
+    }
+
+    /// Whether FORJEN was asked, answered or not yet.
+    pub fn started(&self) -> bool {
         self.stop.is_some()
     }
 
@@ -56,10 +67,11 @@ impl Live {
     fn arrived(&mut self, answer: Result<LiveFlow, Problem>) {
         match answer {
             Ok(flow) => {
-                if let Some(last) = self.flow.value() {
+                // What changed while nobody looked has no moment: only what is seen to change is news.
+                if let Some(last) = self.flow.value().filter(|_| self.answered) {
                     live::remember(&mut self.changes, live::changes(last, &flow));
                 }
-                self.attempt = 0;
+                self.answered = true;
                 self.flow.settle(Ok(Arc::new(flow)), SystemTime::now());
             }
             Err(problem) => self.flow.settle(Err(problem), SystemTime::now()),
@@ -91,25 +103,35 @@ fn wanted(hub: &Hub) -> Option<Asked> {
 /// following the same thing already is left alone.
 pub fn ensure(hub: &mut Hub, cx: &mut Context<Hub>) {
     let wanted = wanted(hub);
-    if wanted == hub.live.asked && (wanted.is_none() || hub.live.following()) {
+    if wanted == hub.live.asked && (wanted.is_none() || hub.live.started()) {
         return;
     }
     if wanted != hub.live.asked {
         hub.live.end();
         // Another organization's work is never shown as this one's, not even while the new one is read.
         if wanted.is_some() {
-            (hub.live.flow, hub.live.attempt) = (Source::Idle, 0);
-            hub.live.changes.clear();
-            hub.live.revision += 1;
+            if hub.live.shows != wanted {
+                (hub.live.flow, hub.live.shows) = (Source::Idle, None);
+                hub.live.changes.clear();
+                hub.live.revision += 1;
+            }
+            hub.live.attempt = 0;
         }
+        hub.live.asked = None;
         // Returning to the screen shows what was last known, with its age, until FORJEN answers.
         if wanted.is_none() {
             return;
         }
     }
     let Some(asked) = wanted else { return };
-    let Some(caps) = hub.caps.value().cloned() else { return };
-    hub.live.asked = Some(asked.clone());
+    let Some(caps) = hub.caps.value().cloned() else {
+        // Asked again once it is known what this FORJEN offers; that it cannot be known is said.
+        if let Some(problem) = hub.caps.problem().cloned() {
+            hub.live.arrived(Err(problem));
+        }
+        return;
+    };
+    (hub.live.asked, hub.live.shows) = (Some(asked.clone()), Some(asked.clone()));
     if asked.roots.is_empty() {
         let why = if asked.org.is_some() {
             "choose the harness folder of this organization in Settings"
@@ -147,7 +169,8 @@ fn read(client: &Shared, caps: &Capabilities, asked: &Asked, stop: &CancelToken,
 fn start(hub: &mut Hub, asked: Asked, caps: Capabilities, cx: &mut Context<Hub>) {
     let Some(client) = hub.reader.client() else { return };
     let stop = hub.reader.token();
-    hub.live.stop = Some(stop.clone());
+    (hub.live.stop, hub.live.answered) = (Some(stop.clone()), false);
+    let began = cx.background_executor().now();
     hub.live.flow.begin();
     let (sender, receiver) = async_channel::bounded(16);
     let (job, token) = (asked.clone(), stop.clone());
@@ -166,22 +189,30 @@ fn start(hub: &mut Hub, asked: Asked, caps: Capabilities, cx: &mut Context<Hub>)
                 return;
             }
         }
-        // It ended by itself: started again after a pause that grows, a few times.
-        let pause = this.update(cx, |hub, cx| {
-            if stop.is_cancelled() {
-                return None;
-            }
-            hub.live.stop = None;
-            hub.live.attempt += 1;
-            cx.notify();
-            (hub.live.attempt <= ATTEMPTS).then(|| Duration::from_millis(500 << hub.live.attempt.min(5)))
-        });
+        let pause = this.update(cx, |hub, cx| if stop.is_cancelled() { None } else { ended(hub, began, cx) });
         if let Ok(Some(pause)) = pause {
             cx.background_executor().timer(pause).await;
             let _ = this.update(cx, ensure);
         }
     })
     .detach();
+}
+
+/// A follow ended by itself: how long to wait before it is started again, longer each time, and nothing once
+/// it was tried enough.
+fn ended(hub: &mut Hub, began: Instant, cx: &mut Context<Hub>) -> Option<Duration> {
+    let lasted = cx.background_executor().now().duration_since(began) >= LASTED;
+    hub.live.stop = None;
+    hub.live.attempt = if lasted { 1 } else { hub.live.attempt + 1 };
+    let again = hub.live.attempt <= ATTEMPTS;
+    if !again && hub.live.flow.problem().is_none() {
+        hub.live.arrived(Err(Problem::Refused {
+            code: None,
+            message: "FORJEN stopped each time it was asked to follow: read again to try once more".into(),
+        }));
+    }
+    cx.notify();
+    again.then(|| Duration::from_millis(500 << hub.live.attempt.min(5)))
 }
 
 /// A follow lasts as long as its screen: a thread of its own, not one of the app's pool. The headless

@@ -7,7 +7,7 @@ mod lists;
 mod measure;
 mod panel;
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -28,6 +28,7 @@ use crate::ui::{self, Tone};
 
 /// How long the picture takes to move to where a person asked to see it from.
 const MOVE: f32 = 0.18;
+const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -43,6 +44,8 @@ pub struct Drawn {
     pub flow: Arc<LiveFlow>,
     pub scene: Scene,
     pub layout: Layout,
+    /// The same as rows, made when first looked at.
+    rows: [OnceCell<Rc<Vec<lists::Row>>>; 2],
 }
 
 struct Moving {
@@ -69,6 +72,11 @@ pub struct LiveView {
     drag: Option<(Point<Pixels>, Camera)>,
     search: Entity<InputState>,
     focus: FocusHandle,
+    scroll: UniformListScrollHandle,
+    /// Whether its screen was shown at the last look: it takes the keyboard when it opens.
+    shown: bool,
+    /// What had the keyboard then, to give it back to.
+    before: Option<FocusHandle>,
     frames: Option<measure::Frames>,
     _subscriptions: Vec<Subscription>,
 }
@@ -99,13 +107,18 @@ impl LiveView {
                     cx.notify();
                 }
             }),
-            cx.observe(&hub, |this, hub, cx| {
-                let revision = hub.read(cx).live.revision;
-                if this.drawn.as_ref().is_none_or(|d| d.made_from.0 != revision) {
-                    cx.notify();
-                }
-            }),
+            cx.observe_in(&hub, window, Self::on_hub),
         ];
+        // Ages are said in words, and go on when nothing else happens.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(MINUTE).await;
+                if this.update(cx, |this, cx| this.shown.then(|| cx.notify())).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         LiveView {
             hub,
             view: View::default(),
@@ -120,9 +133,33 @@ impl LiveView {
             origin: Point::default(),
             drag: None,
             search,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
+            scroll: UniformListScrollHandle::new(),
+            shown: false,
+            before: None,
             frames: measure::Frames::asked(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn on_hub(&mut self, hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = hub.read(cx).module == Module::Live;
+        match (std::mem::replace(&mut self.shown, shown), shown) {
+            (false, true) => {
+                self.before = window.focused(cx);
+                self.focus.focus(window, cx);
+            }
+            // The keyboard is not left on what is no longer drawn: nothing would hear it.
+            (true, false) if self.focus.contains_focused(window, cx) || self.search.focus_handle(cx).is_focused(window) => {
+                if let Some(before) = self.before.take() {
+                    before.focus(window, cx);
+                }
+            }
+            _ => {}
+        }
+        let revision = hub.read(cx).live.revision;
+        if self.drawn.as_ref().is_none_or(|d| d.made_from.0 != revision) {
+            cx.notify();
         }
     }
 
@@ -140,7 +177,7 @@ impl LiveView {
         }
         let scene = scene::build(&flow, &self.view);
         let layout = layout::place(&scene);
-        self.drawn = Some(Rc::new(Drawn { made_from: key, flow, scene, layout }));
+        self.drawn = Some(Rc::new(Drawn { made_from: key, flow, scene, layout, rows: Default::default() }));
         self.trace();
     }
 
@@ -167,7 +204,7 @@ impl LiveView {
             Some(item) => item.members.iter().map(String::as_str).collect(),
             None => vec![selected],
         };
-        let on: std::collections::BTreeSet<String> = from.into_iter().flat_map(|id| scene::path(&drawn.flow.edges, id)).collect();
+        let on: std::collections::BTreeSet<String> = from.into_iter().flat_map(|id| scene::path(&drawn.flow, id)).collect();
         self.path = Rc::new(drawn.scene.items.iter().map(|i| i.members.iter().any(|m| on.contains(m))).collect());
     }
 
@@ -240,7 +277,10 @@ impl LiveView {
         match (&self.view.level, item, node(&drawn.flow, id)) {
             (Level::Organization, Some(item), _) if item.is_group() => {
                 let repo = drawn.scene.lanes[item.lane].repo.clone();
-                if !repo.is_empty() {
+                if repo.is_empty() {
+                    self.view.open.insert(item.id.clone());
+                    cx.notify();
+                } else {
                     self.open_level(Level::Repository(repo), cx);
                 }
             }
@@ -292,12 +332,30 @@ impl LiveView {
 
     fn step(&mut self, way: Direction, cx: &mut Context<Self>) {
         let Some(drawn) = self.drawn.clone() else { return };
+        if self.mode != Mode::Graph {
+            return self.step_rows(&drawn, way, cx);
+        }
         let next = match self.selected_item() {
             Some(at) => layout::neighbour(&drawn.scene, &drawn.layout, at, way),
             None => (!drawn.scene.items.is_empty()).then_some(0),
         };
         if let Some(item) = next {
             self.select(Some(drawn.scene.items[item].id.clone()), cx);
+        }
+    }
+
+    /// Up and down through the rows of the time line or the list.
+    fn step_rows(&mut self, drawn: &Drawn, way: Direction, cx: &mut Context<Self>) {
+        let rows = lists::rows(drawn, self.mode, &self.view);
+        let here = self.selected.as_ref().and_then(|id| rows.iter().position(|r| r.id() == Some(id)));
+        let next = match (way, here) {
+            (Direction::Down, _) => (here.map_or(0, |i| i + 1)..rows.len()).find(|i| rows[*i].id().is_some()),
+            (Direction::Up, Some(here)) => (0..here).rev().find(|i| rows[*i].id().is_some()),
+            _ => None,
+        };
+        if let Some(row) = next {
+            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+            self.select(rows[row].id().cloned(), cx);
         }
     }
 
@@ -348,8 +406,9 @@ impl LiveView {
             }))
             .child(div().flex_1())
             .children(modes.map(|(mode, id, label)| {
-                Chip::new(id, label).selected(self.mode == mode).on_click(cx.listener(move |this, _, _, cx| {
+                Chip::new(id, label).selected(self.mode == mode).on_click(cx.listener(move |this, _, window, cx| {
                     (this.mode, this.fit) = (mode, true);
+                    this.focus.focus(window, cx);
                     cx.notify();
                 }))
             }))
@@ -387,14 +446,14 @@ impl LiveView {
         ];
         let followed = match (&live.flow, live.following()) {
             (Source::Ready(_), true) => ("Following".to_string(), Tone::Good),
-            (Source::Idle | Source::Loading, _) => ("Reading…".into(), Tone::Info),
+            _ if live.started() => ("Reading…".into(), Tone::Info),
             _ => ("Not following: what is shown is as last read".into(), Tone::Warn),
         };
         ui::h_row(cx)
             .flex_wrap()
             .children(figures.map(|(n, what, tone)| ui::status(format!("{n} {what}"), if n == 0 { Tone::Muted } else { tone }, cx)))
             .child(div().flex_1())
-            .when_some(flow, |this, f| this.child(ui::caption(format!("{} · last change {}", f.machine, lists::ago(f.at)), cx)))
+            .when_some(flow, |this, f| this.child(ui::caption(format!("{} · as of {}", f.machine, lists::ago(f.at)), cx)))
             .child(ui::status(followed.0, followed.1, cx))
     }
 
@@ -411,10 +470,17 @@ impl LiveView {
         }
         match self.mode {
             Mode::Graph => self.graph(&drawn, window, cx).into_any_element(),
-            Mode::Timeline => lists::timeline(&drawn, &self.view, self.selected.as_deref(), cx).into_any_element(),
-            Mode::List => lists::outline(&drawn, self.selected.as_deref(), cx).into_any_element(),
+            Mode::Timeline | Mode::List => self.rows(&drawn, cx),
         }
     }
+}
+
+/// What CI declares and what verifying cost are other questions, with their own screens.
+fn elsewhere(cx: &App) -> impl IntoElement {
+    let to = |id: &'static str, label: &'static str, module: Module| {
+        Button::new(id, label).small().ghost().on_click(move |_, w, cx| w.dispatch_action(Box::new(Navigate(module)), cx))
+    };
+    ui::h_row(cx).child(to("live-declared", "Declared pipelines", Module::Pipelines)).child(to("live-cost", "What verifying cost", Module::Flow))
 }
 
 impl Render for LiveView {
@@ -446,27 +512,7 @@ impl Render for LiveView {
                     .py(px(spacing.md))
                     .border_b_1()
                     .border_color(separator)
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(self.crumbs(drawn.as_ref().map(|d| d.flow.as_ref()), cx))
-                            // What CI declares and what verifying cost are other questions, with their own screens.
-                            .child(
-                                ui::h_row(cx)
-                                    .child(
-                                        Button::new("live-declared", "Declared pipelines")
-                                            .small()
-                                            .ghost()
-                                            .on_click(|_, w, cx| w.dispatch_action(Box::new(Navigate(Module::Pipelines)), cx)),
-                                    )
-                                    .child(
-                                        Button::new("live-cost", "What verifying cost")
-                                            .small()
-                                            .ghost()
-                                            .on_click(|_, w, cx| w.dispatch_action(Box::new(Navigate(Module::Flow)), cx)),
-                                    ),
-                            ),
-                    )
+                    .child(h_flex().justify_between().child(self.crumbs(drawn.as_ref().map(|d| d.flow.as_ref()), cx)).child(elsewhere(cx)))
                     .child(self.controls(cx))
                     .child(self.summary(hub, cx))
                     .children(problem),
@@ -476,13 +522,15 @@ impl Render for LiveView {
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(div().flex_1().min_w_0().h_full().child(if drawn.is_some() {
-                        body
-                    } else if hub.live.flow.problem().is_none() {
-                        div().p(px(spacing.xl)).child(ui::reading(cx)).into_any_element()
-                    } else {
-                        div().into_any_element()
-                    }))
+                    .child(div().id("live-body").flex_1().min_w_0().h_full().track_focus(&self.focus).on_key_down(cx.listener(Self::key)).child(
+                        if drawn.is_some() {
+                            body
+                        } else if hub.live.flow.problem().is_none() {
+                            div().p(px(spacing.xl)).child(ui::reading(cx)).into_any_element()
+                        } else {
+                            div().into_any_element()
+                        },
+                    ))
                     .when_some(drawn, |this, drawn| {
                         this.child(
                             div()

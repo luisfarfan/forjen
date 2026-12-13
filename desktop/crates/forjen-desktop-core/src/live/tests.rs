@@ -121,9 +121,57 @@ fn a_session_shows_what_its_work_reached_in_every_repository_and_nothing_else() 
 
 #[test]
 fn a_path_never_turns_back_into_what_is_beside_it() {
-    let path = scene::path(&flow().edges, "tree-old");
-    assert!(path.contains("prod") && path.contains("dev"));
+    let mut told = flow();
+    let path = scene::path(&told, "tree-old");
+    assert!(path.contains("dev") && !path.contains("main") && !path.contains("prod"), "integrated is not released");
+    assert!(scene::path(&told, "prod").contains("main") && !scene::path(&told, "prod").contains("tree-old"), "nor the other way");
+    told.edges.push(edge("tree-old", "d1", LiveRelation::Delivered));
+    let path = scene::path(&told, "tree-old");
+    assert!(path.contains("d1") && path.contains("prod"), "what FORJEN says its work reached, it reached");
     assert!(!path.contains("tree-a") && !path.contains("s1"));
+}
+
+#[test]
+fn a_word_of_a_newer_forjen_hides_nothing_else() {
+    let mut told = serde_json::to_value(flow()).unwrap();
+    told["nodes"][3]["state"] = "paused".into();
+    told["nodes"][4]["kind"] = "incident".into();
+    told["nodes"][7]["certified"] = "elsewhere".into();
+    told["edges"][0]["relation"] = "mentions".into();
+    told["new"] = 1.into();
+    let read = super::read(told.to_string().as_bytes()).unwrap();
+    assert_eq!((read.nodes.len(), read.edges.len()), (flow().nodes.len() - 1, flow().edges.len() - 1));
+    assert_eq!((read.nodes[3].state, read.nodes[6].certified), (LiveState::Unknown, None));
+    assert!(read.unknowns.last().unwrap().starts_with("2 thing(s)"));
+    told["schema"] = 2.into();
+    assert!(super::read(told.to_string().as_bytes()).is_err(), "another schema is another document");
+    assert!(super::read(b"{").is_err());
+}
+
+#[test]
+fn a_repository_whose_only_news_is_a_check_is_not_said_to_have_nothing_pending() {
+    let mut told = flow();
+    for state in [LiveState::Active, LiveState::Failed] {
+        told.nodes.retain(|n| n.id != "vq");
+        told.nodes.push(node(LiveKind::Verification, "vq", "quiet", state));
+        let scene = scene::build(&told, &View::default());
+        assert!(scene.quiet.is_empty() && scene.lanes.iter().any(|l| l.repo == "quiet"), "{state:?}");
+    }
+}
+
+#[test]
+fn what_begins_in_one_repository_moves_nothing_in_another() {
+    let mut told = flow();
+    told.nodes.retain(|n| n.kind != LiveKind::Agent);
+    let place = |flow: &LiveFlow| {
+        let scene = scene::build(flow, &View::default());
+        let layout = layout::place(&scene);
+        let of = scene.items.iter().zip(layout.nodes).filter(|(i, _)| scene.lanes[i.lane].repo == "api");
+        of.map(|(i, r)| (i.id.clone(), (r.x, r.y))).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = place(&told);
+    told.nodes.push(node(LiveKind::Agent, "first", "web", LiveState::Active));
+    assert_eq!(place(&told), before);
 }
 
 #[test]
