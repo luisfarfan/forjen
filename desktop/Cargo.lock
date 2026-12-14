@@ -1968,6 +1968,7 @@ dependencies = [
  "forjen-desktop-core",
  "gpui-kit",
  "prism-ui",
+ "prism-visual",
  "serde",
  "serde_json",
  "tempfile",
@@ -5623,9 +5624,7 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prism-components"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947aa0935e4347fce0dcc30ebf04fa1465d93e0c7e3fc3201dc6131905d984d6"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -5638,9 +5637,7 @@ dependencies = [
 
 [[package]]
 name = "prism-materials"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d005c7bf191240c7171cbf9c97253c2c1c51a24e60bb0820cb6bf02a3f5d572"
+version = "0.4.0"
 dependencies = [
  "prism-platform",
  "prism-tokens",
@@ -5648,18 +5645,14 @@ dependencies = [
 
 [[package]]
 name = "prism-motion"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81bde430ef5e2eebc8f8d203da80be5d7a31f1341a37094db60529f742336e9a"
+version = "0.4.0"
 dependencies = [
  "prism-tokens",
 ]
 
 [[package]]
 name = "prism-platform"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231785a995520370d7fe9e03089cbc850ff75d5df145a36c4ca99ae89726d282"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -5674,18 +5667,14 @@ dependencies = [
 
 [[package]]
 name = "prism-tokens"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "855562cf1d4e11c9d46550eae93e11f9afca1b6b7bb727315faa047f213f3f6d"
+version = "0.4.0"
 dependencies = [
  "gpui-kit-material-color",
 ]
 
 [[package]]
 name = "prism-ui"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04f202c8b594874b7f9267cfd3b6ff0836c559718a90bd8121450d89f9486c53"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -5694,6 +5683,19 @@ dependencies = [
  "prism-motion",
  "prism-platform",
  "prism-tokens",
+]
+
+[[package]]
+name = "prism-visual"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "image",
+ "prism-components",
+ "prism-materials",
+ "prism-tokens",
+ "serde_json",
 ]
 
 [[package]]

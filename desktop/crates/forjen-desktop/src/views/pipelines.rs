@@ -5,6 +5,7 @@
 
 use forjen_contract::pipeline::{Job, Pipeline, PipelineMap, RepoPipelines, StepKind, Unknown};
 use forjen_desktop_core::delivery;
+use forjen_desktop_core::fmt;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,11 +17,7 @@ use crate::views::delivery::project_bar;
 use crate::views::quality::choose_project;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::header(
-        "Pipelines",
-        "What does the repository's CI/CD do? Its triggers, jobs and their order, read from its files without running anything.",
-        cx,
-    );
+    let header = ui::lead("What does the repository's CI/CD do? Read from its files; nothing is run.", cx);
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Pipelines, "p", cx);
     };
@@ -45,12 +42,16 @@ fn repository(r: &RepoPipelines, cx: &App) -> Div {
     let kinds = delivery::step_kinds(r);
     ui::stack(cx)
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
+            ui::figures(cx)
                 .child(ui::stat("Pipelines", s.pipelines.to_string(), r.systems.join(", "), Tone::Muted, cx))
                 .child(ui::stat("Jobs", s.jobs.to_string(), format!("{} verify · {} deploy", s.verifying_jobs, s.deploying_jobs), Tone::Muted, cx))
-                .child(ui::stat("Steps", s.steps.to_string(), format!("{} task(s) of the repository's runners", r.tasks.len()), Tone::Muted, cx))
+                .child(ui::stat(
+                    "Steps",
+                    s.steps.to_string(),
+                    format!("{} of the repository's runners", fmt::counted(r.tasks.len(), "task")),
+                    Tone::Muted,
+                    cx,
+                ))
                 .child(ui::stat(
                     "References",
                     s.resolved.to_string(),
@@ -89,7 +90,7 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::strong_child(cx).child(title))
+                .child(ui::strong(title, cx))
                 .when(p.reusable, |this| this.child(ui::pill("reusable", Tone::Info, cx)))
                 .children(p.triggers.iter().map(|t| ui::pill(t.event.clone(), Tone::Muted, cx)))
                 .child(div().flex_1())
@@ -101,7 +102,7 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
 
 fn job(j: &Job, cx: &App) -> impl IntoElement {
     let name = if j.name.is_empty() || j.name == j.id { j.id.clone() } else { format!("{} · {}", j.id, j.name) };
-    let mut facts: Vec<String> = vec![format!("{} step(s)", j.steps.len())];
+    let mut facts: Vec<String> = vec![fmt::counted(j.steps.len(), "step")];
     if !j.needs.is_empty() {
         facts.push(format!("after {}", j.needs.join(", ")));
     }
@@ -123,7 +124,7 @@ fn job(j: &Job, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::body_child(cx).w(px(280.)).truncate().child(name))
+                .child(ui::body(name, cx).w(px(280.)).truncate())
                 .children(j.kinds.iter().map(|k| ui::pill(k.name(), kind_tone(*k), cx)))
                 .when(j.deploys, |this| this.child(ui::pill("deploys", Tone::Warn, cx)))
                 .when(j.continue_on_error, |this| this.child(ui::pill("failure allowed", Tone::Warn, cx))),

@@ -52,7 +52,7 @@ fn the_live_flow_is_gone_through_by_level_by_list_and_by_key(cx: &mut TestAppCon
     let o = open_with(cx, recorded_live(), seed_orgs);
     navigate(cx, &o, Module::Live);
     assert!(has(cx, &o, "live-canvas") && has(cx, &o, "live-panel"), "the graph and what it comes from");
-    click(cx, &o, "live-list");
+    click(cx, &o, segment("live-mode", "2"));
     assert!(has(cx, &o, "live-list-rows-1") && !has(cx, &o, "live-canvas"), "the same as text");
     // The first row under the repository is its session: it opens in the panel, with a way to its work.
     click(cx, &o, "live-list-rows-1");
@@ -61,13 +61,13 @@ fn the_live_flow_is_gone_through_by_level_by_list_and_by_key(cx: &mut TestAppCon
     assert!(has(cx, &o, "live-session") && has(cx, &o, "live-repo"), "its level, and the way back");
     click(cx, &o, "live-repo");
     assert!(!has(cx, &o, "live-session"));
-    click(cx, &o, "live-attention");
+    click(cx, &o, segment("live-only", "2"));
     assert!(has(cx, &o, "live-list-rows-2") && !has(cx, &o, "live-list-rows-3"), "the candidate and the check that failed, under their repository");
     click(cx, &o, "live-org");
-    click(cx, &o, "live-all");
-    click(cx, &o, "live-timeline");
+    click(cx, &o, segment("live-only", "0"));
+    click(cx, &o, segment("live-mode", "1"));
     assert!(has(cx, &o, "live-timeline-rows-0"));
-    click(cx, &o, "live-graph");
+    click(cx, &o, segment("live-mode", "0"));
     click(cx, &o, "live-canvas");
     for key in ["right", "enter", "down", "right", "+", "-", "0", "escape", "escape"] {
         cx.simulate_keystrokes(o.window.into(), key);
@@ -89,7 +89,7 @@ fn the_keyboard_alone_goes_through_the_live_flow(cx: &mut TestAppContext) {
     press(cx, &["down", "enter"]);
     assert!(has(cx, &o, "live-repo") || has(cx, &o, "live-session"), "the graph took the keyboard when it opened");
     press(cx, &["escape", "escape"]);
-    click(cx, &o, "live-list");
+    click(cx, &o, segment("live-mode", "2"));
     press(cx, &["down"]);
     assert!(has(cx, &o, "live-follow-one"), "the first row under its repository");
     press(cx, &["down", "up", "enter"]);

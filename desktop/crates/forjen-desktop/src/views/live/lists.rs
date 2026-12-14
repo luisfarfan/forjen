@@ -114,7 +114,7 @@ fn row(list: &str, at: usize, row: &Row, selected: Option<&str>, entity: &Entity
     let line =
         div().h(px(34.)).w_full().px(px(t.spacing.xl)).flex().items_center().gap(px(t.spacing.md)).border_b_1().border_color(ui::separator_color(cx));
     match row {
-        Row::Head(text) => line.bg(ui::code_fill(cx)).child(ui::strong_child(cx).truncate().child(text.clone())).into_any_element(),
+        Row::Head(text) => line.bg(ui::code_fill(cx)).child(ui::strong(text.clone(), cx).truncate()).into_any_element(),
         Row::Line { id, when, text, detail, state } => {
             let when = match when {
                 When::At(at) => ago(*at),
@@ -139,7 +139,7 @@ fn row(list: &str, at: usize, row: &Row, selected: Option<&str>, entity: &Entity
                 })
                 .child(ui::caption(when, cx).w(px(84.)).flex_shrink_0())
                 .child(div().flex().w(px(96.)).flex_shrink_0().children(state.map(|s| ui::status(state_name(s), tone(s), cx))))
-                .child(ui::body_child(cx).flex_1().min_w_0().truncate().child(text.clone()))
+                .child(ui::body(text.clone(), cx).flex_1().min_w_0().truncate())
                 .child(ui::caption(detail.clone(), cx).max_w(px(320.)).truncate())
                 .into_any_element()
         }

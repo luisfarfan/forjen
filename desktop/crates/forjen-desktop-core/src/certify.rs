@@ -22,9 +22,9 @@ impl Certified {
     /// The word the certification vocabulary gives it.
     pub fn word(&self) -> &'static str {
         match self {
-            Certified::Proven(_) => "PASS",
-            Certified::NotOnRecord => "not on record",
-            Certified::NotJudged(_) => "BLOCKED",
+            Certified::Proven(_) => "Pass",
+            Certified::NotOnRecord => "Not on record",
+            Certified::NotJudged(_) => "Blocked",
         }
     }
 }
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(set.tally(), Tally { proven: 1, not_on_record: 2, not_judged: 1 });
         let names: Vec<&str> = set.ordered().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["c", "b", "d", "a"], "blocked first, proven last");
-        assert_eq!(Certified::NotOnRecord.word(), "not on record", "absence of a record is not a failure");
+        assert_eq!(Certified::NotOnRecord.word(), "Not on record", "absence of a record is not a failure");
     }
 
     #[test]

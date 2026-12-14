@@ -45,6 +45,20 @@ pub fn count(value: u64) -> String {
     }
 }
 
+/// `n` of something, as a person says it: "1 run", "3 runs".
+pub fn counted(n: usize, one: &str) -> String {
+    format!("{} {one}{}", count(n as u64), if n == 1 { "" } else { "s" })
+}
+
+/// A moment FORJEN writes in full (`2026-12-13T16:35:44Z`), to the minute: `2026-12-13 16:35 UTC`.
+/// Anything else is left as it came.
+pub fn moment(at: &str) -> String {
+    match (at.get(..10), at.get(10..11), at.get(11..16), at.ends_with('Z')) {
+        (Some(day), Some("T"), Some(time), true) => format!("{day} {time} UTC"),
+        _ => at.to_owned(),
+    }
+}
+
 /// How long ago `at` (epoch seconds) was, from `now`.
 pub fn ago(at: f64, now: f64) -> String {
     if at <= 0.0 || !at.is_finite() {

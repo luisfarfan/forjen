@@ -142,7 +142,7 @@ fn a_word_of_a_newer_forjen_hides_nothing_else() {
     let read = super::read(told.to_string().as_bytes()).unwrap();
     assert_eq!((read.nodes.len(), read.edges.len()), (flow().nodes.len() - 1, flow().edges.len() - 1));
     assert_eq!((read.nodes[3].state, read.nodes[6].certified), (LiveState::Unknown, None));
-    assert!(read.unknowns.last().unwrap().starts_with("2 thing(s)"));
+    assert!(read.unknowns.last().unwrap().starts_with("2 things"));
     told["schema"] = 2.into();
     assert!(super::read(told.to_string().as_bytes()).is_err(), "another schema is another document");
     assert!(super::read(b"{").is_err());

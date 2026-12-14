@@ -3,6 +3,7 @@
 //! where this comes from and what it cannot say.
 
 use forjen_contract::live::{LiveCertified, LiveFlow, LiveKind, LiveNode, LiveRelation};
+use forjen_desktop_core::fmt;
 use forjen_desktop_core::live::{kind_name, state_name};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -54,7 +55,7 @@ fn link(id: impl Into<ElementId>, to: &LiveNode, why: String, cx: &Context<LiveV
         .cursor_pointer()
         .hover(|s| s.bg(ui::hover_fill(cx)))
         .on_click(cx.listener(move |this, _, _, cx| this.select(Some(target.clone()), cx)))
-        .child(ui::h_row(cx).child(ui::body_child(cx).flex_1().min_w_0().truncate().child(to.label.clone())).child(ui::status(
+        .child(ui::h_row(cx).child(ui::body(to.label.clone(), cx).flex_1().min_w_0().truncate()).child(ui::status(
             state_name(to.state),
             tone(to.state),
             cx,
@@ -171,7 +172,7 @@ fn whole(body: Div, drawn: &Drawn, hub: &Hub, cx: &Context<LiveView>) -> Div {
     let flow = &drawn.flow;
     let changes = hub.live.changes.iter().take(CHANGES).enumerate().filter_map(|(i, c)| {
         let said = match (c.before, c.commits) {
-            (_, n) if n > 0 => format!("{n} new commit(s)"),
+            (_, n) if n > 0 => fmt::counted(n, "new commit"),
             (None, _) => format!("appeared, {}", state_name(c.now)),
             (Some(before), _) => format!("{} → {}", state_name(before), state_name(c.now)),
         };
@@ -204,4 +205,5 @@ fn whole(body: Div, drawn: &Drawn, hub: &Hub, cx: &Context<LiveView>) -> Div {
             .child(ui::caption(s.detail.clone(), cx))
     })))
     .children(ui::unknowns(&flow.unknowns, cx))
+    .child(v_flex().items_start().child(ui::section("Elsewhere", cx)).child(super::elsewhere()))
 }

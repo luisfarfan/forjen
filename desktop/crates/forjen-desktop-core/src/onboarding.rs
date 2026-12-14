@@ -62,7 +62,7 @@ pub fn plan(check: &CheckReport) -> Vec<Step> {
     }
     if check.cycle_count > 0 {
         steps.push(Step {
-            title: format!("Break {} import cycle(s)", check.cycle_count),
+            title: format!("Break {}", crate::fmt::counted(check.cycle_count as usize, "import cycle")),
             why: check
                 .cycles
                 .first()
@@ -91,7 +91,7 @@ pub fn plan(check: &CheckReport) -> Vec<Step> {
     }
     if check.duplication_groups > 0 {
         steps.push(Step {
-            title: format!("Merge {} repeated group(s)", check.duplication_groups),
+            title: format!("Merge {}", crate::fmt::counted(check.duplication_groups as usize, "repeated group")),
             why: "The same code in several places changes in several places.".to_owned(),
             command: None,
         });
@@ -139,7 +139,7 @@ mod tests {
             titles,
             [
                 "Add a test command",
-                "Break 1 import cycle(s)",
+                "Break 1 import cycle",
                 "Simplify f (x.rs:3)",
                 "Reduce cognitive (7 over the limit)",
                 "Reduce nesting (2 over the limit)"

@@ -107,7 +107,7 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
             Level::Attention,
             name,
             "Cleanup pending",
-            format!("{} run(s) left something that could not be removed or proven theirs.", s.pending_cleanup()),
+            format!("{} left something that could not be removed or proven theirs.", crate::fmt::counted(s.pending_cleanup(), "run")),
             at(),
         ));
     }
@@ -116,7 +116,7 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
             Level::Attention,
             name,
             "Another FORJEN queue on this machine",
-            format!("{} run(s) of another queue: admission does not count them.", s.queue.foreign.len()),
+            format!("{} of another queue: admission does not count them.", crate::fmt::counted(s.queue.foreign.len(), "run")),
             at(),
         ));
     }
@@ -190,7 +190,7 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
             alerts.push(alert(
                 Level::Critical,
                 "local",
-                format!("{} run(s) killed for memory in the last 24 h", d.oom),
+                format!("{} killed for memory in the last 24 h", crate::fmt::counted(d.oom, "run")),
                 "The kernel reported killing them (class oom-confirmed).",
                 Target::Executions,
             ));
@@ -200,7 +200,7 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
             alerts.push(alert(
                 Level::Attention,
                 "local",
-                format!("{other} machine failure(s) in the last 24 h"),
+                format!("{} in the last 24 h", crate::fmt::counted(other, "machine failure")),
                 "Infrastructure, admission or an unexplained kill: worth retrying.",
                 Target::Executions,
             ));

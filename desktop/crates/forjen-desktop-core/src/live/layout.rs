@@ -16,6 +16,8 @@ pub const NODE: (f32, f32) = (192., 52.);
 /// How wide a thing that is a count and a word is.
 const COUNT: f32 = 136.;
 pub const COLUMN_GAP: f32 = 44.;
+/// Between counts, nearer: the eight stages of the organization are read at a glance.
+const COUNT_GAP: f32 = 24.;
 pub const ROW_GAP: f32 = 12.;
 pub const LANE_HEAD: f32 = 34.;
 pub const LANE_GAP: f32 = 18.;
@@ -58,6 +60,10 @@ fn node_width(scene: &Scene) -> f32 {
     if scene.counts { COUNT } else { NODE.0 }
 }
 
+fn column_gap(scene: &Scene) -> f32 {
+    if scene.counts { COUNT_GAP } else { COLUMN_GAP }
+}
+
 pub fn place(scene: &Scene) -> Layout {
     let mut used = [false; STAGES.len()];
     scene.items.iter().for_each(|i| used[i.stage] = true);
@@ -67,11 +73,11 @@ pub fn place(scene: &Scene) -> Layout {
     let columns: Vec<(usize, f32)> = (0..STAGES.len())
         .filter(|s| used[*s])
         .enumerate()
-        .map(|(at, stage)| (stage, MARGIN + at as f32 * (node_width(scene) + COLUMN_GAP)))
+        .map(|(at, stage)| (stage, MARGIN + at as f32 * (node_width(scene) + column_gap(scene))))
         .collect();
     let x: BTreeMap<usize, f32> = columns.iter().copied().collect();
     let order = order(scene);
-    let width = (columns.len().max(1) as f32).mul_add(node_width(scene) + COLUMN_GAP, -COLUMN_GAP);
+    let width = (columns.len().max(1) as f32).mul_add(node_width(scene) + column_gap(scene), -column_gap(scene));
     let mut nodes = vec![Rect::default(); scene.items.len()];
     let mut lanes = Vec::with_capacity(scene.lanes.len());
     let mut y = TOP;

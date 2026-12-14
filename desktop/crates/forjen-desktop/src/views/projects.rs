@@ -10,11 +10,11 @@ use forjen_desktop_core::ops::{plan_adoption, plan_rollback};
 use forjen_desktop_core::projects::Project;
 use forjen_desktop_core::request::AdoptionMode;
 use forjen_desktop_core::source::Source;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Button, ControlSize, IconButton, IconName};
+use prism_ui::prelude::{Button, ControlSize, Icon, IconButton, IconName};
 
 use crate::hub::{Hub, Repo};
 use crate::ui::{self, Tone};
@@ -89,13 +89,11 @@ impl ProjectsView {
             // A project added by hand is this machine's: added with this machine chosen.
             .when(hub_org.is_none(), |this| {
                 this.child(
-                    h_flex().pb_2().gap_1().child(div().flex_1().child(Input::new(&self.add).small())).child(ui::tip(
-                        "project-pick",
-                        "Choose a folder",
+                    h_flex().pb_2().gap_1().child(div().flex_1().child(ui::field(&self.add, cx))).child(
                         IconButton::new("project-pick", IconName::FolderOpen, "Choose a folder to add as a project")
                             .size(ControlSize::Small)
                             .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
-                    )),
+                    ),
                 )
             })
             .when(projects.is_empty(), |this| this.child(ui::muted(empty, cx)))
@@ -119,7 +117,7 @@ impl ProjectsView {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(ui::strong_child(cx).child(p.name.clone()))
+                            .child(ui::strong(p.name.clone(), cx))
                             .when(p.failed > 0, |this| this.child(ui::pill(format!("{} failed", p.failed), Tone::Bad, cx))),
                     )
                     .child(ui::caption(
@@ -174,11 +172,10 @@ impl Render for ProjectsView {
         };
         ui::screen(cx)
             .size_full()
-            .child(ui::header(
-                "Repositories",
+            .child(ui::lead(
                 match hub.org.name() {
-                    Some(org) => format!("{org}'s repositories on this machine. Choose one to see its stack, its commands, its debt and how far FORJEN is adopted. Nothing of it is run."),
-                    None => "This machine's projects, found in its run history or added by path. Choose one to see its stack, its commands and its debt. Nothing of it is run.".to_owned(),
+                    Some(org) => format!("{org}'s repositories on this machine. Choose one to see how far FORJEN is adopted; nothing is run."),
+                    None => "This machine's projects. Choose one to see its stack, commands and debt; nothing is run.".to_owned(),
                 },
                 cx,
             ))
@@ -235,10 +232,7 @@ fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
             ))
         })
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat(
+            ui::figures(cx).child(ui::stat(
                     "Stack",
                     c.stacks.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ").chars().take(40).collect::<String>(),
                     if c.git { "git repository" } else { "not a git repository" },
@@ -339,7 +333,7 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
 
 /// The adoption's steps, the ones done ticked and the next one marked.
 fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
-    h_flex().gap_3().items_start().children(Stage::STEPS.into_iter().enumerate().map(|(i, (after, title, what))| {
+    h_flex().gap_4().items_start().flex_wrap().children(Stage::STEPS.into_iter().enumerate().map(|(i, (after, title, what))| {
         // A step is done once the project is past the stage it starts from.
         let done = stage > after;
         let next = stage == after;
@@ -351,16 +345,17 @@ fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
             Tone::Muted
         };
         v_flex()
-            .flex_1()
-            .min_w_0()
+            // Two to a line, or one where two would be crushed.
+            .w(relative(0.46))
+            .min_w(px(170.))
+            .flex_grow(1.)
             .gap_0p5()
             .child(
                 h_flex()
                     .gap_2()
-                    .flex_wrap()
-                    .child(ui::pill(if done { "done".to_owned() } else { (i + 1).to_string() }, tone, cx))
-                    .child(ui::strong_child(cx).child(title))
-                    .when(next, |this| this.child(ui::pill("next", Tone::Info, cx))),
+                    .child(ui::pill((i + 1).to_string(), tone, cx))
+                    .child(ui::strong(title, cx))
+                    .when(done, |this| this.child(Icon::new(IconName::Check).size(14.).tone(Tone::Good.ink()))),
             )
             .child(ui::caption(what, cx))
     }))
@@ -379,7 +374,7 @@ fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
         .children(steps.into_iter().take(8).enumerate().map(|(i, s)| {
             v_flex()
                 .gap_0p5()
-                .child(h_flex().gap_2().child(ui::pill((i + 1).to_string(), Tone::Muted, cx)).child(ui::strong_child(cx).child(s.title)))
+                .child(h_flex().gap_2().child(ui::pill((i + 1).to_string(), Tone::Muted, cx)).child(ui::strong(s.title, cx)))
                 .when(!s.why.is_empty(), |this| this.child(ui::muted(s.why, cx)))
                 .when_some(s.command, |this, c| this.child(ui::mono_muted(format!("cd {dir} && {c}"), cx)))
         }))

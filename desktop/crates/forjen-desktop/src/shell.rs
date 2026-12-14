@@ -5,12 +5,12 @@ use std::time::Instant;
 
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::settings::ThemeChoice;
-use forjen_desktop_core::source::Source;
 use gpui_kit::component::{WindowExt as _, h_flex, notification::Notification, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{
-    ActivePrism as _, AppShell, Button, Chip, IconButton, IconName, Sidebar, SidebarItem, SidebarSection, StatusBar, Text, Toolbar, ToolbarGroup,
+    ActivePrism as _, AppShell, Button, ControlSize, IconButton, IconName, Picker, Sidebar, SidebarItem, SidebarSection, StatusBar, Text, Toolbar,
+    ToolbarGroup,
 };
 
 use crate::actions::{
@@ -35,8 +35,8 @@ fn machine_statuses(hub: &Hub, cx: &App) -> Vec<prism_ui::prelude::Badge> {
 
 /// The sidebar's width, before PRISM's inset.
 const SIDEBAR_WIDTH: f32 = 224.;
-/// The room macOS's window controls take at the left of a transparent title bar.
-const TRAFFIC_LIGHTS_WIDTH: f32 = 64.;
+/// Below this window width the sidebar is an icon rail.
+const RAIL_BELOW: f32 = 1100.;
 
 pub struct Shell {
     pub hub: Entity<Hub>,
@@ -196,16 +196,13 @@ impl Shell {
         crate::palette::open(&self.hub, window, cx);
     }
 
-    fn sidebar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
+    /// The navigation; an icon rail when the window is narrow, so the screen keeps its room.
+    fn sidebar(&self, hub: &Hub, narrow: bool, cx: &App) -> impl IntoElement {
         let current = hub.module;
+        // A screen this FORJEN cannot serve says so itself; a badge here would read as a count.
         let item = |m: Module| {
-            let since = match m.needs() {
-                Some((schema, since)) if !hub.caps.value().is_some_and(|c| c.has(schema)) => Some(format!("{since}+")),
-                _ => None,
-            };
             SidebarItem::new(SharedString::from(format!("nav-{m:?}")), m.title(), m.icon())
                 .selected(current == m)
-                .when_some(since, |i, s| i.badge(s))
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(m)), cx))
         };
         let section = |area: Area| SidebarSection::new(area.title()).items(area.modules().map(item));
@@ -216,6 +213,7 @@ impl Shell {
         // Every screen in view, under the pillar it serves: where one is, and a click from any other.
         Sidebar::new("forjen-sidebar")
             .width(SIDEBAR_WIDTH)
+            .collapsed(narrow)
             .header(
                 v_flex().gap(px(t.spacing.sm)).child(
                     ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
@@ -228,106 +226,82 @@ impl Shell {
             .section(section(Area::Efficiency))
             .section(section(Area::Evolution))
             // Pinned below the scrolling list: always one click away, whatever the window's height.
-            .footer(item(Module::Settings))
+            .footer_section(SidebarSection::untitled().item(item(Module::Settings)))
     }
 
     /// The organization every screen of an organization reads for, always in view and changed here.
-    fn organizations(&self, hub: &Hub, cx: &App) -> Div {
-        let chosen = hub.org.name();
+    fn organizations(&self, hub: &Hub) -> AnyElement {
         let list = &hub.settings.organizations;
-        let body = if list.is_empty() {
+        if list.is_empty() {
             // Found by itself from the repositories the history names; else one click on its harness folder.
-            let hub = self.hub.clone();
-            let looking = crate::state::discover::looking(hub.read(cx));
-            let said = match &hub.read(cx).org.finding {
-                _ if looking => "Looking for your organization…",
-                Source::Ready(_) | Source::Stale { .. } => "None found in this machine's history.",
-                _ => "No organization chosen.",
-            };
-            h_flex()
-                .gap(px(cx.prism().tokens().spacing.xs))
-                .items_center()
-                .child(ui::caption(said, cx))
-                .when(!looking, |this| {
-                    this.child(
-                        Button::new("org-pick", "Choose its harness folder…")
-                            .small()
-                            .outline()
-                            .on_click(move |_, _, cx| hub.update(cx, |_, cx| crate::state::discover::pick(cx))),
-                    )
-                })
-                .into_any_element()
-        } else {
-            let hub = self.hub.clone();
+            let (looking, hub) = (crate::state::discover::looking(hub), self.hub.clone());
+            let label = if looking { "Looking for your organization…" } else { "Choose an organization…" };
+            return Button::new("org-pick", label)
+                .small()
+                .outline()
+                .disabled(looking)
+                .tooltip("Its harness folder: none was found in this machine's history")
+                .on_click(move |_, _, cx| hub.update(cx, |_, cx| crate::state::discover::pick(cx)))
+                .into_any_element();
+        }
+        let names: Vec<String> = list.iter().map(|o| o.name.clone()).collect();
+        let chosen = hub.org.name().and_then(|name| names.iter().position(|n| *n == name));
+        let hub = self.hub.clone();
+        Picker::new("organization", "Organization")
+            .value_only()
+            .size(ControlSize::Small)
             // This machine, no organization: its own projects, on every screen.
-            let machine = Chip::new("org-this-machine", "This machine")
-                .selected(chosen.is_none())
-                .on_click(move |_, _, cx| hub.update(cx, crate::state::org::choose_machine));
-            h_flex()
-                .gap(px(cx.prism().tokens().spacing.xxs))
-                .children(list.iter().map(|o| {
-                    let (name, hub) = (o.name.clone(), self.hub.clone());
-                    Chip::new(SharedString::from(format!("org-{}", o.name)), o.name.clone())
-                        .selected(chosen.as_deref() == Some(o.name.as_str()))
-                        .on_click(move |_, _, cx| hub.update(cx, |hub, cx| crate::state::org::choose(hub, &name, cx)))
-                }))
-                .child(machine)
-                .into_any_element()
-        };
-        h_flex().gap(px(cx.prism().tokens().spacing.xs)).items_center().child(Text::caption("Organization")).child(body)
+            .options(names.iter().cloned().chain(["This machine".to_owned()]))
+            .selected(chosen.unwrap_or(names.len()))
+            .on_select(move |i, _, cx| {
+                hub.update(cx, |hub, cx| match names.get(i) {
+                    Some(name) => crate::state::org::choose(hub, name, cx),
+                    None => crate::state::org::choose_machine(hub, cx),
+                });
+            })
+            .into_any_element()
     }
 
     fn toolbar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
-        let live = hub.settings.cadence != forjen_desktop_core::settings::Cadence::Manual;
         let dark = cx.prism().is_dark();
-        let collapsed = self.collapsed;
         Toolbar::new("forjen-toolbar")
             // With the sidebar hidden the window's controls sit over the toolbar: leave them their room.
-            .when(collapsed && cfg!(target_os = "macos"), |t| t.leading(div().w(px(TRAFFIC_LIGHTS_WIDTH))))
-            .leading(ui::tip(
-                "toggle-sidebar",
-                "Show or hide the sidebar (⌘B)",
+            .reserve_window_controls(self.collapsed)
+            .leading(
                 IconButton::new("toggle-sidebar", IconName::PanelLeft, "Show or hide the sidebar")
+                    .shortcut("⌘B")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
-            ))
-            .title(
-                h_flex()
-                    .gap(px(cx.prism().tokens().spacing.sm))
-                    .items_baseline()
-                    .min_w_0()
-                    .child(Text::headline(hub.module.title()).truncate())
-                    .when(!matches!(hub.module.area(), Area::Overview | Area::Settings), |t| t.child(Text::caption(hub.module.area().title()))),
             )
+            .title(Text::headline(hub.module.title()).heading("screen-title", 1).truncate())
             // The organization every screen reads for: global context, in view on every screen.
-            .trailing(self.organizations(hub, cx))
-            .trailing(ui::tip(
-                "search-tip",
-                "Find a screen, repository, run, pack or machine",
-                Button::new("search", format!("Search  {}", crate::actions::PALETTE_LABEL))
+            .trailing(self.organizations(hub))
+            .trailing(
+                Button::new("search", "Search")
                     .ghost()
                     .small()
                     .icon(IconName::Search)
+                    .shortcut(crate::actions::PALETTE_LABEL)
+                    .show_shortcut()
+                    .tooltip("Find a screen, repository, run, pack or machine")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePalette), cx)),
-            ))
-            .trailing(ui::status(if live { "Live" } else { "Manual" }, if live { Tone::Good } else { Tone::Muted }, cx))
+            )
             .trailing(
                 ToolbarGroup::new("toolbar-actions")
-                    .child(ui::tip(
-                        "refresh",
-                        "Read again (⌘R)",
+                    .child(
                         IconButton::new("refresh", IconName::RefreshCw, "Read again")
+                            .shortcut("⌘R")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
-                    ))
-                    .child(ui::tip(
-                        "theme",
-                        "Light or dark (⌘⇧L)",
+                    )
+                    .child(
                         IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, "Switch between light and dark")
+                            .shortcut("⇧⌘L")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
-                    )),
+                    ),
             )
     }
 
     fn status_bar(&self, hub: &Hub, cx: &App) -> impl IntoElement {
+        let live = hub.settings.cadence != forjen_desktop_core::settings::Cadence::Manual;
         StatusBar::new()
             // The one place machines are shown in every screen: one that stops answering is seen at once,
             // and a click opens Machines.
@@ -350,6 +324,7 @@ impl Shell {
             })
             .child(div().flex_1())
             .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| this.child(format!("first frame {ms:.0} ms")))
+            .child(if live { "Updates by itself" } else { "Updates when asked (⌘R)" })
     }
 
     fn content(&self, hub: &Hub, cx: &App) -> AnyElement {
@@ -385,7 +360,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.first_frame.is_none() {
             let ms = self.started.elapsed().as_secs_f64() * 1000.0;
             self.first_frame = Some(ms);
@@ -402,7 +377,8 @@ impl Render for Shell {
         let scroll_id = SharedString::from(format!("content-{:?}", hub.module));
         let shell =
             AppShell::new().toolbar(toolbar).content(div().id(scroll_id).size_full().min_h_0().overflow_y_scroll().child(content)).status_bar(status);
-        let shell = if self.collapsed { shell } else { shell.sidebar(self.sidebar(hub, cx)) };
+        let narrow = window.viewport_size().width < px(RAIL_BELOW);
+        let shell = if self.collapsed { shell } else { shell.sidebar(self.sidebar(hub, narrow, cx)) };
         div()
             .id("forjen-shell")
             .key_context(SHELL_CONTEXT)

@@ -8,7 +8,7 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::lab::{LabReport, Usage};
 use forjen_desktop_core::model::run::Outcome;
 use forjen_desktop_core::request::Machine;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::IconName;
@@ -18,8 +18,7 @@ use crate::ui::{self, Tone};
 
 pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
-        .child(ui::header(
-            "Agents",
+        .child(ui::lead(
             match hub.org.org() {
                 Some(org) => {
                     format!("What did {}'s AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.", org.as_str())
@@ -58,10 +57,7 @@ fn lab(r: &LabReport, cx: &App) -> impl IntoElement {
     v_flex()
         .gap_4()
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat(
+            ui::figures(cx).child(ui::stat(
                     "Sessions with a transcript",
                     transcripts.to_string(),
                     if skill_logs > 0 { format!("{days} days · {skill_logs} more known only from skill logs") } else { format!("{days} days read") },

@@ -19,7 +19,7 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
     if !report.conflicts.is_empty() {
         push(
             Level::Attention,
-            format!("{} harness conflict(s) wait for a decision", report.conflicts.len()),
+            format!("{} to decide", crate::fmt::counted(report.conflicts.len(), "harness conflict")),
             "`forjen harness resolve` records how each is decided.",
         );
     }
@@ -34,7 +34,7 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
         }
     }
     if !report.problems.is_empty() {
-        push(Level::Attention, format!("{} harness problem(s)", report.problems.len()), report.problems[0].as_str());
+        push(Level::Attention, crate::fmt::counted(report.problems.len(), "harness problem"), report.problems[0].as_str());
     }
     alerts
 }
@@ -45,7 +45,7 @@ pub fn certification_alert(org: &str, set: &CertificationSet) -> Option<Alert> {
     (blocked > 0).then(|| Alert {
         level: Level::Attention,
         machine: org.to_owned(),
-        title: format!("{blocked} repositor{} BLOCKED for certification", if blocked == 1 { "y" } else { "ies" }),
+        title: format!("{blocked} repositor{} blocked for certification", if blocked == 1 { "y" } else { "ies" }),
         detail: "FORJEN could not judge HEAD's tree there; Certification says why.".to_owned(),
         target: Target::Certification,
     })

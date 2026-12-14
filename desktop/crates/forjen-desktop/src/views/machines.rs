@@ -22,7 +22,7 @@ fn now() -> f64 {
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
-        .child(ui::header("Machines", "Is each machine healthy, and how busy is it? Memory, disk, queue and work, read from each machine's own FORJEN. Add machines in Settings.", cx))
+        .child(ui::lead("Is each machine healthy, and how busy is it?", cx))
         .children(hub.machines().into_iter().map(|m| machine(entity, hub, &m, cx)))
         .child(reservations(hub, cx))
         .when(hub.machines().len() == 1, |this| {
@@ -51,33 +51,24 @@ fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
     v_flex()
         .gap_4()
         .when(!s.ledger, |this| this.child(ui::muted("FORJEN has never run work here: there is no history yet. Nothing is wrong.", cx)))
-        .child(host_stats(m, s, cx))
-        .child(ui::meter(
-            SharedString::from(format!("memory-{}", m.name())),
-            s.host.memory_used_share(),
-            Some(format!("Memory in use · {}", fmt::share(s.host.memory_used_share())).into()),
-            cx,
-        ))
+        .child(host_stats(s, cx))
+        .child(ui::meter(SharedString::from(format!("memory-{}", m.name())), s.host.memory_used_share(), Some("Memory in use".into()), cx))
         .child(capacity(s, cx))
         .child(queue_controls(entity, m, s, cx))
         .child(active(m, s, cx))
         .children(resources(s, cx))
         .when(!s.queue.foreign.is_empty(), |this| {
-            this.child(ui::pill(format!("{} run(s) of another FORJEN queue here", s.queue.foreign.len()), Tone::Warn, cx))
+            this.child(ui::pill(format!("{} of another FORJEN queue here", fmt::counted(s.queue.foreign.len(), "run")), Tone::Warn, cx))
         })
         .children(last_operations(s, cx))
         .children(ui::unknowns(&s.host.unknown, cx))
 }
 
 /// Cores and load, memory, swap and pressure, disk.
-fn host_stats(m: &Machine, s: &Snapshot, cx: &App) -> Div {
-    let scope = m.name();
+fn host_stats(s: &Snapshot, cx: &App) -> Div {
     let (h, c) = (&s.host, &s.capacity);
-    h_flex()
-        .gap_3()
-        .flex_wrap()
-        .child(ui::stat_in(
-            scope,
+    ui::figures(cx)
+        .child(ui::stat(
             "Cores · load",
             format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
             // A load at or above the cores is a machine with no room: said, not left neutral.
@@ -88,24 +79,15 @@ fn host_stats(m: &Machine, s: &Snapshot, cx: &App) -> Div {
             if h.load1.is_some_and(|l| h.cores > 0 && l >= f64::from(h.cores)) { Tone::Warn } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat_in(
-            scope,
-            "Memory available",
-            fmt::opt_megabytes(h.available_mb),
-            format!("of {}", fmt::opt_megabytes(h.total_mb)),
-            Tone::Muted,
-            cx,
-        ))
-        .child(ui::stat_in(
-            scope,
+        .child(ui::stat("Memory available", fmt::opt_megabytes(h.available_mb), format!("of {}", fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
+        .child(ui::stat(
             "Swap used",
             fmt::opt_megabytes(h.swap_used_mb),
             if h.pressure.is_some_and(|p| p > 0.0) { "under pressure" } else { "no critical pressure" },
             if h.pressure.is_some_and(|p| p > 0.0) { Tone::Bad } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat_in(
-            scope,
+        .child(ui::stat(
             "Disk free",
             fmt::opt_megabytes(h.disk_free_mb),
             format!("{} promised to runs", fmt::megabytes(c.disk_promised_mb)),
@@ -159,7 +141,7 @@ fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> 
     let button = if paused { button.primary() } else { button.outline() };
     h_flex()
         .gap_2()
-        .items_center()
+        .items_end()
         .child(ui::section("Queue", cx))
         .child(div().flex_1())
         .when(paused, |this| this.child(ui::pill("paused", Tone::Warn, cx)))
@@ -177,6 +159,7 @@ fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
             .child(
                 h_flex()
                     .gap_2()
+                    .items_end()
                     .child(ui::section("Temporary resources", cx))
                     .child(ui::muted(format!("{} held · {} memory · {} disk", s.resources.len(), fmt::megabytes(memory), fmt::megabytes(disk)), cx)),
             )
@@ -202,7 +185,8 @@ fn reservations(hub: &Hub, cx: &App) -> AnyElement {
                 if r.workers == 0 && r.reserved_mb == 0 {
                     ui::muted("Nothing: no other engine shares this host's memory now.", cx).into_any_element()
                 } else {
-                    ui::kv("Reserved", format!("{} for {} worker(s)", fmt::megabytes(r.reserved_mb), r.workers), cx).into_any_element()
+                    ui::kv("Reserved", format!("{} for {}", fmt::megabytes(r.reserved_mb), fmt::counted(r.workers as usize, "worker")), cx)
+                        .into_any_element()
                 }
             }))
             .into_any_element(),
@@ -236,7 +220,7 @@ fn active(m: &Machine, s: &Snapshot, cx: &App) -> AnyElement {
                 .hover(|st| st.bg(ui::hover_fill(cx)))
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
                 .child(ui::run_state(r, cx))
-                .child(ui::body_child(cx).flex_1().child(format!("{} · {}", r.label, r.code.repo)))
+                .child(ui::body(format!("{} · {}", r.label, r.code.repo), cx).flex_1())
                 .child(ui::muted(format!("{} · {}", r.requester_text(), fmt::seconds(r.run_seconds.max(r.queue_seconds))), cx))
         }))
         .into_any_element()

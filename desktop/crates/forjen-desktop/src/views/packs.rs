@@ -21,11 +21,7 @@ pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::header(
-                    "Packs & fleet",
-                    "Which version of each pack (skills, rules, commands) does every repository have, and which ones lag behind?",
-                    cx,
-                ))
+                .child(ui::lead("Which version of each pack does every repository have, and which lag behind?", cx))
                 .child(refresh_button("gov-read", entity, hub.lab.fleet.is_loading(), LabDoc::Fleet)),
         )
         .child(ui::section("Packs installed on this machine", cx))
@@ -51,8 +47,7 @@ pub fn governance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement
 /// How many repositories of the fleet are as the manifest says, drifted, or could not be judged.
 fn fleet_summary(f: &FleetReport, cx: &App) -> impl IntoElement {
     let s = forjen_desktop_core::governance::summary(f);
-    h_flex()
-        .gap_3()
+    ui::figures(cx)
         .child(ui::stat("Current", s.current.to_string(), "repositories as the manifest says", Tone::Good, cx))
         .child(ui::stat("Drift", s.drift.to_string(), "a version or rule differs", if s.drift > 0 { Tone::Warn } else { Tone::Muted }, cx))
         .child(ui::stat("Could not judge", s.unable.to_string(), "missing or unreadable", if s.unable > 0 { Tone::Bad } else { Tone::Muted }, cx))
@@ -195,7 +190,8 @@ fn packs(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
             let on = hub.lab.selected_pack.as_deref() == Some(p.name.as_str());
             Button::new(SharedString::from(format!("gov-pack-{}", p.name)), format!("{} {}", p.name, p.version))
                 .small()
-                .map(|b| if on { b.primary() } else { b.outline() })
+                .outline()
+                .selected(on)
                 .on_click(move |_, _, cx| h.update(cx, |hub, cx| hub.select_pack(name.clone(), cx)))
         });
         let open = hub.lab.selected_pack.as_ref().and_then(|name| catalog.packs.iter().find(|p| &p.name == name));
@@ -229,8 +225,8 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
                         h_flex()
                             .gap_2()
                             .child(ui::pill(e.event.clone(), Tone::Muted, cx))
-                            .child(ui::body_child(cx).child(e.version.clone()))
-                            .child(ui::muted(format!("{} · {}", e.at, fmt::short_id(&e.sha256)), cx))
+                            .child(ui::body(e.version.clone(), cx))
+                            .child(ui::muted(format!("{} · {}", fmt::moment(&e.at), fmt::short_id(&e.sha256)), cx))
                             .child(div().flex_1())
                             // A change is never made as an organization from here: with one chosen, its pack is
                             // in its namespace, so the rollback is the person's, at a terminal.
@@ -266,7 +262,7 @@ fn pack_detail(entity: &Entity<Hub>, hub: &Hub, pack: &forjen_desktop_core::mode
                     .children(list.into_iter().map(|c| {
                         h_flex()
                             .gap_2()
-                            .child(ui::body_child(cx).flex_1().child(c.repo.clone()))
+                            .child(ui::body(c.repo.clone(), cx).flex_1())
                             .child(ui::muted(format!("installed {} · locked {}", or_unknown(&c.installed), or_unknown(&c.locked)), cx))
                             .child(if c.behind { ui::pill("behind", Tone::Warn, cx) } else { ui::pill(c.state.clone(), Tone::Good, cx) })
                     }))
@@ -290,7 +286,7 @@ fn fleet(f: &FleetReport, cx: &App) -> impl IntoElement {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(ui::strong_child(cx).child(format!("{} repositories have {} {}", g.repos.len(), g.pack, or_unknown(&g.installed))))
+                        .child(ui::strong(format!("{} repositories have {} {}", g.repos.len(), g.pack, or_unknown(&g.installed)), cx))
                         .child(ui::pill(lock, if g.installed == g.locked { Tone::Good } else { Tone::Warn }, cx))
                         .child(div().flex_1())
                         .child(ui::caption(format!("from {}", or_unknown(&g.owner)), cx)),

@@ -87,19 +87,6 @@ impl Module {
         Self::LOOK[self as usize].1
     }
 
-    /// The document a screen is drawn from when not every FORJEN offers it, and the version that does.
-    pub fn needs(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Module::Performance | Module::Evolution => Some(("lab-report", "0.4")),
-            Module::Live => Some(("live-flow", "0.13")),
-            Module::Flow => Some(("flow-report", "0.6")),
-            Module::Delivery => Some(("velocity-report", "0.6")),
-            Module::Pipelines => Some(("pipeline-map", "0.6")),
-            Module::Organization | Module::Bottlenecks | Module::Experiments => Some(("harness-report", "0.5")),
-            _ => None,
-        }
-    }
-
     /// The pillar the screen serves.
     pub fn area(self) -> Area {
         match self {
