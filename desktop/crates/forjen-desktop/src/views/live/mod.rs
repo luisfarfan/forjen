@@ -16,11 +16,11 @@ use forjen_contract::live::{LiveFlow, LiveKind, LiveNode, LiveState};
 use forjen_desktop_core::live::layout::{self, Camera, Direction, Layout};
 use forjen_desktop_core::live::scene::{self, Level, Only, Scene, View};
 use forjen_desktop_core::source::Source;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Chip, IconButton, IconName};
+use prism_ui::prelude::{ActivePrism as _, Button, IconButton, IconName, ToolbarGroup};
 
 use crate::actions::{CloseDetail, Module, Navigate};
 use crate::hub::Hub;
@@ -28,6 +28,8 @@ use crate::ui::{self, Tone};
 
 /// How long the picture takes to move to where a person asked to see it from.
 const MOVE: f32 = 0.18;
+/// The width from which a window has room for the panel beside the whole flow.
+const PANEL_FROM: Pixels = px(1120.);
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -362,7 +364,7 @@ impl LiveView {
     fn crumbs(&self, flow: Option<&LiveFlow>, cx: &Context<Self>) -> impl IntoElement {
         let whole = flow.map(|f| f.org.clone()).filter(|o| !o.is_empty()).unwrap_or_else(|| "This machine".into());
         let level = |id: &'static str, label: String, level: Level, here: bool| {
-            Button::new(id, label).small().when(here, |b| b.primary()).when(!here, |b| b.ghost()).on_click(cx.listener(move |this, _, _, cx| {
+            Button::new(id, label).small().ghost().selected(here).on_click(cx.listener(move |this, _, _, cx| {
                 this.open_level(level.clone(), cx);
             }))
         };
@@ -384,55 +386,68 @@ impl LiveView {
             })
     }
 
+    /// What is in view and how it is shown.
     fn controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        let only = [
-            (Only::Everything, "live-all", "Everything"),
-            (Only::UnderWay, "live-under-way", "Under way"),
-            (Only::Attention, "live-attention", "Needs attention"),
-        ];
-        let modes = [(Mode::Graph, "live-graph", "Graph"), (Mode::Timeline, "live-timeline", "Time line"), (Mode::List, "live-list", "List")];
+        let (only, mode) = (cx.entity(), cx.entity());
         h_flex()
             .gap(px(cx.prism().tokens().spacing.sm))
             .items_center()
             .flex_wrap()
-            // As tall with the zoom as without it: changing how it is shown moves nothing.
-            .min_h(px(34.))
-            .child(div().w(px(280.)).child(Input::new(&self.search).small().cleanable(true)))
-            .children(only.map(|(value, id, label)| {
-                Chip::new(id, label).selected(self.view.only == value).on_click(cx.listener(move |this, _, _, cx| {
-                    (this.view.only, this.fit) = (value, true);
-                    cx.notify();
-                }))
-            }))
+            .child(div().flex_1().min_w(px(160.)).max_w(px(280.)).child(ui::field(&self.search, cx).cleanable(true)))
+            .child(ui::choose(
+                "live-only",
+                &[(Only::Everything, "Everything"), (Only::UnderWay, "Under way"), (Only::Attention, "Needs attention")],
+                self.view.only,
+                move |value, _, cx| {
+                    only.update(cx, |this, cx| {
+                        (this.view.only, this.fit) = (value, true);
+                        cx.notify();
+                    })
+                },
+            ))
             .child(div().flex_1())
-            .children(modes.map(|(mode, id, label)| {
-                Chip::new(id, label).selected(self.mode == mode).on_click(cx.listener(move |this, _, window, cx| {
-                    (this.mode, this.fit) = (mode, true);
-                    this.focus.focus(window, cx);
-                    cx.notify();
-                }))
-            }))
-            .when(self.mode == Mode::Graph, |this| {
-                this.child(ui::tip(
-                    "live-out",
-                    "Zoom out (−)",
-                    IconButton::new("live-zoom-out", IconName::Minus, "Zoom out").on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))),
-                ))
-                .child(ui::tip(
-                    "live-in",
-                    "Zoom in (+)",
-                    IconButton::new("live-zoom-in", IconName::Plus, "Zoom in").on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))),
-                ))
-                .child(ui::tip(
-                    "live-whole",
-                    "Show everything (0)",
-                    IconButton::new("live-fit", IconName::Maximize, "Show everything").on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
-                ))
-            })
+            .child(ui::choose(
+                "live-mode",
+                &[(Mode::Graph, "Graph"), (Mode::Timeline, "Time line"), (Mode::List, "List")],
+                self.mode,
+                move |value, window, cx| {
+                    mode.update(cx, |this, cx| {
+                        (this.mode, this.fit) = (value, true);
+                        this.focus.focus(window, cx);
+                        cx.notify();
+                    })
+                },
+            ))
+    }
+
+    /// The zoom, over the picture it changes.
+    fn zooms(&self, cx: &Context<Self>) -> impl IntoElement {
+        let inset = px(cx.prism().tokens().spacing.md);
+        div().absolute().right(inset).bottom(inset).child(
+            ToolbarGroup::new("live-zoom")
+                .child(
+                    IconButton::new("live-zoom-out", IconName::Minus, "Zoom out")
+                        .shortcut("−")
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, cx))),
+                )
+                .child(
+                    IconButton::new("live-zoom-in", IconName::Plus, "Zoom in")
+                        .shortcut("+")
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, cx))),
+                )
+                .child(
+                    IconButton::new("live-fit", IconName::Maximize, "Show everything")
+                        .shortcut("0")
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
+                ),
+        )
     }
 
     /// What is under way, in numbers, and how fresh it is.
-    fn summary(&self, hub: &Hub, cx: &App) -> impl IntoElement {
+    fn summary(&self, hub: &Hub, cx: &App) -> Div {
         let live = &hub.live;
         let flow = live.flow.value();
         let count = |states: &[LiveState]| {
@@ -447,7 +462,7 @@ impl LiveView {
         let followed = match (&live.flow, live.following()) {
             (Source::Ready(_), true) => ("Following".to_string(), Tone::Good),
             _ if live.started() => ("Reading…".into(), Tone::Info),
-            _ => ("Not following: what is shown is as last read".into(), Tone::Warn),
+            _ => ("Not following: as last read".into(), Tone::Warn),
         };
         ui::h_row(cx)
             .flex_wrap()
@@ -469,18 +484,25 @@ impl LiveView {
             return div().size_full().flex().items_center().justify_center().child(ui::empty(IconName::Inbox, title, body, cx)).into_any_element();
         }
         match self.mode {
-            Mode::Graph => self.graph(&drawn, window, cx).into_any_element(),
+            Mode::Graph => {
+                let graph = self.graph(&drawn, window, cx).into_any_element();
+                div().relative().size_full().child(graph).child(self.zooms(cx)).into_any_element()
+            }
             Mode::Timeline | Mode::List => self.rows(&drawn, cx),
         }
     }
 }
 
 /// What CI declares and what verifying cost are other questions, with their own screens.
-fn elsewhere(cx: &App) -> impl IntoElement {
+fn elsewhere() -> impl IntoElement {
     let to = |id: &'static str, label: &'static str, module: Module| {
         Button::new(id, label).small().ghost().on_click(move |_, w, cx| w.dispatch_action(Box::new(Navigate(module)), cx))
     };
-    ui::h_row(cx).child(to("live-declared", "Declared pipelines", Module::Pipelines)).child(to("live-cost", "What verifying cost", Module::Flow))
+    v_flex().items_start().child(to("live-declared", "Declared pipelines", Module::Pipelines)).child(to(
+        "live-cost",
+        "What verifying cost",
+        Module::Flow,
+    ))
 }
 
 impl Render for LiveView {
@@ -500,6 +522,8 @@ impl Render for LiveView {
         };
         let drawn = self.drawn.clone();
         let separator = ui::separator_color(cx);
+        // A small window keeps the whole flow in view, and shows the panel for what is selected.
+        let panel = self.selected.is_some() || window.viewport_size().width >= PANEL_FROM;
         v_flex()
             .id("live")
             .size_full()
@@ -508,13 +532,18 @@ impl Render for LiveView {
                 v_flex()
                     .flex_shrink_0()
                     .gap(px(spacing.sm))
-                    .px(px(spacing.xl))
-                    .py(px(spacing.md))
+                    .px(px(spacing.lg))
+                    .pt(px(spacing.xxs))
+                    .pb(px(spacing.sm))
                     .border_b_1()
                     .border_color(separator)
-                    .child(h_flex().justify_between().child(self.crumbs(drawn.as_ref().map(|d| d.flow.as_ref()), cx)).child(elsewhere(cx)))
+                    .child(
+                        h_flex()
+                            .gap(px(spacing.md))
+                            .child(self.crumbs(drawn.as_ref().map(|d| d.flow.as_ref()), cx))
+                            .child(self.summary(hub, cx).flex_1()),
+                    )
                     .child(self.controls(cx))
-                    .child(self.summary(hub, cx))
                     .children(problem),
             )
             .child(
@@ -531,12 +560,12 @@ impl Render for LiveView {
                             div().into_any_element()
                         },
                     ))
-                    .when_some(drawn, |this, drawn| {
+                    .when_some(drawn.filter(|_| panel), |this, drawn| {
                         this.child(
                             div()
                                 .id("live-panel")
                                 .test_support()
-                                .w(px(340.))
+                                .w(px(300.))
                                 .flex_shrink_0()
                                 .h_full()
                                 .overflow_y_scroll()

@@ -104,7 +104,7 @@ pub fn read(bytes: &[u8]) -> Result<LiveFlow, DocError> {
     }
     let mut flow: LiveFlow = doc::from_value(value, "live-flow")?;
     if left_out > 0 {
-        flow.unknowns.push(format!("{left_out} thing(s) or relation(s) of a kind this version of the desktop does not know: not shown"));
+        flow.unknowns.push(format!("{} of a kind this version of the desktop does not know: not shown", crate::fmt::counted(left_out, "thing")));
     }
     Ok(flow)
 }

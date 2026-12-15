@@ -23,7 +23,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         hub.settings.lab_days
     );
     ui::screen(cx)
-        .child(h_flex().justify_between().child(ui::header("Verification", subtitle, cx)).child(refresh_button(
+        .child(h_flex().justify_between().child(ui::lead(subtitle, cx)).child(refresh_button(
             "flow-read",
             entity,
             hub.lab.flow.is_loading(),
@@ -54,7 +54,7 @@ fn report(r: &FlowReport, cx: &App) -> Div {
         .children(r.repeats.iter().enumerate().map(|(i, p)| repeat(i, p, cx)))
         .child(ui::section(format!("Changes, traced ({})", r.changes.len()), cx))
         .children(changes.into_iter().take(CHANGES).enumerate().map(|(i, c)| change(i, c, cx)))
-        .when(hidden > 0, |this| this.child(ui::muted(format!("{hidden} more change(s), with less time in gates, not shown."), cx)))
+        .when(hidden > 0, |this| this.child(ui::muted(format!("{} more, with less time in gates, not shown.", fmt::counted(hidden, "change")), cx)))
         .when(!r.scenarios.is_empty(), |this| {
             this.child(ui::section("Scenarios (estimates from medians, not measurements)", cx)).children(r.scenarios.iter().map(|s| scenario(s, cx)))
         })
@@ -78,9 +78,7 @@ fn totals(r: &FlowReport, cx: &App) -> Div {
     }
     let share = delivery::repeated_share(t);
     let repeated_tone = if share.is_some_and(|s| s > 0.1) { Tone::Warn } else { Tone::Muted };
-    h_flex()
-        .gap_3()
-        .flex_wrap()
+    ui::figures(cx)
         .child(ui::stat("Changes", t.changes.to_string(), format!("at most {} under way at once", r.concurrency.max_changes), Tone::Muted, cx))
         .child(ui::stat(
             "Gate executions",
@@ -110,10 +108,7 @@ fn apart(r: &FlowReport, cx: &App) -> Div {
     v_flex()
         .gap_2()
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat("Supervised runs", fmt::count(u64::from(t.supervised)), took(t.supervised, t.supervised_seconds), Tone::Muted, cx))
+            ui::figures(cx).child(ui::stat("Supervised runs", fmt::count(u64::from(t.supervised)), took(t.supervised, t.supervised_seconds), Tone::Muted, cx))
                 .child(ui::stat("CI runs", fmt::count(u64::from(t.ci)), took(t.ci, t.ci_seconds), Tone::Muted, cx)),
         )
         .child(ui::muted(
@@ -144,7 +139,7 @@ fn verification(v: &Verification, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(ui::body_child(cx).w(px(320.)).truncate().child(format!("{repo} · {what}")))
+                .child(ui::body(format!("{repo} · {what}"), cx).w(px(320.)).truncate())
                 .when(!v.slot.is_empty(), |this| this.child(ui::pill(v.tier.clone(), Tone::Muted, cx)))
                 .child(ui::pill(v.source.clone(), Tone::Info, cx))
                 .child(ui::muted(
@@ -172,12 +167,12 @@ fn repeat(i: usize, r: &Repeat, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::strong_child(cx).child(format!("{}{change} · {}", r.repo, r.slot)))
+                .child(ui::strong(format!("{}{change} · {}", r.repo, r.slot), cx))
                 .child(ui::pill(basis, if proven { Tone::Good } else { Tone::Warn }, cx))
                 .child(div().flex_1())
                 .child(ui::muted(format!("{}× · {}", r.executions, fmt::seconds(r.seconds)), cx)),
         )
-        .child(ui::body_child(cx).child(format!("Next: {}", r.next_step)))
+        .child(ui::body(format!("Next: {}", r.next_step), cx))
 }
 
 fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
@@ -189,7 +184,7 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::strong_child(cx).child(c.change.clone()))
+                .child(ui::strong(c.change.clone(), cx))
                 .when(!c.phase.is_empty(), |this| this.child(ui::pill(c.phase.clone(), Tone::Muted, cx)))
                 .child(div().flex_1())
                 .child(ui::muted(
@@ -212,10 +207,10 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
                 let sessions = if c.sessions == 0 && !joined("worktree") {
                     "agent sessions not joined".to_owned()
                 } else {
-                    format!("{} agent session(s) · {} tokens", c.sessions, fmt::count(c.tokens))
+                    format!("{} · {} tokens", fmt::counted(c.sessions as usize, "agent session"), fmt::count(c.tokens))
                 };
-                let runs = if c.runs == 0 && !joined("ci") { "runs not joined".to_owned() } else { format!("{} run(s)", c.runs) };
-                format!("{} · {} task(s) · {sessions} · {runs}", c.repos.join(", "), c.tasks.len())
+                let runs = if c.runs == 0 && !joined("ci") { "runs not joined".to_owned() } else { fmt::counted(c.runs as usize, "run") };
+                format!("{} · {} · {sessions} · {runs}", c.repos.join(", "), fmt::counted(c.tasks.len(), "task"))
             },
             cx,
         ))
@@ -226,12 +221,12 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
             ui::kv(
                 format!("{} · {}", t.id, t.repo),
                 format!(
-                    "{} {} · {} · {} attempt(s) · {} gate(s), {} red · {}",
+                    "{} {} · {} · {} · {}, {} red · {}",
                     t.agent,
                     t.model,
                     t.status,
-                    t.attempts,
-                    t.gates,
+                    fmt::counted(t.attempts as usize, "attempt"),
+                    fmt::counted(t.gates as usize, "gate"),
                     t.red_gates,
                     fmt::seconds(t.gate_seconds)
                 ),
@@ -276,7 +271,7 @@ fn process(r: &FlowReport, cx: &App) -> impl IntoElement {
 fn scenario(s: &Scenario, cx: &App) -> impl IntoElement {
     ui::card(SharedString::from(format!("scenario-{}-{}", s.repo, s.changes)), cx)
         .gap_1()
-        .child(ui::strong_child(cx).child(format!("{} changes at once in {} (medians of {} change(s))", s.changes, s.repo, s.sample)))
+        .child(ui::strong(format!("{} changes at once in {} (medians of {})", s.changes, s.repo, fmt::counted(s.sample as usize, "change")), cx))
         .child(ui::kv("As recorded", fmt::seconds(s.recorded_seconds), cx))
         .child(ui::kv("Certifying the integrated candidate once", fmt::seconds(s.candidate_seconds), cx))
         .child(ui::kv("The same, if the candidate fails once", fmt::seconds(s.candidate_with_failure_seconds), cx))

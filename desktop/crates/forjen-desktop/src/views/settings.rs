@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::settings::{Cadence, Density, Effects, Look, Settings, ThemeChoice};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, Field, IconName, SegmentedControl};
+use prism_ui::prelude::{ActivePrism as _, Button, Card, Field, IconName};
 
 use crate::hub::Hub;
 use crate::ui::{self, Tone};
@@ -110,8 +110,8 @@ impl SettingsView {
     }
 }
 
-fn field(label: &str, hint: &str, input: &Entity<InputState>, _: &App) -> impl IntoElement {
-    Field::new(label.to_owned(), Input::new(input).small()).description(hint.to_owned())
+fn field(label: &str, hint: &str, input: &Entity<InputState>, cx: &App) -> impl IntoElement {
+    Field::new(label.to_owned(), ui::field(input, cx)).description(hint.to_owned())
 }
 
 /// One of the desktop's settings chosen among a few values.
@@ -127,16 +127,9 @@ struct Choice<'a, T> {
 /// A labelled choice among a few: PRISM's segmented control, the selection the settings' value.
 fn choice<T: Copy + PartialEq + 'static>(c: Choice<'_, T>, hub: &Entity<Hub>, cx: &App) -> impl IntoElement {
     let Choice { id, label, options, current, hint, set } = c;
-    let values: Vec<T> = options.iter().map(|(v, _)| *v).collect();
-    let selected = values.iter().position(|v| *v == current).unwrap_or(0);
     let hub = hub.clone();
-    let control =
-        SegmentedControl::new(id).options(options.iter().map(|(_, l)| *l)).selected(selected).size(ControlSize::Small).on_select(move |i, _, cx| {
-            if let Some(v) = values.get(i).copied() {
-                crate::appearance::change(&hub, cx, |s| set(s, v));
-            }
-        });
-    ui::h_row(cx).items_start().child(ui::muted(label.to_owned(), cx).w(px(110.)).flex_shrink_0().pt(px(4.))).child(
+    let control = ui::choose(id, options, current, move |v, _, cx| crate::appearance::change(&hub, cx, |s| set(s, v)));
+    ui::h_row(cx).items_start().child(ui::muted(label.to_owned(), cx).w(px(72.)).flex_shrink_0().pt(px(4.))).child(
         v_flex()
             .items_start()
             .gap(px(cx.prism().tokens().spacing.xxs))
@@ -154,7 +147,7 @@ impl Render for SettingsView {
         let (appearance, refresh) = (appearance(&hub_entity, &st, cx), refresh(&hub_entity, &st, cx));
         ui::screen(cx)
             .max_w(px(980.))
-            .child(ui::header("Settings", format!("Kept in {}. FORJEN's own configuration is not changed from here.", hub.dir.display()), cx))
+            .child(ui::lead(format!("Kept in {}. FORJEN's own configuration is not changed from here.", hub.dir.display()), cx))
             .when_some(hub.settings_problem.clone(), |this, p| this.child(ui::pill(p, Tone::Bad, cx)))
             .child(appearance)
             .child(materials)
@@ -393,7 +386,7 @@ fn session_operations(hub: &Hub, cx: &App) -> Card {
                     h_flex()
                         .gap_2()
                         .child(ui::pill(word, tone, cx))
-                        .child(ui::body_child(cx).flex_1().child(a.title.clone()))
+                        .child(ui::body(a.title.clone(), cx).flex_1())
                         .child(ui::muted(fmt::ago(a.at, now()), cx)),
                 )
                 .when(!a.command.is_empty(), |this| this.child(ui::mono_muted(a.command.clone(), cx)))
@@ -420,7 +413,7 @@ fn unanswered(hub_entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Card {
             h_flex()
                 .gap_2()
                 .child(ui::pill(e.risk.clone(), if e.risk == "high" { Tone::Bad } else { Tone::Muted }, cx))
-                .child(ui::body_child(cx).flex_1().child(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id))))
+                .child(ui::body(format!("{} · {} · {}", e.title, e.machine, fmt::short_id(&e.id)), cx).flex_1())
                 .child(ui::muted(fmt::ago(e.at, now), cx))
                 .map(|this| match plan {
                     // Shown and confirmed again like any operation; recorded before it is sent.

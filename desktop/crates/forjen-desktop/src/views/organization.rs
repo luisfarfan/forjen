@@ -38,21 +38,9 @@ const RUNS_OFFERED: usize = 2;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = match hub.org.view {
-        OrgView::Harness => ui::header(
-            "Harness",
-            "Is every repository in step with the organization's standard? What each one receives, what an update would change, and the conflicts waiting for a decision.",
-            cx,
-        ),
-        OrgView::Bottlenecks => ui::header(
-            "Bottlenecks",
-            "Where is verification time lost? The slowest, failing and longest-waiting checks, ranked by FORJEN, with the runs behind each.",
-            cx,
-        ),
-        OrgView::Experiments => ui::header(
-            "Experiments",
-            "Did the changes we tried actually help? Each experiment compares runs before and after a change; a verdict compares runs, it does not prove a cause.",
-            cx,
-        ),
+        OrgView::Harness => ui::lead("Is every repository in step with the organization's standard?", cx),
+        OrgView::Bottlenecks => ui::lead("Where is verification time lost?", cx),
+        OrgView::Experiments => ui::lead("Did the changes we tried actually help? A verdict compares runs; it does not prove a cause.", cx),
     };
     if hub.settings.organizations.is_empty() {
         return ui::screen(cx).child(header).child(no_organization(cx));
@@ -108,7 +96,7 @@ fn selector(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
         .child(
             Button::new("org-read", "Read again")
                 .small()
-                .ghost()
+                .outline()
                 .icon(IconName::RefreshCw)
                 .loading(busy)
                 .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| reads::refresh(hub, true, cx))),
@@ -134,7 +122,7 @@ fn tools(r: &forjen_contract::lifecycle::ToolsReport, cx: &App) -> Div {
         h_flex()
             .gap_2()
             .child(ui::pill(t.state.clone(), tone, cx))
-            .child(ui::strong_child(cx).child(t.name.clone()))
+            .child(ui::strong(t.name.clone(), cx))
             .child(ui::caption(format!("found {found} · requires {wanted} · updates: {}", t.update), cx))
             .when(!t.remedy.is_empty(), |this| this.child(ui::mono_muted(t.remedy.clone(), cx)))
     }))
@@ -220,16 +208,13 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
     let waiting = r.conflicts.iter().filter(|c| !c.resolved).count();
     ui::stack(cx)
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat_in("status", "The harness", capitalized(word), format!("organization {} · FORJEN {}", r.org, r.forjen), tone, cx))
+            ui::figures(cx)
+                .child(ui::stat("The harness", capitalized(word), format!("organization {} · FORJEN {}", r.org, r.forjen), tone, cx))
                 .children(org::by_state(r).into_iter().map(|(s, n)| {
                     let (tone, word) = state_tone(s);
-                    ui::stat_in("status", &format!("Repositories {word}"), n.to_string(), "of the fleet", tone, cx)
+                    ui::stat(&format!("Repositories {word}"), n.to_string(), "of the fleet", tone, cx)
                 }))
-                .child(ui::stat_in(
-                    "status",
+                .child(ui::stat(
                     "Conflicts",
                     waiting.to_string(),
                     match r.conflicts.len() - waiting {
@@ -248,12 +233,7 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
                 cx,
             ))
         })
-        .child(
-            h_flex()
-                .gap_3()
-                .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
-                .child(ui::caption("state · what it receives (packs, from the harness's fleet) · what an update would do · click to open", cx)),
-        )
+        .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
         // From the harness's status (not the fleet): said once rather than on every row.
         .child({
             let idle = r.repos.iter().filter(|x| x.new_path.is_none() && x.problems.is_empty() && x.changes.is_empty()).count();
@@ -355,6 +335,7 @@ fn repo_row(i: usize, r: &HarnessRepo, packs: Option<String>, folder: Option<std
     h_flex()
         .id(("org-repo", i))
         .h(height)
+        .w_full()
         .gap_3()
         .px_1()
         .items_center()
@@ -365,9 +346,9 @@ fn repo_row(i: usize, r: &HarnessRepo, packs: Option<String>, folder: Option<std
                 window.dispatch_action(Box::new(Navigate(Module::Projects)), cx);
             })
         })
-        .child(ui::strong_child(cx).w(px(220.)).flex_shrink_0().truncate().child(name))
-        .child(div().w(px(110.)).flex_shrink_0().child(ui::pill(word, tone, cx)))
-        .child(ui::muted(packs.unwrap_or_else(|| fmt::UNKNOWN.to_owned()), cx).w(px(260.)).flex_shrink_0().truncate())
+        .child(ui::strong(name, cx).w(px(160.)).flex_shrink_0().truncate())
+        .child(div().w(px(96.)).flex_shrink_0().child(ui::pill(word, tone, cx)))
+        .child(ui::muted(packs.unwrap_or_else(|| fmt::UNKNOWN.to_owned()), cx).w(px(160.)).flex_shrink_0().truncate())
         .child(ui::caption(detail, cx).flex_1().min_w_0().truncate())
 }
 
@@ -386,7 +367,7 @@ fn plan(r: &HarnessReport, cx: &App) -> Div {
         .children(changing.into_iter().take(CARDS_SHOWN).map(|x| {
             v_flex()
                 .gap_0p5()
-                .child(ui::strong_child(cx).child(x.path.clone()))
+                .child(ui::strong(x.path.clone(), cx))
                 .children(x.new_path.iter().map(|n| ui::caption(format!("moved: now at {n}"), cx)))
                 .children(x.changes.iter().map(|c| ui::caption(c.clone(), cx)))
         }))
@@ -402,7 +383,7 @@ fn discovery(entity: &Entity<Hub>, d: &HarnessDiscovery, cx: &App) -> Div {
     ui::stack(cx)
         .child(ui::muted(
             format!(
-                "{}: {} repositories, {} not judged (never guessed), {} conflict(s).",
+                "{}: {} repositories, {} not judged (never guessed), {}.",
                 d.root,
                 d.repos.len(),
                 unable,
@@ -430,10 +411,11 @@ fn discovered_row(r: &forjen_contract::harness::DiscoveredRepo, height: Pixels, 
     let files: Vec<String> = org::by_class(r).into_iter().map(|(c, n)| format!("{} {n}", org::class_text(c))).collect();
     let detail = r.problems.first().cloned().unwrap_or_else(|| files.join(" · "));
     h_flex()
+        .w_full()
         .h(height)
         .gap_3()
         .items_center()
-        .child(ui::body_child(cx).w(px(220.)).flex_shrink_0().truncate().child(r.path.clone()))
+        .child(ui::body(r.path.clone(), cx).w(px(220.)).flex_shrink_0().truncate())
         .child(div().w(px(110.)).flex_shrink_0().child(ui::pill(
             if found { "found" } else { "not judged" },
             if found { Tone::Good } else { Tone::Muted },
@@ -467,10 +449,7 @@ fn ranking(r: &BottleneckReport, cx: &App) -> Div {
     let window = org::window_days(r).map_or_else(|| fmt::UNKNOWN.to_owned(), |d| format!("{} days", forjen_desktop_core::delivery::number(d)));
     ui::stack(cx)
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat("Runs read", fmt::count(u64::from(r.runs)), format!("over {window} of runs"), Tone::Muted, cx))
+            ui::figures(cx).child(ui::stat("Runs read", fmt::count(u64::from(r.runs)), format!("over {window} of runs"), Tone::Muted, cx))
                 .child(ui::stat("Bottlenecks", r.bottlenecks.len().to_string(), "in FORJEN's order: hours weighted by confidence", Tone::Muted, cx)),
         )
         .child(ui::caption(
@@ -487,12 +466,12 @@ fn ranking(r: &BottleneckReport, cx: &App) -> Div {
 fn bottleneck_table(r: &BottleneckReport, cx: &App) -> Card {
     let columns = [
         ui::Column::number("#", 24.),
-        ui::Column::text("Repository · check, and what was measured"),
-        ui::Column::fixed("Kind", 80.),
-        ui::Column::number("Hours", 64.),
-        ui::Column::number("Runs", 56.),
-        ui::Column::fixed("Confidence", 84.),
-        ui::Column::fixed("Evidence", 190.),
+        ui::Column::text("Check"),
+        ui::Column::fixed("Kind", 72.),
+        ui::Column::number("Hours", 44.),
+        ui::Column::number("Runs", 40.),
+        ui::Column::fixed("Confidence", 72.),
+        ui::Column::fixed("Evidence", 176.),
     ];
     let rows = r
         .bottlenecks
@@ -514,13 +493,13 @@ fn bottleneck_table(r: &BottleneckReport, cx: &App) -> Card {
                         .id(SharedString::from(format!("bottleneck-text-{}", b.id)))
                         .min_w_0()
                         .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(full.clone()).build(window, cx))
-                        .child(ui::strong_child(cx).truncate().child(format!("{} · {}", b.repo, b.check)))
+                        .child(ui::strong(format!("{} · {}", b.repo, b.check), cx).truncate())
                         .child(ui::caption(format!("{}{tried}", b.measure), cx).truncate())
                         .into_any_element()
                 },
                 ui::pill(b.kind.clone(), Tone::Muted, cx).into_any_element(),
-                ui::body_child(cx).child(forjen_desktop_core::delivery::number(b.hours)).into_any_element(),
-                ui::body_child(cx).child(b.runs.to_string()).into_any_element(),
+                ui::body(forjen_desktop_core::delivery::number(b.hours), cx).into_any_element(),
+                ui::body(b.runs.to_string(), cx).into_any_element(),
                 ui::caption(b.confidence.clone(), cx).into_any_element(),
                 if runs.is_empty() { ui::caption("no run to open", cx).into_any_element() } else { evidence(&b.id, &runs, cx).into_any_element() },
             ]
@@ -607,7 +586,7 @@ fn the_loop(cx: &App) -> impl IntoElement {
                 .id(SharedString::from(format!("loop-step-{i}")))
                 .gap_0p5()
                 .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(what).build(window, cx))
-                .child(ui::strong_child(cx).child(format!("{}. {name}", i + 1)))
+                .child(ui::strong(format!("{}. {name}", i + 1), cx))
                 .child(ui::mono_muted(command.to_owned(), cx))
         })))
 }
@@ -680,7 +659,7 @@ fn sides(e: &ListedExperiment, cx: &App) -> Div {
             .items_center()
             .child(ui::caption(side, cx).w(px(70.)).flex_shrink_0())
             .child(div().flex_1().child(bar))
-            .child(ui::caption(format!("{} · {runs} run(s)", in_unit(&r.metric(), median)), cx).w(px(150.)).flex_shrink_0())
+            .child(ui::caption(format!("{} · {}", in_unit(&r.metric(), median), fmt::counted(runs as usize, "run")), cx).w(px(150.)).flex_shrink_0())
     }))
 }
 
@@ -693,7 +672,7 @@ fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
         if runs == 0 {
             "not run yet: no run compared".to_owned()
         } else {
-            format!("{runs} run(s), {failed} failed, median {}", in_unit(&metric, median))
+            format!("{}, {failed} failed, median {}", fmt::counted(runs as usize, "run"), in_unit(&metric, median))
         }
     };
     let p = |p: Option<f64>| p.map_or_else(|| fmt::UNKNOWN.to_owned(), |p| format!("{p:.3}"));
@@ -704,12 +683,12 @@ fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::strong_child(cx).child(r.name()))
+                .child(ui::strong(r.name(), cx))
                 .child(ui::pill(status, ui::level_tone(level), cx))
                 .child(div().flex_1())
                 .child(ui::mono_muted(e.file.clone(), cx)),
         )
-        .child(ui::kv(format!("Verdict ({})", r.metric()), org::verdict_text(&r.verdict).to_owned(), cx))
+        .child(ui::kv(format!("Verdict on {}", r.metric_label()), org::verdict_text(&r.verdict).to_owned(), cx))
         .child(sides(e, cx))
         .child(ui::kv("Before (baseline)", side(r.baseline_runs, r.baseline_failed, r.baseline_median), cx))
         .child(ui::kv("After (candidate)", side(r.candidate_runs, r.candidate_failed, r.candidate_median), cx))

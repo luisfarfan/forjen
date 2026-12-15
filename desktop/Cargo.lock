@@ -1968,6 +1968,7 @@ dependencies = [
  "forjen-desktop-core",
  "gpui-kit",
  "prism-ui",
+ "prism-visual",
  "serde",
  "serde_json",
  "tempfile",
@@ -5623,9 +5624,9 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prism-components"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "947aa0935e4347fce0dcc30ebf04fa1465d93e0c7e3fc3201dc6131905d984d6"
+checksum = "7e29df44b96861a937cf5c750da39afc30d908856fbac6308c5bb60e19068ae3"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -5638,9 +5639,9 @@ dependencies = [
 
 [[package]]
 name = "prism-materials"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d005c7bf191240c7171cbf9c97253c2c1c51a24e60bb0820cb6bf02a3f5d572"
+checksum = "b117f60359a98ae398b7d0407efb563147081452962839c7d84a3507701200eb"
 dependencies = [
  "prism-platform",
  "prism-tokens",
@@ -5648,18 +5649,18 @@ dependencies = [
 
 [[package]]
 name = "prism-motion"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81bde430ef5e2eebc8f8d203da80be5d7a31f1341a37094db60529f742336e9a"
+checksum = "81f0e8c1e05a45c5a70d2f5882c99f1fbc2b70234abbb9b1e69c29d31f24ced1"
 dependencies = [
  "prism-tokens",
 ]
 
 [[package]]
 name = "prism-platform"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "231785a995520370d7fe9e03089cbc850ff75d5df145a36c4ca99ae89726d282"
+checksum = "41cd84135baed4ad267a85d66cebafe259aadb0d0b901894d71600bf280a9018"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -5674,18 +5675,18 @@ dependencies = [
 
 [[package]]
 name = "prism-tokens"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "855562cf1d4e11c9d46550eae93e11f9afca1b6b7bb727315faa047f213f3f6d"
+checksum = "dc8cff6b9b0c59d19770a14b4a0a3cc5eb0e2a2f484a6aa9e048fb0f957a70a1"
 dependencies = [
  "gpui-kit-material-color",
 ]
 
 [[package]]
 name = "prism-ui"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04f202c8b594874b7f9267cfd3b6ff0836c559718a90bd8121450d89f9486c53"
+checksum = "55824041e30abddfa955023d8c58670ed34f9f25c2714e9068adb37ef2585dfc"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -5694,6 +5695,21 @@ dependencies = [
  "prism-motion",
  "prism-platform",
  "prism-tokens",
+]
+
+[[package]]
+name = "prism-visual"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "916cfbc9b241e19ee2df1e1d82e01e98098a448403775a53865fbef3a705246f"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "image",
+ "prism-components",
+ "prism-materials",
+ "prism-tokens",
+ "serde_json",
 ]
 
 [[package]]

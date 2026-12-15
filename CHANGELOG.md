@@ -6,6 +6,17 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Changed
+
+- **FORJEN Desktop redrawn on PRISM UI 0.4.0** (released apart), no change to FORJEN or to what the desktop
+  sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
+  Figures are a row on the page, pairs of label and value read together, and only what asks for something has
+  colour. The organization, whose runs, the machine and the grouping of Performance are menus; the filters of Runs
+  and Live are segmented controls; the list of runs takes the whole window. A run opens on why it ended so. The
+  zoom of Live is over the picture. Counts are said as a person does ("1 run", "3 runs") and moments to the
+  minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
+  content.
+
 ## [0.13.0] - 2026-12-13
 
 ### Added

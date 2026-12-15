@@ -221,9 +221,20 @@ impl Capabilities {
                 "live-flow" => "0.13.0",
                 _ => "0.4.0",
             };
-            Err(Problem::Unsupported { needs: format!("FORJEN {since} or later (schema `{schema}`); installed: {}", self.version) })
+            // A newer engine that lacks the document is not told to update to an older one.
+            let needs = if version_of(&self.version) < version_of(since) {
+                format!("FORJEN {since} or later; this one is {}", self.version)
+            } else {
+                format!("the document `{schema}`, which this FORJEN ({}) does not offer", self.version)
+            };
+            Err(Problem::Unsupported { needs })
         }
     }
+}
+
+/// The numbers of a version, to compare two of them.
+fn version_of(version: &str) -> Vec<u32> {
+    version.split(['.', '-']).map_while(|part| part.parse().ok()).collect()
 }
 
 /// The typed client the application layer uses: one method per contract, each checking the exit codes

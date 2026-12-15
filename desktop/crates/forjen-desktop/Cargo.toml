@@ -15,8 +15,8 @@ workspace = true
 [features]
 # The GPUI backend; exactly one. gpui-pre is the published GPUI (docs/evidence.md compares both).
 default = ["gpui-pre"]
-gpui-pre = ["gpui-kit/gpui-pre", "prism-ui/gpui-pre"]
-gpui-fast = ["gpui-kit/gpui-fast", "prism-ui/gpui-fast"]
+gpui-pre = ["gpui-kit/gpui-pre", "prism-ui/gpui-pre", "prism-visual/gpui-pre"]
+gpui-fast = ["gpui-kit/gpui-fast", "prism-ui/gpui-fast", "prism-visual/gpui-fast"]
 
 [dependencies]
 async-channel = "2"
@@ -28,5 +28,11 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+prism-visual.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+
+# Renders every screen over demo answers and audits it (AGENTS.md). AppKit needs the main thread.
+[[test]]
+name = "visual"
+harness = false

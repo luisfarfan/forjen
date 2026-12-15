@@ -23,11 +23,7 @@ use crate::hub::{Hub, Repo};
 use crate::ui::{self, Tone};
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::header(
-        "Code quality",
-        "How healthy is a repository's code? Debt over the limits, hotspots, the latest verdict, and whether its tests catch real mistakes (mutation testing).",
-        cx,
-    );
+    let header = ui::lead("How healthy is a repository's code, and do its tests catch real mistakes?", cx);
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Quality, "q", cx);
     };
@@ -94,20 +90,20 @@ fn certified(hub: &Hub, path: &Path, cx: &App) -> Div {
     use forjen_desktop_core::certify::Certified;
     let found = hub.certification.set.value().and_then(|s| s.repos.iter().find(|r| r.path == path));
     match found.map(|r| &r.state) {
-        Some(Certified::Proven(c)) => ui::h_row(cx).child(ui::pill("PASS", Tone::Good, cx)).child(ui::muted(
+        Some(Certified::Proven(c)) => ui::h_row(cx).child(ui::pill("Pass", Tone::Good, cx)).child(ui::muted(
             format!(
                 "HEAD's tree {} (commit {}) passed its full verification {}: {} checks",
                 fmt::short_id(&c.tree),
                 fmt::short_id(&c.commit),
-                c.certified_at,
+                fmt::moment(&c.certified_at),
                 c.checks.len()
             ),
             cx,
         )),
         Some(Certified::NotOnRecord) => ui::h_row(cx)
-            .child(ui::pill("not on record", Tone::Muted, cx))
+            .child(ui::pill("Not on record", Tone::Muted, cx))
             .child(ui::muted("No full pass of HEAD's tree recorded on this machine: run the quality gate to record one.", cx)),
-        Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("BLOCKED", Tone::Warn, cx)).child(ui::muted(why.clone(), cx)),
+        Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("Blocked", Tone::Warn, cx)).child(ui::muted(why.clone(), cx)),
         None => ui::h_row(cx).child(ui::muted("Certification of HEAD: not read for this repository (Assurance › Certification reads it).", cx)),
     }
 }
@@ -124,7 +120,7 @@ pub fn project_heading(hub: &Hub, path: &Path, cx: &App) -> Div {
 /// Goes back to the repositories in view, to open another.
 pub fn other_repository(entity: &Entity<Hub>, id: &'static str) -> Button {
     let hub = entity.clone();
-    Button::new(id, "Other repository").small().ghost().icon(IconName::ChevronLeft).on_click(move |_, _, cx| {
+    Button::new(id, "All repositories").small().ghost().icon(IconName::ChevronLeft).on_click(move |_, _, cx| {
         hub.update(cx, |hub, cx| {
             hub.selected_project = None;
             hub.project_reason = None;
@@ -145,13 +141,14 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
     h_flex()
         .gap_2()
         .items_center()
-        .child(crate::views::quality::project_heading(hub, path, cx))
-        .child(div().flex_1())
+        // In a small window the actions take a line of their own.
+        .flex_wrap()
+        .child(crate::views::quality::project_heading(hub, path, cx).flex_1().min_w(px(320.)))
         .child(other_repository(entity, "q-other"))
         .child(
             Button::new("q-read", "Read again")
                 .small()
-                .ghost()
+                .outline()
                 .icon(IconName::RefreshCw)
                 .on_click(move |_, _, cx| h_read.update(cx, |hub, cx| hub.repos.refresh(&p_read, &mut hub.reader, cx))),
         )
@@ -161,10 +158,10 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
 
 fn verdict_tone(v: Verdict) -> (Tone, &'static str) {
     match v {
-        Verdict::Pass => (Tone::Good, "PASS"),
+        Verdict::Pass => (Tone::Good, "Pass"),
         Verdict::Fail => (Tone::Bad, "FAIL"),
         // FORJEN could not judge it (exit 126): BLOCKED, never a pass.
-        Verdict::Unable => (Tone::Warn, "BLOCKED: could not be judged"),
+        Verdict::Unable => (Tone::Warn, "Blocked: could not be judged"),
     }
 }
 
@@ -189,10 +186,10 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
         // From the contract's `absent` (kinds the approved profile has no command for), first: the
         // commands Repositories found are not run until a person approves them.
         .when(!r.absent.is_empty(), |this| {
-            this.child(ui::strong_child(cx).child(format!(
+            this.child(ui::strong(format!(
                 "Not verified: {}. FORJEN runs only approved commands; Repositories lists the ones it found, and a person approves them at a terminal (`forjen trust`).",
                 r.absent.join(", ")
-            )))
+            ), cx))
         })
         // FORJEN's own notes: in full when they are the explanation, one quiet line when the sentence above
         // already says it.
@@ -212,7 +209,7 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .child(ui::pill(f.rule.clone(), if advisory { Tone::Muted } else { Tone::Bad }, cx))
-                .child(ui::body_child(cx).flex_1().truncate().child(format!("{}:{} {}", f.path, f.line, f.entity)))
+                .child(ui::body(format!("{}:{} {}", f.path, f.line, f.entity), cx).flex_1().truncate())
                 .child(ui::muted(figure, cx))
         }))
         .when(!r.policy.is_empty(), |this| {

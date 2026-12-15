@@ -20,7 +20,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::header("Skills", "Which skills do the agents have, which do they use, and which are worth improving?", cx))
+                .child(ui::lead("Which skills do the agents have, which do they use, and which are worth improving?", cx))
                 .child(refresh_button("skills-read", entity, hub.lab.report.is_loading() || hub.lab.packs.is_loading(), LabDoc::Packs)),
         )
         .children(lab_missing(hub, "Skills", cx))
@@ -63,17 +63,17 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
     let absent = if report.is_some() { "not seen" } else { "not read" };
     let n = |v: Option<String>, missing: &'static str| -> AnyElement {
         match v {
-            Some(v) => ui::body_child(cx).child(v).into_any_element(),
+            Some(v) => ui::body(v, cx).into_any_element(),
             None => ui::caption(missing, cx).into_any_element(),
         }
     };
     const SHOWN: usize = 60;
     let columns = [
         ui::Column::text("Skill"),
-        ui::Column::fixed("Pack", 150.),
+        ui::Column::fixed("Pack", 150.).optional(),
         ui::Column::number("Sessions", 72.),
         ui::Column::number("Uses", 56.),
-        ui::Column::number("Their sessions' tokens", 150.),
+        ui::Column::number("Their sessions' tokens", 150.).optional(),
         ui::Column::number("Troubled", 70.),
     ];
     let body: Vec<Vec<AnyElement>> = rows
@@ -82,7 +82,7 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
         .map(|r| {
             let u = r.use_.as_ref();
             vec![
-                ui::strong_child(cx).truncate().child(r.name.clone()).into_any_element(),
+                ui::strong(r.name.clone(), cx).truncate().into_any_element(),
                 ui::caption(r.pack.clone().unwrap_or_else(|| "pack not known".into()), cx).truncate().into_any_element(),
                 n(u.map(|u| u.sessions.to_string()), absent),
                 n(u.map(|u| u.invocations.to_string()), absent),
@@ -126,12 +126,21 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
                 ))
                 .child(ui::pill(p.origin.clone(), Tone::Muted, cx))
                 .child(div().flex_1())
-                .child(ui::muted(format!("{} skills · {} rules · {} commands", p.skills.len(), p.rules.len(), p.commands.len()), cx))
+                .child(ui::muted(
+                    format!(
+                        "{} · {} · {}",
+                        fmt::counted(p.skills.len(), "skill"),
+                        fmt::counted(p.rules.len(), "rule"),
+                        fmt::counted(p.commands.len(), "command")
+                    ),
+                    cx,
+                ))
                 .when(!p.skills.is_empty(), |this| {
                     this.child(
                         Button::new(SharedString::from(format!("pack-opps-{}", p.name)), "Opportunities")
                             .small()
-                            .map(|b| if open { b.primary() } else { b.ghost() })
+                            .ghost()
+                            .selected(open)
                             .on_click(move |_, _, cx| h2.update(cx, |hub, cx| hub.select_pack(name2.clone(), cx))),
                     )
                 })
@@ -172,7 +181,7 @@ fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opp
                         .gap_2()
                         .items_center()
                         .child(ui::pill(o.kind.clone(), Tone::Info, cx))
-                        .child(ui::strong_child(cx).flex_1().child(o.summary.clone()))
+                        .child(ui::strong(o.summary.clone(), cx).flex_1())
                         .child(basis)
                         .child(ui::muted(format!("seen {}×", o.support), cx))
                         // A change is never made as an organization from here (only reads are): the

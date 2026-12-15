@@ -1,0 +1,293 @@
+//! A made-up organization, as a FORJEN would describe it: enough work under way, failed and waiting for
+//! every screen to have something real to lay out. No recorded data of anybody.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use forjen_desktop_core::gateway::{Recording, recorded_as};
+use forjen_desktop_core::request::{Machine, Org, Request as R, RunFilter};
+use forjen_desktop_core::settings::{OrgEntry, Settings};
+use serde_json::{Value, json};
+
+/// The run the screens open: a test that failed in CI's shape, with its log.
+pub const FAILED: &str = "f6bc4f9b97951993d03ba48a6b90886e";
+const API: &str = "/work/api";
+
+pub fn settings() -> Settings {
+    let org = |name: &str| OrgEntry {
+        name: name.into(),
+        harness: Some(format!("/work/{name}-harness").into()),
+        experiments: (name == "acme").then(|| "/work/acme/experiments".into()),
+    };
+    Settings {
+        organizations: vec![org("acme"), org("northwind")],
+        projects: ["api", "web", "search"].map(|r| format!("/work/{r}").into()).to_vec(),
+        ..Default::default()
+    }
+}
+
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs_f64()
+}
+
+fn args(request: &R) -> String {
+    request.argv().expect("a request").join(" ")
+}
+
+fn acme(request: R) -> String {
+    recorded_as(&R::InOrg { org: Org::new("acme").expect("a name"), request: Box::new(request) }).expect("a request")
+}
+
+const REPOS: [(&str, &str); 4] = [("api", "feat/rate-limits"), ("web", "fix/cart-totals"), ("search", "main"), ("billing", "chore/upgrade-node")];
+const CHECKS: [(&str, &str, f64); 6] = [
+    ("unit tests", "test-suite", 214.),
+    ("clippy", "compile", 48.),
+    ("integration tests", "container", 612.),
+    ("build image", "build", 187.),
+    ("format", "light", 2.1),
+    ("contract tests", "heavy", 96.),
+];
+
+fn run(i: usize, state: &str) -> Value {
+    let (repo, branch) = REPOS[(i * 7 / 3) % REPOS.len()];
+    let (label, profile, seconds) = CHECKS[(i * 5 + 1) % CHECKS.len()];
+    let seconds = seconds * (1. + (i % 5) as f64 * 0.07);
+    let requested = now() - 90. - (i * i) as f64 * 41. - i as f64 * 260.;
+    let agent = ["claude-code", "codex"][i % 2];
+    let mut r = json!({
+        "id": if i == 2 { FAILED.to_owned() } else { format!("{:032x}", 0x41da_c631_9cd4_6e54_u128 * (i as u128 + 3)) },
+        "origin": "studio", "kind": "supervised", "state": state, "cleanup": "none",
+        "label": label, "profile": profile, "attempt": 1, "requested": requested,
+        "queue_seconds": (i % 4) as f64 * 11.3, "run_seconds": if state == "queued" { 0. } else { seconds },
+        "priority": 0, "workers": 1 + i % 6, "cancel_requested": false, "cwd": format!("/work/{repo}"),
+        "code": {"repo": repo, "worktree": format!("/work/{repo}"), "commit": "29bea771a4fc34757d89dee733e3c28c7b59767d",
+                 "branch": branch, "dirty": i.is_multiple_of(3)},
+        "requester": {"kind": "agent", "name": agent, "session": "4850c902"},
+        "command": "75344d9c97a0b6a6", "log": "kept", "log_bytes": 48_213, "forjen": "0.13.0",
+        "usage": {"peak_rss_mb": 420 + i * 133 % 3800, "cpu_seconds": seconds * 3.1, "peak_processes": 9},
+    });
+    match state {
+        "queued" => r["position"] = json!(i + 1),
+        "running" => r["started"] = json!(now() - seconds * 0.6),
+        _ => {
+            r["started"] = json!(requested + 12.);
+            r["ended"] = json!(requested + 12. + seconds);
+            r["exit_code"] = json!(if state == "passed" { 0 } else { 101 });
+        }
+    }
+    if state == "failed" {
+        r["class"] = json!("code");
+    }
+    r
+}
+
+fn history() -> Value {
+    let state = |i: usize| match i {
+        2 | 9 | 17 | 18 => "failed",
+        13 => "cancelled",
+        _ => "passed",
+    };
+    json!({"schema": 1, "runs": (0..42).map(|i| run(i, state(i))).collect::<Vec<_>>()})
+}
+
+fn snapshot() -> Value {
+    let mut s: Value = serde_json::from_str(include_str!("../fixtures/snapshot.json")).expect("a fixture");
+    s["tool"] = json!("forjen 0.13.0");
+    s["captured"] = json!(now());
+    s["host"]["id"] = json!("studio");
+    s["host"]["load1"] = json!(7.9);
+    s["host"]["cpu_percent"] = json!(46.0);
+    s["host"]["available_mb"] = json!(18_930);
+    s["host"]["swap_used_mb"] = json!(512);
+    s["host"]["disk_free_mb"] = json!(412_000);
+    s["capacity"]["slots_used"] = json!(3);
+    s["capacity"]["workers"] = json!(9);
+    s["capacity"]["reserved_mb"] = json!(11_400);
+    s["active"] = json!([run(30, "running"), run(31, "running"), run(33, "running"), run(34, "queued"), run(36, "queued")]);
+    s["recent"] = json!((0..6).map(|i| run(i, if i == 2 { "failed" } else { "passed" })).collect::<Vec<_>>());
+    s
+}
+
+fn detail() -> Value {
+    let mut d: Value = serde_json::from_str(include_str!("../fixtures/show.json")).expect("a fixture");
+    let r = run(2, "failed");
+    for (k, v) in r.as_object().expect("an object") {
+        if d.get("run").is_some() {
+            d["run"][k] = v.clone();
+        } else {
+            d[k] = v.clone();
+        }
+    }
+    d
+}
+
+fn log() -> String {
+    let mut lines: Vec<String> = (0..46)
+        .map(|i| format!("test quota::window::{} ... ok", ["resets_at_midnight", "counts_bursts", "is_per_tenant", "keeps_order"][i % 4]))
+        .collect();
+    lines.insert(0, "   Compiling api v2.14.0 (/work/api)".into());
+    lines.push("test quota::limits::rejects_after_burst ... FAILED".into());
+    lines.push("thread 'quota::limits::rejects_after_burst' panicked at src/quota/limits.rs:88:9:".into());
+    lines.push("assertion `left == right` failed: the 101st request is refused".into());
+    lines.push("  left: 200".into());
+    lines.push(" right: 429".into());
+    lines.push("test result: FAILED. 412 passed; 1 failed; 0 ignored; finished in 214.02s".into());
+    let record =
+        |(i, text): (usize, &String)| json!({"seq": i + 1, "ms": i * 90, "stream": if i > 46 { "err" } else { "out" }, "text": text}).to_string();
+    lines.iter().enumerate().map(record).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+/// Two repositories with work under way, one that only waits, and what each is linked to.
+fn live() -> String {
+    let t = now();
+    let node = |id: &str, kind: &str, repo: &str, label: &str, state: &str, why: &str, ago: f64| {
+        json!({"id": id, "kind": kind, "repo": repo, "label": label, "state": state, "why": why, "at": t - ago,
+               "source": if kind == "session" || kind == "agent" { "claude-code" } else { "git" }, "evidence": id})
+    };
+    let mut worktree = node("worktree:/work/api", "worktree", "api", "feat/rate-limits", "active", "a session works in it", 40.);
+    worktree["commit"] = json!("29bea771a4fc34757d89dee733e3c28c7b59767d");
+    worktree["certified"] = json!("outdated");
+    worktree["facts"] = json!({"uncommitted": "3"});
+    worktree["commits"] = json!([
+        {"commit": "29bea771a4fc34757d89dee733e3c28c7b59767d", "at": t - 1500., "subject": "Refuse the request after the burst"},
+        {"commit": "51c0de71a4fc34757d89dee733e3c28c7b59767d", "at": t - 4100., "subject": "Count requests per tenant"},
+    ]);
+    let nodes = json!([
+        node("repository:api", "repository", "api", "api", "active", "two sessions are working in it", 12.),
+        node("repository:web", "repository", "web", "web", "active", "a check is running", 60.),
+        node("repository:search", "repository", "search", "search", "idle", "nothing under way", 90_000.),
+        node("session:1", "session", "api", "Rate limits per tenant", "active", "its turn is in progress", 12.),
+        node("agent:1", "agent", "api", "explorer", "done", "it answered", 900.),
+        node("agent:2", "agent", "api", "test writer", "active", "its turn is in progress", 20.),
+        worktree,
+        node("candidate:1", "candidate", "api", "Rate limits", "failed", "its check failed", 300.),
+        node("ci:1", "verification", "api", "unit tests", "failed", "1 of 413 tests failed", 280.),
+        node("session:2", "session", "api", "Upgrade the HTTP client", "idle", "its turn ended", 2400.),
+        node("worktree:/work/api-http", "worktree", "api", "chore/http-client", "idle", "nobody is in it", 2400.),
+        node("pull:1", "pull", "api", "Upgrade the HTTP client", "blocked", "it waits for a review", 2300.),
+        node("branch:api:origin/main", "branch", "api", "main", "done", "the branch changes integrate into", 86_000.),
+        node("deployment:1", "deployment", "api", "production", "passed", "the last release is served", 86_000.),
+        node("session:3", "session", "web", "Cart totals with discounts", "waiting", "it waits for a permission", 130.),
+        node("worktree:/work/web", "worktree", "web", "fix/cart-totals", "active", "a session works in it", 130.),
+        node("ci:2", "verification", "web", "integration tests", "active", "started 4 minutes ago", 240.),
+        node("branch:web:origin/main", "branch", "web", "main", "done", "the branch changes integrate into", 50_000.),
+    ]);
+    let edge =
+        |from: &str, to: &str, relation: &str| json!({"from": from, "to": to, "relation": relation, "basis": "commit 29bea771a", "source": "git"});
+    let document = json!({"schema": 1, "at": t, "since": t - 86_400., "org": "acme", "machine": "studio", "forjen": "0.13.0", "nodes": nodes, "edges": [
+        edge("session:1", "agent:1", "started"), edge("session:1", "agent:2", "started"), edge("session:1", "worktree:/work/api", "works-in"),
+        edge("worktree:/work/api", "candidate:1", "offered"), edge("candidate:1", "ci:1", "verified"),
+        edge("session:2", "worktree:/work/api-http", "works-in"), edge("worktree:/work/api-http", "pull:1", "offered"),
+        edge("branch:api:origin/main", "deployment:1", "delivered"),
+        edge("session:3", "worktree:/work/web", "works-in"), edge("worktree:/work/web", "ci:2", "verified"),
+    ], "sources": [
+        {"name": "git", "state": "read", "detail": "3 repositories", "newest": t - 12.},
+        {"name": "claude-code", "state": "read", "detail": "3 sessions", "newest": t - 12.},
+        {"name": "rein", "state": "absent", "detail": "none here"},
+    ], "unknowns": ["what another machine has open"]});
+    format!("{document}\n")
+}
+
+fn tokens(input: u64, output: u64) -> Value {
+    json!({"input": input, "output": output, "cache_read": input * 14, "cache_write": input * 2})
+}
+
+fn lab() -> Value {
+    let usage = |name: &str, pack: &str, sessions: u32, invocations: u32, troubled: u32| {
+        json!({"name": name, "version": "1.2.0", "pack": pack, "sessions": sessions, "invocations": invocations,
+               "available": sessions + 21, "troubled": troubled, "tokens": tokens(u64::from(sessions) * 41_000, u64::from(sessions) * 9_000)})
+    };
+    json!({"schema": 1, "forjen": "0.13.0", "from": now() - 30. * 86_400., "to": now(), "sources": {"claude-code": 94, "codex": 31},
+        "totals": {"sessions": 125, "runs": 1840, "commands": 9120, "verifications": 412, "tool_errors": 64, "seconds": 401_000., "tokens": tokens(5_200_000, 1_100_000)},
+        "models": [usage("claude-opus", "", 81, 0, 4), usage("gpt-codex", "", 31, 0, 3), usage("claude-haiku", "", 13, 0, 0)],
+        "skills": [usage("api", "house", 44, 61, 5), usage("deploy", "house", 12, 14, 1), usage("code-review", "core", 38, 52, 2), usage("db-migrations", "house", 3, 3, 2)],
+        "insights": [
+            {"kind": "repeated-command", "basis": "measured", "subject": "cargo test", "summary": "The whole test suite ran 41 times with no change in between", "measure": 41., "unit": "runs", "next": "Reuse the evidence of the same tree", "evidence": []},
+            {"kind": "skill-trouble", "basis": "association", "subject": "db-migrations", "summary": "Sessions that used db-migrations ended with more tool errors", "measure": 2., "unit": "sessions", "next": "Read two of those sessions", "evidence": []}],
+        "not_seen": ["sessions on other machines"]})
+}
+
+fn perf() -> Value {
+    let group = |key: &str, runs: u32, failed: u32, p50: f64| {
+        json!({"key": key, "runs": runs, "failed": failed, "oom": 0, "timed_out": failed / 9, "reused": runs / 6, "queue_p50": 2.1, "queue_p95": 48., "run_p50": p50,
+               "run_p95": p50 * 2.6, "cpu_seconds": f64::from(runs) * p50 * 2., "peak_rss_mb": 3900, "min_host_available_mb": 6100, "reused_seconds_saved": f64::from(runs) * 9.})
+    };
+    let repos = [group("api", 912, 61, 88.), group("web", 541, 22, 41.), group("search", 248, 9, 120.), group("billing", 139, 18, 64.)];
+    let checks = [
+        group("unit tests", 804, 48, 96.),
+        group("integration tests", 210, 31, 540.),
+        group("clippy", 522, 12, 37.),
+        group("build image", 96, 4, 171.),
+    ];
+    json!({"schema": 1, "forjen": "0.13.0", "from": now() - 30. * 86_400., "to": now(), "machines": ["studio"],
+        "runs": {"repo": repos, "check": checks, "machine": [group("studio", 1840, 110, 72.)], "requester": [group("agent:claude-code", 1310, 80, 70.), group("agent:codex", 530, 30, 75.)]},
+        "sessions": {"repo": [{"key": "api", "sessions": 61, "seconds": 201_000., "tokens": 3_100_000, "verifications": 240, "rebases": 12, "rebase_seconds": 900., "oom": 0},
+                              {"key": "web", "sessions": 40, "seconds": 118_000., "tokens": 1_900_000, "verifications": 121, "rebases": 4, "rebase_seconds": 210., "oom": 0}]},
+        "critical": [{"label": "verify api", "root": "aa", "seconds": 870., "queued": 48., "steps": [
+            {"label": "build image", "run": "a1", "queue_seconds": 12., "run_seconds": 187.}, {"label": "integration tests", "run": "a2", "queue_seconds": 36., "run_seconds": 612.}]}],
+        "correlated": [{"repo": "api", "branch": "feat/rate-limits", "worktrees": 1, "runs": 64, "failed": 9, "reused": 12, "reused_seconds_saved": 1400., "sessions": 5,
+                        "session_seconds": 14_100., "rebases": 2, "rebase_seconds": 80., "rein_runs": 4, "rein_sessions": 3, "ci_runs": 6, "ci_failed": 1}]})
+}
+
+pub fn gateway() -> Recording {
+    let schemas = [
+        include_str!("../fixtures/schema.txt").trim(),
+        "pack-catalog\npack-history\ndoctor-report\nfeature-list\nlab-report\nperf-report\nlab-proposal-list\nlab-opportunities\nlab-proposal",
+        "flow-report\nvelocity-report\npipeline-map\nharness-report\nharness-discovery\nbottleneck-report\nperf-experiment-list",
+        "checkout-report\ninventory-report\ninventory-tasks\nlive-flow\n",
+    ]
+    .join("\n");
+    let catalog = json!({"schema": 1, "packs": [
+        {"name": "core", "version": "0.13.0", "origin": "embedded", "valid": true, "skills": ["code-review"]},
+        {"name": "house", "version": "1.3.0", "origin": "local", "owner": "platform", "valid": true, "skills": ["api", "deploy", "db-migrations"]},
+        {"name": "frontend", "version": "0.4.1", "origin": "local", "owner": "web", "valid": true, "skills": ["components"]}]});
+    let history_of_pack = json!({"schema": 1, "name": "house", "installed": {"version": "1.3.0", "sha256": "cc"}, "entries": [
+        {"at": "2026-11-12", "version": "1.1.0", "sha256": "aa", "event": "added", "restorable": true},
+        {"at": "2026-11-28", "version": "1.2.0", "sha256": "bb", "event": "added", "restorable": true},
+        {"at": "2026-12-09", "version": "1.3.0", "sha256": "cc", "event": "added", "restorable": true}]});
+    let proposals = json!({"schema": 1, "proposals": [
+        {"id": "p-draft", "pack": "house", "kind": "modify", "state": "draft", "summary": "Say what each API error means", "skills": ["api"], "author": {"kind": "agent", "name": "claude"}, "files": [{"path": "skills/api/SKILL.md"}]},
+        {"id": "p-eval", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]}]});
+    let opportunities = json!({"schema": 1, "pack": "house", "opportunities": [
+        {"kind": "modify", "summary": "The same question about API errors keeps being asked", "skills": ["api"], "support": 4, "basis": "association"}]});
+    let first = R::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
+    let log_tail = R::RunLogs { machine: Machine::Local, run: FAILED.into(), tail: 256 * 1024, follow: false, after: None };
+    let experiments = Some("/work/acme/experiments".into());
+    let status = include_str!("../fixtures/harness-status.json");
+    let mut g = Recording::default()
+        .answer("--version", 0, "forjen 0.13.0\n")
+        .answer("schema", 0, &schemas)
+        .answer("schema --features", 0, r#"{"schema":1,"forjen":"0.13.0","features":["runs-list-cursor","runs-logs-after","snapshot-remotes"]}"#)
+        .answer(&args(&R::Snapshot(Machine::Local)), 0, &snapshot().to_string())
+        .answer(&args(&first), 0, &history().to_string())
+        .answer(&args(&R::RunShow(Machine::Local, FAILED.into())), 0, &detail().to_string())
+        .answer(&args(&R::RunExplain(Machine::Local, FAILED.into())), 0, include_str!("../fixtures/explain.json"))
+        .answer(&args(&log_tail), 0, &log())
+        .answer(&acme(R::LabLive { roots: vec!["/work/acme-harness".into()] }), 0, &live())
+        .answer(&acme(R::HarnessStatus { root: "/work/acme-harness".into() }), 0, status)
+        .answer(&acme(R::LabBottlenecks { since_days: 30, experiments }), 0, include_str!("../fixtures/bottlenecks.json"))
+        .answer(&acme(R::LabExperiments { dir: "/work/acme/experiments".into() }), 126, include_str!("../fixtures/experiments.json"));
+    // Read for the organization or for this machine, whichever screen asks.
+    for (request, answer) in [
+        (R::PackCatalog, catalog),
+        (R::LabProposals, proposals),
+        (R::PackHistory("house".into()), history_of_pack),
+        (R::LabOpportunities { since_days: 30, pack: "house".into() }, opportunities),
+        (R::LabAnalyze { since_days: 30 }, lab()),
+        (R::LabPerf { since_days: 30 }, perf()),
+    ] {
+        g = g.answer(&args(&request), 0, &answer.to_string()).answer(&acme(request), 0, &answer.to_string());
+    }
+    for (request, answer) in [
+        (R::LabFlow { since_days: 30 }, include_str!("../fixtures/flow.json")),
+        (R::LabVelocity { repo: API.into(), since_days: 30 }, include_str!("../fixtures/velocity.json")),
+        (R::PipelineDiscover { repo: API.into() }, include_str!("../fixtures/pipeline.json")),
+    ] {
+        g = g.answer(&args(&request), 0, answer).answer(&acme(request), 0, answer);
+    }
+    let record = r#"{"schema":1,"tree":"t1","commit":"29bea771a","base":"b1","checks":[],"forjen":"0.13.0","certified_at":"2026-12-13T16:35:44Z"}"#;
+    g.answer("-C /work/api certified --json", 0, record)
+        .answer("-C /work/search certified --json", 0, record)
+        .answer("-C /work/web certified --json", 1, "null\n")
+        .answer("-C /work/services/catalog certified --json", 1, "null\n")
+        .refuse("-C /work/billing certified --json", 126, "forjen: not a git repository")
+}

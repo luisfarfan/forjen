@@ -391,6 +391,16 @@ impl ExperimentResult {
         self.experiment.get("metric").and_then(|v| v.as_str()).unwrap_or("").to_owned()
     }
 
+    /// The metric as a person says it: "run time", not `run_seconds`.
+    pub fn metric_label(&self) -> String {
+        match self.metric().as_str() {
+            "run_seconds" => "run time".to_owned(),
+            "queue_seconds" => "time in queue".to_owned(),
+            "" => "the metric".to_owned(),
+            other => other.replace('_', " "),
+        }
+    }
+
     /// FORJEN said the runs were too few to say anything: never shown as "no difference".
     pub fn insufficient(&self) -> bool {
         self.verdict == "insufficient-evidence"

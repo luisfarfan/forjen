@@ -18,11 +18,7 @@ use crate::ui::{self, Tone};
 use crate::views::quality::choose_project;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::header(
-        "Delivery",
-        "How fast do changes reach the main branch, and how often do they break something? Measured from the repository's own git history.",
-        cx,
-    );
+    let header = ui::lead("How fast do changes reach the main branch, and how often do they break something?", cx);
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Delivery, "d", cx);
     };
@@ -41,13 +37,12 @@ pub fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &Path, id: &'static st
     h_flex()
         .gap_2()
         .items_center()
-        .child(crate::views::quality::project_heading(hub, path, cx))
-        .child(div().flex_1())
+        .child(crate::views::quality::project_heading(hub, path, cx).flex_1())
         .child(crate::views::quality::other_repository(entity, if id == "d-read" { "d-other" } else { "p-other" }))
         .child(
             Button::new(id, "Read again")
                 .small()
-                .ghost()
+                .outline()
                 .icon(IconName::RefreshCw)
                 .loading(busy)
                 .on_click(move |_, _, cx| hub_entity.update(cx, |hub, cx| crate::hub::refresh_repo_doc(hub, true, cx))),
@@ -59,8 +54,11 @@ fn report(r: &VelocityReport, cx: &App) -> Div {
     let (known, absent): (Vec<&Measure>, Vec<&Measure>) = r.measures.iter().partition(|m| delivery::figure(m).is_some());
     ui::stack(cx)
         .child(ui::muted(format!("{} on {} (its first-parent history), over the last {} days.", r.repo, r.branch, delivery::number(days)), cx))
-        .child(h_flex().gap_3().flex_wrap().children(known.iter().map(|m| measured(m, cx))))
-        .children(known.iter().map(|m| basis(m, cx)))
+        .child(ui::figures(cx).children(known.iter().map(|m| measured(m, cx))))
+        .when(!known.is_empty(), |this| {
+            this.child(ui::section("How each is measured", cx))
+                .children(known.iter().map(|m| ui::kv(delivery::measure_title(&m.name), m.basis.clone(), cx)))
+        })
         .when(!absent.is_empty(), |this| this.child(ui::section("Absent, and why", cx)).children(absent.iter().map(|m| missing(m, cx))))
 }
 
@@ -72,26 +70,8 @@ fn measured(m: &Measure, cx: &App) -> impl IntoElement {
     ui::stat(&delivery::measure_title(&m.name), delivery::figure(m).unwrap_or_else(|| fmt::UNKNOWN.to_owned()), hint, Tone::Muted, cx)
 }
 
-fn basis(m: &Measure, cx: &App) -> impl IntoElement {
-    h_flex()
-        .gap_2()
-        .items_start()
-        .child(ui::strong_child(cx).w(px(220.)).flex_shrink_0().child(delivery::measure_title(&m.name)))
-        .child(ui::muted(m.basis.clone(), cx).flex_1().min_w_0())
-}
-
 fn missing(m: &Measure, cx: &App) -> impl IntoElement {
-    ui::card(SharedString::from(format!("absent-{}", m.name)), cx)
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(ui::strong_child(cx).child(delivery::measure_title(&m.name)))
-                .child(ui::pill(if delivery::not_recorded(m) { "not on record" } else { "absent" }, Tone::Muted, cx))
-                .child(div().flex_1())
-                .child(ui::muted(format!("{} ({})", fmt::UNKNOWN, m.unit), cx)),
-        )
-        .child(ui::muted(delivery::why_absent(m), cx))
-        .when(delivery::not_recorded(m), |this| this.child(ui::caption(format!("What it measures: {}", m.basis), cx)))
+    let why = delivery::why_absent(m);
+    let why = if delivery::not_recorded(m) { format!("Not on record: {why}. It measures {}.", m.basis) } else { why };
+    ui::kv(delivery::measure_title(&m.name), why, cx)
 }

@@ -9,7 +9,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, IconButton, IconName, Text, ToHsla as _};
+use prism_ui::prelude::{ActivePrism as _, Button, Card, ControlSize, IconButton, IconName, Picker, Text, ToHsla as _};
 
 use crate::hub::{Hub, LabDoc};
 use crate::ui::{self, Tone};
@@ -28,13 +28,13 @@ pub fn insight_row(i: &Insight, cx: &App) -> impl IntoElement {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::strong_child(cx).child(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }))
+                .child(ui::strong(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }, cx))
                 .child(basis)
                 .child(div().flex_1())
                 .child(ui::muted(format!("{:.1} {}", i.measure, i.unit), cx)),
         )
         .when(!i.subject.is_empty(), |this| this.child(ui::muted(i.subject.clone(), cx)))
-        .when(!i.next.is_empty(), |this| this.child(ui::body_child(cx).child(format!("Next: {}", i.next))))
+        .when(!i.next.is_empty(), |this| this.child(ui::body(format!("Next: {}", i.next), cx)))
         .children(i.evidence.iter().take(4).map(|e| ui::mono_muted(e.clone(), cx)))
 }
 
@@ -42,7 +42,7 @@ pub fn refresh_button(id: &'static str, entity: &Entity<Hub>, busy: bool, doc: L
     let hub = entity.clone();
     Button::new(id, "Read again")
         .small()
-        .ghost()
+        .outline()
         .icon(IconName::RefreshCw)
         .loading(busy)
         .on_click(move |_, _, cx| hub.update(cx, |hub, cx| hub.refresh_lab(doc, cx)))
@@ -72,9 +72,7 @@ pub fn performance(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElemen
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::header(
-                    "Performance",
-                    "Where does each check's time go: waiting in the queue or running? Group and rank it as you need. Percentiles count measured runs only.",
+                .child(ui::lead("Where does each check's time go: waiting in the queue or running?",
                     cx,
                 ))
                 .child(refresh_button("perf-read", entity, hub.lab.perf.is_loading(), LabDoc::Perf)),
@@ -118,7 +116,7 @@ fn trend(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
         return ui::card("lab-2", cx)
             .child(ui::muted(
                 format!(
-                    "The history read holds the last {} runs, {:.0} hour(s): not one whole day, so no day is drawn or compared.",
+                    "The history read holds the last {} runs, {:.0} h: not one whole day, so no day is drawn or compared.",
                     h.history.len(),
                     hours
                 ),
@@ -175,7 +173,10 @@ fn trend(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
         .child(ui::muted(compare, cx))
         .child(ui::muted(
             if unread > 0 {
-                format!("Grey: fewer runs than a percentile needs. Red: more than one run in five failed. Dashed: {unread} day(s) not in the history read, unknown.")
+                format!(
+                    "Grey: fewer runs than a percentile needs. Red: more than one run in five failed. Dashed: {} not in the history read, unknown.",
+                    fmt::counted(unread as usize, "day")
+                )
             } else {
                 "Grey: fewer runs than a percentile needs. Red: more than one run in five failed.".to_owned()
             },
@@ -198,13 +199,13 @@ fn group_table(groups: &[&Group], cx: &App) -> Card {
     let any_peak = groups.iter().any(|g| g.peak_rss_mb.is_some());
     let mut columns = vec![
         ui::Column::text("Group"),
-        ui::Column::number("Runs", 56.),
-        ui::Column::number("Failed", 150.),
-        ui::Column::number("Queue p50 / p95", 130.),
-        ui::Column::number("Run p50 / p95", 130.),
+        ui::Column::number("Runs", 44.),
+        ui::Column::number("Failed", 112.),
+        ui::Column::number("Queue p50 / p95", 104.),
+        ui::Column::number("Run p50 / p95", 112.),
     ];
     if any_peak {
-        columns.push(ui::Column::number("Peak", 80.));
+        columns.push(ui::Column::number("Peak", 52.));
     }
     let rows = groups
         .iter()
@@ -212,7 +213,7 @@ fn group_table(groups: &[&Group], cx: &App) -> Card {
         .map(|g| {
             let enough = forjen_desktop_core::perf::enough(g);
             let key = if g.key.is_empty() { "no value recorded".to_owned() } else { g.key.clone() };
-            let mut name = v_flex().min_w_0().child(ui::body_child(cx).truncate().child(key));
+            let mut name = v_flex().min_w_0().child(ui::body(key, cx).truncate());
             if let Some(facts) = resource_facts(g) {
                 name = name.child(ui::caption(facts, cx).truncate());
             }
@@ -239,13 +240,13 @@ fn group_table(groups: &[&Group], cx: &App) -> Card {
             let tone = if g.runs > 0 && g.failed * 5 > g.runs { Tone::Bad } else { Tone::Muted };
             let mut row = vec![
                 name.into_any_element(),
-                ui::body_child(cx).child(g.runs.to_string()).into_any_element(),
+                ui::body(g.runs.to_string(), cx).into_any_element(),
                 Text::body(failed).tone(tone.ink()).into_any_element(),
-                ui::body_child(cx).child(p(g.queue_p50, g.queue_p95)).into_any_element(),
-                ui::body_child(cx).child(p(g.run_p50, g.run_p95)).into_any_element(),
+                ui::body(p(g.queue_p50, g.queue_p95), cx).into_any_element(),
+                ui::body(p(g.run_p50, g.run_p95), cx).into_any_element(),
             ];
             if any_peak {
-                row.push(ui::body_child(cx).child(fmt::opt_megabytes(g.peak_rss_mb)).into_any_element());
+                row.push(ui::body(fmt::opt_megabytes(g.peak_rss_mb), cx).into_any_element());
             }
             row
         })
@@ -284,7 +285,8 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
             match p.machines.len() {
                 0 => format!("Machines: {}", fmt::UNKNOWN),
                 n => format!(
-                    "{n} machine(s), named by the lab as digests of their names ({}): the report does not say which is which.",
+                    "{}, named by the lab as digests of their names ({}): the report does not say which is which.",
+                    fmt::counted(n, "machine"),
                     p.machines.join(", ")
                 ),
             },
@@ -292,23 +294,19 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
         ))
         .child(
             h_flex()
-                .gap_1()
+                .gap_3()
                 .flex_wrap()
-                .child(ui::muted("Group", cx))
-                .children(grouping_buttons(entity, p, by.as_deref()))
-                .child(div().w(px(16.)))
-                .child(ui::muted("Rank by", cx))
-                .children(rank_buttons(entity, hub)),
+                .items_end()
+                .child(v_flex().flex_1().child(ui::section("Runs", cx)).child(ui::caption(
+                    match groups.len() {
+                        n if n > GROUPS_SHOWN => format!("The first {GROUPS_SHOWN} of {n}. Failures in red above 1 in 5 runs."),
+                        _ => "Failures in red above 1 in 5 runs.".to_owned(),
+                    },
+                    cx,
+                )))
+                .child(grouping(entity, p, by.as_deref()))
+                .child(ranking(entity, hub)),
         )
-        .child(ui::section(
-            match groups.len() {
-                n if n > GROUPS_SHOWN => {
-                    format!("Runs by {} · the first {GROUPS_SHOWN} of {n} · failures in red above 1 in 5 runs", by.clone().unwrap_or_default())
-                }
-                n => format!("Runs by {} · {n} · failures in red above 1 in 5 runs", by.clone().unwrap_or_default()),
-            },
-            cx,
-        ))
         .child(if groups.is_empty() {
             ui::muted("No runs in the period.", cx).into_any_element()
         } else {
@@ -319,38 +317,28 @@ fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl IntoE
         .children(critical_paths(p, cx))
 }
 
-/// One button per grouping of the report (by machine, repository, requester…), the one shown marked.
-fn grouping_buttons<'a>(entity: &'a Entity<Hub>, p: &'a PerfReport, by: Option<&'a str>) -> impl Iterator<Item = Button> + 'a {
-    p.runs.keys().map(move |key| {
-        let (h, k) = (entity.clone(), key.clone());
-        let on = by == Some(key.as_str());
-        Button::new(SharedString::from(format!("perf-by-{key}")), format!("by {key}"))
-            .small()
-            .map(|b| if on { b.primary() } else { b.ghost() })
-            .on_click(move |_, _, cx| {
-                h.update(cx, |hub, cx| {
-                    hub.perf_by = Some(k.clone());
-                    cx.notify();
-                })
+/// Which grouping of the report is shown (by machine, repository, requester…).
+fn grouping(entity: &Entity<Hub>, p: &PerfReport, by: Option<&str>) -> Picker {
+    let (h, keys) = (entity.clone(), p.runs.keys().cloned().collect::<Vec<_>>());
+    Picker::new("perf-by", "By").size(ControlSize::Small).options(keys.clone()).selected(keys.iter().position(|k| by == Some(k.as_str()))).on_select(
+        move |i, _, cx| {
+            h.update(cx, |hub, cx| {
+                hub.perf_by = keys.get(i).cloned();
+                cx.notify();
             })
-    })
+        },
+    )
 }
 
-/// One button per measure the groups can be ranked by.
-fn rank_buttons<'a>(entity: &'a Entity<Hub>, hub: &'a Hub) -> impl Iterator<Item = Button> + 'a {
+/// Which measure the groups are ranked by.
+fn ranking(entity: &Entity<Hub>, hub: &Hub) -> prism_ui::prelude::SegmentedControl {
     use forjen_desktop_core::perf::Rank;
-    Rank::ALL.into_iter().map(|rank| {
-        let h = entity.clone();
-        let on = hub.perf_rank == rank;
-        Button::new(SharedString::from(format!("perf-rank-{}", rank.label())), rank.label())
-            .small()
-            .map(|b| if on { b.primary() } else { b.ghost() })
-            .on_click(move |_, _, cx| {
-                h.update(cx, |hub, cx| {
-                    hub.perf_rank = rank;
-                    cx.notify();
-                })
-            })
+    let h = entity.clone();
+    ui::choose("perf-rank", &Rank::ALL.map(|r| (r, r.label())), hub.perf_rank, move |rank, _, cx| {
+        h.update(cx, |hub, cx| {
+            hub.perf_rank = rank;
+            cx.notify();
+        })
     })
 }
 
@@ -363,7 +351,7 @@ fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
                 ui::kv(
                     format!("{} · {}", c.repo, if c.branch.is_empty() { fmt::UNKNOWN } else { &c.branch }),
                     format!(
-                        "{} runs ({} failed, {} reused, saved {}) · {} sessions ({}) · {} rebases · REIN {} runs / {} sessions · CI {} runs ({} failed) · {} worktrees",
+                        "{} runs ({} failed, {} reused, saved {}) · {} sessions ({}) · {} rebases · REIN {} runs / {} sessions · CI {} runs ({} failed) · {}",
                         c.runs,
                         c.failed,
                         c.reused,
@@ -375,7 +363,7 @@ fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
                         c.rein_sessions,
                         c.ci_runs,
                         c.ci_failed,
-                        c.worktrees
+                        fmt::counted(c.worktrees as usize, "worktree")
                     ),
                     cx,
                 )
@@ -389,7 +377,7 @@ fn sessions<'a>(p: &'a PerfReport, cx: &'a App) -> impl Iterator<Item = Card> + 
                 ui::kv(
                     g.key.clone(),
                     format!(
-                        "{} sessions · {} · {} verifications · {} rebases ({}) · {} oom",
+                        "{} sessions · {} · {} verifications · {} rebases ({}) · {} out of memory",
                         g.sessions,
                         fmt::seconds(g.seconds),
                         g.verifications,
@@ -442,7 +430,7 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
                 .child(ui::mono(file.display().to_string(), cx))
                 .child(div().flex_1())
                 .when(comparing, |this| this.child(prism_ui::prelude::Spinner::new()))
-                .child(ui::tip("experiment-again", "Compare again", again)),
+                .child(again),
         )
         .child(ui::source(source, cx, |e| {
             let (word, tone) = if e.insufficient() {
@@ -495,9 +483,7 @@ pub fn evolution(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement 
                 .justify_between()
                 .gap_4()
                 .child(
-                    ui::header(
-                        "Skill proposals",
-                        "Which changes to the agents' skills are proposed, and are they better? Each is drafted, tested against past sessions, reviewed by someone who did not write it, then published.",
+                    ui::lead("Which changes to the agents' skills are proposed, and are they better?",
                         cx,
                     )
                     .flex_1()
@@ -526,7 +512,7 @@ fn steps(cx: &App) -> impl IntoElement {
             .flex_1()
             .min_w_0()
             .gap_0p5()
-            .child(h_flex().gap_2().child(ui::pill(n.to_owned(), tone, cx)).child(ui::strong_child(cx).child(title.to_owned())))
+            .child(h_flex().gap_2().child(ui::pill(n.to_owned(), tone, cx)).child(ui::strong(title.to_owned(), cx)))
             .child(ui::muted(who.to_owned(), cx))
     };
     ui::card("lab-9", cx).child(
@@ -630,7 +616,7 @@ fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoE
                 .child(
                     Button::new(SharedString::from(format!("proposal-read-{}", p.id)), "Read again")
                         .small()
-                        .ghost()
+                        .outline()
                         .loading(detail.is_some_and(Source::is_loading))
                         .on_click(move |_, _, cx| {
                             h.update(cx, |hub, cx| {

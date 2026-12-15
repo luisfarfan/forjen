@@ -101,11 +101,12 @@ fn repo_summary(repo: &CheckoutRepo, height: Pixels, cx: &App) -> Div {
         Tone::Good
     };
     h_flex()
+        .w_full()
         .h(height)
         .gap_3()
         .items_center()
-        .child(ui::body_child(cx).w(px(220.)).flex_shrink_0().truncate().child(repo.path.clone()))
-        .child(div().w(px(110.)).flex_shrink_0().child(ui::pill(format!("{} checkout(s)", summary.total), tone, cx)))
+        .child(ui::body(repo.path.clone(), cx).w(px(220.)).flex_shrink_0().truncate())
+        .child(div().w(px(110.)).flex_shrink_0().child(ui::pill(fmt::counted(summary.total as usize, "checkout"), tone, cx)))
         .child(ui::caption(text, cx).flex_1().min_w_0().truncate())
 }
 
@@ -116,8 +117,8 @@ fn checkout_row(repo: &CheckoutRepo, c: &CheckoutState, height: Pixels, cx: &App
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
     let runs = match (c.runs, c.last_run) {
         (0, _) => "no run in 30 days".to_owned(),
-        (n, Some(last)) => format!("{n} run(s) in 30 days, last {}", fmt::ago(last as f64, now)),
-        (n, None) => format!("{n} run(s) in 30 days"),
+        (n, Some(last)) => format!("{} in 30 days, last {}", fmt::counted(n as usize, "run"), fmt::ago(last as f64, now)),
+        (n, None) => format!("{} in 30 days", fmt::counted(n as usize, "run")),
     };
     let facts: Vec<String> = [
         c.main.then(|| "main".to_owned()),
@@ -129,10 +130,11 @@ fn checkout_row(repo: &CheckoutRepo, c: &CheckoutState, height: Pixels, cx: &App
     .chain([runs, c.path.clone()])
     .collect();
     h_flex()
+        .w_full()
         .h(height)
         .gap_3()
         .items_center()
-        .child(ui::body_child(cx).w(px(140.)).flex_shrink_0().truncate().child(repo.path.clone()))
+        .child(ui::body(repo.path.clone(), cx).w(px(140.)).flex_shrink_0().truncate())
         .child(ui::mono_muted(at, cx).w(px(180.)).flex_shrink_0().truncate())
         .child(div().w(px(120.)).flex_shrink_0().child(ui::pill(changes, ui::level_tone(changes_level), cx)))
         .child(div().w(px(130.)).flex_shrink_0().child(ui::pill(drift, ui::level_tone(drift_level), cx)))
@@ -166,27 +168,17 @@ fn report(r: &InventoryReport, tasks: &Source<InventoryTasks>, cx: &App) -> Div 
     let suites_hint = if reading.is_some() { "distinct by what they test, added up" } else { "each name apart: identities not read" };
     ui::stack(cx)
         .child(
-            h_flex()
-                .gap_3()
-                .flex_wrap()
-                .child(ui::stat_in(
-                    "inventory",
-                    "Repositories",
-                    t.repos.to_string(),
-                    format!("under {} · FORJEN {}", r.root, r.forjen),
-                    Tone::Muted,
-                    cx,
-                ))
-                .child(ui::stat_in("inventory", "Tasks", t.tasks.to_string(), "declared by their runners", Tone::Muted, cx))
-                .child(ui::stat_in(
-                    "inventory",
+            ui::figures(cx)
+                .child(ui::stat("Repositories", t.repos.to_string(), format!("under {} · FORJEN {}", r.root, r.forjen), Tone::Muted, cx))
+                .child(ui::stat("Tasks", t.tasks.to_string(), "declared by their runners", Tone::Muted, cx))
+                .child(ui::stat(
                     "Unknown tools",
                     t.unknown_tools.to_string(),
                     "distinct: no stack or manifest accounts for them",
                     if t.unknown_tools > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 ))
-                .child(ui::stat_in("inventory", "Suites", t.suites.to_string(), suites_hint, Tone::Muted, cx)),
+                .child(ui::stat("Suites", t.suites.to_string(), suites_hint, Tone::Muted, cx)),
         )
         .children(match tasks {
             Source::Loading => Some(ui::reading(cx).into_any_element()),
@@ -230,7 +222,7 @@ fn repo_card(e: &InventoryEntry, reading: Option<&forjen_contract::inventory::Ta
                 .gap_2()
                 .items_center()
                 .flex_wrap()
-                .child(ui::strong_child(cx).child(e.path.clone()))
+                .child(ui::strong(e.path.clone(), cx))
                 .child(ui::pill(if found { "found" } else { "not judged" }, if found { Tone::Good } else { Tone::Muted }, cx))
                 .child(ui::pill(record, record_tone, cx))
                 .when(inv.truncated, |this| this.child(ui::pill("too many files: may be incomplete", Tone::Warn, cx))),

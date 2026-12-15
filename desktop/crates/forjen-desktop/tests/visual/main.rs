@@ -1,0 +1,128 @@
+//! Every screen, drawn offscreen over demo answers and audited: text cut or overlapping, controls cut or
+//! without a name, contrast measured on the pixels. `cargo test --test visual` writes the captures and
+//! `report.json` to `target/prism-visual/forjen-desktop/`. `FORJEN_SCREEN=Live` draws only that one.
+
+mod demo;
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use forjen_desktop::actions::{Module, Navigate};
+use forjen_desktop::hub::Hub;
+use forjen_desktop::shell::Shell;
+use forjen_desktop_core::request::Machine;
+use forjen_desktop_core::settings::{Look, Settings, ThemeChoice};
+use gpui_kit::base::Root;
+use gpui_kit::{App, AppContext, ElementId, Entity};
+use prism_ui::prelude::{ColorMode, Prism, VisualLanguage};
+use prism_visual::{Scene, Stage, Suite};
+
+fn main() {
+    if !prism_visual::supported() {
+        println!("forjen-desktop: skipped, captures need the macOS renderer");
+        return;
+    }
+    let only = std::env::var("FORJEN_SCREEN").ok();
+    let mut suite = Suite::new("forjen-desktop");
+    let glass = |mode| Scene::new(VisualLanguage::LiquidGlass, mode);
+    let full = [
+        glass(ColorMode::Dark).size(1320., 860.),
+        glass(ColorMode::Light).size(1320., 860.),
+        // The smallest window the app allows.
+        glass(ColorMode::Dark).size(960., 600.),
+    ];
+    let looks = [
+        Scene::new(VisualLanguage::Professional, ColorMode::Dark).size(1320., 860.),
+        Scene::new(VisualLanguage::MaterialExpressive, ColorMode::Light).size(1320., 860.),
+        Scene::new(VisualLanguage::Minimal, ColorMode::Light).size(1320., 860.),
+    ];
+    for module in Module::ALL.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
+        let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live);
+        for scene in full.into_iter().chain(looks.into_iter().filter(|_| every_look)) {
+            draw(&mut suite, module, scene);
+        }
+    }
+    if only.is_none() {
+        // FORJEN does not answer: nothing made up, and what to do about it.
+        for module in [Module::Overview, Module::Executions, Module::Machines] {
+            let mut app = Opened::new(full[0], Default::default());
+            app.show(module);
+            suite.check_stage(&format!("silent-{module:?}").to_lowercase(), &mut app.stage);
+        }
+    }
+    suite.finish();
+}
+
+/// A screen as it opens, and what one click further shows where there is room to judge it.
+fn draw(suite: &mut Suite, module: Module, scene: Scene) {
+    let mut app = Opened::new(scene, demo::gateway());
+    app.show(module);
+    suite.check_stage(&format!("{module:?}").to_lowercase(), &mut app.stage);
+    if scene.width < 1000. {
+        return;
+    }
+    if module == Module::Executions {
+        app.hub(|hub, cx| hub.select_run(Machine::Local, demo::FAILED.into(), cx));
+        suite.check_stage("executions-detail", &mut app.stage);
+    }
+    if module == Module::Live {
+        for (control, view) in [("2", "live-list"), ("1", "live-timeline")] {
+            app.click((ElementId::from("live-mode"), control).into());
+            suite.check_stage(view, &mut app.stage);
+        }
+    }
+}
+
+struct Opened {
+    stage: Stage,
+    hub: Entity<Hub>,
+    _dir: tempfile::TempDir,
+}
+
+impl Opened {
+    fn new(scene: Scene, gateway: forjen_desktop_core::gateway::Recording) -> Self {
+        let dir = tempfile::tempdir().expect("a folder for the settings");
+        let dark = scene.settings.color_mode == ColorMode::Dark;
+        let settings = Settings {
+            theme: if dark { ThemeChoice::Dark } else { ThemeChoice::Light },
+            look: match scene.settings.language {
+                VisualLanguage::LiquidGlass => Look::LiquidGlass,
+                VisualLanguage::Professional => Look::Professional,
+                VisualLanguage::MaterialExpressive => Look::MaterialExpressive,
+                VisualLanguage::Minimal => Look::Minimal,
+            },
+            ..demo::settings()
+        };
+        settings.save(dir.path()).expect("the settings are saved");
+        let path = dir.path().to_path_buf();
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let out = kept.clone();
+        let stage = Stage::open(scene, move |window, cx| {
+            // The app binds its keys before its window opens; `Root` hosts its dialogs and notes.
+            forjen_desktop::actions::bind_keys(cx);
+            let hub = cx.new(|cx| Hub::open(path, Some(Arc::new(gateway)), cx));
+            *out.borrow_mut() = Some(hub.clone());
+            let shell = cx.new(|cx| Shell::with_hub(hub, Instant::now(), window, cx));
+            // Captures see no native glass: the settings' effects would leave holes.
+            Prism::update(cx, |s| s.performance_policy = prism_ui::prelude::PerformancePolicy::Performance);
+            cx.new(|cx| Root::new(shell, window, cx))
+        })
+        .expect("the window opens");
+        let hub = kept.borrow_mut().take().expect("built");
+        Opened { stage, hub, _dir: dir }
+    }
+
+    fn hub(&mut self, edit: impl FnOnce(&mut Hub, &mut gpui_kit::Context<Hub>)) {
+        let hub = self.hub.clone();
+        self.stage.update(|_, cx: &mut App| hub.update(cx, edit)).expect("the window is open");
+    }
+
+    fn show(&mut self, module: Module) {
+        self.stage.update(|window, cx| window.dispatch_action(Box::new(Navigate(module)), cx)).expect("the window is open");
+    }
+
+    fn click(&mut self, id: ElementId) {
+        use gpui_kit::test::TestWindowExt as _;
+        self.stage.update(|window, cx| window.click(id, cx)).expect("the window is open");
+    }
+}

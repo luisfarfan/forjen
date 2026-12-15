@@ -1,35 +1,38 @@
-# PRISM UI: what FORJEN Desktop needed and PRISM 0.3.0 lacks
+# PRISM UI: what FORJEN Desktop needs from it
 
-FORJEN Desktop draws everything with PRISM UI 0.3.1 (0.3.0 with the confirmation dialog fixed: its
-buttons are drawn and confirming runs once) and keeps no design system of its own. The gaps below were
-written against 0.3.0; 0.3.1 closes none of them. Where PRISM
-had no component or option for something the desktop needs, the desktop composes PRISM's tokens and
-components, or keeps a GPUI Kit widget that PRISM themes, and the gap is written here, to be added to
-PRISM and then adopted from a release. Nothing here is a fork or a restyled copy.
+FORJEN Desktop draws everything with PRISM UI 0.4.0 and keeps no design system of its own. Where PRISM has no
+component or option for something the desktop needs, the desktop composes PRISM's tokens and components, or keeps
+a GPUI Kit widget that PRISM themes, and the gap is written here, to be added to PRISM and then adopted from a
+release. Nothing here is a fork or a restyled copy. Numbers are kept: other documents refer to them.
 
-Each entry: what is missing, what the desktop does meanwhile, and the change proposed for PRISM.
+## Closed by PRISM 0.4.0
 
-| # | Missing in PRISM 0.3.0 | Meanwhile in FORJEN Desktop | Proposed for PRISM |
+| # | What was missing | In 0.4.0, and how the desktop uses it |
+|---|---|---|
+| 1 | Tooltips on `Button`/`IconButton` | `tooltip`, `shortcut`; `ui::tip` is gone |
+| 2 | `IconButton::loading` | `loading` |
+| 3 | A collapsed sidebar, room for the window controls | `Sidebar::collapsed` (not used: ⌘B still hides it), `Toolbar::reserve_window_controls`, used |
+| 5 | `Stat` with a caption and a tone | `Stat::caption`/`tone`. `ui::stat` stays: its figures are a row on the page, without a card |
+| 6 | Persistable slugs | `slug()`/`from_slug()` for every setting. The desktop keeps its own enums: its settings file already has their names |
+| 7 | A clickable alert | `Banner::on_click`. Overview lists its alerts as rows of one card instead |
+| 9 | A key cap that draws ⌘ | `Kbd`, through `Button::show_shortcut` |
+| 10 | The colour gate in the adoption guide | Corrected |
+| 11 | A `ProgressBar` that does not animate | `ProgressBar::animate(false)`; `ui::meter` is that bar |
+| 12 | Icons outside the bundle draw nothing | A debug build logs the icon that is missing |
+| 14 | `Picker` for what is global context | `Picker`: the organization, whose runs, the machine, the grouping of Performance |
+| 15 | A dense, read-only table | `Table`; `ui::table` is that table in a card |
+
+## Still open
+
+| # | Missing in PRISM | Meanwhile in FORJEN Desktop | Proposed for PRISM |
 |---|---|---|---|
-| 1 | **Tooltips on `Button` / `IconButton`.** GPUI Kit's button had `.tooltip(text)`; PRISM's has none, so an icon-only toolbar button cannot say its shortcut on hover. | `ui::tip` wraps the button in a stateful `div` with GPUI Kit's `Tooltip` (re-exported and themed by PRISM). | `Button::tooltip(text)` and `IconButton::tooltip(text)`, drawn with the language's tooltip material, keyboard shortcut optional (`.tooltip_with_key(text, "⌘R")`). |
-| 2 | **`IconButton::loading`**, and `Button::icon_only` is private. An icon-only "compare again" cannot show it is working. | The icon button is disabled while the comparison runs. | `IconButton::loading(bool)` (spinner in place of the icon), or make `Button::icon_only` public. |
-| 3 | **A collapsed sidebar.** `Sidebar` has no icon-rail mode; ⌘B can only hide it (GPUI Kit's sidebar kept a row of icons). | ⌘B hides the sidebar; the toolbar reserves the traffic lights' width (64 pt) itself; the machines' states stay in the status bar, and every screen is a key (⌘1…⌘9, ⌘,) or the palette away. | `Sidebar::collapsed(bool)`: icons only, labels in tooltips, animated width with the language's motion; and a `Toolbar::reserve_window_controls(bool)` so apps do not hard-code the inset. |
-| 4 | **`LogView` over an append-only source of plain lines.** `LogView` takes `Rc<Vec<LogLine>>` with time/level/source per line; a live log appended to every second would be copied whole per append, and stdout/stderr lines have no level. | The run log stays a `uniform_list` that reads the hub's buffer by index (no copy per frame), drawn with PRISM's mono font, code background and danger text. | `LogView::from_fn(id, count, row: Fn(usize) -> LogRow)` with a `LogRow::Plain { text, stream }` variant, and follow-tail scrolling. |
-| 5 | **`Stat` with a caption and a semantic value colour.** `Stat` has a label, value, delta (success/danger only) and spark; FORJEN's figures need a context line ("of 48 GB", "class code or test") and a value coloured by meaning (warning for "over the limit"). | `ui::stat` composes `Card` + `Text` roles (`Footnote`, `Title2` with a `Tone`, caption). | `Stat::caption(text)` and `Stat::tone(Tone)` (or `status(Status)`). |
-| 6 | **Persistable slugs for every setting.** `VisualLanguage` has `slug()/from_slug()`; `PerformancePolicy`, `Density` and `ColorMode` do not, so each app writes its own enum and mapping to persist them. | The desktop's settings keep their own kebab-case enums (`Look`, `Effects`, `Density`) and `appearance.rs` maps them. | `slug()/from_slug()` (and optional `serde` behind a feature) for `PerformancePolicy`, `Density`, `ColorMode`, `ContrastLevel`. |
-| 7 | **A clickable, status-tinted row** (an alert that opens what it is about). `Banner` is not interactive and has no id. | Overview's alerts compose a stateful `div` with the status's `subtle` fill and `base` border. | `Banner::on_click` (with focus ring and hover), or a `ListRow` with `status`. |
+| 4 | **`LogView` over plain lines.** 0.4.0 reads from a function (`LogView::from_fn`) and follows the tail; its rows still have a time, a level and a source. `LogView` takes `Rc<Vec<LogLine>>` with time/level/source per line; a live log appended to every second would be copied whole per append, and stdout/stderr lines have no level. | The run log stays a `uniform_list` that reads the hub's buffer by index (no copy per frame), drawn with PRISM's mono font, code background and danger text. | `LogView::from_fn(id, count, row: Fn(usize) -> LogRow)` with a `LogRow::Plain { text, stream }` variant, and follow-tail scrolling. |
 | 8 | **Guidance on brand seeds near status hues.** An orange seed made the table selection read as red ("failed") in a tool full of failure states. | The seed is indigo (`#5E5CE6`). | Derive `selection` away from status hues (or warn in debug when the brand's hue is within N° of `danger`/`warning`), and document it in the theming guide. |
-| 9 | **A key cap that renders symbols.** `Kbd` uses the mono font, which lacks `⌘`, so `⌘K` shows a substitute glyph. | The toolbar shows `⌘K` as a caption in the UI font. | `Kbd` in the UI font (or symbol fallback for `⌘⌥⇧⌃`). |
-| 10 | **The "no hard-coded colours" gate** in the adoption guide matches PRISM's own `.hsla()` conversion. | FORJEN's CI uses `(^\|[^.a-z_])(rgb\|rgba\|hsla)\(\|Rgba::hexa?\(` and excludes only the brand seed. | Fix the pattern in `docs/guides/adopting-in-kit-apps.md` §7. |
-| 11 | **A `ProgressBar` that does not animate.** `ProgressBar` animates every change of value (`animated_value`). A live figure (memory in use, refreshed every 3 s) moves a little on every snapshot, so the window redraws for each animation; measured on the Overview with native glass on screen, idle CPU went from 0.08 s to 0.33 s per 20 s. | `ui::meter` draws the bar from PRISM's tokens (`control_pressed` track, status colour, spacing), with no animation. | `ProgressBar::animate(bool)`, or animate only changes above a threshold, or not when the value comes from a periodic refresh. |
-| 12 | **Icons outside GPUI Kit's default bundle draw nothing.** `IconName::Users`, `Gauge`, `FlaskConical` compile (the enum lists every Lucide icon) but are not in `default-icons.txt`, so the Organization entry of the sidebar showed no icon. | The desktop uses only icons of the default bundle (`building-2`, `cpu`, `file-text`, …). | A debug assertion (or a test helper) that an `IconName` used is bundled, or bundle the icons PRISM's components and docs name. |
 | 13 | **Content macOS accessibility can read.** Measured on FORJEN Desktop 0.6.0 (macOS 27.2, gpui-pre): the window exposes its controls with names and values (each sidebar screen as a tab with its selected state, toolbar buttons, toggles), so automation and VoiceOver can move between screens and act; text, tables, cards and stat tiles are not exposed, so a screen's content cannot be read. | Every figure has a visible label; ⌘K finds any screen, project, run, pack or machine; each list row's controls carry their own names. | Expose GPUI Kit's text roles (static text, table, row, cell) through `NSAccessibility`, or document what is exposed in PRISM's accessibility guide. |
-| 14 | **`Chip` for a choice that is global context.** The organization chosen is a `Chip` group in the toolbar (Desktop 0.6.0; the sidebar header before); with many organizations a menu would fit better, and PRISM has no `Select` of its own (GPUI Kit's `DropdownMenu` is re-exported unthemed for buttons). | A row of `Chip`s, the chosen one selected. | A PRISM `Picker`/`Select` for the sidebar header and the toolbar. |
-| 15 | **A dense, read-only table.** `DataTable` is GPUI Kit's virtualised, stateful table (an entity, its own delegate, selection, scrolling): right for the run list, heavy for a ranked list of 25 groups, 30 bottlenecks or 60 skills inside a scrolling page. PRISM has no static table with a header row, numeric columns aligned right and hairline separators. | `ui::table` composes it from PRISM tokens only (`spacing`, `typography.footnote`, `separator`) inside a `Card`: header, fixed or flexible columns, right-aligned numbers. Used by Skills, Performance and Bottlenecks. | A PRISM `Table` (header, column widths, numeric alignment, optional sort and "n of N") for static content, drawn with the language's list metrics. |
 
-Adopted as they are, with nothing to add: `AppShell`, `Sidebar`/`SidebarSection`/`SidebarItem` (with
-badges for screens a FORJEN version cannot feed), `Toolbar`/`ToolbarGroup` (glass capsule), `StatusBar`,
-`Card`, `Badge`, `Banner`, `EmptyState`, `ProgressBar`, `Spinner`, `SegmentedControl`, `Tabs` (the screens of an area, in the toolbar), `Chip` (the organization), `Field`,
+Adopted as they are, with nothing to add: `AppShell`, `Sidebar`/`SidebarSection`/`SidebarItem` (no
+badges: a screen a FORJEN version cannot feed says so itself), `Toolbar`/`ToolbarGroup` (glass capsule), `StatusBar`,
+`Card`, `Badge`, `Banner`, `EmptyState`, `ProgressBar`, `Spinner`, `SegmentedControl`, `Picker` (the organization), `Table`, `Field`,
 `Checkbox`, `Button`, `IconButton`, `Text` roles and tones, `Icon`, and through `prism_ui::components::kit`
 GPUI Kit's `Command` (the palette), `DataTable` (the run table), `Input`, `Dialog` and `Tooltip`, all
 themed by PRISM.
