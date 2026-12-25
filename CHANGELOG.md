@@ -8,7 +8,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
-- **FORJEN Desktop redrawn on PRISM UI 0.4.0** (released apart), no change to FORJEN or to what the desktop
+- **FORJEN Desktop redrawn on PRISM UI 0.5.0** (released apart), no change to FORJEN or to what the desktop
   sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
   Figures are a row on the page, pairs of label and value read together, and only what asks for something has
   colour. The organization, whose runs, the machine and the grouping of Performance are menus; the filters of Runs

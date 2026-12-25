@@ -1,6 +1,6 @@
 # PRISM UI: what FORJEN Desktop needs from it
 
-FORJEN Desktop draws everything with PRISM UI 0.4.0 and keeps no design system of its own. Where PRISM has no
+FORJEN Desktop draws everything with PRISM UI 0.5.0 and keeps no design system of its own. Where PRISM has no
 component or option for something the desktop needs, the desktop composes PRISM's tokens and components, or keeps
 a GPUI Kit widget that PRISM themes, and the gap is written here, to be added to PRISM and then adopted from a
 release. Nothing here is a fork or a restyled copy. Numbers are kept: other documents refer to them.

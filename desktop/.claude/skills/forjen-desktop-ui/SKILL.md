@@ -5,13 +5,13 @@ description: Change how FORJEN Desktop looks or add a screen, card, control or d
 
 # Visual work in FORJEN Desktop
 
-FORJEN Desktop (`desktop/`) is drawn only with PRISM UI `=0.4.0` on GPUI Kit `=0.13.0`.
+FORJEN Desktop (`desktop/`) is drawn only with PRISM UI `=0.5.0` on GPUI Kit `=0.13.0`.
 
 1. **Read first**: `desktop/AGENTS.md`, `desktop/crates/forjen-desktop/src/ui.rs` (the screens' vocabulary), `desktop/crates/forjen-desktop/src/appearance.rs`
    (settings → `PrismSettings`), and PRISM's
-   [skill](https://github.com/luisfarfan/prism-ui/blob/v0.4.0/skills/prism-ui/SKILL.md),
-   [design skill](https://github.com/luisfarfan/prism-ui/blob/v0.4.0/skills/prism-design/SKILL.md) and
-   [guide for Kit apps](https://github.com/luisfarfan/prism-ui/blob/v0.4.0/docs/guides/adopting-in-kit-apps.md).
+   [skill](https://github.com/luisfarfan/prism-ui/blob/v0.5.0/skills/prism-ui/SKILL.md),
+   [design skill](https://github.com/luisfarfan/prism-ui/blob/v0.5.0/skills/prism-design/SKILL.md) and
+   [guide for Kit apps](https://github.com/luisfarfan/prism-ui/blob/v0.5.0/docs/guides/adopting-in-kit-apps.md).
 2. **Compose, don't draw**: a screen root is `ui::screen(cx)`, blocks are `ui::card(id, cx)` (a PRISM
    `Card`), figures `ui::figures` of `ui::stat`, pairs `ui::kv`, tables
    `ui::table`, one of a few values `ui::choose`, states `ui::source`/`ui::problem`/`ui::empty`, labels `ui::pill`/
