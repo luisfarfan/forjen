@@ -1,0 +1,14 @@
+# The credentials this project uses, by reference. There are no values here: commit it.
+# Run a program with them: aegis run -- <command>
+# They were found by name, so each starts as optional: a run goes on without it.
+# Delete what is not a credential, and `required: false` where the project needs it.
+version: 1
+project: forjen
+environment: development
+configuration:
+  FORJEN_RESOURCE_TOKEN:
+    ref: aegis://forjen/development/forjen-resource-token
+    required: false
+  GITHUB_TOKEN:
+    ref: aegis://forjen/development/github-token
+    required: false
