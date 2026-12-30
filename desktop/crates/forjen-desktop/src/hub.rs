@@ -432,7 +432,6 @@ impl Hub {
             Module::Executions => return self.ensure_history(&self.selected_machine.clone(), false, cx),
             Module::Overview => {
                 self.ensure_history(&Machine::Local, false, cx);
-                crate::state::lab::ensure_report(self, cx);
                 return crate::state::org::overview(self, false, cx);
             }
             Module::Projects | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),

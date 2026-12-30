@@ -6,6 +6,7 @@ use forjen_contract::run::FailureClass;
 use crate::history::History;
 use crate::model::run::{Named, Outcome};
 use crate::model::snapshot::Snapshot;
+use crate::request::Machine;
 use crate::source::Source;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,17 +41,6 @@ pub struct Alert {
     pub target: Target,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct MachineHealth {
-    pub name: String,
-    pub level: Level,
-    pub running: Option<usize>,
-    pub waiting: Option<usize>,
-    pub memory_used: Option<f64>,
-    pub slots: Option<(u32, u32)>,
-    pub paused: Option<bool>,
-}
-
 /// The last day of the history, counted.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Day {
@@ -70,9 +60,7 @@ pub struct Day {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
-    pub level: Level,
     pub alerts: Vec<Alert>,
-    pub machines: Vec<MachineHealth>,
     pub day: Option<Day>,
 }
 
@@ -123,38 +111,26 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
     alerts
 }
 
-fn machine_health(name: &str, source: &Source<Snapshot>, now: f64, alerts: &mut Vec<Alert>) -> MachineHealth {
+fn machine_alerts(name: &str, source: &Source<Snapshot>, now: f64) -> Vec<Alert> {
+    let mut alerts = Vec::new();
     let Some(s) = source.value() else {
-        let detail = source.problem().map(|p| p.message()).unwrap_or_else(|| "Not read yet.".into());
-        if source.problem().is_some() {
-            alerts.push(alert(Level::Attention, name, format!("No answer from {name}"), detail, Target::Machine(name.to_owned())));
+        if let Some(problem) = source.problem() {
+            // This machine's own refusal says what to fix; another's is a line of ssh, which Machines shows.
+            let (title, detail) = if name == Machine::Local.name() {
+                ("FORJEN does not answer on this machine".to_owned(), problem.message())
+            } else {
+                (format!("{name} does not answer"), "Its runs and its load are unknown until it does. Machines shows what it said.".to_owned())
+            };
+            alerts.push(alert(Level::Attention, name, title, detail, Target::Machine(name.to_owned())));
         }
-        return MachineHealth {
-            name: name.to_owned(),
-            level: Level::Unknown,
-            running: None,
-            waiting: None,
-            memory_used: None,
-            slots: None,
-            paused: None,
-        };
+        return alerts;
     };
-    let mine = snapshot_alerts(name, s, now);
-    let mut level = mine.iter().map(|a| a.level).max().unwrap_or(Level::Ok);
     if let Some(problem) = source.problem() {
-        level = level.max(Level::Unknown);
-        alerts.push(alert(Level::Attention, name, format!("{name}: showing an older reading"), problem.message(), Target::Machine(name.to_owned())));
+        let title = format!("{name}: showing an older reading");
+        alerts.push(alert(Level::Attention, name, title, problem.message(), Target::Machine(name.to_owned())));
     }
-    alerts.extend(mine);
-    MachineHealth {
-        name: name.to_owned(),
-        level,
-        running: Some(s.running().count()),
-        waiting: Some(s.waiting().count()),
-        memory_used: s.host.memory_used_share(),
-        slots: Some((s.capacity.slots_used, s.capacity.slots_total)),
-        paused: Some(s.is_paused(now)),
-    }
+    alerts.extend(snapshot_alerts(name, s, now));
+    alerts
 }
 
 /// Counts the last day of a history.
@@ -182,16 +158,15 @@ pub fn day(history: &History, now: f64) -> Day {
 
 /// Judges everything. `local_history` is `None` while the history is not loaded: no count is shown then.
 pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&History>, now: f64) -> Overview {
-    let mut alerts = Vec::new();
-    let healths: Vec<MachineHealth> = machines.iter().map(|(name, source)| machine_health(name, source, now, &mut alerts)).collect();
+    let mut alerts: Vec<Alert> = machines.iter().flat_map(|(name, source)| machine_alerts(name, source, now)).collect();
     let day = local_history.map(|h| day(h, now));
     if let Some(d) = &day {
         if d.oom > 0 {
             alerts.push(alert(
                 Level::Critical,
                 "local",
-                format!("{} killed for memory in the last 24 h", crate::fmt::counted(d.oom, "run")),
-                "The kernel reported killing them (class oom-confirmed).",
+                format!("{} ran out of memory in the last 24 hours", crate::fmt::counted(d.oom, "run")),
+                "The system ended them: they say nothing about the code.",
                 Target::Executions,
             ));
         }
@@ -200,15 +175,14 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
             alerts.push(alert(
                 Level::Attention,
                 "local",
-                format!("{} in the last 24 h", crate::fmt::counted(other, "machine failure")),
-                "Infrastructure, admission or an unexplained kill: worth retrying.",
+                format!("{} failed because of the machine in the last 24 hours", crate::fmt::counted(other, "run")),
+                "The code was not the cause: they are worth running again.",
                 Target::Executions,
             ));
         }
     }
     alerts.sort_by_key(|a| std::cmp::Reverse(a.level));
-    let level = healths.iter().map(|h| h.level).chain(alerts.iter().map(|a| a.level)).max().unwrap_or(Level::Unknown);
-    Overview { level, alerts, machines: healths, day }
+    Overview { alerts, day }
 }
 
 #[cfg(test)]
@@ -239,13 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_did_not_answer_is_unknown_not_fine() {
+    fn a_machine_that_did_not_answer_is_said() {
         let mut down = Source::default();
         down.settle(Err(Problem::Unreachable("ssh: timeout".into())), SystemTime::now());
         let o = assess(&[("legion".into(), &down)], None, 100.0);
-        assert_eq!(o.machines[0].level, Level::Unknown);
-        assert_eq!(o.machines[0].running, None);
         assert_eq!(o.alerts.len(), 1);
+        assert_eq!(o.alerts[0].title, "legion does not answer");
         assert_eq!(o.day, None);
     }
 
@@ -253,7 +226,6 @@ mod tests {
     fn pressure_and_orphans_are_critical() {
         let s = snapshot(r#"{"host":{"pressure":1.0,"total_mb":100,"available_mb":50},"active":[{"id":"abcd","state":"orphaned","label":"x"}]}"#);
         let o = assess(&[("local".into(), &s)], None, 100.0);
-        assert_eq!(o.level, Level::Critical);
         assert_eq!(o.alerts.iter().filter(|a| a.level == Level::Critical).count(), 2);
     }
 
@@ -263,7 +235,7 @@ mod tests {
         let mut history = History::default();
         history.replace(vec![serde_json::from_str(r#"{"id":"abcd","state":"passed","requested":99}"#).unwrap()]);
         let o = assess(&[("local".into(), &s)], Some(&history), 100.0);
-        assert_eq!(o.level, Level::Ok);
+        assert_eq!(o.alerts, vec![]);
         assert_eq!(o.day.unwrap().passed, 1);
     }
 }

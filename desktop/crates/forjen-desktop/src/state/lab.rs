@@ -363,11 +363,3 @@ pub fn ensure_harness_fleet(hub: &mut Hub, cx: &mut Context<Hub>) {
 pub fn policy_repo(hub: &Hub) -> Option<std::path::PathBuf> {
     hub.settings.governance_repo.clone().or_else(|| hub.selected_project.clone()).or_else(|| hub.org.harness_root().map(std::path::Path::to_path_buf))
 }
-
-/// What the agents' work says, for the Overview: one short read (`lab analyze`), as the organization
-/// chosen, unless it is read or on its way.
-pub fn ensure_report(hub: &mut Hub, cx: &mut Context<Hub>) {
-    if !hub.lab.has(LabDoc::Report) && !hub.lab.report.is_loading() {
-        hub.refresh_lab(LabDoc::Report, cx);
-    }
-}

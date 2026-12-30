@@ -1,24 +1,27 @@
-//! Overview: how the engineering is, what needs a person and why, where verification time goes, what is
-//! proven or blocked, and what the improvements tried led to. Every block names the document it comes
-//! from and opens the screen with its detail. Nothing is scored; a document not read says so, never 0.
+//! Overview: what needs a person, first and in one list; then how the last day's checks went, whether the
+//! current code is proven and where the checks' time goes. Each answer opens the screen with its detail.
+//! Nothing is scored; what was not read says so, never 0.
 
 use std::time::SystemTime;
 
 use forjen_desktop_core::brief;
+use forjen_desktop_core::certify::{CertificationSet, Certified};
 use forjen_desktop_core::fmt;
-use forjen_desktop_core::org;
-use forjen_desktop_core::overview::{self, Alert, Level, Target};
+use forjen_desktop_core::model::org::BottleneckReport;
+use forjen_desktop_core::overview::{self, Alert, Day, Level, Target};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::source::Source;
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Icon, IconName, Text};
+use prism_ui::prelude::{ActivePrism as _, Button, Icon, IconName, ProgressBar, Text, TextRole, ToHsla as _};
 
-use crate::actions::{Module, Navigate, OpenRun};
+use crate::actions::{Module, Navigate, OpenAllRuns, OpenRun};
 use crate::hub::Hub;
 use crate::ui::{self, Tone};
+
+/// How many rows a card of the Overview lists; its screen lists the rest.
+const ROWS: usize = 3;
 
 fn now() -> f64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -27,407 +30,306 @@ fn now() -> f64 {
 pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
     let machines: Vec<(String, &_)> = hub.machines().into_iter().filter_map(|m| hub.snapshots.get(&m).map(|s| (m.name().to_owned(), s))).collect();
     let local = hub.histories.get(&Machine::Local).filter(|h| h.load.value().is_some()).map(|h| &h.history);
-    let o = overview::assess(&machines, local, now());
-    let org = hub.org.name();
-    let mut alerts = o.alerts.clone();
-    if let Some(name) = &org {
-        if let Some(status) = hub.org.docs.status.value() {
-            alerts.extend(brief::harness_alerts(name, status));
-        }
-        if let Some(set) = hub.certification.set.value().filter(|s| s.org.as_ref() == Some(name)) {
-            alerts.extend(brief::certification_alert(name, set));
-        }
-    }
+    let seen = overview::assess(&machines, local, now());
+    let mut alerts = seen.alerts;
+    alerts.extend(organization_alerts(hub));
+    // The most serious first; within one level, the machines' and then the organization's, as they came.
     alerts.sort_by_key(|a| std::cmp::Reverse(a.level));
-    let level = alerts.iter().map(|a| a.level).chain(std::iter::once(o.level)).max().unwrap_or(Level::Unknown);
-    let subtitle = match &org {
-        Some(name) => format!("{name}, as FORJEN sees it from this machine."),
-        None => "This machine, as FORJEN sees it. Choose an organization above to see its repositories, certification and improvements.".to_owned(),
-    };
-    let facts = brief::Facts {
-        org: org.as_deref(),
-        status: hub.org.docs.status.value(),
-        certification: hub.certification.set.value().filter(|s| s.org == org),
-        day: o.day.as_ref(),
-        bottlenecks: hub.org.docs.bottlenecks.value(),
-        experiments: hub.org.docs.experiments.value(),
-    };
-    // What the alerts above already say is not said again here.
-    let summary: Vec<_> =
-        brief::summary(&facts).into_iter().filter(|(l, _)| alerts.is_empty() || !matches!(l, Level::Attention | Level::Critical)).collect();
     ui::screen(cx)
-        .child(ui::opening(subtitle, [ui::status(ui::level_text(level), ui::level_tone(level), cx).into_any_element()], cx))
-        .child(v_flex().gap_3().child(ui::section("What needs attention, and why", cx)).child(attention(&alerts, cx)))
-        .child(v_flex().gap_3().child(ui::section("In short", cx)).child(in_short(&summary, summary_pending(hub), cx)))
-        // The machine's runs, whatever organization is chosen; a floor, said once, when the history read
-        // ends inside the day.
+        .child(headline(hub, alerts.len(), cx))
+        .when(!alerts.is_empty(), |this| this.child(needs_you(&alerts, cx)))
+        .child(last_day(seen.day.as_ref(), cx))
+        .child(
+            h_flex()
+                .pt(px(cx.prism().tokens().spacing.sm))
+                .gap_4()
+                .items_stretch()
+                .flex_wrap()
+                .child(block("proven", "Is the current code proven?".into(), Module::Certification, proven(hub, cx), cx))
+                .child(block("time", time_title(hub.org.docs.bottlenecks.value()), Module::Bottlenecks, time_goes(hub, cx), cx)),
+        )
+}
+
+/// What the chosen organization's documents ask of a person, a harness that could not be read included.
+fn organization_alerts(hub: &Hub) -> Vec<Alert> {
+    let Some(org) = hub.org.name() else { return Vec::new() };
+    let status = &hub.org.docs.status;
+    let mut alerts = status.value().map(|s| brief::harness_alerts(&org, s)).unwrap_or_default();
+    if let Some(problem) = status.problem() {
+        let title = format!("The harness of {org} could not be read");
+        alerts.push(Alert { level: Level::Attention, machine: org.clone(), title, detail: problem.message(), target: Target::Harness });
+    }
+    if let Some(set) = certification(hub) {
+        alerts.extend(brief::certification_alerts(&org, set, status.value()));
+    }
+    alerts
+}
+
+/// The certification read, if it is of the organization in view.
+fn certification(hub: &Hub) -> Option<&CertificationSet> {
+    hub.certification.set.value().filter(|s| s.org == hub.org.name())
+}
+
+/// The answer, in the largest type of the screen. "Nothing" is said only of what was read.
+fn headline(hub: &Hub, needs: usize, cx: &App) -> impl IntoElement {
+    let history = hub.histories.get(&Machine::Local);
+    let reading = history.is_none_or(|h| h.load.is_loading())
+        || hub.snapshots.values().any(Source::is_loading)
+        || hub.org.docs.status.is_loading()
+        || hub.certification.set.is_loading()
+        || hub.certification.want;
+    let unread = hub.certification.set.problem().is_some() || history.is_some_and(|h| h.load.problem().is_some());
+    let title = match needs {
+        0 if reading => "Reading what needs you…".to_owned(),
+        0 if unread => "Nothing needs you in what could be read".to_owned(),
+        0 => "Nothing needs you".to_owned(),
+        1 => "1 thing needs you".to_owned(),
+        n => format!("{n} things need you"),
+    };
+    let scope = match hub.org.name() {
+        Some(org) => format!("From {org}’s repositories and the machines FORJEN reads."),
+        None => "From the machines FORJEN reads. Choose an organization in the sidebar to see its repositories too.".to_owned(),
+    };
+    let scope = if needs > 1 { format!("{scope} The most important is first.") } else { scope };
+    v_flex().gap(px(cx.prism().tokens().spacing.xs)).child(Text::new(title).role(TextRole::Title1)).child(ui::lead(scope, cx))
+}
+
+/// One list, not a banner each: five alarms at once are none.
+fn needs_you(list: &[Alert], cx: &App) -> impl IntoElement {
+    let spacing = cx.prism().tokens().spacing;
+    // One child: the card puts its own space between its children, and the rows are parted by a line.
+    let rows = v_flex().children(list.iter().enumerate().map(|(i, a)| {
+        let icon = if a.level == Level::Critical { IconName::CircleX } else { IconName::TriangleAlert };
+        h_flex()
+            .gap(px(spacing.md))
+            .px(px(spacing.lg))
+            .py(px(spacing.md))
+            .items_center()
+            .when(i > 0, |this| this.border_t_1().border_color(ui::separator_color(cx)))
+            .child(Icon::new(icon).size(18.).color(ui::level_tone(a.level).status().colors(cx).base))
+            .child(v_flex().flex_1().min_w_0().gap_0p5().child(ui::strong(a.title.clone(), cx)).child(ui::muted(detail(a), cx)))
+            .child(go(i, a))
+    }));
+    ui::card("overview-attention", cx).padding(0.).child(rows)
+}
+
+/// What happened, with the machine it happened on when the title does not name it.
+fn detail(a: &Alert) -> String {
+    let of_a_machine = matches!(a.target, Target::Machine(_) | Target::Run { .. } | Target::Executions);
+    match a.machine.as_str() {
+        _ if !of_a_machine || a.title.contains(&a.machine) || a.title.contains("this machine") => a.detail.clone(),
+        "local" => format!("On this machine. {}", a.detail),
+        other => format!("On {other}. {}", a.detail),
+    }
+}
+
+/// Where to act on it. Only the first is the primary button: it is the one to start with.
+fn go(i: usize, a: &Alert) -> Button {
+    let label = match &a.target {
+        Target::Run { .. } => "Open the run",
+        Target::Machine(_) => "Open Machines",
+        Target::Executions => "Open Runs",
+        Target::Harness => "Open Harness",
+        Target::Certification => "Open Certification",
+    };
+    let target = a.target.clone();
+    let button = Button::new(("alert", i), label).small().accessibility_label(format!("{label}: {}", a.title)).on_click(move |_, window, cx| {
+        let action: Box<dyn Action> = match &target {
+            Target::Run { machine, id } => Box::new(OpenRun { machine: machine.clone(), id: id.clone() }),
+            Target::Machine(_) => Box::new(Navigate(Module::Machines)),
+            // The alert counts the machine's runs: Runs opens on the same scope.
+            Target::Executions => Box::new(OpenAllRuns),
+            Target::Harness => Box::new(Navigate(Module::Organization)),
+            Target::Certification => Box::new(Navigate(Module::Certification)),
+        };
+        window.dispatch_action(action, cx);
+    });
+    if i == 0 { button.primary() } else { button }
+}
+
+/// The machine's runs, whatever organization is chosen; a floor when the history read ends inside the day.
+fn last_day(day: Option<&Day>, cx: &App) -> impl IntoElement {
+    let spacing = cx.prism().tokens().spacing;
+    let counted =
+        day.map(|d| format!("{}{} on this machine, every organization", if d.complete { "" } else { "At least " }, fmt::counted(d.total, "run")));
+    v_flex()
+        .gap(px(spacing.sm))
+        .child(
+            h_flex()
+                .justify_between()
+                .items_end()
+                .gap(px(spacing.md))
+                .child(ui::section("Checks in the last 24 hours", cx))
+                .children(counted.map(|c| ui::caption(c, cx))),
+        )
+        .child(match day {
+            None => ui::muted("The runs of this machine have not been read: no count is shown until they are.", cx).into_any_element(),
+            Some(d) if d.total == 0 => ui::muted("No check ran.", cx).into_any_element(),
+            Some(d) => day_bar(d, cx).into_any_element(),
+        })
+}
+
+fn day_bar(d: &Day, cx: &App) -> impl IntoElement {
+    let (c, spacing) = (cx.prism().colors(), cx.prism().tokens().spacing);
+    let finished = d.passed + d.failed + d.stopped;
+    let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
+    let count = |n: usize, what: &str, tone: Tone| (n > 0).then(|| Text::new(format!("{n} {what}")).role(TextRole::Callout).tone(tone.ink()));
+    h_flex()
+        .gap(px(spacing.xl))
+        .items_center()
+        .child(
+            div().flex_shrink_0().child(
+                Text::new(if finished > 0 { format!("{} passed", fmt::share(rate)) } else { "None finished".to_owned() }).role(TextRole::Title2),
+            ),
+        )
         .child(
             v_flex()
-                .gap_3()
-                .child(v_flex().child(ui::section("Last 24 hours on this machine", cx)).child(ui::caption(
-                    match o.day.as_ref() {
-                        Some(d) if !d.complete => "Every organization. At least: the history read ends inside the day.",
-                        _ => "Every organization.",
-                    },
+                .flex_1()
+                .min_w_0()
+                .gap(px(spacing.xs))
+                .child(ui::segments(
+                    &[(d.passed, c.text_tertiary.hsla()), (d.failed, ui::tone_color(Tone::Bad, cx)), (d.stopped, ui::tone_color(Tone::Warn, cx))],
                     cx,
-                )))
-                .child(day_stats(o.day.as_ref(), cx)),
+                ))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_x(px(spacing.lg))
+                        .children(count(d.passed, "passed", Tone::Muted))
+                        .children(count(d.failed, "failed", Tone::Bad))
+                        .children(count(d.stopped, "stopped before the end", Tone::Warn))
+                        .children(count(d.reused, "already proven, not run again", Tone::Muted))
+                        .children(count(d.not_run, "never started", Tone::Muted))
+                        .children(count(d.unknown, "with no known result", Tone::Muted)),
+                ),
         )
         .child(
-            h_flex()
-                .gap_4()
-                .items_stretch()
-                .flex_wrap()
-                .child(block("Proven or blocked", "forjen certified, per repository", Module::Certification, certified(hub, cx), cx))
-                .child(block("Where verification time goes", "forjen lab bottlenecks", Module::Bottlenecks, time_goes(hub, cx), cx)),
+            Button::new("overview-open-runs", "Open Runs")
+                .small()
+                .outline()
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenAllRuns), cx)),
         )
-        .child(
-            h_flex()
-                .gap_4()
-                .items_stretch()
-                .flex_wrap()
-                .child(block("What improvements produced", "forjen lab experiments", Module::Experiments, improvements(hub, cx), cx))
-                .child(block("Machines", "forjen engine snapshot", Module::Machines, machines_block(&o.machines, cx), cx)),
-        )
-        .child(opportunities(hub, cx))
-        .child(how_to_read(cx))
 }
 
-/// Whether a document the summary is built from is still on its way.
-fn summary_pending(hub: &Hub) -> bool {
-    let d = &hub.org.docs;
-    let history = hub.histories.get(&forjen_desktop_core::request::Machine::Local).is_none_or(|h| h.load.is_loading());
-    history || d.status.is_loading() || d.bottlenecks.is_loading() || d.experiments.is_loading() || hub.certification.set.is_loading()
-}
-
-/// The Overview in plain sentences, before any figure: what FORJEN's documents say, one line each.
-fn in_short(lines: &[(Level, String)], reading: bool, cx: &App) -> AnyElement {
-    if lines.is_empty() {
-        let said = if reading {
-            "Reading what FORJEN knows…"
-        } else {
-            "Nothing to sum up: no run in the last 24 hours on this machine, and no organization's documents read."
-        };
-        return ui::muted(said, cx).into_any_element();
-    }
-    ui::card("overview-in-short", cx)
-        .gap_2()
-        .children(lines.iter().map(|(level, text)| {
-            let icon = match level {
-                Level::Ok => IconName::CircleCheck,
-                Level::Attention | Level::Critical => IconName::TriangleAlert,
-                Level::Unknown => IconName::Info,
-            };
-            let color = ui::level_tone(*level).status().colors(cx).base;
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(Icon::new(icon).size(14.).color(color))
-                .child(div().flex_1().min_w_0().whitespace_normal().child(Text::body(text.clone())))
-        }))
-        .into_any_element()
-}
-
-/// The words every screen uses, once, in plain language.
-fn how_to_read(cx: &App) -> impl IntoElement {
-    const WORDS: [(&str, &str); 7] = [
-        ("Pass", "FORJEN ran the repository's full verification on exactly this code and it passed. Recorded, with the commit."),
-        ("FAIL", "It ran and something got worse or a check failed. The finding names what to fix."),
-        ("Blocked", "FORJEN could not judge it (a tool missing, a folder it cannot read). The reason is shown; it is not a pass."),
-        ("Not on record", "No full verification of this exact code was recorded on this machine yet. Not a failure: `forjen verify` records one."),
-        ("—  (unknown)", "FORJEN has no data for it. Never shown as 0."),
-        ("≥  (at least)", "Only the newest runs are loaded, so the count can be higher. Runs › Load older reads further back."),
-        ("Observed", "A run FORJEN saw but did not supervise (for example, one CI started): counted apart, its time is not measured."),
-    ];
-    ui::card("overview-words", cx).gap_2().child(ui::strong("How to read these screens", cx)).children(WORDS.iter().map(|(word, meaning)| {
-        h_flex().gap_3().items_start().child(div().w(px(130.)).flex_shrink_0().child(ui::strong(*word, cx))).child(ui::muted(*meaning, cx))
-    }))
-}
-
-/// A block of the overview: its question, where it comes from, what it says, and the way to its detail.
-fn block(title: &'static str, from: &'static str, detail: Module, body: AnyElement, cx: &App) -> impl IntoElement {
-    ui::card(SharedString::from(format!("overview-{title}")), cx)
+/// A question, its answer and the way to its detail.
+fn block(id: &'static str, title: String, detail: Module, body: AnyElement, cx: &App) -> impl IntoElement {
+    ui::card(SharedString::from(format!("overview-{id}")), cx)
         .flex_1()
-        .min_w(px(360.))
+        .min_w(px(340.))
         .gap_3()
         .child(
-            h_flex().justify_between().items_center().child(ui::card_title(title, cx)).child(
-                Button::new(SharedString::from(format!("overview-open-{title}")), format!("Open {}", detail.title()))
+            h_flex().justify_between().items_center().gap_2().child(ui::card_title(title, cx)).child(
+                Button::new(SharedString::from(format!("overview-open-{id}")), detail.title())
                     .small()
                     .ghost()
                     .trailing_icon(IconName::ChevronRight)
+                    .accessibility_label(format!("Open {}", detail.title()))
                     .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(detail)), cx)),
             ),
         )
         .child(body)
-        .child(div().flex_1())
-        .child(ui::caption(format!("From `{from}`"), cx))
 }
 
 /// A block being read: a still line, not a spinner. Several blocks read at once for seconds (a harness's
 /// status), and an animation redraws the window on every frame for as long as it runs.
-fn reading(cx: &App) -> Div {
-    ui::h_row(cx).child(ui::muted("Reading…", cx))
+fn reading(cx: &App) -> AnyElement {
+    ui::muted("Reading…", cx).into_any_element()
 }
 
 /// A block whose document is not read: why, and nothing else (never a zero).
 fn not_read<T>(source: &Source<T>, unread: &str, cx: &App) -> Option<AnyElement> {
     match source {
         Source::Ready(_) | Source::Stale { .. } => None,
-        Source::Loading => Some(reading(cx).into_any_element()),
+        Source::Loading => Some(reading(cx)),
         Source::Failed(p) => Some(ui::problem(p, cx).into_any_element()),
         Source::Idle => Some(ui::muted(unread.to_owned(), cx).into_any_element()),
     }
 }
 
-fn certified(hub: &Hub, cx: &App) -> AnyElement {
+fn proven(hub: &Hub, cx: &App) -> AnyElement {
     if hub.certification.want {
-        return reading(cx).child(ui::muted("listing the harness's repositories first", cx)).into_any_element();
+        return reading(cx);
     }
-    if let Some(e) = not_read(&hub.certification.set, "Not read yet: open Certification.", cx) {
+    if let Some(e) = not_read(&hub.certification.set, "Not read yet: Certification reads it.", cx) {
         return e;
     }
-    let Some(set) = hub.certification.set.value().filter(|s| s.org == hub.org.name()) else { return reading(cx).into_any_element() };
-    let t = set.tally();
-    let scope = if set.org.is_some() { "repositories of the harness" } else { "projects of this machine" };
+    let Some(set) = certification(hub) else { return reading(cx) };
+    if set.repos.is_empty() {
+        return ui::muted("No repository to check here.", cx).into_any_element();
+    }
+    let (t, c) = (set.tally(), cx.prism().colors());
+    let (mut done, mut open) = (Vec::new(), Vec::new());
+    for r in set.ordered() {
+        match r.state {
+            Certified::Proven(_) => done.push(r.name.clone()),
+            Certified::NotOnRecord => open.push((r, "Not checked yet", Tone::Muted)),
+            Certified::NotJudged(_) => open.push((r, "Can’t be checked", Tone::Warn)),
+        }
+    }
+    let rest: Vec<String> = open.iter().skip(ROWS).map(|(r, ..)| r.name.clone()).collect();
+    let more = (!rest.is_empty()).then(|| format!("Not proven either: {}.", brief::names(&rest)));
+    let good = (!done.is_empty()).then(|| format!("Proven: {}.", brief::names(&done)));
     v_flex()
         .gap_2()
         .child(
             h_flex()
                 .gap_2()
-                .flex_wrap()
-                .child(ui::pill(format!("{} passed", t.proven), if t.proven > 0 { Tone::Good } else { Tone::Muted }, cx))
-                .child(ui::pill(format!("{} not on record", t.not_on_record), Tone::Muted, cx))
-                .child(ui::pill(format!("{} blocked", t.not_judged), if t.not_judged > 0 { Tone::Warn } else { Tone::Muted }, cx)),
+                .items_baseline()
+                .child(Text::new(format!("{} of {}", t.proven, set.repos.len())).role(TextRole::Title2))
+                .child(ui::muted("repositories", cx)),
         )
-        .child(ui::caption(
-            format!("Of {} {scope}, at HEAD's exact tree. Not on record is the absence of a full pass, not a failure.", set.repos.len()),
+        .child(ui::segments(
+            &[(t.proven, c.text_secondary.hsla()), (t.not_on_record, c.border_strong.hsla()), (t.not_judged, ui::tone_color(Tone::Warn, cx))],
             cx,
         ))
+        .children(open.iter().take(ROWS).map(|(r, word, tone)| {
+            h_flex()
+                .justify_between()
+                .gap_2()
+                .child(ui::body(r.name.clone(), cx).min_w_0().truncate())
+                .child(div().flex_shrink_0().child(ui::pill(*word, *tone, cx)))
+        }))
+        .children(more.into_iter().chain(good).map(|text| ui::caption(text, cx)))
         .into_any_element()
+}
+
+fn time_title(report: Option<&BottleneckReport>) -> String {
+    match report.map(|r| ((r.to - r.from) / 86_400.0).round()) {
+        Some(days) if days >= 1.0 => format!("Where time goes, last {days} days"),
+        _ => "Where time goes".to_owned(),
+    }
 }
 
 fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
     if hub.org.selected.is_none() {
-        return ui::muted("Bottlenecks are read for an organization: choose one above.", cx).into_any_element();
+        return ui::muted("Read for an organization: choose one in the sidebar.", cx).into_any_element();
     }
-    let docs = &hub.org.docs;
-    if let Some(e) = not_read(&docs.bottlenecks, "Not read yet: open Bottlenecks.", cx) {
+    if let Some(e) = not_read(&hub.org.docs.bottlenecks, "Not read yet: Bottlenecks reads it.", cx) {
         return e;
     }
-    let Some(r) = docs.bottlenecks.value() else { return reading(cx).into_any_element() };
+    let Some(r) = hub.org.docs.bottlenecks.value() else { return reading(cx) };
     if r.bottlenecks.is_empty() {
-        return ui::muted(format!("No bottleneck in {} runs read.", r.runs), cx).into_any_element();
+        return ui::muted(format!("No check stands out in {} read.", fmt::counted(r.runs as usize, "run")), cx).into_any_element();
     }
-    let kinds = brief::hours_by_kind(r);
-    v_flex()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .children(kinds.iter().map(|(kind, hours, n)| ui::pill(format!("{kind}: {} in {n}", fmt::seconds(hours * 3600.0)), Tone::Muted, cx))),
-        )
-        // A check can be slow and failing at once, and its runs overlap: the kinds are not added.
-        .child(ui::caption("Hours by kind overlap: one check can be slow and failing at once. Do not add them.", cx))
-        .children(r.bottlenecks.iter().take(3).map(|b| {
-            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} · {}", b.repo, b.check) };
-            h_flex().gap_2().items_start().child(ui::pill(b.kind.clone(), Tone::Warn, cx)).child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(ui::strong(what, cx).truncate())
-                    .child(ui::caption(format!("{} over {} runs · confidence {}", fmt::seconds(b.hours * 3600.0), b.runs, b.confidence), cx)),
-            )
-        }))
-        .child(ui::caption(
-            format!("Ranked by FORJEN from {} runs. A slow check can also fail, so the hours of each kind are not added together.", r.runs),
-            cx,
-        ))
-        .into_any_element()
-}
-
-fn improvements(hub: &Hub, cx: &App) -> AnyElement {
-    if hub.org.selected.is_none() {
-        return ui::muted("Experiments are an organization's: choose one above.", cx).into_any_element();
-    }
-    if hub.org.experiments_dir().is_none() {
-        return ui::muted("No experiments folder for this organization: choose one in Experiments.", cx).into_any_element();
-    }
-    let docs = &hub.org.docs;
-    if let Some(e) = not_read(&docs.experiments, "Not read yet: open Experiments.", cx) {
-        return e;
-    }
-    let Some(list) = docs.experiments.value() else { return reading(cx).into_any_element() };
-    let o = brief::outcomes(list);
-    if o.total() == 0 {
-        return ui::muted(
-            "No experiment written down yet. Observe → investigate → experiment → certify → adopt → measure again: Evolution explains the loop.",
-            cx,
-        )
-        .into_any_element();
-    }
-    let count = |label: &str, n: usize, tone: Tone| ui::pill(format!("{n} {label}"), if n > 0 { tone } else { Tone::Muted }, cx);
-    v_flex()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(count("adopted", o.adopted, Tone::Good))
-                .child(count("running", o.running, Tone::Info))
-                .child(count("proposed", o.proposed, Tone::Info))
-                .child(count("rejected", o.rejected, Tone::Muted))
-                .child(count("rolled back", o.rolled_back, Tone::Warn))
-                .child(count("without a record", o.unrecorded, Tone::Muted)),
-        )
-        .children(list.experiments.iter().take(3).map(|e| {
-            let status = e.record.as_ref().map_or("no record", |r| r.status.as_str());
-            let after = e.after.as_ref().map_or_else(String::new, |a| format!(" · after adoption: {}", org::verdict_text(&a.verdict)));
-            h_flex()
-                .gap_2()
-                .child(ui::pill(status.to_owned(), Tone::Muted, cx))
-                .child(ui::muted(format!("{}: {}{after}", e.result.name(), org::verdict_text(&e.result.verdict)), cx).truncate())
-        }))
-        .child(ui::caption(format!("{} measured after adoption. A verdict compares runs; it is not a cause.", o.measured_after), cx))
-        .into_any_element()
-}
-
-fn attention(list: &[Alert], cx: &App) -> AnyElement {
-    if list.is_empty() {
-        return ui::card("overview-calm", cx)
-            .child(ui::empty(
-                IconName::CircleCheck,
-                "Nothing needs attention",
-                "No pressure, pause, orphan, pending cleanup, machine failure, harness drift, conflict or blocked certification in what was read.",
-                cx,
-            ))
-            .into_any_element();
-    }
-    let t = cx.prism().tokens();
-    // One list, not a banner each: five alarms at once are none.
-    ui::card("overview-attention", cx)
-        .padding(t.spacing.xs)
-        .gap_0()
-        .children(list.iter().enumerate().map(|(i, a)| {
-            let color = ui::level_tone(a.level).status().colors(cx).base;
-            let target = a.target.clone();
-            // Where a click goes, said: every alert ends in what to do next.
-            let action = match &a.target {
-                Target::Run { .. } => "Open the run",
-                Target::Machine(_) => "Open Machines",
-                Target::Executions => "Open Runs, every organization",
-                Target::Harness => "Open Harness",
-                Target::Certification => "Open Certification",
-            };
-            h_flex()
-                .id(("alert", i))
-                .role(Role::Link)
-                .aria_label(format!("{}. {action}", a.title))
-                .gap_3()
-                .p(px(t.spacing.sm))
-                .items_start()
-                .rounded(ui::radius(cx))
-                .cursor_pointer()
-                .hover(|s| s.bg(ui::hover_fill(cx)))
-                .on_click(move |_, window, cx| match &target {
-                    Target::Run { machine, id } => window.dispatch_action(Box::new(OpenRun { machine: machine.clone(), id: id.clone() }), cx),
-                    Target::Machine(_) => window.dispatch_action(Box::new(Navigate(Module::Machines)), cx),
-                    // The alert counts the machine's runs: Runs opens on the same scope.
-                    Target::Executions => window.dispatch_action(Box::new(crate::actions::OpenAllRuns), cx),
-                    Target::Harness => window.dispatch_action(Box::new(Navigate(Module::Organization)), cx),
-                    Target::Certification => window.dispatch_action(Box::new(Navigate(Module::Certification)), cx),
-                })
-                .child(Icon::new(if a.level == Level::Critical { IconName::CircleX } else { IconName::TriangleAlert }).size(16.).color(color))
-                .child(
-                    v_flex()
-                        .gap_0p5()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ui::strong(a.title.clone(), cx))
-                        .child(ui::caption(format!("{} · {}", a.machine, a.detail), cx)),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .flex_shrink_0()
-                        .items_center()
-                        .self_center()
-                        .child(ui::caption(action, cx))
-                        .child(Icon::new(IconName::ChevronRight).size(14.).tone(prism_ui::prelude::Tone::Tertiary)),
-                )
-        }))
-        .into_any_element()
-}
-
-fn day_stats(day: Option<&overview::Day>, cx: &App) -> impl IntoElement {
-    let Some(d) = day else {
-        return div().child(ui::muted("The history of this machine has not been read yet: no count is shown until it is.", cx));
-    };
-    let finished = d.passed + d.failed + d.stopped;
-    // A reading that ends inside the window gives a floor, never a total: the section's title says so once.
-    let n = |v: usize| v.to_string();
-    let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
-    div().child(
-        ui::figures(cx)
-            .child(ui::stat("Runs", n(d.total), format!("{} only observed", d.observed), Tone::Muted, cx))
-            .child(ui::stat("Passed", n(d.passed), format!("{} of finished runs", fmt::share(rate)), Tone::Good, cx))
-            .child(ui::stat("Failed: the code", n(d.failed), "a check or a test failed", if d.failed > 0 { Tone::Bad } else { Tone::Muted }, cx))
-            .child(ui::stat(
-                "Failed: the machine",
-                n(d.machine_failures),
-                format!("infrastructure, not the code ({} out of memory)", d.oom),
-                if d.machine_failures > 0 { Tone::Warn } else { Tone::Muted },
-                cx,
-            ))
-            .child(ui::stat("Proof reused", n(d.reused), format!("already proven on the same code; {} not run", d.not_run), Tone::Muted, cx)),
-    )
-}
-
-fn machines_block(list: &[overview::MachineHealth], cx: &App) -> AnyElement {
-    let count = |v: Option<usize>| v.map_or_else(|| fmt::UNKNOWN.to_owned(), |n| n.to_string());
-    v_flex()
-        .gap_2()
-        .children(list.iter().map(|m| {
-            let slots = m.slots.map_or_else(|| fmt::UNKNOWN.to_owned(), |(u, t)| format!("{u}/{t}"));
-            v_flex()
-                .gap_1()
-                .child(h_flex().justify_between().child(div().font_semibold().child(m.name.clone())).child(ui::status(
-                    ui::level_text(m.level),
-                    ui::level_tone(m.level),
-                    cx,
-                )))
-                .child(ui::caption(
-                    format!(
-                        "running {} · waiting {} · heavy slots {slots} · memory {}",
-                        count(m.running),
-                        count(m.waiting),
-                        fmt::share(m.memory_used)
-                    ),
-                    cx,
-                ))
-                .child(ui::meter(SharedString::from(format!("overview-memory-{}", m.name)), m.memory_used, None, cx))
-                .when(m.paused == Some(true), |this| this.child(ui::pill("queue paused", Tone::Warn, cx)))
-        }))
-        .into_any_element()
-}
-
-fn opportunities(hub: &Hub, cx: &App) -> AnyElement {
-    let Some(report) = hub.lab.report.value() else {
-        return v_flex()
-            .gap_3()
-            .child(ui::section("What the agents' work says", cx))
-            .child(match hub.lab.report.problem() {
-                Some(p) => ui::problem(p, cx).into_any_element(),
-                None => ui::muted("Reading what the agents' sessions say…", cx).into_any_element(),
-            })
-            .into_any_element();
-    };
-    let mut insights = report.insights.clone();
-    insights.sort_by(|a, b| b.measure.total_cmp(&a.measure));
+    // FORJEN's order, which also weighs how sure it is: the hours need not go down.
+    let top = &r.bottlenecks[..r.bottlenecks.len().min(ROWS)];
+    let most = top.iter().map(|b| b.hours).fold(0.0, f64::max);
     v_flex()
         .gap_3()
-        .child(ui::section("What the agents' work says", cx))
-        .children(insights.iter().take(5).map(|i| crate::views::lab::insight_row(i, cx)))
+        .children(top.iter().map(|b| {
+            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} {}", b.repo, b.check) };
+            let share = if most > 0.0 { (b.hours / most) as f32 } else { 0.0 };
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .gap_2()
+                        .child(ui::strong(what, cx).min_w_0().truncate())
+                        .child(ui::strong(format!("{:.1} h", b.hours), cx).flex_shrink_0()),
+                )
+                .child(ProgressBar::new(SharedString::from(format!("overview-time-{}", b.id)), share).animate(false))
+                .child(ui::caption(brief::why_slow(b), cx))
+        }))
         .into_any_element()
 }

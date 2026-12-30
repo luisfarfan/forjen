@@ -14,11 +14,11 @@ offer the data: see `engine-gaps.md`).
 
 | Question | Documents | Screen | Decision it allows | Status |
 |---|---|---|---|---|
-| How is our engineering? | `engine-snapshot` per machine, `run-list` (24 h, the machine's runs of every organization; a floor, said once above the figures, when the history read ends inside the day: Runs › Load older completes it), `harness-report`, `certification`, `bottleneck-report`, `perf-experiment-list` | Overview | where to look first; each block opens its detail | Implemented |
-| What needs attention, and why? | the alerts of the snapshots and the history, `harness-report` (drift, moved, not judged, conflicts), `certification` (BLOCKED) | Overview → attention | open the run, machine, harness or certification behind it | Implemented |
-| Where are we losing time? | `bottleneck-report` (FORJEN's order, hours by kind, never added across kinds) | Overview, Efficiency › Bottlenecks | which bottleneck to investigate | Implemented |
+| How is our engineering? | `engine-snapshot` per machine, `run-list` (24 h, the machine's runs of every organization; a floor, said once beside the title, when the history read ends inside the day: Runs › Load older completes it), `harness-report`, `certification`, `bottleneck-report` | Overview | where to look first; each block opens its detail | Implemented |
+| What needs attention, and why? | the alerts of the snapshots and the history, `harness-report` (drift, moved, not judged, conflicts not decided), `certification` (BLOCKED, unless the harness already says why); up to two of a kind are named, more are one line | Overview → the list at the top | open the run, machine, harness or certification behind it | Implemented |
+| Where are we losing time? | `bottleneck-report` (FORJEN's order, hours per check, never added) | Overview, Efficiency › Bottlenecks | which bottleneck to investigate | Implemented |
 | What is certified or blocked? | `certification` per repository of the harness (or this machine's projects) | Overview, Assurance › Certification | where `forjen verify` must run; what FORJEN could not judge | Implemented |
-| Which improvements produce results? | `perf-experiment-list` (`[record]`, `after`) | Overview, Evolution › Experiments | adopt, reject or roll back, on a verdict that compares runs | Implemented |
+| Which improvements produce results? | `perf-experiment-list` (`[record]`, `after`) | Evolution › Experiments | adopt, reject or roll back, on a verdict that compares runs | Implemented |
 | A single engineering score | none, on purpose (constitution: not a single quality score) | none | none | Not shown |
 
 ## Foundation
