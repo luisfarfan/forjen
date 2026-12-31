@@ -64,6 +64,7 @@ pub enum Base {
     Nothing,
 }
 
+pub mod ancestry;
 pub mod refs;
 
 /// One worktree as `git worktree list --porcelain` gives it.

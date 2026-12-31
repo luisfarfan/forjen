@@ -189,6 +189,27 @@ fn merged_and_released_are_only_what_forjen_relates() {
 }
 
 #[test]
+fn what_is_not_counted_yet_is_never_taken_as_all_committed() {
+    let counting = |f: &mut LiveFlow| {
+        set(f, "s1", LiveState::Idle);
+        let tree = f.nodes.iter_mut().find(|n| n.id == "tree-a").unwrap();
+        tree.facts.insert("uncommitted".into(), "counting".into());
+    };
+    let part = |b: &board::Board| b.part("tree-a").unwrap().1.clone();
+    let merged = board_of(|f| {
+        counting(f);
+        f.edges.push(edge("tree-a", "dev", LiveRelation::Integrated));
+    });
+    assert_eq!((part(&merged).says.as_str(), part(&merged).steps[0]), ("Merged into dev; counting files not committed", Step::NotYet));
+    assert_eq!(merged.left_out, ["Counting files not committed in 1 working tree"]);
+    let alone = board_of(|f| {
+        counting(f);
+        f.edges.retain(|e| e.from == "s1");
+    });
+    assert_eq!(part(&alone).says, "Counting files not committed");
+}
+
+#[test]
 fn a_shared_branch_that_fails_needs_a_person_and_an_old_answer_is_not_shown_as_now() {
     let board = board_of(|f| {
         set(f, "v2", LiveState::Failed);

@@ -1,6 +1,7 @@
 //! `forjen lab live` for a person at a terminal: what is under way and what needs someone, by repository.
 
 use forjen_contract::live::{LiveCertified, LiveFlow, LiveKind, LiveNode, LiveState};
+use forjen_lab::live::graph::COUNTING;
 
 fn word(state: LiveState) -> String {
     serde_json::to_value(state).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -19,9 +20,12 @@ fn notable(node: &LiveNode) -> bool {
 fn line(node: &LiveNode) -> String {
     let mut notes = vec![node.why.clone()];
     for name in ["uncommitted", "ahead", "integrated", "model"] {
-        if let Some(value) = node.facts.get(name).filter(|v| *v != "0") {
+        if let Some(value) = node.facts.get(name).filter(|v| *v != "0" && *v != COUNTING) {
             notes.push(format!("{name} {value}"));
         }
+    }
+    if node.facts.get("uncommitted").is_some_and(|v| v == COUNTING) {
+        notes.push("what is uncommitted is still being counted".into());
     }
     match node.certified {
         Some(LiveCertified::Exact) => notes.push("certified".into()),

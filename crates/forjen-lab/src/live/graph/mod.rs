@@ -8,12 +8,8 @@ mod people;
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::flow::Change;
-use forjen_contract::live::{
-    DeliveryObservation, LiveCertified, LiveCommit, LiveEdge, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveSource, LiveState,
-};
+use forjen_contract::live::{DeliveryObservation, LiveCommit, LiveEdge, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveSource, LiveState};
 use forjen_contract::run::RunView;
-
-pub use code::certified;
 
 use super::orca::OrcaTree;
 use crate::collect::digest;
@@ -74,17 +70,18 @@ pub struct Tree {
     pub branch: String,
     pub head: String,
     pub missing: bool,
-    /// Paths changed and not committed; none when git could not say.
+    /// Paths changed and not committed; none when git could not say, or was not asked yet (`counting`).
     pub changes: Option<u32>,
+    pub counting: bool,
     /// Commits of its branch that are not in the integration branch.
     pub ahead: Option<u32>,
     pub start: String,
     /// The commits made in it that it still holds, the newest first.
     pub made: Vec<LiveCommit>,
     pub touched: Option<f64>,
-    pub certified: Option<LiveCertified>,
-    /// Whether the commit it is at is certified, whatever is uncommitted on top.
+    /// Whether the commit it is at is certified, whatever is uncommitted on top; and one made before it.
     pub head_proven: bool,
+    pub earlier_proven: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -166,6 +163,9 @@ struct Graph<'a> {
     /// The working trees, by a digest of their path: what planners' records are joined on.
     by_digest: BTreeMap<String, String>,
 }
+
+/// What `uncommitted` says of a working tree nobody counted yet: it is not known to be clean.
+pub const COUNTING: &str = "counting";
 
 /// A node with what every node has; the rest is filled in by whoever makes it.
 fn node(kind: LiveKind, id: String, repo: &str, label: String, (state, why): (LiveState, String), (source, evidence): (&str, String)) -> LiveNode {
@@ -258,7 +258,8 @@ impl Graph<'_> {
                 one.facts.insert(name.into(), n.to_string());
             }
             let held = repo.trees.iter().filter(|t| t.changes.is_some_and(|n| n > 0)).count();
-            one.facts.insert("uncommitted".into(), held.to_string());
+            let counting = repo.trees.iter().any(|t| t.counting);
+            one.facts.insert("uncommitted".into(), if counting { COUNTING.into() } else { held.to_string() });
             if let Some(pending) = repo.pending {
                 one.facts.insert("pending".into(), pending.to_string());
             }

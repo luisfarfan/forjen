@@ -94,6 +94,9 @@ fn step(i: usize, state: Step, story: Vec<AnyElement>, cx: &App) -> impl IntoEle
 fn code(tree: Option<&LiveNode>, cx: &App) -> Vec<AnyElement> {
     let Some(tree) = tree else { return vec![] };
     let mut out = Vec::new();
+    if board::uncounted(tree) {
+        out.push(ui::muted(tr("Counting files not committed"), cx).into_any_element());
+    }
     let dirty: usize = tree.facts.get("uncommitted").and_then(|n| n.parse().ok()).unwrap_or(0);
     if dirty > 0 {
         out.push(ui::muted(trn(dirty, "{n} file not committed", "{n} files not committed"), cx).into_any_element());

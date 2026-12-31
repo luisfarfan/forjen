@@ -40,6 +40,14 @@ so. Merged and Released come only from FORJEN's own relation of that change, nev
 What is left out is counted at the foot: trees with files not committed that nobody touched in the window, and pull
 requests a provider was asked about more than a day ago. Changes that stopped before the window come with *Show more*.
 
+FORJEN's first document does not wait for what each working tree holds uncommitted to be counted. Until the next one
+brings the counts, a tree says *Counting files not committed*, its Code step is not done, and the foot says how many
+trees are being counted: it is never taken as all committed.
+
+Following ends when the screen is left. Only a first reading that has not ended by then goes on, until it said
+everything once (the counts too) and for 60 seconds at most; what it read is kept in memory and shown with its age on
+coming back, while FORJEN is asked again. Nothing is written to disk.
+
 The keyboard goes to the board when the screen opens and back when it is left: up and down move, Escape closes.
 Every row is a button with its story as its name.
 
