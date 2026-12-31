@@ -1,0 +1,135 @@
+{
+  "$defs": {
+    "BacktestCommit": {
+      "description": "One commit judged against its first parent.",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "by_rule": {
+          "additionalProperties": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "findings": {
+          "description": "Findings that would have blocked.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reasons": {
+          "description": "Why it could not be judged, when it could not.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "commit",
+        "base",
+        "subject",
+        "verdict",
+        "findings"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Verdict": {
+      "oneOf": [
+        {
+          "enum": [
+            "pass",
+            "fail"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "FORJEN could not judge. Never to be read as a pass.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The static gate replayed over a stretch of history (`forjen backtest`).",
+  "properties": {
+    "by_rule": {
+      "additionalProperties": {
+        "format": "uint32",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "description": "Blocking findings over all the commits, by rule.",
+      "type": "object"
+    },
+    "commits": {
+      "description": "Newest first.",
+      "items": {
+        "$ref": "#/$defs/BacktestCommit"
+      },
+      "type": "array"
+    },
+    "fail": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pass": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tool": {
+      "$ref": "#/$defs/Tool"
+    },
+    "unable": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "tool",
+    "commits",
+    "pass",
+    "fail",
+    "unable",
+    "by_rule"
+  ],
+  "title": "BacktestReport",
+  "type": "object"
+}

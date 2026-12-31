@@ -6,9 +6,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-31
+
 ### Added
 
-- **FORJEN Desktop, next version**: the desktop speaks Spanish as well as English. *Settings › Language* follows
+- **FORJEN Desktop 0.10.0**: the desktop speaks Spanish as well as English. *Settings › Language* follows
   the system or fixes one, and changes the window at once. What FORJEN itself prints (reasons, rule and check
   names, log lines, commands) stays as it is written.
 
@@ -21,7 +23,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
   it, and the next document has both. Without `--follow` the one document has every count, as before. The schema does
   not change. In Desktop, Live says what is still being counted, and a first reading left before it ends is there
   on coming back. See [the evidence](docs/evidence/live-flow.md).
-- **FORJEN Desktop, next version**: Repositories answers which repositories need something and what. It joins
+- **FORJEN Desktop 0.10.0**: Repositories answers which repositories need something and what. It joins
   Harness, Repositories, Packs & fleet, Certification, Code quality and Pipelines: the list first, the one
   chosen beside it with the command that settles what it needs, and its code, CI and setup as pages of it. The
   menu goes from 19 entries to 14, and its order no longer needs FORJEN's pillars to be known.
