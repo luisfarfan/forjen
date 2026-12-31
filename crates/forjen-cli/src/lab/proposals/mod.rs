@@ -176,6 +176,12 @@ pub fn from_opportunity(number: usize, origin: Origin, expect: Option<&str>) -> 
         .map_err(|_| "no list of opportunities yet: forjen lab opportunities --pack NAME")?;
     let opportunity = found.opportunities.get(number.wrapping_sub(1)).cloned().ok_or_else(|| format!("the last list has no opportunity {number}"))?;
     still_the_one(&found.pack, &opportunity, &origin.pack, expect)?;
+    if !forjen_lab::opportunity::current(&opportunity) {
+        return Err(format!(
+            "opportunity {number} names commands as an older FORJEN kept them: list them again with forjen lab opportunities --pack {}",
+            found.pack
+        ));
+    }
     let source = source_text(origin.source.as_deref())?;
     let pack = pack_files(&found.pack, &source)?;
     let draft = proposal::draft(&opportunity, &super::skills_of(&found.pack, &pack), &files_of(&pack))?;

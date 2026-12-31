@@ -117,6 +117,18 @@ pub fn signals(output: &str) -> Vec<String> {
 const FILTERS: &[&str] =
     &["head", "tail", "grep", "rg", "cut", "sed", "awk", "wc", "sort", "uniq", "tr", "jq", "tee", "column", "less", "xargs", "cat", "nl", "fold"];
 
+/// A session kept before only known words were, as it is kept now (see [`shape::cleaned`]).
+pub fn cleaned(mut session: Session) -> Session {
+    for step in &mut session.steps {
+        if let Step::Command { shape, kind, .. } = step
+            && let Some(clean) = shape::cleaned(shape, *kind)
+        {
+            (*shape, *kind) = clean;
+        }
+    }
+    session
+}
+
 /// A session being read: what every collector keeps track of the same way.
 #[derive(Default)]
 pub struct Builder {

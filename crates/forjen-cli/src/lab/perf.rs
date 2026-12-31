@@ -370,8 +370,8 @@ pub fn import(file: &Path) -> Result<i32, String> {
             skipped += 1;
             continue;
         }
-        // Another machine's data enters through the lab's redaction, as a transcript would.
-        let Some(session) = super::clean(session, &mut redactor) else {
+        // Another machine's data (its FORJEN may be older) enters through the lab's redaction, as a transcript would.
+        let Some(session) = super::clean(forjen_lab::collect::cleaned(session), &mut redactor) else {
             dropped += 1;
             continue;
         };

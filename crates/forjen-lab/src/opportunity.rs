@@ -285,6 +285,12 @@ fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> (Vec<Op
     (listed, left_out)
 }
 
+/// Whether every command a `create` names is one the lab would keep now. A list an older FORJEN wrote may
+/// name what is no longer kept.
+pub fn current(found: &Opportunity) -> bool {
+    found.kind != ProposalKind::Create || found.summary.split('`').skip(1).step_by(2).all(crate::shape::current)
+}
+
 /// A name for a skill drawn from the commands of its sequence: plain words, joined, at most 48 characters.
 pub fn name_for(gram: &[&str]) -> String {
     let mut words: Vec<String> = Vec::new();

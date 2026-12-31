@@ -436,10 +436,11 @@ pub(crate) fn harness_root() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Every session kept, by id.
+/// Every session kept, by id. What an older FORJEN kept of a command and is no longer kept is left out here,
+/// so that nothing shows it and the next `ingest` or `import` writes the file without it.
 pub(crate) fn sessions() -> BTreeMap<String, Session> {
     let text = std::fs::read_to_string(dir().join("sessions.jsonl")).unwrap_or_default();
-    text.lines().filter_map(|line| serde_json::from_str::<Session>(line).ok()).map(|s| (s.id.clone(), s)).collect()
+    text.lines().filter_map(|line| serde_json::from_str::<Session>(line).ok()).map(|s| (s.id.clone(), forjen_lab::collect::cleaned(s))).collect()
 }
 
 /// The one redaction of the lab: the engine's patterns, and the values of the environment that are
