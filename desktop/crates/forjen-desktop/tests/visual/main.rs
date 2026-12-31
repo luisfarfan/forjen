@@ -49,6 +49,24 @@ fn main() {
             draw(&mut suite, module, scene, Language::Spanish);
         }
     }
+    // From what repeats to a skill: nothing yet, a lot, and a FORJEN that cannot say.
+    for module in [Module::Skills, Module::Evolution].into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
+        for state in [demo::Skills::Empty, demo::Skills::Many, demo::Skills::Old] {
+            for (scene, language, said) in [(full[0], Language::Spanish, "-es"), (full[1], Language::English, "")] {
+                let mut app = Opened::new(scene.size(1320., 1900.), demo::gateway_with(state), language);
+                app.show(module);
+                suite.check_stage(&(format!("{module:?}-{state:?}").to_lowercase() + said), &mut app.stage);
+                if module == Module::Skills && matches!(state, demo::Skills::Many) {
+                    app.click("opportunities-more".into());
+                    suite.check_stage(&format!("skills-many-all{said}"), &mut app.stage);
+                    // The narrowest window, tall enough to see the whole list.
+                    let mut app = Opened::new(scene.size(960., 1300.), demo::gateway_with(state), language);
+                    app.show(module);
+                    suite.check_stage(&format!("skills-many{said}"), &mut app.stage);
+                }
+            }
+        }
+    }
     if only.is_none() {
         // FORJEN does not answer: nothing made up, and what to do about it.
         for module in [Module::Overview, Module::Executions, Module::Machines] {

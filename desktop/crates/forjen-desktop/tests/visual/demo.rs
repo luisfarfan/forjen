@@ -266,6 +266,74 @@ fn perf() -> Value {
                         "session_seconds": 14_100., "rebases": 2, "rebase_seconds": 80., "rein_runs": 4, "rein_sessions": 3, "ci_runs": 6, "ci_failed": 1}]})
 }
 
+/// `n` repeated sequences, and one skill whose sessions go badly.
+fn opportunities(n: usize) -> Value {
+    let steps = [
+        ["docker build", "docker push", "kubectl apply"],
+        ["pnpm install", "orval", "tsc"],
+        ["gh pr create", "gh pr checks", "gh run view"],
+        ["terraform plan", "terraform apply", "curl"],
+        ["alembic revision", "alembic upgrade", "psql"],
+        ["helm lint", "helm template", "helm upgrade"],
+        ["gh release create", "gh release upload", "gh release view"],
+        ["docker compose", "docker logs", "docker exec"],
+    ];
+    let create = steps.iter().take(n).enumerate().map(|(i, s)| {
+        let support = 31 - i * 3;
+        let ids: Vec<String> = (0..support.min(10)).map(|s| session_id(i + s)).collect();
+        json!({"kind": "create", "skills": [format!("flow-{}", s.join("-").replace(' ', "-"))], "support": support, "basis": "measured", "evidence": ids,
+               "summary": format!("{support} session(s) ran `{}` in this order, and no skill speaks of it", s.join("` → `"))})
+    });
+    let modify = json!({"kind": "modify", "summary": "4 of 11 sessions with `api` ended in trouble (36%), against 12% of the 83 without it; seen together, not shown to cause it", "skills": ["api"], "support": 4,
+                        "basis": "association", "evidence": [session_id(1), session_id(4), session_id(6), session_id(9)]});
+    json!({"schema": 1, "pack": "house", "opportunities": create.chain([modify]).collect::<Vec<_>>()})
+}
+
+fn session_id(i: usize) -> String {
+    format!("claude-code:5e55{i:04}-0000-4000-8000-00000000{i:04}")
+}
+
+/// `lab export`: one session per line. The fixture answers with text, so it is a string here.
+fn sessions() -> Value {
+    let repos = ["api", "web", "search"];
+    let line = |i: usize| json!({"schema": 1, "id": session_id(i), "source": "claude-code", "repo": repos[i % 3], "started": now() - i as f64 * 50_000., "ended": now()});
+    Value::String((0..14).map(|i| format!("{}\n", line(i))).collect())
+}
+
+/// What a screen of the skills shows in the states the usual demo is not in.
+#[derive(Clone, Copy, Debug)]
+pub enum Skills {
+    /// Nothing repeats, and no proposal was drafted.
+    Empty,
+    Many,
+    /// A FORJEN before the lab.
+    Old,
+}
+
+pub fn gateway_with(state: Skills) -> Recording {
+    let (found, proposals) = match state {
+        Skills::Old => {
+            let schemas = concat!(include_str!("../fixtures/schema.txt"), "harness-report\n");
+            return gateway().answer("--version", 0, "forjen 0.3.0\n").answer("schema", 0, schemas);
+        }
+        Skills::Empty => (json!({"schema": 1, "pack": "house", "opportunities": []}), json!({"schema": 1, "proposals": []})),
+        Skills::Many => {
+            let one = |i: usize, state: &str| {
+                json!({"id": format!("2026-12-{:02}-modify-api-{i:08}", 10 + i), "pack": "house", "kind": "modify", "state": state, "summary": format!("Say what API error {i} means"),
+                       "skills": ["api"], "author": {"kind": "agent", "name": "claude-code"}, "files": [{"path": "skills/api/SKILL.md"}]})
+            };
+            let states = ["published", "evaluated", "rejected", "approved", "draft", "evaluated", "published"];
+            let list: Vec<Value> = states.iter().enumerate().map(|(i, s)| one(i, s)).collect();
+            (opportunities(8), json!({"schema": 1, "proposals": list}))
+        }
+    };
+    gateway().answer(&acme(R::LabOpportunities { since_days: 30, pack: "house".into() }), 0, &found.to_string()).answer(
+        &acme(R::LabProposals),
+        0,
+        &proposals.to_string(),
+    )
+}
+
 pub fn gateway() -> Recording {
     let schemas = [
         include_str!("../fixtures/schema.txt").trim(),
@@ -285,8 +353,7 @@ pub fn gateway() -> Recording {
     let proposals = json!({"schema": 1, "proposals": [
         {"id": "p-draft", "pack": "house", "kind": "modify", "state": "draft", "summary": "Say what each API error means", "skills": ["api"], "author": {"kind": "agent", "name": "claude"}, "files": [{"path": "skills/api/SKILL.md"}]},
         {"id": "p-eval", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]}]});
-    let opportunities = json!({"schema": 1, "pack": "house", "opportunities": [
-        {"kind": "modify", "summary": "The same question about API errors keeps being asked", "skills": ["api"], "support": 4, "basis": "association"}]});
+    let opportunities = opportunities(3);
     let first = R::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
     let log_tail = R::RunLogs { machine: Machine::Local, run: FAILED.into(), tail: 256 * 1024, follow: false, after: None };
     let experiments = Some("/work/acme/experiments".into());
@@ -310,10 +377,13 @@ pub fn gateway() -> Recording {
         (R::LabProposals, proposals),
         (R::PackHistory("house".into()), history_of_pack),
         (R::LabOpportunities { since_days: 30, pack: "house".into() }, opportunities),
+        (R::LabSessions { since_days: 30 }, sessions()),
         (R::LabAnalyze { since_days: 30 }, lab()),
         (R::LabPerf { since_days: 30 }, perf()),
     ] {
-        g = g.answer(&args(&request), 0, &answer.to_string()).answer(&acme(request), 0, &answer.to_string());
+        // What is not one document is given as the text it is.
+        let said = answer.as_str().map_or_else(|| answer.to_string(), str::to_owned);
+        g = g.answer(&args(&request), 0, &said).answer(&acme(request), 0, &said);
     }
     for (request, answer) in [
         (R::LabFlow { since_days: 30 }, include_str!("../fixtures/flow.json")),

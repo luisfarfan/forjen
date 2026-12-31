@@ -17,8 +17,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use prism_ui::prelude::{
-    ActivePrism as _, Badge, Banner, Card, ControlSize, EmptyState, Icon, IconName, ProgressBar, SegmentedControl, Status, Table, TableColumn, Text,
-    TextRole, ToHsla as _, Tone as Ink, audited_text, code_spans, control_sized,
+    ActivePrism as _, Badge, Banner, Button, Card, ControlSize, EmptyState, Icon, IconName, ProgressBar, SegmentedControl, Status, Table,
+    TableColumn, Text, TextRole, ToHsla as _, Tone as Ink, audited_text, code_spans, control_sized,
 };
 
 /// A tone the screens colour by: what a figure means, not a colour.
@@ -376,6 +376,28 @@ pub fn terminal_command(command: impl Into<SharedString>, cx: &App) -> Div {
         .bg(c.code_background.hsla())
         .child(Icon::new(IconName::SquareTerminal).size(14.).color(c.text_tertiary))
         .child(mono(command, cx))
+}
+
+/// A command to run at a terminal, whole however narrow its place is, and a button that copies it.
+pub fn command(id: impl Into<ElementId>, text: String, cx: &App) -> Div {
+    let t = cx.prism().tokens();
+    let copied = text.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(t.spacing.xs))
+        .child(
+            div().flex().flex_col().p(px(t.spacing.sm)).rounded(radius(cx)).bg(code_fill(cx)).children(text.lines().map(|l| mono(l.to_owned(), cx))),
+        )
+        .child(
+            div().flex().child(
+                Button::new(id, tr("Copy"))
+                    .small()
+                    .outline()
+                    .icon(IconName::Copy)
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
+            ),
+        )
 }
 
 /// Mono text in secondary ink: ids, paths, commands quoted in passing.

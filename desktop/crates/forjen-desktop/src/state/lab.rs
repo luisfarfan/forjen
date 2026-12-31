@@ -104,24 +104,26 @@ pub struct Lab {
     manifest: Option<FleetManifest>,
     /// Experiments compared in this session, by file, newest comparison kept.
     pub experiments: BTreeMap<PathBuf, Source<ExperimentResult>>,
-    /// One proposal with its evaluation (the fingerprint a reviewer pins), by id.
-    pub proposal: BTreeMap<String, Source<serde_json::Value>>,
     /// The catalogue arrived before any pack was chosen: look for opportunities once it is known.
     pub want_opportunities: bool,
+    /// Every opportunity is listed, not only the first ones.
+    pub every_opportunity: bool,
     /// The pack open in Skills and Governance.
     pub selected_pack: Option<String>,
 }
 
 impl Lab {
     /// Forgets what the lab read as the organization before (its analysis, opportunities, flow, and its
-    /// packs: their names are in its namespace).
+    /// packs: their names are in its namespace, and its proposals).
     pub fn forget_org_reads(&mut self) {
         self.report = Source::Idle;
         self.opportunities = Source::Idle;
         self.flow = Source::Idle;
         self.packs = Source::Idle;
+        self.proposals = Source::Idle;
         self.pack_history.clear();
         self.selected_pack = None;
+        self.every_opportunity = false;
     }
 
     /// Forgets the fleet and its preview: they were of another manifest.
@@ -161,13 +163,10 @@ impl Lab {
             }
             LabDoc::Proposals => {
                 self.proposals.begin();
-                reader.fetch_latest(
-                    "proposals",
-                    "proposals".into(),
-                    cx,
-                    move |c, k| c.lab().proposals(&caps, k),
-                    move |hub, r| hub.lab.proposals.settle(r, now()),
-                );
+                // Proposals live in the organization's lab, like the opportunities they come from.
+                let key = format!("proposals:{org:?}");
+                let job = move |c: &Shared, o: Option<&Org>, k: &CancelToken| c.lab_as(o).proposals(&caps, k);
+                fetch_as_org("proposals", key, org, reader, cx, job, |hub| &mut hub.lab.proposals);
             }
             // Found per pack: none is asked before a pack is known.
             LabDoc::Opportunities => {
@@ -239,9 +238,11 @@ impl Lab {
     }
 
     /// The pack opportunities are looked for in: the one open, else the first installed pack that has
-    /// skills (the embedded `core` pack has none).
+    /// skills and is not the one FORJEN ships: that one is not changed from here.
     pub fn opportunity_pack(&self) -> Option<String> {
-        self.selected_pack.clone().or_else(|| self.packs.value()?.packs.iter().find(|p| !p.skills.is_empty()).map(|p| p.name.clone()))
+        self.selected_pack
+            .clone()
+            .or_else(|| self.packs.value()?.packs.iter().find(|p| !p.skills.is_empty() && p.origin != "embedded").map(|p| p.name.clone()))
     }
 
     /// Asks the person for an experiment file (TOML, written down before the change) and compares it
@@ -313,20 +314,6 @@ impl Lab {
             cx,
             move |c, k| c.lab().experiment(&caps, &f, days, k),
             move |hub, r| hub.lab.experiments.entry(f2).or_default().settle(r, SystemTime::now()),
-        );
-    }
-
-    /// One proposal with its evaluation.
-    pub fn refresh_proposal(&mut self, id: &str, caps: Option<Capabilities>, reader: &mut Reader, cx: &mut Context<Hub>) {
-        let Some(caps) = caps else { return };
-        self.proposal.entry(id.to_owned()).or_default().begin();
-        let (i, i2) = (id.to_owned(), id.to_owned());
-        reader.fetch_latest(
-            &format!("proposal:{id}"),
-            format!("proposal:{id}"),
-            cx,
-            move |c, k| c.lab().proposal(&caps, &i, k),
-            move |hub, r| hub.lab.proposal.entry(i2).or_default().settle(r, SystemTime::now()),
         );
     }
 }
