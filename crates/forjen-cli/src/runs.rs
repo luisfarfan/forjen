@@ -305,8 +305,13 @@ fn json_record(record: &logs::Record) -> String {
     serde_json::to_string(&line).unwrap_or_default()
 }
 
-/// Prints the records of a run after position `after` and returns the position of the last one printed.
-fn print_records(home: &Path, id: &str, after: Option<u64>, as_json: bool) -> Result<Option<u64>, String> {
+fn cannot_print(error: std::io::Error) -> String {
+    format!("the log could not be printed whole: {error}")
+}
+
+/// Prints the records of a run after position `after`. The position of the last one printed, and whether
+/// anybody still reads.
+fn print_records(home: &Path, id: &str, after: Option<u64>, as_json: bool) -> Result<(Option<u64>, bool), String> {
     let records = logs::read_after(home, id, after);
     let mut out = std::io::stdout().lock();
     let mut last = after;
@@ -318,17 +323,16 @@ fn print_records(home: &Path, id: &str, after: Option<u64>, as_json: bool) -> Re
         } else {
             writeln!(out, "{}", record.text)
         };
-        // Whoever was reading went away (a closed pipe): nothing more to say.
-        if written.is_err() {
-            return Err(String::new());
+        if !say::still_read(written).map_err(cannot_print)? {
+            return Ok((last, false));
         }
         last = Some(record.seq);
     }
-    Ok(last)
+    Ok((last, true))
 }
 
 /// The records of the last `bytes` of a run's log, as JSON lines with their positions.
-fn print_tail_records(home: &Path, id: &str, bytes: usize) -> Option<u64> {
+fn print_tail_records(home: &Path, id: &str, bytes: usize) -> Result<(), String> {
     let records = logs::read_after(home, id, None);
     let mut size = 0;
     let mut start = records.len();
@@ -341,11 +345,11 @@ fn print_tail_records(home: &Path, id: &str, bytes: usize) -> Option<u64> {
     }
     let mut out = std::io::stdout().lock();
     for record in &records[start..] {
-        if writeln!(out, "{}", json_record(record)).is_err() {
+        if !say::still_read(writeln!(out, "{}", json_record(record))).map_err(cannot_print)? {
             break;
         }
     }
-    records.last().map(|r| r.seq)
+    Ok(())
 }
 
 pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool, after: Option<u64>) -> Result<i32, String> {
@@ -355,7 +359,7 @@ pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool, after: O
     let ended = |store: &Store| store::get(store.conn(), &id).ok().flatten().is_none_or(|row| row.view.state.is_final());
     if let Some(bytes) = tail {
         if as_json {
-            print_tail_records(&home, &id, bytes);
+            print_tail_records(&home, &id, bytes)?;
         } else {
             print!("{}", logs::tail(&home, &id, bytes));
         }
@@ -365,10 +369,11 @@ pub fn logs(id: &str, follow: bool, tail: Option<usize>, as_json: bool, after: O
     loop {
         // Read the state first: what a run wrote before it ended is then never missed.
         let done = !follow || ended(&store) || engine::stopping();
-        seen = match print_records(&home, &id, seen, as_json) {
-            Ok(seen) => seen,
-            Err(_) => return Ok(exit::PASS),
-        };
+        let (last, read) = print_records(&home, &id, seen, as_json)?;
+        if !read {
+            return Ok(exit::PASS);
+        }
+        seen = last;
         if done {
             break;
         }

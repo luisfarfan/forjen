@@ -657,3 +657,20 @@ fn a_run_nobody_reads_is_supervised_to_its_end_and_its_command_has_the_usual_pip
     assert_eq!((run["state"].as_str(), run["exit_code"].as_i64()), (Some("failed"), Some(7)), "{run}");
     assert_eq!(home.forjen(&["runs", "logs", run["id"].as_str().unwrap()]).out.lines().count(), 3000);
 }
+
+#[test]
+fn a_log_that_could_not_be_printed_whole_is_not_taken_for_one_that_was() {
+    let home = Home::new();
+    let script = "i=0; while [ $i -lt 20000 ]; do echo a line of output that fills whatever is between; i=$((i+1)); done";
+    assert_eq!(home.forjen(&["run", "--label", "long", "--", "sh", "-c", script]).code, 0);
+    let id = home.runs()[0]["id"].as_str().unwrap().to_string();
+    for args in [&["runs", "logs", &id][..], &["runs", "logs", &id, "--json", "--tail", "9000000"]] {
+        // The reader is there and slow, and its end does not wait: a write fails, and not because it left.
+        let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        let ran = finish(home.command(args).stdout(std::os::fd::OwnedFd::from(writer)).output().unwrap());
+        assert_eq!(ran.code, 126, "{args:?}: {}", ran.err);
+        assert!(ran.err.contains("could not be printed whole"), "{}", ran.err);
+        drop(reader);
+    }
+}

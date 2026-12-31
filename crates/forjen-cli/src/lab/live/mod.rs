@@ -335,10 +335,15 @@ impl Watch {
     }
 }
 
-fn print(flow: &LiveFlow, given: &Given) -> std::io::Result<()> {
-    let mut out = std::io::stdout().lock();
+/// Prints the flow, and says whether anybody still reads.
+fn print(flow: &LiveFlow, given: &Given) -> Result<bool, String> {
+    let written = write(flow, given, &mut std::io::stdout().lock());
+    forjen_engine::say::still_read(written).map_err(|e| format!("the flow could not be printed whole: {e}"))
+}
+
+fn write(flow: &LiveFlow, given: &Given, out: &mut impl Write) -> std::io::Result<()> {
     if given.follow {
-        serde_json::to_writer(&mut out, flow)?;
+        serde_json::to_writer(&mut *out, flow)?;
         writeln!(out)?;
     } else if given.json {
         writeln!(out, "{}", serde_json::to_string_pretty(flow)?)?;
@@ -356,22 +361,19 @@ pub fn command(given: Given) -> Result<i32, String> {
     let now = forjen_engine::sys::now();
     watch.look(now, !given.follow);
     let last = watch.flow(now);
-    let shown = print(&last, &given);
-    let read = shown.is_ok();
-    forjen_engine::say::unless_left(shown).map_err(|e| e.to_string())?;
-    if given.follow && read {
-        follow(&mut watch, last, &given);
+    if print(&last, &given)? && given.follow {
+        follow(&mut watch, last, &given)?;
     }
     Ok(exit::PASS)
 }
 
 /// Looks until whoever reads goes away: its pipe closed, or the process that started this one gone.
-fn follow(watch: &mut Watch, mut last: LiveFlow, given: &Given) {
+fn follow(watch: &mut Watch, mut last: LiveFlow, given: &Given) -> Result<(), String> {
     let reader = std::os::unix::process::parent_id();
     loop {
         std::thread::sleep(LOOK);
         if std::os::unix::process::parent_id() != reader {
-            return;
+            return Ok(());
         }
         let now = forjen_engine::sys::now();
         if !watch.look(now, false) {
@@ -379,8 +381,8 @@ fn follow(watch: &mut Watch, mut last: LiveFlow, given: &Given) {
         }
         let flow = watch.flow(now);
         if !flow.says_the_same(&last) {
-            if print(&flow, given).is_err() {
-                return;
+            if !print(&flow, given)? {
+                return Ok(());
             }
             last = flow;
         }

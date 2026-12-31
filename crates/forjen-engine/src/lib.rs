@@ -6,6 +6,9 @@
 //! file per machine and a directory of logs beside it. Where that file is, and why a process cannot
 //! choose another one by accident, is in [`authority`].
 
+// The standard macros abort when the reader leaves: `say` has the ones to print with.
+#![warn(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 // First, and with its macros: what the other modules print goes through it.
 #[macro_use]
 pub mod say;

@@ -46,7 +46,17 @@ impl Lab {
     }
 
     fn forjen(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
-        let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+        let out = self.command(args, env).output().unwrap();
+        Ran {
+            code: out.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&out.stdout).into(),
+            err: String::from_utf8_lossy(&out.stderr).into(),
+        }
+    }
+
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_forjen"));
+        command
             .current_dir(self.dir.path())
             .args(args)
             .env("FORJEN_HOME", self.home())
@@ -55,14 +65,8 @@ impl Lab {
             .env("USER", "author")
             .env_remove("CLAUDECODE")
             .env_remove("CODEX_THREAD_ID")
-            .envs(env.iter().copied())
-            .output()
-            .unwrap();
-        Ran {
-            code: out.status.code().unwrap_or(-1),
-            out: String::from_utf8_lossy(&out.stdout).into(),
-            err: String::from_utf8_lossy(&out.stderr).into(),
-        }
+            .envs(env.iter().copied());
+        command
     }
 
     fn ok(&self, args: &[&str], env: &[(&str, &str)]) -> String {
@@ -542,6 +546,7 @@ fn an_extension_proposes_through_the_same_path_with_nothing_but_what_it_was_give
         "sleep.sh",
         r#"[ -z "$NOT_GIVEN" ] || exit 9
 [ "$GIVEN" = "yes" ] || exit 8
+echo "working on it" >&2
 out="$1"; skill="$2"; mkdir -p "$out/staging"
 sed 's/Work on the api\./Work on the api and its error codes./' "$skill" > "$out/staging/SKILL.md"
 sum=$( (sha256sum "$out/staging/SKILL.md" 2>/dev/null || shasum -a 256 "$out/staging/SKILL.md") | cut -d' ' -f1)
@@ -555,8 +560,11 @@ printf '{"accepted": true, "gate_action": "accept", "baseline": 0.5, "candidate"
         &format!("[[extension]]\nname = \"sleep\"\nstage = \"modify\"\nformat = \"skillopt-sleep\"\ncommand = [\"sh\", {script:?}, \"{{out}}\", \"{{skill}}\"]\ntimeout = 60\nenv = [\"GIVEN\"]\n"),
     );
     let env = [("NOT_GIVEN", "secret"), ("GIVEN", "yes")];
-    let out = lab.ok(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &env);
-    let id = proposal_id(&out);
+    // Nobody reads what the program says on standard error: what it proposes is kept all the same.
+    let unread = std::io::pipe().unwrap().1;
+    let out = lab.command(&["lab", "extend", "sleep", "--pack", "house", "--skill", "api"], &env).stderr(unread).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", out.status);
+    let id = proposal_id(&String::from_utf8_lossy(&out.stdout));
     let proposal: serde_json::Value = serde_json::from_str(&lab.read(&format!("home/lab/proposals/{id}/proposal.json"))).unwrap();
     assert_eq!(proposal["author"]["kind"], "extension");
     assert!(lab.read(&format!("home/lab/proposals/{id}/files/skills/api/SKILL.md")).contains("its error codes"));

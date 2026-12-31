@@ -1,5 +1,8 @@
 //! FORJEN: forge better software, engineering discipline for the age of AI.
 
+// The standard macros abort when the reader leaves: `forjen_engine::say` has the ones to print with.
+#![warn(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
 // `println!` and its kin of the engine take the place of the standard ones: see `forjen_engine::say`.
 #[macro_use]
 extern crate forjen_engine;

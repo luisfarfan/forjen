@@ -18,8 +18,9 @@ the code: what is left to print is dropped, the command finishes what it was doi
 recorded to its end, and the exit code is the one the command would have had. So `forjen verify | head`
 is still `1` when the change made something worse. A command that follows (`runs logs --follow`,
 `lab live --follow`) ends with `0` at the first line nobody reads. Any other failure to print, a full disk
-under a redirection for one, is still an error that stops the command. With `--remote`,
-the code is what the program that reaches the other machine ends with.
+under a redirection for one, is still an error that stops the command; only what `forjen run` passes on
+from its command is not, because the log has it whole. With `--remote`, the code is what the program that
+reaches the other machine ends with.
 
 ## `forjen check [--fresh] [--head REV] [--coverage FILE] [--json]`
 
