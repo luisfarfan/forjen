@@ -610,6 +610,17 @@ fn a_pass_that_proves_nothing_is_not_a_pass() {
     assert_eq!(check["status"], "insufficient");
     assert!(check["reason"].as_str().unwrap().contains("went unnoticed"), "{check}");
 
+    // A run with the planted failure that fails for something else: what it printed says what.
+    let unstable = Sandbox::project(PROFILE);
+    unstable.write("check.sh", "if [ -f canary.flag ]; then echo 'another test failed'; exit 7; fi\necho '3 passed'\n");
+    unstable.commit("chore: a check that fails for another reason");
+    unstable.approve();
+    let report = unstable.forjen(&["verify", "--json"]);
+    assert_eq!(report.code, 126);
+    let check = &report.json()["checks"][0];
+    assert!(check["reason"].as_str().unwrap().contains("without mentioning"), "{check}");
+    assert_eq!(check["output_tail"], "another test failed", "{check}");
+
     // Accepting the exit code is a decision someone writes down.
     let accepted = Sandbox::project(&format!("{vacuous}accept_exit_code = \"smoke command with no output\"\n"));
     accepted.approve();

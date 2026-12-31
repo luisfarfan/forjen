@@ -100,6 +100,18 @@ fn parse_profile(text: Option<&String>, what: &str) -> Result<Option<Profile>, S
     text.map(|t| Profile::from_toml(t).map_err(|e| format!("{PROFILE_FILE} ({what}): {e}"))).transpose()
 }
 
+/// Why a pass proves nothing, and what the run with the planted failure printed when it is that one that says so.
+struct Unproven {
+    why: String,
+    planted: Option<String>,
+}
+
+impl<T: Into<String>> From<T> for Unproven {
+    fn from(why: T) -> Self {
+        Unproven { why: why.into(), planted: None }
+    }
+}
+
 /// A directory that is removed when dropped.
 pub struct Scratch(pub PathBuf);
 
@@ -442,10 +454,10 @@ impl Run<'_> {
                             result.reason = format!("{} (not remembered: {why})", result.reason);
                         }
                     }
-                    Err(why) => {
+                    Err(unproven) => {
                         result.status = CheckStatus::Insufficient;
-                        result.reason = why;
-                        result.output_tail = tail(&outcome.output);
+                        result.reason = unproven.why;
+                        result.output_tail = tail(unproven.planted.as_ref().unwrap_or(&outcome.output));
                     }
                 }
             }
@@ -454,17 +466,17 @@ impl Run<'_> {
     }
 
     /// Whether a pass of this command means something. `Ok` says how that is known.
-    fn effective(&self, check: &CheckDecl, output: &str, tool_version: &str) -> Result<String, String> {
+    fn effective(&self, check: &CheckDecl, output: &str, tool_version: &str) -> Result<String, Unproven> {
         let mut how = Vec::new();
         if let Some(signature) = &check.signature {
             let rx = Regex::new(&signature.pattern).map_err(|e| format!("signature: {e}"))?;
             // Every report of work in the output counts: a workspace prints one per package.
             let count: u64 = rx.captures_iter(output).map(|c| c.get(1).and_then(|m| m.as_str().parse::<u64>().ok()).unwrap_or(1)).sum();
             if count < signature.min {
-                return Err(format!(
+                return Err(Unproven::from(format!(
                     "it exited 0, but its output does not show the work expected (`{}` at least {}; found {count})",
                     signature.pattern, signature.min
-                ));
+                )));
             }
             how.push(format!("output shows {count} unit(s) of work"));
         }
@@ -496,27 +508,28 @@ impl Run<'_> {
     }
 
     /// Plants a failure in a disposable copy and runs the command there: it has to fail because of it.
-    fn plant(&self, check: &CheckDecl, canary: &forjen_contract::profile::Canary, key: &str) -> Result<(), String> {
+    fn plant(&self, check: &CheckDecl, canary: &forjen_contract::profile::Canary, key: &str) -> Result<(), Unproven> {
         let copy = disposable_copy(&self.v.ctx.root, &self.v.home)?;
         let file = safe::resolve(&copy.0, &canary.path)?;
         if file.exists() {
-            return Err(format!("the canary path {} already exists", canary.path));
+            return Err(format!("the canary path {} already exists", canary.path).into());
         }
         crate::materialize::write_atomic(&file, canary.content.as_bytes())?;
         let mut spec = self.spec(check, &copy.0, key)?;
         // What this run proves is not what a run on the real tree proves: it must never stand in for one.
         spec.key.clear();
         let outcome = self.v.exec.run(&spec);
-        match outcome.status {
-            ExecStatus::Exited(0) => Err(format!("a failure planted at {} went unnoticed: the command passes whatever the code does", canary.path)),
-            ExecStatus::Exited(_) if canary.expect.is_empty() || outcome.output.contains(&canary.expect) => Ok(()),
-            ExecStatus::Exited(code) => Err(format!(
+        let why = match outcome.status {
+            ExecStatus::Exited(0) => format!("a failure planted at {} went unnoticed: the command passes whatever the code does", canary.path),
+            ExecStatus::Exited(_) if canary.expect.is_empty() || outcome.output.contains(&canary.expect) => return Ok(()),
+            ExecStatus::Exited(code) => format!(
                 "with a failure planted at {} it exited {code} without mentioning `{}`: it may be failing for another reason in the disposable copy",
                 canary.path, canary.expect
-            )),
-            ExecStatus::TimedOut => Err("the run with a planted failure did not finish".into()),
-            ExecStatus::NotRun(why) => Err(format!("the run with a planted failure could not start: {why}")),
-        }
+            ),
+            ExecStatus::TimedOut => "the run with a planted failure did not finish".into(),
+            ExecStatus::NotRun(why) => format!("the run with a planted failure could not start: {why}"),
+        };
+        Err(Unproven { why, planted: Some(outcome.output) })
     }
 
     /// Runs a linter and reads its report.
