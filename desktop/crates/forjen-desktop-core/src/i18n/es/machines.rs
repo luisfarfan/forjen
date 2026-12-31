@@ -4,8 +4,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Is each machine healthy, and how busy is it?", "¿Cada máquina está bien y cuánto trabajo tiene?"),
     ("Only this machine", "Solo esta máquina"),
     (
-        "Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here.",
-        "Escribe en Configuración las remotas que esta cola declara en [engine.remotes.NAME] (por ejemplo legion, ci-vm) para verlas aquí.",
+        "Name the remotes this queue declares under [engine.remotes.NAME] (for example build-mac, build-linux) in Settings to see them here.",
+        "Escribe en Configuración las remotas que esta cola declara en [engine.remotes.NAME] (por ejemplo build-mac, build-linux) para verlas aquí.",
     ),
     (
         "FORJEN has never run work here: there is no history yet. Nothing is wrong.",

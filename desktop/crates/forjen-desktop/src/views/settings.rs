@@ -55,7 +55,7 @@ impl SettingsView {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(value))
         };
         let binary = input(path_text(&s.binary), tr(BINARY_HINT), window, cx);
-        let remotes = input(s.remotes.join(", "), "legion, ci-vm", window, cx);
+        let remotes = input(s.remotes.join(", "), "build-mac, build-linux", window, cx);
         let manifest = input(path_text(&s.fleet_manifest), tr(MANIFEST_HINT), window, cx);
         let governance = input(path_text(&s.governance_repo), tr(GOVERNANCE_HINT), window, cx);
         let days = input(s.lab_days.to_string(), "30", window, cx);

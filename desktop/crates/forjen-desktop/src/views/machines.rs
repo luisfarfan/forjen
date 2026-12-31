@@ -30,7 +30,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .when(hub.machines().len() == 1, |this| {
             this.child(ui::pending(
                 tr("Only this machine"),
-                tr("Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here."),
+                tr("Name the remotes this queue declares under [engine.remotes.NAME] (for example build-mac, build-linux) in Settings to see them here."),
                 cx,
             ))
         })

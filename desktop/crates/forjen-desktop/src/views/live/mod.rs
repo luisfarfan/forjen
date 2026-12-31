@@ -5,6 +5,7 @@
 mod panel;
 mod track;
 
+use forjen_desktop_core::brief;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -209,12 +210,13 @@ impl LiveView {
         let search = self.search.read(cx).value().to_string();
         let of = |group: Group| drawn.board.of(group).filter(|w| w.matches(&search)).collect::<Vec<_>>();
         out.drawn.push(self.headline(&drawn.board, cx).into_any_element());
-        for (group, title, says) in [
-            (Group::NeedsYou, tr("Needs you"), tr("Stopped until somebody acts.")),
-            (Group::Working, tr("Moving on its own"), tr("Somebody is on it, or a check is running.")),
+        for (group, one, many, says) in [
+            (Group::NeedsYou, later("Needs you"), later("Need you"), tr("Stopped until somebody acts.")),
+            (Group::Working, later("Moving on its own"), later("Moving on their own"), tr("Somebody is on it, or a check is running.")),
         ] {
             let work = of(group);
             if !work.is_empty() {
+                let title = tr(if work.len() == 1 { one } else { many });
                 out.drawn.push(heading(title, work.len(), says, cx).into_any_element());
             }
             for one in work {
@@ -250,12 +252,7 @@ impl LiveView {
             (0, n) => trn(n, "{n} change is moving, and nothing needs you", "{n} changes are moving, and nothing needs you"),
             (n, _) => trn(n, "{n} thing needs you", "{n} things need you"),
         };
-        let mut rest = Vec::new();
-        if needs > 0 {
-            rest.push(trn(working, "{n} moving on its own", "{n} moving on their own"));
-        }
-        rest.push(trn(count(Group::Stopped), "{n} left halfway", "{n} left halfway"));
-        rest.push(trn(count(Group::Merged), "{n} merged in the last day", "{n} merged in the last day"));
+        let said = said_of_the_rest(needs, working, count(Group::Stopped), count(Group::Merged));
         let live = &self.hub.read(cx).live;
         let (word, tone) = match (&live.flow, live.following()) {
             (Source::Ready(_), true) => (tr("Live"), Tone::Good),
@@ -271,7 +268,7 @@ impl LiveView {
                     .min_w_0()
                     .gap(px(spacing.xs))
                     .child(Text::new(title).role(TextRole::Title1))
-                    .child(ui::lead(format!("{}.", rest.join(", ")), cx)),
+                    .children((!said.is_empty()).then(|| ui::lead(said, cx))),
             )
             .child(
                 v_flex()
@@ -447,6 +444,21 @@ impl LiveView {
         }
         out.drawn.push(ui::card(SharedString::from(format!("live-{id}")), cx).padding(0.).child(rows).into_any_element());
     }
+}
+
+/// What the headline leaves out, in a sentence; a part with nothing to count is not said.
+fn said_of_the_rest(needs: usize, working: usize, stopped: usize, merged: usize) -> String {
+    let mut parts = Vec::new();
+    if needs > 0 && working > 0 {
+        parts.push(trn(working, "{n} moving on its own", "{n} moving on their own"));
+    }
+    if stopped > 0 {
+        parts.push(trn(stopped, "1 left halfway", "{n} left halfway"));
+    }
+    if merged > 0 {
+        parts.push(trn(merged, "1 merged in the last day", "{n} merged in the last day"));
+    }
+    if parts.is_empty() { String::new() } else { format!("{}.", brief::names(&parts)) }
 }
 
 /// Where a node is told in full: its run here, or its page.
