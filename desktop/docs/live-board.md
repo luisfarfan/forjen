@@ -17,8 +17,9 @@ It replaced a graph of every node and relation (0.7.0). On a real day of one org
 
 - **What a session or a planned change works on**, in as many repositories as it does. Of several sessions that
   worked in one tree, it is of the one working now, else of the last.
-- **A change nobody is on**, by itself. The same branch in several repositories is one piece once it stopped or
-  was merged.
+- **A change nobody is on**, by itself.
+- **What several would say alike**, as one: branches of one name in several repositories (but for the mark a tool
+  puts at the end of each) once they stopped or were merged, and a repository several sessions only look into.
 - **A shared branch whose last check failed**, or a delivery that did.
 
 It is called as the branch most of it is on, in words: the document carries no conversation titles.

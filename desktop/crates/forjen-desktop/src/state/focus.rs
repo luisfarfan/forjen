@@ -10,6 +10,7 @@
 use std::time::{Duration, SystemTime};
 
 use forjen_desktop_core::exec::{CancelToken, Flow};
+use forjen_desktop_core::failure::{self, Break};
 use forjen_desktop_core::model::run::{Explanation, LogRecord, RunDetail};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::source::Source;
@@ -47,6 +48,8 @@ pub struct Focus {
     pub explanation: Source<Explanation>,
     pub log: Vec<LogRecord>,
     pub log_state: Source<usize>,
+    /// Where it broke, by the lines of its log; read once those are in.
+    pub breaks: Vec<Break>,
     pub follow: Follow,
     /// Whether this FORJEN gives positions (`runs-logs-after`).
     pub offsets: bool,
@@ -125,6 +128,7 @@ impl Focus {
             explanation: Source::Loading,
             log: Vec::new(),
             log_state: Source::Loading,
+            breaks: Vec::new(),
             follow: Follow::Idle,
             offsets,
             last_seq: None,
@@ -211,6 +215,7 @@ impl Focus {
                         }
                         f.log_state.settle(Ok(records.len()), at);
                         f.last_seq = records.iter().filter_map(|r| r.seq).max();
+                        f.breaks = failure::read(&records);
                         f.log = records;
                     }
                     Err(p) => f.log_state.settle(Err(p), at),
@@ -312,6 +317,7 @@ impl Focus {
     /// A follow ended. Returns the pause before reading the run's state again, when it should be followed
     /// again; `None` when it ended for good.
     fn ended(&mut self, cancelled: bool, got: usize) -> Option<Duration> {
+        self.breaks = failure::read(&self.log);
         if cancelled {
             self.follow = Follow::Ended;
             return None;

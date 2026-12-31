@@ -4,6 +4,7 @@
 //! - [`request`] is the closed set of questions; [`gateway`] asks them and reads the versioned documents.
 //! - [`model`] holds what the screens show; [`source`] how old it is and why it may be missing.
 //! - [`ops`] plans operations for confirmation; [`audit`] records what a person confirmed.
+//! - [`failure`] finds in a log where a run broke, by what its tools print.
 //! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
 //! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
 //! - [`live`] lays out what is being developed now as a graph (FORJEN 0.13.0).
@@ -18,6 +19,7 @@ pub mod certify;
 pub mod delivery;
 pub mod doc;
 pub mod exec;
+pub mod failure;
 pub mod fmt;
 pub mod gateway;
 pub mod governance;

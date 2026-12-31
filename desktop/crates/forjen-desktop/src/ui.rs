@@ -7,7 +7,7 @@
 use std::time::{Duration, SystemTime};
 
 use forjen_desktop_core::fmt;
-use forjen_desktop_core::model::run::{Outcome, Provenance, Run};
+use forjen_desktop_core::model::run::{Outcome, Run};
 use forjen_desktop_core::overview::Level;
 use forjen_desktop_core::source::{Freshness, Problem, Source};
 use gpui_kit::component::Sizable as _;
@@ -114,15 +114,6 @@ pub fn run_cell(run: &Run, cx: &App) -> Div {
     } else {
         tone.ink()
     }))
-}
-
-/// Supervised or observed: an observed run was not measured by FORJEN.
-pub fn provenance(run: &Run, cx: &App) -> Badge {
-    match run.provenance {
-        Provenance::Supervised => pill("supervised", Tone::Muted, cx),
-        Provenance::Observed => pill("observed", Tone::Info, cx),
-        Provenance::Unknown => pill("unknown origin", Tone::Warn, cx),
-    }
 }
 
 /// A content card. Its material is PRISM's for cards: never native glass under the Balanced policy,

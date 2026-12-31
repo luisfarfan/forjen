@@ -67,6 +67,9 @@ fn draw(suite: &mut Suite, module: Module, scene: Scene) {
     if module == Module::Executions {
         app.hub(|hub, cx| hub.select_run(Machine::Local, demo::FAILED.into(), cx));
         suite.check_stage("executions-detail", &mut app.stage);
+        app.click("run-log".into());
+        app.click("run-technical".into());
+        suite.check_stage("executions-detail-open", &mut app.stage);
     }
     if module == Module::Live {
         app.click(("live-row", 0usize).into());
