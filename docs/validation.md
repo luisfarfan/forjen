@@ -69,8 +69,8 @@ and checks in order:
    names the machine's queue.
 3. One user cancels the other's run through the ledger and reads its log.
 4. The modes in the queue: the ledger in `ledger/` and group-writable; nothing made in the queue's own
-   directory; a run's log directory and files not writable by others and readable by the group; the
-   areas sticky.
+   directory; a run's log directory and files not writable by others and readable by the group, and
+   directly in `logs/`; `logs/` and `tmp/` sticky and root's.
 5. Only the administrator changes what the queue's directory holds: a user cannot move `tmp/`, `logs/`
    or `ledger/`, nor leave a link or a `config.toml` there. The temporary directory of one user's run,
    while the run uses it, cannot be listed, read, moved or emptied by the other, and is gone when the
@@ -78,15 +78,18 @@ and checks in order:
 6. A `config.toml` left in the shared queue is not read (a remote and an adapter it declares never run,
    the slots are the administrator's) and `doctor` says so; settings that the group can write in
    `/etc/forjen` stop the run.
-7. Links planted in the queue (in every log area, as the ledger's journal file, and in the place of an
-   area at the moment maintenance removes a log) lead nowhere: nothing outside the queue is written or
+7. Links planted in the queue (where a waiting run's log will be, in every log area of earlier versions,
+   as the ledger's journal file, and in the place of an area when maintenance removes a log) lead nowhere: nothing outside the queue is written or
    removed, and the record of a log that could not be removed stays until it can be. A hard link to
    the other user's file is refused by the system, and a ledger file that has a second name is not
    opened.
 8. After one user's supervisor is killed with a process left behind, the other user's reconciliation
    reports the process and does not signal it, and the first user's own reconciliation stops it and
    closes the run as `abandoned`.
-9. One user cannot remove or move the log of the other's run.
+9. One user cannot remove or move the log of the other's run, whichever of them was in the queue first:
+   all 256 areas an earlier version could have used are made by that user beforehand, so nothing depends
+   on the names the runs get. A log left in such an area is still read, and its user's maintenance removes
+   it; the other user's log stays.
 10. `FORJEN_HOME`, `XDG_STATE_HOME` and a request for a queue apart do not leave the queue, until the
     machine file says `isolation = "allow"`.
 11. A queue laid out any other way is refused, with the commands that lay it out in the message: a

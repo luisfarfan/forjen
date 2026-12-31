@@ -231,11 +231,11 @@ fn a_queue_is_private_to_its_user_unless_the_machine_shares_it() {
     drop(again);
     // Every user makes things in the areas; what a run writes is its user's, for the others to read.
     let modes = crate::sys::modes(&shared);
-    let (area, run) = (shared.join("logs").join("ab"), shared.join("logs").join("ab").join("abcd"));
+    let (area, run) = (shared.join("logs"), shared.join("logs").join("abcd"));
     let made = crate::sys::make_dirs(&shared, &area, modes.area).unwrap();
     made.own("abcd", modes.run).unwrap();
     let mine = made.own("abcd", modes.run).unwrap();
-    assert_eq!((mode(&shared.join("logs")), mode(&area), mode(&run)), (0o3770, 0o3770, 0o2750), "every level, whatever the umask");
+    assert_eq!((mode(&area), mode(&run)), (0o3770, 0o2750), "whatever the umask");
     drop(mine.append("0.log", modes.file).unwrap());
     mine.write("summary.json", modes.file, b"{}").unwrap();
     assert_eq!((mode(&run.join("0.log")), mode(&run.join("summary.json"))), (0o640, 0o640));

@@ -78,7 +78,10 @@ process's environment, in this order:
   holds it. `ledger/` is setgid, writable by the group and not sticky, because the ledger is one file
   every user opens to write, and Linux refuses that in a sticky directory to everyone but the file's
   owner (`fs.protected_regular`). `logs/` and `tmp/` are sticky: every user makes things there, and
-  nobody moves or removes what another made. FORJEN refuses any other layout (a directory its users can
+  nobody moves or removes what another made. That holds only directly inside them: the owner of a
+  directory may rename whatever is in it, sticky or not, and the owner of these two is root. So each run
+  keeps its log in `logs/<id>/` and its temporary directory in `tmp/<name>/`, with no directory of a
+  user's in between. FORJEN refuses any other layout (a directory its users can
   write in, a part that is missing, is a link, is not root's, or has other permissions) and the message
   gives the commands above. The path in the machine file may go through a link the administrator made;
   the queue is used by its real path. Where the directory and its parts belong to the user running the
@@ -100,8 +103,8 @@ process's environment, in this order:
   | The queue's directory | `755`, root's | only the administrator decides what it holds |
   | `ledger/` | `2770` | every user writes the ledger; not sticky (above) |
   | The ledger and its `-wal` and `-shm` files, in `ledger/` | `660` | every user writes it |
-  | `logs/`, `logs/<2 hex>/` and `tmp/` | `3770` (sticky) | every user makes things there, and nobody removes or renames what another made |
-  | The log directory of a run | `2750` | its user writes it, the group reads it |
+  | `logs/` and `tmp/` | `3770` (sticky), root's | every user makes things there, and nobody removes or renames what another made |
+  | The log directory of a run, `logs/<id>/` | `2750` | its user writes it, the group reads it |
   | The files of a run's log | `640` | same |
   | The temporary directory of a run | `700` | only its user |
 
@@ -111,6 +114,16 @@ process's environment, in this order:
   ledger file should be is an error for that step, or no log at all for a reader, never a path to
   somewhere else. Removing a run's directory has no limit of depth, and what cannot be removed in it
   does not keep the rest.
+
+  Up to 0.14.0, included, a shared queue kept a run's log in `logs/<2 hex>/<id>/`, and the user who made that
+  directory for a run of theirs could move the logs others kept in it. The administrator has nothing to
+  do: what is there is still read, and retention removes it when its time comes. Until it does, a log
+  left there keeps the old weakness, and a user can also put another in front of it (`logs/<id>/` is
+  read first). 0.14.0 and earlier, on the same queue, do not find the logs of newer runs: they report no
+  output, and their retention marks such a log expired, or drops the record at the end of the history,
+  without removing the files. Bring every FORJEN of the machine to the same version. A log marked
+  expired is removed by a newer version at the end of the history; one whose record is gone stays until
+  somebody removes it.
 
   The ledger file is its users' to write, so nothing in it is taken for part of the program: on every
   connection triggers and views are off (FORJEN makes none), the schema is not trusted, and SQLite's
@@ -543,8 +556,8 @@ evidence as sentences (how long it waited for each reason, its peak against its 
 the machine's memory went, what changed between its admission and its end, who else held room, which
 resources of other runs existed meanwhile), and, apart, **what is not known**. It never guesses.
 
-**Logs** are files, not rows: `logs/<id[0..2]>/<id>/NNNNNN.log`, one record per line with the stream
-and the time, compressed when a segment is closed. `forjen runs logs RUN` reads them while the run is
+**Logs** are files, not rows: `logs/<id[0..2]>/<id>/NNNNNN.log` (`logs/<id>/NNNNNN.log` in a queue
+several users share), one record per line with the stream and the time, compressed when a segment is closed. `forjen runs logs RUN` reads them while the run is
 still going (`--follow`), partially (`--tail`), or as JSON records.
 
 - **Redaction** happens before anything is written: tokens of known shapes, values of sensitive

@@ -8,7 +8,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 use flate2::Compression;
@@ -46,11 +46,28 @@ pub struct Record {
     pub text: String,
 }
 
-/// Where a run's log lives. Only for an identifier that is nothing but hexadecimal digits: what names
-/// a run may come from another machine's export, and must not be able to name anything else on disk.
-pub fn run_dir(root: &Path, run: &str) -> Option<PathBuf> {
-    let plain = run.len() >= 2 && run.bytes().all(|b| b.is_ascii_hexdigit());
-    plain.then(|| root.join("logs").join(&run[..2]).join(run))
+/// Where the logs of a queue are, in its directory.
+const LOGS: &str = "logs";
+
+/// True for an identifier that is nothing but hexadecimal digits, and longer than the name of an area
+/// (see [`home_of`]): what names a run may come from another machine's export, and must not be able to
+/// name anything else on disk.
+fn names_a_run(run: &str) -> bool {
+    run.len() > 2 && run.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Makes the directory of a run's log. In a user's own queue it is `logs/<2 hex>/<run>`. In a queue
+/// several users share it is `logs/<run>`: whoever owns a directory renames what the others keep in it,
+/// sticky or not, and an area belongs to the user who happened to need it first, while `logs/` is the
+/// administrator's.
+fn home_of(root: &Path, run: &str, modes: &Modes) -> std::io::Result<Dir> {
+    if !names_a_run(run) {
+        // Its log is reported lost.
+        return Err(std::io::Error::other("not the name of a run"));
+    }
+    let logs = root.join(LOGS);
+    let holder = if crate::authority::is_shared(root) { logs } else { logs.join(&run[..2]) };
+    make_dirs(root, &holder, modes.area)?.own(run, modes.run)
 }
 
 pub struct Writer {
@@ -85,13 +102,7 @@ impl Writer {
             partial: [Vec::new(), Vec::new()],
             summary: Summary { state: "none".into(), ..Summary::default() },
         };
-        // The area is of whoever may use the queue; the run's own directory is of its user.
-        let made = match run_dir(root, run).as_deref().and_then(Path::parent) {
-            Some(area) => make_dirs(root, area, writer.modes.area).and_then(|area| area.own(run, writer.modes.run)),
-            // A name that is not a run's has no directory: its log is reported lost.
-            None => Err(std::io::Error::other("not the name of a run")),
-        };
-        match made {
+        match home_of(root, run, &writer.modes) {
             Ok(dir) => writer.dir = Some(dir),
             Err(error) => writer.fail(&error),
         }
@@ -222,10 +233,15 @@ fn compress(dir: &Dir, name: &str) -> std::io::Result<()> {
 }
 
 /// The directory of a run's log, reached from the queue's one name at a time: where a link was left
-/// in the place of a directory there is no log, wherever the link points.
+/// in the place of a directory there is no log, wherever the link points. Any queue may hold both forms
+/// of [`home_of`]: up to 0.14.0 a shared one had areas too. The one directly in `logs/` is read first:
+/// once a run has its log there, nobody but its user can take it away.
 fn place(root: &Path, run: &str) -> Option<Dir> {
-    run_dir(root, run)?;
-    Dir::open(root).and_then(|queue| queue.enter("logs")).and_then(|logs| logs.enter(&run[..2])).and_then(|area| area.enter(run)).ok()
+    if !names_a_run(run) {
+        return None;
+    }
+    let logs = Dir::open(root).and_then(|queue| queue.enter(LOGS)).ok()?;
+    logs.enter(run).or_else(|_| logs.enter(&run[..2])?.enter(run)).ok()
 }
 
 fn segments(dir: &Dir) -> Vec<(u32, String)> {
@@ -365,22 +381,60 @@ pub fn disk_bytes(root: &Path, run: &str) -> u64 {
 /// Removes a run's log; its record in the ledger stays. True when nothing of it is left on disk. In a
 /// queue its users share, the log of another user's run is not this user's to remove.
 pub fn remove(root: &Path, run: &str) -> bool {
-    if run_dir(root, run).is_none() {
+    if !names_a_run(run) {
         return true;
     }
-    // Down from the queue's directory one name at a time: a link left where an area should be leads nowhere.
-    match Dir::open(root).and_then(|queue| queue.enter("logs")).and_then(|logs| logs.enter(&run[..2])) {
-        Ok(area) => {
-            let _ = area.remove_tree(run);
-            !area.has(run)
+    let gone_from = |holder: std::io::Result<Dir>| match holder {
+        Ok(holder) => {
+            let _ = holder.remove_tree(run);
+            !holder.has(run)
         }
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-    }
+    };
+    // Down from the queue's directory one name at a time: a link left where an area should be leads nowhere.
+    let logs = || Dir::open(root).and_then(|queue| queue.enter(LOGS));
+    let area_clear = gone_from(logs().and_then(|logs| logs.enter(&run[..2])));
+    gone_from(logs()) && area_clear
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log of a run in a user's own queue.
+    fn run_dir(root: &Path, run: &str) -> Option<std::path::PathBuf> {
+        names_a_run(run).then(|| root.join(LOGS).join(&run[..2]).join(run))
+    }
+
+    /// Whoever owns a directory renames what others keep in it, sticky or not. Two users are needed to see
+    /// it done (`scripts/evidence/shared-queue.sh`); that no such directory is used can be seen by one.
+    #[test]
+    fn in_a_shared_queue_a_log_is_kept_directly_where_only_the_administrator_is_the_owner() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        crate::authority::lay_out(root.path());
+        let logs = root.path().join(LOGS);
+        // What 0.14.0 left: an area somebody made, with a log of this user's in it.
+        let area = logs.join("ab");
+        std::fs::create_dir_all(area.join("abc1")).unwrap();
+        std::fs::set_permissions(&area, std::fs::Permissions::from_mode(0o3770)).unwrap();
+        std::fs::write(area.join("abc1").join("000001.log"), "3 o from before\n").unwrap();
+        let mut w = writer(root.path(), "abc2", 4);
+        w.write(0, b"from now\n");
+        w.close();
+        assert_eq!(std::fs::metadata(logs.join("abc2")).unwrap().mode() & 0o7777, 0o2750);
+        assert!(!area.join("abc2").exists() && w.failed().is_none(), "the area is there, and is not used");
+        assert_eq!((tail(root.path(), "abc1", 100).as_str(), tail(root.path(), "abc2", 100).as_str()), ("from before\n", "from now\n"));
+        assert_eq!(disk_bytes(root.path(), "abc1"), 16);
+        // Another log left in the area under the name of a run is not taken for the run's.
+        std::fs::create_dir(area.join("abc2")).unwrap();
+        std::fs::write(area.join("abc2").join("000001.log"), "3 o forged\n").unwrap();
+        assert_eq!(tail(root.path(), "abc2", 100), "from now\n");
+        assert!(remove(root.path(), "abc1") && remove(root.path(), "abc2"));
+        assert!(read(root.path(), "abc1", 0).is_empty() && read(root.path(), "abc2", 0).is_empty());
+        // The name of an area is not the name of a run.
+        assert!(remove(root.path(), "ab") && area.is_dir() && writer(root.path(), "ab", 4).failed().is_some());
+    }
 
     fn writer(root: &Path, run: &str, cap_mb: u64) -> Writer {
         Writer::create(root, run, cap_mb, Redactor::new(&[], std::iter::empty()))

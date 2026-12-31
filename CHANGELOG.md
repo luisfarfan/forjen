@@ -13,6 +13,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
   to print is now dropped, on standard output and standard error: the command finishes, a run is recorded to
   its end, and the exit code is the one it would have had. See [commands](docs/commands.md).
 
+- **In a queue several users share, one could move the log of another's run away.** Logs were kept in
+  `logs/<2 hex>/`, and whoever needed such a directory first owned it and could rename what others kept in
+  it. A shared queue now keeps each log directly in `logs/`, which is root's. The administrator has nothing
+  to do: older logs are still read and retention removes them. FORJEN 0.14.0 and earlier on the same queue do
+  not find the new logs, so bring every copy on the machine to the same version. A user's own queue is
+  unchanged. See [the engine](docs/engine.md).
+
 ## [0.14.0] - 2026-12-31
 
 ### Fixed
