@@ -186,12 +186,30 @@ pub fn in_view(hub: &Hub) -> Option<Vec<InView>> {
 }
 
 /// What a screen of one repository at a time needs: the repositories in view and the run history; Code
-/// quality also says whether HEAD's tree is certified (the same read as Certification).
+/// quality also says whether HEAD's tree is certified (the same read as Repositories).
 pub fn refresh_repository_screen(hub: &mut Hub, module: crate::actions::Module, cx: &mut Context<Hub>) {
     ensure_status(hub, cx);
     if module == crate::actions::Module::Quality {
         crate::state::certify::refresh(hub, false, cx);
     }
+    // Its code is read when a page that shows it opens, not when it is chosen in the list.
+    let shows_code = matches!(module, crate::actions::Module::Quality | crate::actions::Module::Setup);
+    if let Some(path) = hub.selected_project.clone().filter(|_| shows_code)
+        && hub.repos.get(&path).is_none_or(|r| matches!(r.check, Source::Idle))
+    {
+        hub.repos.refresh(&path, &mut hub.reader, cx);
+    }
+    hub.ensure_history(&forjen_desktop_core::request::Machine::Local, false, cx);
+}
+
+/// What Repositories lists: where each stands, whether its code is proven, the packs it receives and its
+/// runs. Read once, or again with `again`.
+pub fn repositories(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
+    if again && hub.org.harness_root().is_some() {
+        read(hub, OrgDoc::Status, cx);
+    }
+    crate::state::certify::refresh(hub, again, cx);
+    crate::state::lab::ensure_harness_fleet(hub, cx);
     hub.ensure_history(&forjen_desktop_core::request::Machine::Local, false, cx);
 }
 

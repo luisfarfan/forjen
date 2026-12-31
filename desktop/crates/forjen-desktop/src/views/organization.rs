@@ -23,8 +23,6 @@ use crate::ui::{self, Tone};
 /// Rows of a repository table shown before it scrolls; the rows themselves are drawn only when in view.
 pub(super) const ROWS_IN_VIEW: usize = 12;
 
-/// Rows of the Harness repository list drawn in the page's own scroll; a longer fleet scrolls inside.
-const ROWS_DRAWN: usize = 60;
 /// Cards of varying height (a plan's repositories, conflicts, experiments) are drawn up to this many; the
 /// rest are counted, with the command that lists them all.
 pub(super) const CARDS_SHOWN: usize = 50;
@@ -50,7 +48,7 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         return ui::screen(cx).child(header).child(ui::empty(
             IconName::Building2,
             "Choose an organization",
-            "This screen reads an organization's harness (FORJEN_ORG): choose one in the sidebar. With this machine chosen, its projects are in Repositories and its runs in Efficiency.",
+            "This screen reads an organization's harness (FORJEN_ORG): choose one in the toolbar. With this machine chosen, its projects are in Repositories and its runs in Runs.",
             cx,
         ));
     }
@@ -139,7 +137,7 @@ fn harness(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     }
     let (h_plan, h_disc) = (entity.clone(), entity.clone());
     ui::stack(cx)
-        .child(ui::source(&docs.status, cx, |r| report(entity, r, cx).into_any_element()))
+        .child(ui::source(&docs.status, cx, |r| report(r, cx).into_any_element()))
         .child(ui::section("Tools the harness requires", cx))
         .child(ui::source(&docs.tools, cx, |r| tools(r, cx).into_any_element()))
         .child(ui::section("What an update would change", cx))
@@ -202,8 +200,9 @@ fn state_tone(state: forjen_contract::harness::HarnessState) -> (Tone, &'static 
     (ui::level_tone(level), word)
 }
 
-/// Where the fleet stands: by state, its conflicts and problems, and every repository (a virtual list).
-fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
+/// Where the repositories stand, by state, with the conflicts and problems of the harness; Repositories
+/// lists each.
+fn report(r: &HarnessReport, cx: &App) -> Div {
     let (tone, word) = state_tone(r.state);
     let waiting = r.conflicts.iter().filter(|c| !c.resolved).count();
     ui::stack(cx)
@@ -233,20 +232,6 @@ fn report(entity: &Entity<Hub>, r: &HarnessReport, cx: &App) -> Div {
                 cx,
             ))
         })
-        .child(ui::section(format!("Repositories ({})", r.repos.len()), cx))
-        // From the harness's status (not the fleet): said once rather than on every row.
-        .child({
-            let idle = r.repos.iter().filter(|x| x.new_path.is_none() && x.problems.is_empty() && x.changes.is_empty()).count();
-            ui::muted(
-                match idle {
-                    0 => String::new(),
-                    n if n == r.repos.len() => format!("The harness's status: an update would change nothing in any of the {n}."),
-                    n => format!("The harness's status: an update would change nothing in {n} of the {}.", r.repos.len()),
-                },
-                cx,
-            )
-        })
-        .child(repo_table(entity, r.repos.len(), cx))
 }
 
 fn conflict(c: &Conflict, cx: &App) -> impl IntoElement {
@@ -262,94 +247,6 @@ fn conflict(c: &Conflict, cx: &App) -> impl IntoElement {
 pub(super) fn row_height(cx: &App) -> Pixels {
     let t = cx.prism().tokens();
     px(t.geometry.control_md + t.spacing.xs)
-}
-
-/// A virtual list over the repositories of the status: only the rows in view are drawn. Each says where
-/// the repository stands, what it receives (its packs, when the harness's fleet is read) and what an
-/// update would do there; a click opens it in Repositories.
-fn repo_table(entity: &Entity<Hub>, count: usize, cx: &App) -> AnyElement {
-    if count == 0 {
-        return ui::muted("The fleet lists no repository.", cx).into_any_element();
-    }
-    let row = row_height(cx);
-    let hub = entity.clone();
-    div()
-        // Every row in the page's own scroll (a list inside a scrolling page hides rows); past a few
-        // hundred it scrolls on its own.
-        .h(row * count.min(ROWS_DRAWN) as f32)
-        .child(
-            uniform_list("org-repos", count, move |range, _, cx| {
-                let hub = hub.read(cx);
-                let root = hub.org.harness_root().map(std::path::Path::to_path_buf);
-                let repos: Vec<HarnessRepo> =
-                    hub.org.docs.status.value().and_then(|r| r.repos.get(range.clone())).map(<[HarnessRepo]>::to_vec).unwrap_or_default();
-                let fleet = hub.lab.fleet.value().filter(|_| crate::state::lab::fleet_of_harness(hub));
-                // While the fleet is being read, say so: "—" is kept for what it does not list.
-                let reading = fleet.is_none() && hub.lab.fleet.is_loading();
-                repos
-                    .iter()
-                    .zip(range)
-                    .map(|(r, i)| {
-                        let packs = if reading {
-                            Some("reading the fleet…".to_owned())
-                        } else {
-                            fleet.and_then(|f| f.repos.iter().find(|x| x.path == r.path)).map(|x| receives(&x.packs))
-                        };
-                        let folder = root.as_ref().map(|root| forjen_desktop_core::certify::under(root, r.new_path.as_deref().unwrap_or(&r.path)));
-                        repo_row(i, r, packs, folder, row, cx)
-                    })
-                    .collect()
-            })
-            .h_full(),
-        )
-        .into_any_element()
-}
-
-/// What a repository receives from the harness: each pack at the version installed, and the one the
-/// harness locks when they differ.
-fn receives(packs: &[forjen_desktop_core::model::lab::PackState]) -> String {
-    if packs.is_empty() {
-        return "no pack".to_owned();
-    }
-    packs
-        .iter()
-        .map(|p| {
-            if p.installed == p.locked { format!("{} {}", p.name, p.installed) } else { format!("{} {} (locked {})", p.name, p.installed, p.locked) }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn repo_row(i: usize, r: &HarnessRepo, packs: Option<String>, folder: Option<std::path::PathBuf>, height: Pixels, cx: &App) -> Stateful<Div> {
-    let (tone, word) = state_tone(r.state);
-    let detail = match (&r.new_path, r.problems.first(), r.changes.len()) {
-        (Some(new), _, _) => format!("now at {new}"),
-        (None, Some(problem), _) => problem.clone(),
-        // Said once above the table when it holds for every row; here it would repeat on each.
-        (None, None, 0) => String::new(),
-        (None, None, n) => format!("an update would: {}", if n == 1 { r.changes[0].clone() } else { r.changes.join("; ") }),
-    };
-    let name = r.path.rsplit('/').next().unwrap_or(&r.path).to_owned();
-    // A repository this machine does not have has no folder to open.
-    let open = folder.filter(|_| r.state != forjen_contract::harness::HarnessState::Absent);
-    h_flex()
-        .id(("org-repo", i))
-        .h(height)
-        .w_full()
-        .gap_3()
-        .px_1()
-        .items_center()
-        .rounded(ui::radius(cx))
-        .when_some(open, |this, folder| {
-            this.cursor_pointer().hover(|s| s.bg(ui::hover_fill(cx))).on_click(move |_, window, cx| {
-                window.dispatch_action(Box::new(crate::actions::OpenProject(folder.display().to_string())), cx);
-                window.dispatch_action(Box::new(Navigate(Module::Projects)), cx);
-            })
-        })
-        .child(ui::strong(name, cx).w(px(160.)).flex_shrink_0().truncate())
-        .child(div().w(px(96.)).flex_shrink_0().child(ui::pill(word, tone, cx)))
-        .child(ui::muted(packs.unwrap_or_else(|| fmt::UNKNOWN.to_owned()), cx).w(px(160.)).flex_shrink_0().truncate())
-        .child(ui::caption(detail, cx).flex_1().min_w_0().truncate())
 }
 
 /// The plan: the same report, the repositories it would change first.

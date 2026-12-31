@@ -37,7 +37,7 @@ fn main() {
         Scene::new(VisualLanguage::Minimal, ColorMode::Light).size(1320., 860.),
     ];
     for module in Module::ALL.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
-        let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live);
+        let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live | Module::Repositories);
         for scene in full.into_iter().chain(looks.into_iter().filter(|_| every_look)) {
             draw(&mut suite, module, scene);
         }
@@ -70,6 +70,13 @@ fn draw(suite: &mut Suite, module: Module, scene: Scene) {
         app.click("run-log".into());
         app.click("run-technical".into());
         suite.check_stage("executions-detail-open", &mut app.stage);
+    }
+    if module == Module::Repositories {
+        app.click(("needs", 1usize).into());
+        suite.check_stage("repositories-detail", &mut app.stage);
+        app.click("repositories-all".into());
+        app.click(("quiet", 0usize).into());
+        suite.check_stage("repositories-detail-in-order", &mut app.stage);
     }
     if module == Module::Live {
         app.click(("live-row", 0usize).into());

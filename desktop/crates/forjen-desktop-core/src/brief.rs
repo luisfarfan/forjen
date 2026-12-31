@@ -53,7 +53,7 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
         |r| {
             let detail = match r.changes.len() {
                 0 => "An update would bring it up to date.".to_owned(),
-                n => format!("An update would make {}. Harness shows what each one does.", crate::fmt::counted(n, "change")),
+                n => format!("An update would make {}. Repositories shows each one.", crate::fmt::counted(n, "change")),
             };
             (format!("{} is behind the standard", name(r)), detail)
         },
@@ -64,10 +64,10 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
         |r| {
             (
                 format!("{} can’t be checked", name(r)),
-                r.problems.first().map_or_else(|| "Harness says why.".to_owned(), |p| format!("FORJEN says: {p}.")),
+                r.problems.first().map_or_else(|| "Repositories says why.".to_owned(), |p| format!("FORJEN says: {p}.")),
             )
         },
-        |list| (format!("{} repositories can’t be checked", list.len()), format!("Harness says why for each: {}.", all(list))),
+        |list| (format!("{} repositories can’t be checked", list.len()), format!("Repositories says why for each: {}.", all(list))),
     ));
     said.extend(say(
         &of(HarnessState::Moved),
@@ -82,7 +82,7 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
     if let Some(first) = report.problems.first() {
         said.push((crate::fmt::counted(report.problems.len(), "problem") + " in the organization’s harness", first.clone()));
     }
-    said.into_iter().map(|(title, detail)| attention(org, title, detail, Target::Harness)).collect()
+    said.into_iter().map(|(title, detail)| attention(org, title, detail, Target::Repositories)).collect()
 }
 
 fn attention(org: &str, title: String, detail: String, target: Target) -> Alert {
@@ -90,7 +90,7 @@ fn attention(org: &str, title: String, detail: String, target: Target) -> Alert 
 }
 
 /// A conflict in words, from its id (`skill:deploy`, `policy:api:mode`).
-fn conflict(c: &Conflict) -> (String, String) {
+pub fn conflict(c: &Conflict) -> (String, String) {
     let (kind, what) = c.id.split_once(':').unwrap_or(("", &c.id));
     let between = names(&c.between);
     match kind {
@@ -131,11 +131,11 @@ pub fn certification_alerts(org: &str, set: &CertificationSet, harness: Option<&
         |(name, why)| (format!("The code of {name} can’t be checked"), format!("FORJEN says: {why}")),
         |list| {
             let all: Vec<String> = list.iter().map(|(n, _)| (*n).to_owned()).collect();
-            (format!("The code of {} repositories can’t be checked", list.len()), format!("Certification says why for each: {}.", names(&all)))
+            (format!("The code of {} repositories can’t be checked", list.len()), format!("Repositories says why for each: {}.", names(&all)))
         },
     )
     .into_iter()
-    .map(|(title, detail)| attention(org, title, detail, Target::Certification))
+    .map(|(title, detail)| attention(org, title, detail, Target::Repositories))
     .collect()
 }
 
@@ -183,7 +183,7 @@ mod tests {
         assert!(harness_alerts("acme", &report(vec![repo("../a", Current), repo("../z", Absent)])).is_empty());
         let few = harness_alerts("acme", &report(vec![repo("../b", Drift), repo("../c", Drift), repo("../d", Unable)]));
         assert_eq!(titles(&few), ["b is behind the standard", "c is behind the standard", "d can’t be checked"]);
-        assert!(few.iter().all(|a| a.target == Target::Harness && a.level == Level::Attention));
+        assert!(few.iter().all(|a| a.target == Target::Repositories && a.level == Level::Attention));
         let many = harness_alerts("acme", &report(["a", "b", "c", "d", "e"].iter().map(|n| repo(&format!("../{n}"), Drift)).collect()));
         assert_eq!(titles(&many), ["5 repositories are behind the standard"]);
         assert!(many[0].detail.contains("a, b, c and 2 more"), "{}", many[0].detail);

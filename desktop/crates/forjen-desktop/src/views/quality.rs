@@ -85,7 +85,7 @@ pub fn choose_project(hub: &Hub, header: impl IntoElement, module: Module, prefi
         .child(h_flex().gap_2().flex_wrap().justify_center().children(choices))
 }
 
-/// Whether HEAD's exact tree of this repository has a full pass on record, as Certification read it.
+/// Whether HEAD's exact tree of this repository has a full pass on record, as Repositories read it.
 fn certified(hub: &Hub, path: &Path, cx: &App) -> Div {
     use forjen_desktop_core::certify::Certified;
     let found = hub.certification.set.value().and_then(|s| s.repos.iter().find(|r| r.path == path));
@@ -104,7 +104,7 @@ fn certified(hub: &Hub, path: &Path, cx: &App) -> Div {
             .child(ui::pill("Not on record", Tone::Muted, cx))
             .child(ui::muted("No full pass of HEAD's tree recorded on this machine: run the quality gate to record one.", cx)),
         Some(Certified::NotJudged(why)) => ui::h_row(cx).child(ui::pill("Blocked", Tone::Warn, cx)).child(ui::muted(why.clone(), cx)),
-        None => ui::h_row(cx).child(ui::muted("Certification of HEAD: not read for this repository (Assurance › Certification reads it).", cx)),
+        None => ui::h_row(cx).child(ui::muted("Whether its current code is proven: not read for this repository (Repositories reads it).", cx)),
     }
 }
 
@@ -144,7 +144,6 @@ fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &std::path::Path, repo: &R
         // In a small window the actions take a line of their own.
         .flex_wrap()
         .child(crate::views::quality::project_heading(hub, path, cx).flex_1().min_w(px(320.)))
-        .child(other_repository(entity, "q-other"))
         .child(
             Button::new("q-read", "Read again")
                 .small()
@@ -184,10 +183,10 @@ fn verdict(r: &VerifyReport, cx: &App) -> impl IntoElement {
                 .child(ui::muted(format!("{} changed files · head {}", r.quality.changed_files, fmt::short_id(&r.head)), cx)),
         )
         // From the contract's `absent` (kinds the approved profile has no command for), first: the
-        // commands Repositories found are not run until a person approves them.
+        // commands Setup lists are not run until a person approves them.
         .when(!r.absent.is_empty(), |this| {
             this.child(ui::strong(format!(
-                "Not verified: {}. FORJEN runs only approved commands; Repositories lists the ones it found, and a person approves them at a terminal (`forjen trust`).",
+                "Not verified: {}. FORJEN runs only approved commands; Setup lists the ones it found, and a person approves them at a terminal (`forjen trust`).",
                 r.absent.join(", ")
             ), cx))
         })

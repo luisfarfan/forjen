@@ -1,6 +1,6 @@
 # The live board
 
-Engineering Flow › Live shows what `forjen lab live --follow` prints (`live-flow`, FORJEN 0.13) as pieces of
+Live shows what `forjen lab live --follow` prints (`live-flow`, FORJEN 0.13) as pieces of
 work: who is on what, in which repositories, how far each change has come and what it needs. FORJEN decides what
 is related to what and why; the desktop only puts together what those relations already join.
 
