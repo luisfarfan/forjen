@@ -122,8 +122,9 @@ process's environment, in this order:
   read first). 0.14.0 and earlier, on the same queue, do not find the logs of newer runs: they report no
   output, and their retention marks such a log expired, or drops the record at the end of the history,
   without removing the files. Versions may be mixed all the same: whenever a newer one applies retention,
-  each user's own logs in `logs/<id>/` that are expired, or that no record names, are removed, and one an
-  older version wrote down as none, though its run left output, is kept and counted again. A user who
+  each user's own logs in `logs/<id>/` that are expired are removed, and so are those no record names once
+  nothing in them was written for `history_days`; one an older version wrote down as none, though its run
+  left output, is kept and counted again. A user who
   never runs a newer version again leaves theirs.
 
   The ledger file is its users' to write, so nothing in it is taken for part of the program: on every
@@ -572,7 +573,10 @@ or as JSON records.
   most once an hour by whichever supervisor notices, or now with `forjen runs prune` or
   `forjen engine maintain`. Incidents on the machine's own record and operator operations older than
   `history_days` go with the runs. A run whose log was removed says `expired`, not nothing. A log directly
-  in `logs/` that no record names is removed too: a run is in the ledger before its log is made.
+  in `logs/` that no record names is removed only when nothing in it was written for `history_days`
+  (never when that is 0), and an expired one only when nothing in it was written after its run ended: a
+  ledger that was started again, or an older copy put back, does not know of runs whose logs are there.
+  Until then such a log takes room that `max_total_mb` does not count.
 - **A disk that fills** is not silent: a log that cannot be written is recorded on the run
   (`log: lost`, incident `log-lost`), the run goes on, and admission holds new work below the disk
   floor.

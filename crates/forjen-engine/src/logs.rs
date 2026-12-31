@@ -386,6 +386,17 @@ pub fn has_output(root: &Path, run: &str) -> bool {
     place(root, run).is_some_and(|dir| !segments(&dir).is_empty())
 }
 
+/// The last time anything of a run's log was written: the newest of its directory and its files. Nothing
+/// when that cannot be told.
+pub fn last_written(root: &Path, run: &str) -> Option<f64> {
+    let dir = place(root, run)?;
+    let mut newest = dir.modified(".")?;
+    for name in dir.names().ok()? {
+        newest = newest.max(dir.modified(&name)?);
+    }
+    Some(newest)
+}
+
 /// Bytes a run's log takes on disk.
 pub fn disk_bytes(root: &Path, run: &str) -> u64 {
     let Some(dir) = place(root, run) else {

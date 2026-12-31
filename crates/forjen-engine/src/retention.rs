@@ -22,27 +22,35 @@ fn expire_log(store: &Store, home: &Path, id: &str) -> bool {
     logs::remove(home, id) && store::update(store.conn(), id, "", &[("log", &"expired")]).unwrap_or(false)
 }
 
+/// How much later than the end of its run a log may have been written: the clocks of files are coarse.
+const END_SLACK: f64 = 60.0;
+
 /// Settles this user's logs that the ledger lost sight of. FORJEN 0.14.0 and earlier do not find a log
 /// kept directly in `logs/`: on a shared queue their retention calls it expired, or drops its record, and
 /// leaves its files, and a run they close for a dead supervisor is written down as having none.
 ///
-/// The logs are listed before the ledger is asked. A run is in the ledger before its log is made, and an
-/// open one is never dropped from it: a log with no record is of a run that is over, not of one starting.
-fn settle_logs(store: &Store, home: &Path) -> Result<u32, String> {
+/// The ledger alone is not taken at its word: it may be new, or an older copy put back, and then it knows
+/// nothing of runs whose logs are here, one still being written included. So the files must agree. A
+/// record is dropped only past the limit of the history, so a log with none is removed only when nothing
+/// in it was written since that limit (never, when the history has none); and an expired one only when
+/// nothing in it was written after its run ended. A time in the future is not a past one: it stays.
+fn settle_logs(store: &Store, config: &Config, home: &Path) -> Result<u32, String> {
     let mut removed = 0;
     for id in logs::mine(home) {
         let row = store::get(store.conn(), &id)?;
-        if row.as_ref().is_some_and(|row| row.view.ended.is_none()) {
-            continue;
-        }
-        match row.as_ref().map(|row| row.view.log.as_str()) {
-            None | Some("expired") => removed += u32::from(logs::remove(home, &id)),
-            // There is one after all: from here on it has an age and a size like any other.
-            Some("none" | "remote") if logs::has_output(home, &id) => {
+        let over_since = match row.as_ref().map(|row| (row.view.ended, row.view.log.as_str())) {
+            None if config.history_days > 0 => now() - f64::from(config.history_days) * DAY,
+            Some((Some(ended), "expired")) => ended + END_SLACK,
+            Some((Some(_), "none" | "remote")) if logs::has_output(home, &id) => {
+                // There is one after all: from here on it has an age and a size like any other.
                 let bytes = logs::disk_bytes(home, &id) as i64;
                 store::update(store.conn(), &id, "ended IS NOT NULL", &[("log", &"kept"), ("log_bytes", &bytes)])?;
+                continue;
             }
-            Some(_) => {}
+            _ => continue,
+        };
+        if logs::last_written(home, &id).is_some_and(|at| at < over_since) {
+            removed += u32::from(logs::remove(home, &id));
         }
     }
     Ok(removed)
@@ -52,7 +60,7 @@ fn settle_logs(store: &Store, home: &Path) -> Result<u32, String> {
 /// past the total cap the oldest logs go first. Open runs are never touched.
 pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, String> {
     let conn = store.conn();
-    let mut done = Pruned { logs_removed: settle_logs(store, home)?, ..Pruned::default() };
+    let mut done = Pruned { logs_removed: settle_logs(store, config, home)?, ..Pruned::default() };
     if config.history_days > 0 {
         let before = now() - f64::from(config.history_days) * DAY;
         for row in store::select(conn, "ended IS NOT NULL AND ended < ?1", &[&before])? {
@@ -103,18 +111,86 @@ mod tests {
     use crate::store::RunRow;
     use forjen_contract::run::RunState;
 
+    /// Writes the log of a run and leaves it going.
+    fn begin(home: &Path, id: &str, output: &[u8]) -> logs::Writer {
+        let mut log = logs::Writer::create(home, id, 4, Redactor::new(&[], std::iter::empty()));
+        log.write(0, output);
+        log
+    }
+
+    /// Makes a file or a directory last written that many days ago.
+    fn age(path: &Path, days: f64) {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(now() - days * DAY);
+        std::fs::File::open(path).unwrap().set_modified(at).unwrap();
+    }
+
+    fn age_log(dir: &Path, days: f64) {
+        std::fs::read_dir(dir).unwrap().for_each(|entry| age(&entry.unwrap().path(), days));
+        age(dir, days);
+    }
+
+    #[test]
+    fn a_ledger_started_again_removes_no_log_that_may_still_matter() {
+        let home = tempfile::tempdir().unwrap();
+        crate::authority::lay_out(home.path());
+        let dir = |digit: char| home.path().join("logs").join(digit.to_string().repeat(32));
+        for digit in "123456".chars() {
+            begin(home.path(), &digit.to_string().repeat(32), b"output\n").close();
+        }
+        // Three fresh, one from the future, one old but for its last file, and one old whole.
+        age_log(&dir('4'), -400.0);
+        age(&dir('5'), 400.0);
+        age_log(&dir('6'), 400.0);
+        // The first retention of a new ledger is due at once: any run applies it.
+        let store = Store::open(home.path()).unwrap();
+        let endless = Config { history_days: 0, ..Config::default() };
+        assert_eq!(prune(&store, &endless, home.path()).unwrap(), Pruned::default(), "a history with no limit drops no record");
+        prune_when_due(&store, &Config::default(), home.path());
+        let left: String = "123456".chars().filter(|digit| dir(*digit).exists()).collect();
+        assert_eq!(left, "12345");
+    }
+
+    #[test]
+    fn an_older_ledger_put_back_removes_no_log_of_a_run_it_does_not_know() {
+        let home = tempfile::tempdir().unwrap();
+        crate::authority::lay_out(home.path());
+        let ledger = home.path().join(crate::authority::LEDGER_DIR).join(store::FILE);
+        let (going, late, copy) = ("a".repeat(32), "b".repeat(32), home.path().join("tmp").join("copy"));
+        let store = Store::open(home.path()).unwrap();
+        // The copy says that this one expired, and more was written in it since.
+        let ended = now() - 40.0 * DAY;
+        ran(&store, &Past { id: &late, repo: "api", started: ended - 5.0, ended, state: RunState::Passed });
+        store::update(store.conn(), &late, "", &[("log", &"expired")]).unwrap();
+        drop(store);
+        std::fs::copy(&ledger, &copy).unwrap();
+
+        let store = Store::open(home.path()).unwrap();
+        store::insert(store.conn(), &RunRow::new(&going, "host-a", "t", "heavy")).unwrap();
+        let mut log = begin(home.path(), &going, b"before\n");
+        begin(home.path(), &late, b"written since\n").close();
+        drop(store);
+        for name in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(ledger.with_file_name(format!("{}{name}", store::FILE)));
+        }
+        std::fs::copy(&copy, &ledger).unwrap();
+
+        let store = Store::open(home.path()).unwrap();
+        assert!(store::get(store.conn(), &going).unwrap().is_none(), "the copy does not know the run");
+        assert_eq!(prune(&store, &Config::default(), home.path()).unwrap(), Pruned::default());
+        log.write(0, b"after\n");
+        log.close();
+        assert_eq!(logs::tail(home.path(), &going, 100), "before\nafter\n");
+        assert_eq!(logs::tail(home.path(), &late, 100), "written since\n");
+    }
+
     #[test]
     fn a_log_the_ledger_lost_sight_of_is_settled_and_no_other_is_touched() {
         let home = tempfile::tempdir().unwrap();
         crate::authority::lay_out(home.path());
         let store = Store::open(home.path()).unwrap();
-        let at = now() - 60.0;
+        let at = now() - 1.0;
         let id = |digit: char| digit.to_string().repeat(32);
-        let write = |digit: char, output: &[u8]| {
-            let mut log = logs::Writer::create(home.path(), &id(digit), 4, Redactor::new(&[], std::iter::empty()));
-            log.write(0, output);
-            log.close();
-        };
+        let write = |digit: char, output: &[u8]| drop(begin(home.path(), &id(digit), output).close());
         // Every state a record can be in while a log of the run is on disk, as each version leaves them.
         let over = [('1', "expired"), ('2', "none"), ('3', "remote"), ('4', "kept"), ('5', "truncated"), ('6', "lost"), ('7', "none")];
         for (digit, state) in over {
@@ -129,6 +205,7 @@ mod tests {
             store::update(store.conn(), &id(digit), "", &[("state", &state), ("log", &log)]).unwrap();
         }
         write('a', b"output\n");
+        age_log(&home.path().join("logs").join(id('a')), 400.0);
         // What is not the log of a run: a link with the name of one, an area, a name nobody gives.
         let logs_dir = home.path().join("logs");
         let elsewhere = home.path().join("tmp").join("elsewhere");
@@ -141,7 +218,7 @@ mod tests {
 
         assert_eq!(prune(&store, &Config::default(), home.path()).unwrap(), Pruned { runs_removed: 0, logs_removed: 2 });
         let there = |name: &str| logs_dir.join(name).symlink_metadata().is_ok();
-        assert!(!there(&id('1')) && !there(&id('a')), "expired, or of no run");
+        assert!(!there(&id('1')) && !there(&id('a')), "expired, or old and of no run");
         for name in "23456789b".chars().map(id).chain(["cc".into(), "notes".into()]) {
             assert!(there(&name), "{name}");
         }

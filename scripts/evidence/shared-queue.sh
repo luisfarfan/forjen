@@ -301,15 +301,19 @@ as beto "forjen runs show $(basename "$anas") --json" | grep -q '"log": *"kept"'
 as ana "forjen engine maintain" > /dev/null
 [ ! -e "$anas" ] || fail "ana's maintenance left the log of her own run"
 settings /etc/forjen
-# A log with no record, as the retention of 0.14.0 leaves the ones it does not find: its user's maintenance
+# A log with no record, older than the history, as the retention of 0.14.0 leaves the ones it does not find: its user's maintenance
 # removes it, and nobody else's, nor what a link with such a name leads to.
 stray="$logs/$(printf '%032d' 7)" && as ana "mkdir -m 2750 $stray && echo '1 o hers' > $stray/000001.log"
+# A ledger that was started again knows no run at all: a log written since the limit is not old enough to go.
+fresh="$logs/$(printf '%032d' 9)" && as ana "cp -rp $stray $fresh"
+as ana "touch -d '2 years ago' $stray/000001.log $stray"
 as beto "ln -s $victim $logs/$(printf '%032d' 8)"
 as beto "forjen engine maintain" > /dev/null
 [ -f "$stray/000001.log" ] || fail "beto's maintenance touched a log of ana's that has no record"
 [ "$(cat "$victim/keep")" = untouched ] || fail "maintenance went through a link with the name of a run"
 as ana "forjen engine maintain" > /dev/null
 [ ! -e "$stray" ] || fail "a log with no record stays for ever"
+[ -f "$fresh/000001.log" ] || fail "a log written a moment ago was removed because the ledger does not know its run"
 
 say "neither the environment nor a request for a queue apart leaves the machine's queue"
 as ana "FORJEN_HOME=$work/elsewhere XDG_STATE_HOME=$work/xdg forjen run --profile small --label moved -- true"
