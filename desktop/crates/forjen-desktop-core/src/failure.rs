@@ -59,7 +59,7 @@ pub fn plain(text: &str) -> String {
 /// error said.
 pub fn read(log: &[LogRecord]) -> Vec<Break> {
     let lines: Vec<String> = log.iter().map(|r| plain(&r.text)).collect();
-    for find in [test, refused] {
+    for find in [section, test, refused] {
         let mut found: Vec<Break> = Vec::new();
         for i in 0..lines.len() {
             // A tool that names the same one twice (as it fails and in its summary) is heard once.
@@ -94,8 +94,25 @@ fn block(lines: &[String], i: usize) -> Range<usize> {
     i..(i + 1..limit).find(ends).unwrap_or(limit)
 }
 
-/// A failed test, as Vitest and Jest (`FAIL file > test`), Rust (`thread 'test' panicked at`) and pytest
-/// (`FAILED file::test - why`) name it.
+/// What pytest puts in the title of a section: `____ test_total ____`, `_ ERROR at setup of test_total _`.
+fn title(line: &str) -> Option<&str> {
+    let name = line.trim().strip_prefix('_')?.strip_suffix('_')?.trim_matches('_').strip_prefix(' ')?.strip_suffix(' ')?;
+    let name = name.strip_prefix("ERROR at ").and_then(|l| l.split_once(" of ")).map_or(name, |(_, name)| name);
+    Some(name.strip_prefix("ERROR collecting ").unwrap_or(name)).filter(|n| n.contains(char::is_alphanumeric))
+}
+
+/// A failed test, or a file that could not be read, as pytest tells it: a titled section whose lines marked `E`
+/// say what went wrong. Those are what is kept of it, with what led to them.
+fn section(lines: &[String], i: usize) -> Option<Break> {
+    let what = title(&lines[i])?.to_owned();
+    let end = (i + 1..lines.len()).find(|j| title(&lines[*j]).is_some() || lines[*j].starts_with("====")).unwrap_or(lines.len());
+    let (at, why) = (i + 1..end).find_map(|j| Some((j, lines[j].strip_prefix("E  ")?.trim().to_owned())))?;
+    let from = i.max(at.saturating_sub(LINES / 2));
+    Some(Break { kind: Kind::Test, what, why, lines: from..end.min(from + LINES) })
+}
+
+/// A failed test, as Vitest and Jest (`FAIL file > test`), Rust (`thread 'test' panicked at`) and pytest's
+/// summary (`FAILED file::test - why`, `ERROR file.py - why`) name it.
 fn test(lines: &[String], i: usize) -> Option<Break> {
     let line = lines[i].trim();
     let (what, why) = if let Some(name) = line.strip_prefix("FAIL ") {
@@ -105,18 +122,25 @@ fn test(lines: &[String], i: usize) -> Option<Break> {
     } else if let Some((name, _)) = line.strip_prefix("thread '").filter(|l| l.contains(" panicked at ")).and_then(|l| l.split_once('\'')) {
         (name.to_owned(), after(lines, i))
     } else {
-        let (name, why) = line.strip_prefix("FAILED ").filter(|l| l.contains("::"))?.split_once(" - ")?;
+        let failed = line.strip_prefix("FAILED ").filter(|l| l.contains("::"));
+        let unread = || line.strip_prefix("ERROR ").filter(|l| l.split(' ').next().is_some_and(|w| w.contains(".py")));
+        let said = failed.or_else(unread)?;
+        let (name, why) = said.split_once(" - ").unwrap_or((said, ""));
         (name.to_owned(), why.to_owned())
     };
     Some(Break { kind: Kind::Test, what, why, lines: block(lines, i) })
 }
 
-/// Code refused, as rustc and clippy (`error: why`, then `--> where`) and TypeScript (`where error TS1: why`)
-/// say it.
+/// Code refused, as rustc and clippy (`error: why`, then `--> where`), TypeScript (`where error TS1: why`) and
+/// esbuild (`✘ [ERROR] why`, then `where:` on a line of its own) say it.
 fn refused(lines: &[String], i: usize) -> Option<Break> {
     let line = lines[i].trim();
     let (what, why) = if let Some(at) = line.find("error TS") {
         (line[..at].trim_end_matches([' ', '-', ':']).to_owned(), line[at..].split_once(": ")?.1.to_owned())
+    } else if let Some(why) = line.strip_prefix("✘ [ERROR] ") {
+        let place = |l: &&String| l.starts_with("    ") && l.ends_with(':') && l.matches(':').count() >= 3;
+        let at = lines[i + 1..].iter().take(LINES).take_while(|l| !l.starts_with('✘')).find(place);
+        (at.map(|l| l.trim().trim_end_matches(':').to_owned()).unwrap_or_default(), why.to_owned())
     } else {
         let why = line.strip_prefix("error").filter(|l| l.starts_with(':') || l.starts_with('['))?.split_once(": ")?.1;
         (lines.get(i + 1)?.trim().strip_prefix("--> ")?.to_owned(), why.to_owned())
@@ -124,12 +148,13 @@ fn refused(lines: &[String], i: usize) -> Option<Break> {
     Some(Break { kind: Kind::Code, what, why, lines: block(lines, i) })
 }
 
-/// A line that says an error by its first word (`Error: …`, `fatal: …`, `ValueError: …`), or a program's panic.
+/// A line that says an error by its first word (`Error: …`, `fatal: …`, `ValueError: …`, pytest's
+/// `E   ImportError: …`), or a program's panic.
 fn message(lines: &[String], i: usize) -> Option<Break> {
     if lines[i].starts_with("thread 'main'") && lines[i].contains(" panicked at ") {
         return Some(Break { kind: Kind::Message, what: String::new(), why: after(lines, i), lines: block(lines, i) });
     }
-    let (word, why) = lines[i].trim().split_once(": ")?;
+    let (word, why) = lines[i].strip_prefix("E  ").unwrap_or(&lines[i]).trim().split_once(": ")?;
     let names = matches!(word.to_ascii_lowercase().as_str(), "error" | "fatal")
         || (word.ends_with("Error") || word.ends_with("Exception")) && !word.contains(' ');
     // What led to it is above the last message.
@@ -235,6 +260,25 @@ mod tests {
         assert_eq!(said(clippy), [(Kind::Code, "src/o.rs:212:43".into(), "redundant closure".into())]);
         let typescript = "src/a.ts:3:7 - error TS2322: Type 'string' is not assignable.\n";
         assert_eq!(said(typescript), [(Kind::Code, "src/a.ts:3:7".into(), "Type 'string' is not assignable.".into())]);
+        let esbuild = "✘ [ERROR] TS2741: Property 'x' is missing. [plugin angular-compiler]\n\n    src/a.ts:10:6:\n      10 │ const A = {\n";
+        assert_eq!(said(esbuild), [(Kind::Code, "src/a.ts:10:6".into(), "TS2741: Property 'x' is missing. [plugin angular-compiler]".into())]);
+    }
+
+    #[test]
+    fn what_pytest_says_in_a_section_is_kept_from_the_lines_it_marks() {
+        let sections = "=== FAILURES ===\n____ test_total[a-b] ____\n\n    def test_total():\n\n\n>       assert 1 == 2\nE       assert 1 == 2\n\ntests/a.py:3: AssertionError\n_ _ _ _ _ _\n_ ERROR at setup of test_other _\nE       NameError: name 'x'\n__ ERROR collecting tests/b.py __\nE   ImportError: no\n==== short test summary info ====\nFAILED tests/a.py::test_total[a-b] - assert 1 == 2\n";
+        let found = read(&log(sections));
+        assert_eq!(
+            found.iter().map(|b| (b.what.as_str(), b.why.as_str(), b.lines.clone())).collect::<Vec<_>>(),
+            [("test_total[a-b]", "assert 1 == 2", 1..11), ("test_other", "NameError: name 'x'", 11..13), ("tests/b.py", "ImportError: no", 13..15)]
+        );
+        let summary = "FAILED tests/a.py::test_total\nERROR tests/b.py - ImportError: no\nERROR nothing.toml found\n";
+        assert_eq!(
+            said(summary),
+            [(Kind::Test, "tests/a.py::test_total".into(), String::new()), (Kind::Test, "tests/b.py".into(), "ImportError: no".into())]
+        );
+        let import = "ImportError while loading conftest '/w/tests/conftest.py'.\nsrc/main.py:28: in <module>\nE   ModuleNotFoundError: No module named 'src.x'\nexited 4\n";
+        assert_eq!(said(import), [(Kind::Message, String::new(), "No module named 'src.x'".into())]);
     }
 
     #[test]
