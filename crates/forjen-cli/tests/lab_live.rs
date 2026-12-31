@@ -209,6 +209,52 @@ fn a_candidate_is_found_by_the_refs_the_organization_declares() {
     assert_eq!(nodes(&flow, "candidate")[0]["state"], "done", "it is integrated once the branch holds its commit");
 }
 
+/// What git was asked while the flow of `dir` was read, one command line each, whoever started it.
+fn asked_of_git(world: &World, dir: &Path) -> (Value, Vec<String>) {
+    let traces = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_forjen"))
+        .args(args(world, &["--json", &dir.display().to_string()]))
+        .envs([("FORJEN_HOME", world.home()), ("FORJEN_ISOLATED_ENGINE", world.home())])
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_SYSTEM", "/dev/null")])
+        .env("GIT_TRACE2_EVENT", traces.path())
+        .env_remove("FORJEN_ORG")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let started = |file: std::fs::DirEntry| {
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        let start = text.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|e| e["event"] == "start").unwrap();
+        start["argv"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect::<Vec<_>>().join(" ")
+    };
+    let asked = std::fs::read_dir(traces.path()).unwrap().map(|f| started(f.unwrap())).collect();
+    (serde_json::from_slice(&out.stdout).unwrap(), asked)
+}
+
+#[test]
+fn what_git_is_asked_grows_with_the_working_trees_and_not_with_what_is_compared() {
+    const TREES: usize = 6;
+    let world = World::new();
+    let api = world.repo("api", &[]);
+    for n in 0..TREES {
+        let (name, path) = (format!("t{n}"), world.ws().join(format!("t{n}")));
+        git_in(&api, &["worktree", "add", "-q", "-b", &name, &path.display().to_string()]);
+        put(&path, &name, &name);
+        git_in(&path, &["add", "."]);
+        git_in(&path, &["commit", "-q", "-m", &name]);
+        put(&path, "new", "x");
+    }
+    git_in(&api, &["merge", "-q", "--no-ff", "-m", "one is in", "t0"]);
+    let (flow, asked) = asked_of_git(&world, &api);
+    let said = |n: usize, fact: &str| nodes(&flow, "worktree").iter().find(|t| t["label"] == format!("t{n}")).unwrap()["facts"][fact].clone();
+    assert!(said(0, "integrated").as_str().unwrap().contains("in its history"), "{flow}");
+    assert_eq!((said(1, "integrated"), said(1, "uncommitted")), (json!("not yet"), json!("1")));
+    let of = |what: &str| asked.iter().filter(|a| a.contains(what)).count();
+    assert_eq!((of("merge-base"), of("--all")), (0, 1), "one reading of the history answers for every pair: {asked:#?}");
+    assert_eq!(of("status"), TREES + 1, "each tree is counted once");
+    // Of each tree: its commits, how far ahead it is, its filters, its status and a comparison by patch (three).
+    assert!(asked.len() <= 16 + 7 * (TREES + 1), "{} runs of git: {asked:#?}", asked.len());
+}
+
 #[test]
 fn a_repository_cannot_make_looking_at_it_run_hang_or_fill_the_memory() {
     let world = World::new();

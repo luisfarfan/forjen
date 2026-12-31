@@ -4,12 +4,14 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use forjen_contract::harness::FlowRefs;
-use forjen_contract::live::{LiveCertified, LiveCommit};
+use forjen_contract::live::{LiveCertified, LiveCommit, LiveFlow};
 use forjen_lab::live::graph::{self, Ancestry, Candidate, Stage, Tip, Tree};
 use forjen_lab::live::reflog;
 use forjen_static::vcs::Repo;
+use forjen_static::vcs::ancestry::Ancestry as History;
 use forjen_static::vcs::refs::Ref;
 
 use super::{Stamp, stamp};
@@ -367,40 +369,91 @@ pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, n
     })
 }
 
-type Asked = BTreeMap<(bool, String, String), Option<bool>>;
+/// Does `job` for each item, at most `READERS` at once, whatever repository each is of. In their order.
+fn each<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mine = || Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, items.get(at)?)));
+        std::iter::from_fn(mine).map(|(at, item)| (at, job(item))).collect::<Vec<_>>()
+    };
+    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..READERS.min(items.len())).map(|_| scope.spawn(work)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|why| std::panic::resume_unwind(why))).collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, made)| made).collect()
+}
+
+/// A question about two commits: by patch or by history, the tip, the commit.
+type Question = (bool, String, String);
 
 /// Git's answers about two commits, asked once each: they cannot change.
 #[derive(Default)]
-pub struct Answers(RefCell<Asked>);
+pub struct Answers {
+    known: BTreeMap<Question, Option<bool>>,
+    /// The repositories whose history is too long to be held: git is asked each question about them.
+    long: BTreeSet<String>,
+}
 
-pub struct Asking<'a> {
-    pub repos: &'a [Watched],
-    pub answers: &'a Answers,
+/// What is known while a document is put together, and what it lacked.
+struct Asking<'a> {
+    known: &'a BTreeMap<Question, Option<bool>>,
+    wanted: RefCell<BTreeSet<(String, Question)>>,
 }
 
 impl Asking<'_> {
-    fn ask(&self, repo: &str, patch: bool, tip: &str, commit: &str) -> Option<bool> {
-        let key = (patch, tip.to_string(), commit.to_string());
-        if let Some(known) = self.answers.0.borrow().get(&key) {
-            return *known;
-        }
-        let git = &self.repos.iter().find(|r| r.facts.name == repo)?.git;
-        let answer = if patch { git.equivalent(tip, commit) } else { git.contains(tip, commit) };
-        // A commit not fetched yet may be here later: only an answer is kept.
-        if answer.is_some() || patch {
-            self.answers.0.borrow_mut().insert(key, answer);
-        }
-        answer
+    fn ask(&self, repo: &str, question: Question) -> Option<bool> {
+        let known = self.known.get(&question).copied();
+        known.unwrap_or_else(|| {
+            self.wanted.borrow_mut().insert((repo.to_string(), question));
+            None
+        })
     }
 }
 
 impl Ancestry for Asking<'_> {
     fn contains(&self, repo: &str, tip: &str, commit: &str) -> Option<bool> {
-        if tip == commit { Some(true) } else { self.ask(repo, false, tip, commit) }
+        if tip == commit { Some(true) } else { self.ask(repo, (false, tip.into(), commit.into())) }
     }
 
     fn equivalent(&self, repo: &str, tip: &str, commit: &str) -> Option<bool> {
-        self.ask(repo, true, tip, commit)
+        self.ask(repo, (true, tip.into(), commit.into()))
+    }
+}
+
+impl Answers {
+    /// The document. It is put together with what is known; what it lacked is asked, all at once, and it is
+    /// put together again, until it lacks nothing.
+    pub fn assemble(&mut self, facts: &graph::Facts, repos: &[Watched]) -> LiveFlow {
+        let git: BTreeMap<&str, &Repo> = repos.iter().map(|r| (r.facts.name.as_str(), &r.git)).collect();
+        // Held only while the document is made.
+        let mut held: BTreeMap<String, Option<History>> = BTreeMap::new();
+        let flow = loop {
+            let asking = Asking { known: &self.known, wanted: RefCell::default() };
+            let flow = graph::assemble(facts, &asking);
+            let wanted: Vec<(String, Question)> = asking.wanted.into_inner().into_iter().collect();
+            if wanted.is_empty() {
+                break flow;
+            }
+            let of_history = wanted.iter().filter(|(_, (patch, ..))| !patch).map(|(repo, _)| repo);
+            let unread: BTreeSet<&String> = of_history.filter(|repo| !held.contains_key(*repo) && !self.long.contains(*repo)).collect();
+            let unread: Vec<&String> = unread.into_iter().collect();
+            let read = each(&unread, |repo| git.get(repo.as_str()).and_then(|git| git.ancestry()));
+            self.long.extend(unread.iter().zip(&read).filter(|(_, history)| history.is_none()).map(|(repo, _)| (*repo).clone()));
+            held.extend(unread.into_iter().cloned().zip(read));
+            let said = each(&wanted, |(repo, (patch, tip, commit))| {
+                let git = git.get(repo.as_str())?;
+                if *patch {
+                    return git.equivalent(tip, commit);
+                }
+                let history = held.get(repo).and_then(Option::as_ref);
+                history.and_then(|h| h.contains(tip, commit)).or_else(|| git.contains(tip, commit))
+            });
+            self.known.extend(wanted.into_iter().map(|(_, question)| question).zip(said));
+        };
+        // A commit not fetched yet may be here later: only an answer is kept.
+        self.known.retain(|(patch, ..), answer| *patch || answer.is_some());
+        flow
     }
 }
 

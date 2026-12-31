@@ -90,12 +90,12 @@ fn remote_name(url: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::path::Path;
     use std::process::Command;
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -108,7 +108,7 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    fn commit(dir: &Path, file: &str) -> String {
+    pub fn commit(dir: &Path, file: &str) -> String {
         std::fs::write(dir.join(file), file).unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-qm", file]);

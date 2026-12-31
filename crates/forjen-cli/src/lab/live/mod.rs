@@ -22,7 +22,7 @@ use forjen_contract::exit;
 use forjen_contract::live::{LiveFlow, LiveSource, LiveState};
 use forjen_contract::run::RunView;
 use forjen_lab::collect::rein;
-use forjen_lab::live::graph::{self, Facts, Planned, Session};
+use forjen_lab::live::graph::{Facts, Planned, Session};
 use forjen_lab::live::orca::{self, OrcaTree};
 
 pub use observe::observe;
@@ -279,7 +279,7 @@ impl Watch {
         true
     }
 
-    fn flow(&self, now: f64) -> LiveFlow {
+    fn flow(&mut self, now: f64) -> LiveFlow {
         let mut unknowns = self.chosen.unknowns.clone();
         let sessions = self.ours(&mut unknowns);
         let git = source(
@@ -307,7 +307,7 @@ impl Watch {
             sources,
             unknowns,
         };
-        graph::assemble(&facts, &repos::Asking { repos: &self.chosen.repos, answers: &self.answers })
+        self.answers.assemble(&facts, &self.chosen.repos)
     }
 
     /// The sessions of these repositories: by their directory, or, once it is gone, by what was recorded
