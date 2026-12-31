@@ -1,0 +1,125 @@
+{
+  "$defs": {
+    "FleetState": {
+      "description": "Where a repository stands against what the fleet and its packs say it should have.",
+      "oneOf": [
+        {
+          "const": "current",
+          "description": "It has what its profile and the packs installed on this machine give it.",
+          "type": "string"
+        },
+        {
+          "const": "drift",
+          "description": "Files to write or remove, a pack of another version, or a profile that says otherwise than the fleet.",
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "It could not be read: not there, no profile, a pack missing.",
+          "type": "string"
+        }
+      ]
+    },
+    "PackState": {
+      "additionalProperties": false,
+      "description": "A pack a repository uses: the version its lock records and the one this machine has.",
+      "properties": {
+        "installed": {
+          "type": "string"
+        },
+        "locked": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "locked",
+        "installed",
+        "owner"
+      ],
+      "type": "object"
+    },
+    "RepoReport": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "default": [],
+          "description": "What `update` would do: `create .claude/skills/x/SKILL.md`, `remove …`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kept": {
+          "default": [],
+          "description": "Files a person changed: kept as they are, and no longer updated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "packs": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PackState"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/FleetState"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "state"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen fleet status --json`.",
+  "properties": {
+    "forjen": {
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/RepoReport"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "repos"
+  ],
+  "title": "FleetReport",
+  "type": "object"
+}

@@ -1,0 +1,157 @@
+{
+  "$defs": {
+    "SuiteReading": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "identity": {
+          "description": "Its directory and test commands without the words that only change how a run is shown or watched\n(`--headed`, `--ui`, `--reporter`, `-v`); configuration, projects, filters and environment kept.\nSuites with one identity are variants of one suite. Empty when no test command was read.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "cwd",
+        "identity"
+      ],
+      "type": "object"
+    },
+    "TaskReading": {
+      "additionalProperties": false,
+      "properties": {
+        "declared": {
+          "default": [],
+          "description": "Programs no stack recognizes but a manifest of the repository declares (package.json,\npyproject.toml, requirements, mise.toml `[tools]`, `.tool-versions`), by the name they run as.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dynamic": {
+          "default": false,
+          "description": "A program it runs is known only when it runs (`\"$engine\"`, `sh -c \"$command\"`, `eval`): what it\nreaches may be more than is listed.",
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "runner": {
+          "type": "string"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TaskShape"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the task is, by its commands; absent when it was not read."
+        }
+      },
+      "required": [
+        "runner",
+        "name",
+        "file"
+      ],
+      "type": "object"
+    },
+    "TaskShape": {
+      "description": "What a task is, by the commands it runs (the shell and the system's utilities not counted).",
+      "oneOf": [
+        {
+          "const": "shell",
+          "description": "Only the shell and the system's utilities.",
+          "type": "string"
+        },
+        {
+          "const": "alias",
+          "description": "One call of another task or script, nothing else: another name for it.",
+          "type": "string"
+        },
+        {
+          "const": "wrapper",
+          "description": "One command started through a launcher that runs it (`forjen run -- …`, an execution script given\nas a variable, `sh -c '…'`).",
+          "type": "string"
+        },
+        {
+          "const": "command",
+          "description": "One command.",
+          "type": "string"
+        },
+        {
+          "const": "pipeline",
+          "description": "Several commands or calls, in sequence or piped.",
+          "type": "string"
+        }
+      ]
+    },
+    "TasksOfRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "As in `inventory-report`.",
+          "type": "string"
+        },
+        "suites": {
+          "items": {
+            "$ref": "#/$defs/SuiteReading"
+          },
+          "type": "array"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "tasks",
+        "suites"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "How each task of each repository was read (`harness inventory --tasks --json`): what it is, whether\nwhat it runs is known only when it runs, the programs the repository's manifests declare, and the\nidentity of each suite. Printed apart from `inventory-report`, whose objects a 0.8.0 reader reads\nclosed; joined to it by the repository's `path` and the task's `runner` and `name`.",
+  "properties": {
+    "forjen": {
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/TasksOfRepo"
+      },
+      "type": "array"
+    },
+    "root": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "root",
+    "repos"
+  ],
+  "title": "InventoryTasks",
+  "type": "object"
+}

@@ -1,0 +1,467 @@
+{
+  "$defs": {
+    "Ci": {
+      "additionalProperties": false,
+      "description": "What the CI of the repository declares, from `pipeline discover`.",
+      "properties": {
+        "deploying_jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipelines": {
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        },
+        "systems": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unknown": {
+          "description": "References that could not be resolved (`pipeline discover` says which and why).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verifying_jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "systems",
+        "pipelines",
+        "verifying_jobs",
+        "deploying_jobs",
+        "unknown"
+      ],
+      "type": "object"
+    },
+    "DiscoveryState": {
+      "description": "What discovery could say about a repository.",
+      "oneOf": [
+        {
+          "const": "found",
+          "description": "Read, with an identity.",
+          "type": "string"
+        },
+        {
+          "const": "unable",
+          "description": "Not judged: no commits, unreadable. Never guessed.",
+          "type": "string"
+        }
+      ]
+    },
+    "EntryState": {
+      "description": "What is known about an entry. `verified` is never recorded: it is said by `harness inventory` when\nthis machine's ledger holds a passed run of it.",
+      "oneOf": [
+        {
+          "const": "discovered",
+          "description": "Read; nothing to resolve (it only calls other tasks, scripts or the shell).",
+          "type": "string"
+        },
+        {
+          "const": "resolved",
+          "description": "Every tool it runs is one a stack recognizes or a manifest of the repository declares.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "It runs a tool no stack recognizes and no manifest declares: see `unknown` and `hint`.",
+          "type": "string"
+        }
+      ]
+    },
+    "InventoryEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "inventory": {
+          "$ref": "#/$defs/RepoInventory"
+        },
+        "path": {
+          "description": "Relative to the root.",
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "record": {
+          "$ref": "#/$defs/RecordState"
+        },
+        "state": {
+          "$ref": "#/$defs/DiscoveryState"
+        },
+        "verified": {
+          "default": [],
+          "description": "Tasks (`<runner>:<name>`) and suites (their `name`) a passed run of this machine verified.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "state",
+        "record",
+        "inventory"
+      ],
+      "type": "object"
+    },
+    "PackageManager": {
+      "additionalProperties": false,
+      "description": "A package manager, from the lockfile a stack's `[[runner]]` names and that is present.",
+      "properties": {
+        "lockfile": {
+          "type": "string"
+        },
+        "name": {
+          "description": "The first word of the runner's launcher (`pnpm`, `uv`); the stack's name when its runner names\nno launcher (the toolchain manages the packages: `rust`).",
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "stack",
+        "lockfile"
+      ],
+      "type": "object"
+    },
+    "RecordState": {
+      "description": "How an inventory compares with the last one recorded for its repository.",
+      "oneOf": [
+        {
+          "enum": [
+            "changed",
+            "unchanged"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "new",
+          "description": "None was recorded for this repository.",
+          "type": "string"
+        },
+        {
+          "const": "unrecorded",
+          "description": "No organization is active, or the repository has no identity: there is nowhere to record it.",
+          "type": "string"
+        }
+      ]
+    },
+    "RepoInventory": {
+      "additionalProperties": false,
+      "description": "One repository's inventory, as `harness update` records it under the organization's namespace.\nSorted and free of time: one tree gives the same bytes and the same digest.",
+      "properties": {
+        "ci": {
+          "$ref": "#/$defs/Ci"
+        },
+        "digest": {
+          "description": "sha256 of this document as compact JSON with `digest` empty: it changes when anything below does.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The repository's identity (`git:<root commit>`), empty when it has none.",
+          "type": "string"
+        },
+        "package_managers": {
+          "items": {
+            "$ref": "#/$defs/PackageManager"
+          },
+          "type": "array"
+        },
+        "policies": {
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/Service"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "description": "Every file read, with the sha256 of its bytes: the provenance of every entry below.",
+          "items": {
+            "$ref": "#/$defs/Source"
+          },
+          "type": "array"
+        },
+        "stacks": {
+          "items": {
+            "$ref": "#/$defs/StackFound"
+          },
+          "type": "array"
+        },
+        "suites": {
+          "items": {
+            "$ref": "#/$defs/Suite"
+          },
+          "type": "array"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskEntry"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "description": "The repository has more files than are read (20 000, five directories down): what is above was\nfound among the first in name order and may be incomplete.",
+          "type": "boolean"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/Workspace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "id",
+        "digest",
+        "sources",
+        "stacks",
+        "package_managers",
+        "workspaces",
+        "tasks",
+        "suites",
+        "ci",
+        "services",
+        "policies"
+      ],
+      "type": "object"
+    },
+    "Service": {
+      "additionalProperties": false,
+      "description": "A service the repository declares: a compose file's `services`, or a CI job's.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Relative to the repository.",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "StackFound": {
+      "additionalProperties": false,
+      "description": "A stack of a pack (core or the organization's) whose markers are in the repository.",
+      "properties": {
+        "markers": {
+          "description": "The marker files that say so.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "markers"
+      ],
+      "type": "object"
+    },
+    "Suite": {
+      "additionalProperties": false,
+      "description": "A test suite: a task that runs a tool some stack declares a `test` command for, or a stack's `test`\ncommand whose conditions hold here. A repository may have several.",
+      "properties": {
+        "cwd": {
+          "description": "The directory it runs in, relative to the repository; empty for the root.",
+          "type": "string"
+        },
+        "name": {
+          "description": "`npm:test:e2e` for a task, `pack:<stack>:<id>` for a stack's command.",
+          "type": "string"
+        },
+        "run": {
+          "description": "What starts it from the repository's root.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/EntryState"
+        },
+        "tools": {
+          "description": "Its test tools.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "run",
+        "tools",
+        "state"
+      ],
+      "type": "object"
+    },
+    "TaskEntry": {
+      "additionalProperties": false,
+      "description": "A task a runner of the repository declares (`mise`, `make`, `npm`, `just`), as `pipeline discover`\nreads it, with what its command reaches.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "hint": {
+          "description": "How to resolve what is unknown, when something is.",
+          "type": "string"
+        },
+        "invocation": {
+          "description": "How it is started from the repository's root (`pnpm run test`, `make lint`).",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "refs": {
+          "description": "The tasks, scripts and executables of the repository it calls (`npm:build`, `script:scripts/ci.sh`,\n`bin:<name>` for one a manifest of the repository builds: pyproject `[project.scripts]`,\npackage.json `bin`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run": {
+          "description": "What it runs, as written.",
+          "type": "string"
+        },
+        "runner": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/EntryState"
+        },
+        "tools": {
+          "description": "The stack tools it runs, by name: tools a stack of a pack recognizes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unknown": {
+          "description": "The first words of commands neither a stack nor a manifest accounts for. The shell, its builtins,\nthe base system's utilities, a version or help probe (`cargo --version`) and a module of the\ninterpreter's standard library are never unknown.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "runner",
+        "name",
+        "file",
+        "run",
+        "invocation",
+        "tools",
+        "refs",
+        "unknown",
+        "state"
+      ],
+      "type": "object"
+    },
+    "Workspace": {
+      "additionalProperties": false,
+      "description": "The members a monorepo declares, globs kept as written.",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "`npm` (package.json `workspaces`), `pnpm` (pnpm-workspace.yaml), `cargo`, `uv`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "file",
+        "members"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`harness inventory --json`: the inventory of each repository under a root.",
+  "properties": {
+    "forjen": {
+      "description": "The version of FORJEN that read it.",
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/InventoryEntry"
+      },
+      "type": "array"
+    },
+    "root": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "root",
+    "repos"
+  ],
+  "title": "InventoryReport",
+  "type": "object"
+}

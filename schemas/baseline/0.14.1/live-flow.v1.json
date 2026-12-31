@@ -1,0 +1,388 @@
+{
+  "$defs": {
+    "LiveCertified": {
+      "description": "Whether FORJEN holds a full passing verification (`forjen certified`) of what a node is at.",
+      "oneOf": [
+        {
+          "const": "exact",
+          "description": "Of this exact tree, with nothing uncommitted on top.",
+          "type": "string"
+        },
+        {
+          "const": "outdated",
+          "description": "Of an earlier commit, or of this one without what is uncommitted.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "None on record on this machine.",
+          "type": "string"
+        }
+      ]
+    },
+    "LiveCommit": {
+      "properties": {
+        "at": {
+          "format": "double",
+          "type": "number"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "subject": {
+          "description": "Its first line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit",
+        "at",
+        "subject"
+      ],
+      "type": "object"
+    },
+    "LiveEdge": {
+      "properties": {
+        "basis": {
+          "description": "The identifier both records carry, or what git answered: why this is known.",
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "relation": {
+          "$ref": "#/$defs/LiveRelation"
+        },
+        "source": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "relation",
+        "basis",
+        "source"
+      ],
+      "type": "object"
+    },
+    "LiveKind": {
+      "oneOf": [
+        {
+          "enum": [
+            "repository",
+            "task",
+            "agent",
+            "pull",
+            "release",
+            "deployment"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "change",
+          "description": "A change a planner is carrying (REIN), and its tasks.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "An agent's main conversation, and the agents it started.",
+          "type": "string"
+        },
+        {
+          "const": "worktree",
+          "description": "A checkout: its branch, what it holds uncommitted, the commits made in it.",
+          "type": "string"
+        },
+        {
+          "const": "candidate",
+          "description": "A commit offered for integration, as the organization's declared refs name it.",
+          "type": "string"
+        },
+        {
+          "const": "verification",
+          "description": "Executions of one verification on one commit or working tree, here or reported by CI.",
+          "type": "string"
+        },
+        {
+          "const": "branch",
+          "description": "The branch changes integrate into, and the one releases are made from.",
+          "type": "string"
+        },
+        {
+          "const": "served",
+          "description": "The revision an environment was seen answering with.",
+          "type": "string"
+        }
+      ]
+    },
+    "LiveNode": {
+      "properties": {
+        "at": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "certified": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveCertified"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "commit": {
+          "description": "The commit it is at, has tried or delivered.",
+          "type": "string"
+        },
+        "commits": {
+          "description": "The commits made in a working tree, as its own reflog records them, the newest first.",
+          "items": {
+            "$ref": "#/$defs/LiveCommit"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "facts": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What else its source says, by name.",
+          "type": "object"
+        },
+        "id": {
+          "description": "Stable between readings: made of the kind and the identifier its source gives.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/LiveKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "repo": {
+          "description": "The repository it belongs to, as `nodes` names it; empty for what spans several.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Which of `sources` said it, and the identifier it has there.",
+          "type": "string"
+        },
+        "started": {
+          "description": "Unix seconds it began, and of the last record about it.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/LiveState"
+        },
+        "url": {
+          "type": "string"
+        },
+        "why": {
+          "description": "What makes the state that one.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "state",
+        "why",
+        "source",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "LiveRelation": {
+      "oneOf": [
+        {
+          "const": "started",
+          "description": "A session started an agent, an agent another, a change its tasks, a working tree another.",
+          "type": "string"
+        },
+        {
+          "const": "works-in",
+          "description": "A session, an agent or a change works in a working tree.",
+          "type": "string"
+        },
+        {
+          "const": "offered",
+          "description": "A working tree's commits were offered as a candidate or in a pull request.",
+          "type": "string"
+        },
+        {
+          "const": "verified",
+          "description": "A run verified a working tree, a candidate or a commit.",
+          "type": "string"
+        },
+        {
+          "const": "integrated",
+          "description": "The commits are in the branch.",
+          "type": "string"
+        },
+        {
+          "const": "delivered",
+          "description": "The branch, release or deployment carries the commit on.",
+          "type": "string"
+        }
+      ]
+    },
+    "LiveSource": {
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "name": {
+          "description": "`claude-code`, `codex`, `git`, `ledger`, `rein`, `orca`, `delivery`.",
+          "type": "string"
+        },
+        "newest": {
+          "description": "Unix seconds of the newest thing it said; absent when it said nothing.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "`read`, `absent` (this machine has none) or `unreadable`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "LiveState": {
+      "oneOf": [
+        {
+          "enum": [
+            "passed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "active",
+          "description": "Work seen happening: a turn in progress, a run started.",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Waiting its turn: a queue, a runner.",
+          "type": "string"
+        },
+        {
+          "const": "blocked",
+          "description": "Stopped until a person or another system acts.",
+          "type": "string"
+        },
+        {
+          "const": "idle",
+          "description": "Open, with nothing under way: an agent that ended its turn, a working tree nobody is in.",
+          "type": "string"
+        },
+        {
+          "const": "done",
+          "description": "Ended, with no verdict of its own.",
+          "type": "string"
+        },
+        {
+          "const": "stale",
+          "description": "Said once, and since contradicted or too old to hold.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Its record does not say. `why` does.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "`forjen lab live --json`; with `--follow`, one of these per line each time something changed.",
+  "properties": {
+    "at": {
+      "description": "Unix seconds it was read at, and since when ended work is included.",
+      "format": "double",
+      "type": "number"
+    },
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/LiveEdge"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "machine": {
+      "description": "The machine whose sessions, working trees and runs these are.",
+      "type": "string"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/LiveNode"
+      },
+      "type": "array"
+    },
+    "org": {
+      "description": "The organization it was read for; empty when none was active.",
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "since": {
+      "format": "double",
+      "type": "number"
+    },
+    "sources": {
+      "description": "Each place looked at, whether it could be read, and when it last said something.",
+      "items": {
+        "$ref": "#/$defs/LiveSource"
+      },
+      "type": "array"
+    },
+    "unknowns": {
+      "description": "What these records cannot say, and why.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "machine",
+    "at",
+    "since",
+    "nodes",
+    "edges",
+    "sources"
+  ],
+  "title": "LiveFlow",
+  "type": "object"
+}

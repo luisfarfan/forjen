@@ -1,0 +1,572 @@
+{
+  "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "path": {
+          "description": "Its directory, relative to the repository (`.github/actions/deploy`).",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "using": {
+          "description": "`composite`, `docker`, `node20`...",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "using",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "Job": {
+      "additionalProperties": false,
+      "properties": {
+        "caches": {
+          "default": [],
+          "description": "Caches the job declares, as `kind: what` (`actions/cache`, `setup-uv: disabled`, `gitlab: key`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "calls": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A reusable workflow, or a GitLab `trigger`, this job hands its work to."
+        },
+        "condition": {
+          "default": "",
+          "description": "The condition that decides whether it runs, as written (`if`, `rules`, `only`/`except`).",
+          "type": "string"
+        },
+        "continue_on_error": {
+          "default": false,
+          "type": "boolean"
+        },
+        "deploys": {
+          "description": "It deploys: an environment, or a step of kind `deploy`.",
+          "type": "boolean"
+        },
+        "environment": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kinds": {
+          "description": "The kinds of its steps, each once, in the order `StepKind` lists them.",
+          "items": {
+            "$ref": "#/$defs/StepKind"
+          },
+          "type": "array"
+        },
+        "matrix": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MatrixAxis"
+          },
+          "type": "array"
+        },
+        "matrix_size": {
+          "default": null,
+          "description": "Jobs the matrix makes, when every axis is a list; none when an axis is computed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "needs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "runner": {
+          "default": [],
+          "description": "Where it runs as written: labels of `runs-on`, a GitLab `tags`/`image`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "services": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "default": "",
+          "description": "GitLab's stage.",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "timeout_minutes": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "needs",
+        "steps",
+        "kinds",
+        "deploys"
+      ],
+      "type": "object"
+    },
+    "MatrixAxis": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "values": {
+          "default": [],
+          "description": "Its values when they are written out; empty when computed (`${{ fromJSON(...) }}`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Pipeline": {
+      "additionalProperties": false,
+      "properties": {
+        "cancel_in_progress": {
+          "default": false,
+          "type": "boolean"
+        },
+        "concurrency": {
+          "default": "",
+          "description": "Its concurrency group as written, and whether a newer run cancels one in progress.",
+          "type": "string"
+        },
+        "depth": {
+          "description": "The longest chain of `needs`, by number of jobs (the order, not a duration).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file it was read from, relative to the repository.",
+          "type": "string"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/Job"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reusable": {
+          "default": false,
+          "description": "Others call it (`workflow_call`): it runs only as part of another pipeline.",
+          "type": "boolean"
+        },
+        "stages": {
+          "default": [],
+          "description": "GitLab's stages, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "system": {
+          "description": "`github-actions` or `gitlab-ci`.",
+          "type": "string"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/Trigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "system",
+        "file",
+        "name",
+        "triggers",
+        "jobs",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "Reference": {
+      "additionalProperties": false,
+      "description": "An action, a reusable workflow or an included file.",
+      "properties": {
+        "kind": {
+          "description": "`local-action`, `remote-action`, `docker`, `local-workflow`, `remote-workflow`,\n`gitlab-local`, `gitlab-project`, `gitlab-remote`, `gitlab-template`, `gitlab-component`,\n`gitlab-trigger`.",
+          "type": "string"
+        },
+        "pinned": {
+          "default": "",
+          "description": "`sha` (a full commit), `tag`, `branch` (anything else after `@`), or empty when there is no ref.",
+          "type": "string"
+        },
+        "resolved": {
+          "default": "",
+          "description": "`here` (in this repository), `workspace` (in another repository read in the same discovery,\nat its checked-out version: the pinned ref was not compared), `by-name` (another repository's,\nnot read, whose kind its name says: `actions/checkout`), or empty when unresolved.",
+          "type": "string"
+        },
+        "target": {
+          "description": "As written.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RepoPipelines": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "default": [],
+          "description": "Actions of this repository (`action.yml` of a composite action), by path.",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "type": "array"
+        },
+        "id": {
+          "default": "",
+          "description": "The repository's identity (`git:<root commit>`), empty when it has none.",
+          "type": "string"
+        },
+        "pipelines": {
+          "items": {
+            "$ref": "#/$defs/Pipeline"
+          },
+          "type": "array"
+        },
+        "remote": {
+          "default": "",
+          "description": "`owner/name` of the `origin` remote as `.git/config` writes it, when it is one of GitHub's or\nGitLab's; how an action of another repository of the workspace is recognized.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "The directory's name.",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary",
+          "description": "Counts over everything above."
+        },
+        "systems": {
+          "description": "`github-actions`, `gitlab-ci`: the systems with at least one pipeline here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tasks": {
+          "default": [],
+          "description": "What the repository's task runners declare: `mise`, `make`, `npm`, `just`.",
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "type": "array"
+        },
+        "unknowns": {
+          "default": [],
+          "description": "What could not be resolved, and why.",
+          "items": {
+            "$ref": "#/$defs/Unknown"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repo",
+        "systems",
+        "pipelines",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "default": "",
+          "type": "string"
+        },
+        "continue_on_error": {
+          "default": false,
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/StepKind"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "resolves": {
+          "default": [],
+          "description": "What the command or action resolves to: `mise:test`, `make:lint`, `npm:test`,\n`script:scripts/ci.sh`, `action:.github/actions/x`, `forjen:verify`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run": {
+          "default": "",
+          "description": "The command it runs, as written (at most 2000 characters).",
+          "type": "string"
+        },
+        "uses": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reference"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An action it uses."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "StepKind": {
+      "description": "What a step does, by what it runs. Read from the command's words and the names of tasks, scripts\nand actions; `script` when it runs something of the repository that says nothing more, `other` when\nnothing is known.",
+      "enum": [
+        "checkout",
+        "setup",
+        "install",
+        "cache",
+        "lint",
+        "types",
+        "test",
+        "verify",
+        "build",
+        "security",
+        "artifact",
+        "deploy",
+        "release",
+        "notify",
+        "script",
+        "other"
+      ],
+      "type": "string"
+    },
+    "Summary": {
+      "additionalProperties": false,
+      "properties": {
+        "deploying_jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipelines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resolved": {
+          "description": "References resolved, and those not.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknown": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "verifying_jobs": {
+          "description": "Jobs with at least one step that checks the code.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pipelines",
+        "jobs",
+        "steps",
+        "verifying_jobs",
+        "deploying_jobs",
+        "resolved",
+        "unknown"
+      ],
+      "type": "object"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "properties": {
+        "depends": {
+          "default": [],
+          "description": "Tasks it depends on.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/StepKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "resolves": {
+          "default": [],
+          "description": "What its command resolves to, as for a step.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "run": {
+          "default": "",
+          "description": "What it runs, as written (at most 2000 characters).",
+          "type": "string"
+        },
+        "runner": {
+          "description": "`mise`, `make`, `npm`, `just`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runner",
+        "name",
+        "file",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Trigger": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "description": "`push`, `pull_request`, `schedule`, `workflow_dispatch`, `workflow_call`; for GitLab the\n`$CI_PIPELINE_SOURCE` a rule names, or `rules` when its rules say no source.",
+          "type": "string"
+        },
+        "filters": {
+          "default": [],
+          "description": "Branches, tags, paths and cron expressions as written.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "type": "object"
+    },
+    "Unknown": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "what": {
+          "description": "What could not be resolved (`uses: org/repo/.github/actions/x@sha`, `mise run absent`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "file",
+        "reason"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "forjen": {
+      "description": "The version of FORJEN that read it.",
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/RepoPipelines"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "repos"
+  ],
+  "title": "PipelineMap",
+  "type": "object"
+}
