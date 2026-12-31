@@ -253,10 +253,16 @@ At most ten findings of a kind are listed, the largest first; the rest are count
 
 | Kind | When |
 | --- | --- |
-| `create` | a sequence of commands repeated in at least five sessions that no skill of the pack describes |
+| `create` | a sequence of commands repeated in at least five sessions, with two telling steps or more, that no skill of the pack describes |
 | `modify` | a skill with a `skill-outcome` finding |
 | `consolidate` | two skills whose descriptions share most of their words |
 | `retire` | a skill no session used in a window of at least 30 sessions and 60 days |
+
+A step tells when it says what the work was. Moving text and files (`cut`, `cp`), an interpreter (`python3`),
+saving to git (`git add`, `git commit`, `git push`) and a check (`ruff`, `cargo test`) are in any session: they
+stay in a sequence and do not count as telling. A sequence that shares half or more of its telling steps with
+one run by at least as many sessions is the same procedure and is not listed again. At most ten sequences are
+listed, those most sessions ran first; the output says how many more there were (on stderr with `--json`).
 
 `forjen lab propose N` drafts one; a draft marks with `TODO(forjen)` what a person has to write, and an
 evaluation fails while a mark is left. `forjen lab propose --from DIR --pack P --kind K --skill S` takes a

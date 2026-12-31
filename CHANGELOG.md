@@ -8,6 +8,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
+- **`lab opportunities` lists sequences worth a skill.** A `create` needs two steps that say what the work was:
+  `git add`, `git commit`, `python3`, `cut` or a check are in any session and no longer fill the list. One
+  procedure is listed once, not once per order or length, and what the limit of ten leaves out is counted (on
+  stderr with `--json`; the document is unchanged).
+
 - **FORJEN Desktop 0.8.0** (released apart on `desktop-v0.8.0`), redrawn on PRISM UI 0.5.0; no change to FORJEN
   or to what the desktop sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
   Figures are a row on the page, pairs of label and value read together, and only what asks for something has

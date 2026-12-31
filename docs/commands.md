@@ -434,7 +434,7 @@ See [lab.md](lab.md). `analyze --json` prints the `lab-report` document, `perf -
 `experiment --json` the `perf-experiment-result` (the experiment file is a `perf-experiment`),
 `experiments DIR --json` the `perf-experiment-list`, `bottlenecks [--since-days N] [--experiments DIR]
 --json` the `bottleneck-report`,
-`opportunities --json` the `lab-opportunities` and `proposals --json` the `lab-proposal-list`; the store
+`opportunities --json` the `lab-opportunities` (stderr says how many sequences the limit left out) and `proposals --json` the `lab-proposal-list`; the store
 keeps `lab-session`, `lab-inventory`, `lab-proposal`, `lab-evaluation` and `lab-review` documents.
 `snapshot [--agent claude|codex]` records what a session can use from the JSON a session-start hook
 gets on stdin (FORJEN's own hook already does it); it never fails and does nothing where the lab is not
