@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use forjen_contract::harness::FlowRefs;
-use forjen_contract::live::{LiveCertified, LiveCommit, LiveFlow};
+use forjen_contract::live::{LiveCommit, LiveFlow};
 use forjen_lab::live::graph::{self, Ancestry, Candidate, Stage, Tip, Tree};
 use forjen_lab::live::reflog;
 use forjen_static::vcs::Repo;
@@ -28,7 +28,8 @@ const AGAIN: f64 = 300.0;
 const COUNT_AGAIN: f64 = 5.0;
 /// How long one question to git may take: past it the answer is not known, and the rest goes on.
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
-/// Repositories read at once.
+/// Questions git answers at once, of all the repositories together, and never more than the machine has
+/// cores. More gains little (docs/evidence/live-flow.md) and takes the machine from who works on it.
 const READERS: usize = 8;
 
 pub struct Watched {
@@ -42,6 +43,15 @@ pub struct Watched {
     /// What each tree held uncommitted: when git last wrote there, when it was counted, how many.
     counts: BTreeMap<String, (Option<Stamp>, f64, Option<u32>)>,
     pub facts: graph::Repo,
+}
+
+/// What the refs of a repository say.
+struct Refs {
+    integration: Option<Tip>,
+    production: Option<Tip>,
+    pending: Option<u32>,
+    candidates: Vec<Candidate>,
+    trees: Vec<Tree>,
 }
 
 /// What was asked for, as repositories; and those left out, with why.
@@ -162,7 +172,8 @@ impl Watched {
         now - self.read_at >= AGAIN || self.files(flow).iter().map(|f| stamp(f)).ne(self.stamps.iter().copied())
     }
 
-    fn read(&mut self, flow: &FlowRefs, now: f64, since: f64) {
+    /// What its refs say, and the working trees git lists.
+    fn refs(&self, flow: &FlowRefs, since: f64) -> Refs {
         // One question for every ref that matters, and one for those not integrated yet.
         let remote = |name: &String| format!("refs/remotes/origin/{name}");
         let named: Vec<String> = if self.declared.is_empty() { flow.integration.clone() } else { vec![self.declared.clone()] };
@@ -174,20 +185,30 @@ impl Watched {
             let found = listed.iter().find(|r| r.name == remote(name))?;
             Some(Tip { name: format!("origin/{name}"), commit: found.commit.clone(), at: Some(found.at) })
         };
-        self.facts.integration = named.iter().find_map(tip).or_else(|| self.detected());
-        self.facts.production = production.and_then(tip).filter(|p| self.facts.integration.as_ref().is_none_or(|i| i.name != p.name));
-        self.facts.pending = match (&self.facts.integration, &self.facts.production) {
+        let integration = named.iter().find_map(tip).or_else(|| self.detected());
+        let production = production.and_then(tip).filter(|p| integration.as_ref().is_none_or(|i| i.name != p.name));
+        let pending = match (&integration, &production) {
             (Some(from), Some(to)) => self.git.ahead(&to.commit, &from.commit),
             _ => None,
         };
-        let open = self.git.refs(&offered, self.facts.integration.as_ref().map(|t| t.commit.as_str()));
-        self.facts.candidates = candidates(flow, &listed, &open, since);
-        self.facts.trees = self.trees(since, now);
-        let here: BTreeSet<&str> = self.facts.trees.iter().map(|t| t.path.as_str()).collect();
-        self.counts.retain(|path, _| here.contains(path.as_str()));
-        self.read_at = now;
-        // Last: what the trees are decides which files are watched.
-        self.stamps = self.files(flow).iter().map(|f| stamp(f)).collect();
+        let open = self.git.refs(&offered, integration.as_ref().map(|t| t.commit.as_str()));
+        let candidates = candidates(flow, &listed, &open, since);
+        Refs { integration, production, pending, candidates, trees: self.listed() }
+    }
+
+    /// The working trees git lists, with nothing said yet of what is in them.
+    fn listed(&self) -> Vec<Tree> {
+        let records = self.git.worktree_records();
+        let has_main = records.first().is_some_and(|r| !r.bare);
+        let trees = records.into_iter().filter(|r| !r.bare).take(TREES).enumerate().map(|(at, record)| Tree {
+            path: record.path,
+            main: has_main && at == 0,
+            branch: record.branch,
+            head: record.head,
+            missing: record.missing,
+            ..Tree::default()
+        });
+        trees.collect()
     }
 
     /// The integration branch when nothing declares it, as `forjen verify` finds it.
@@ -198,43 +219,34 @@ impl Watched {
         Some(Tip { name, commit, at })
     }
 
-    fn trees(&mut self, since: f64, now: f64) -> Vec<Tree> {
-        let certified = self.common.join("forjen/certified");
-        let store = crate::evidence::Store::new(&self.common.join("forjen"));
+    /// A tree as listed, with what was made in it and what of it is certified.
+    fn work(&self, listed: &Tree, since: f64) -> Tree {
+        let mut tree = listed.clone();
+        self.history(&mut tree, since);
         // Most repositories have none on record: git is not asked for trees nobody certified.
-        let any = std::fs::read_dir(certified).is_ok_and(|mut dir| dir.next().is_some());
-        let records = self.git.worktree_records();
-        let has_main = records.first().is_some_and(|r| !r.bare);
+        if std::fs::read_dir(self.common.join("forjen/certified")).is_ok_and(|mut dir| dir.next().is_some()) {
+            let store = crate::evidence::Store::new(&self.common.join("forjen"));
+            let proven = |commit: &str| self.git.tree_of(commit).is_some_and(|id| store.certification(&id).is_some());
+            tree.head_proven = proven(&tree.head);
+            tree.earlier_proven = tree.made.iter().skip(1).take(5).any(|made| proven(&made.commit));
+        }
+        tree
+    }
+
+    /// Takes what is remembered of what each tree holds uncommitted, and marks the rest to be counted.
+    fn settle(&mut self, flow: &FlowRefs, now: f64) {
         let mut counts = std::mem::take(&mut self.counts);
-        let each = records.into_iter().filter(|r| !r.bare).take(TREES).enumerate().map(|(at, record)| {
-            let mut tree = Tree {
-                path: record.path,
-                main: has_main && at == 0,
-                branch: record.branch,
-                head: record.head,
-                missing: record.missing,
-                ..Tree::default()
-            };
-            if !tree.missing {
-                self.history(&mut tree, since);
-                let written = git_dir(&self.common, &tree).and_then(|dir| stamp(&dir.join("index")));
-                let proven = |commit: &str| any && self.git.tree_of(commit).is_some_and(|id| store.certification(&id).is_some());
-                tree.head_proven = proven(&tree.head);
-                // What is said to be the exact tree certified is counted now, never remembered.
-                let fresh = |when: &f64| now - when < AGAIN && !tree.head_proven;
-                let known = counts.get(&tree.path).filter(|(at, when, _)| *at == written && fresh(when)).map(|(.., n)| *n);
-                tree.changes = known.unwrap_or_else(|| forjen_static::vcs::changed_paths(Path::new(&tree.path)));
-                if known.is_none() {
-                    counts.insert(tree.path.clone(), (written, now, tree.changes));
-                }
-                let earlier = tree.made.iter().skip(1).take(5).any(|made| proven(&made.commit));
-                tree.certified = Some(graph::certified(tree.head_proven, earlier, tree.changes));
-            }
-            tree
-        });
-        let trees = each.collect();
-        self.counts = counts;
-        trees
+        for tree in self.facts.trees.iter_mut().filter(|t| !t.missing) {
+            let written = index(&self.common, tree);
+            // What is said to be the exact tree certified is counted now, never remembered.
+            let fresh = |when: f64| now - when < AGAIN && !tree.head_proven;
+            let known = counts.remove(&tree.path).filter(|(at, when, _)| *at == written && fresh(*when));
+            (tree.changes, tree.counting) = (known.and_then(|(.., n)| n), known.is_none());
+            self.counts.extend(known.map(|known| (tree.path.clone(), known)));
+        }
+        self.read_at = now;
+        // Last: what the trees are decides which files are watched.
+        self.stamps = self.files(flow).iter().map(|f| stamp(f)).collect();
     }
 
     /// What was made in a tree: of the commits its reflog records, those its history still holds. In the
@@ -259,26 +271,21 @@ impl Watched {
         tree.ahead = self.facts.integration.as_ref().and_then(|tip| self.git.ahead(&tip.commit, &tree.head));
     }
 
-    /// Counts again what is uncommitted in the trees somebody works in, and in those said to be certified.
-    fn count(&mut self, hot: &BTreeSet<String>, now: f64) -> bool {
-        if now - self.counted < COUNT_AGAIN {
-            return false;
+    /// The trees whose uncommitted work is to be counted: those not counted yet, and now and then those
+    /// somebody works in or said to be certified.
+    fn uncounted(&mut self, hot: &BTreeSet<String>, now: f64) -> Vec<usize> {
+        let again = now - self.counted >= COUNT_AGAIN;
+        if again {
+            self.counted = now;
         }
-        self.counted = now;
-        let mut changed = false;
-        for tree in self.facts.trees.iter_mut().filter(|t| !t.missing && (t.head_proven || hot.contains(&t.path))) {
-            let changes = forjen_static::vcs::changed_paths(Path::new(&tree.path));
-            if changes != tree.changes {
-                changed = true;
-                // A certification is of a tree with nothing on top: what it says changes with this.
-                let proven = tree.certified != Some(LiveCertified::None);
-                tree.changes = changes;
-                tree.certified = tree.certified.map(|_| graph::certified(proven && tree.head_proven, proven, changes));
-                self.counts.insert(tree.path.clone(), (git_dir(&self.common, tree).and_then(|dir| stamp(&dir.join("index"))), now, changes));
-            }
-        }
-        changed
+        let due = |t: &Tree| !t.missing && (t.counting || again && (t.head_proven || hot.contains(&t.path)));
+        self.facts.trees.iter().enumerate().filter(|(_, tree)| due(tree)).map(|(at, _)| at).collect()
     }
+}
+
+/// When git last wrote what a tree holds staged.
+fn index(common: &Path, tree: &Tree) -> Option<Stamp> {
+    git_dir(common, tree).and_then(|dir| stamp(&dir.join("index")))
 }
 
 fn stages(flow: &FlowRefs) -> [(&Vec<String>, Stage); 4] {
@@ -345,39 +352,53 @@ fn named(reference: &str, patterns: &[String]) -> String {
     if rest.is_empty() { reference.rsplit('/').next().unwrap_or(reference).into() } else { rest.into() }
 }
 
-/// Reads the repositories that changed, a few at a time. Returns whether any did.
-pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, now: f64, since: f64) -> bool {
-    let per = repos.len().div_ceil(READERS).max(1);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = repos
-            .chunks_mut(per)
-            .map(|group| {
-                scope.spawn(move || {
-                    let mut changed = false;
-                    for repo in group {
-                        if repo.due(flow, now) {
-                            repo.read(flow, now, since);
-                            changed = true;
-                        }
-                        changed |= repo.count(hot, now);
-                    }
-                    changed
-                })
-            })
-            .collect();
-        workers.into_iter().map(|w| w.join().unwrap_or(false)).fold(false, |a, b| a | b)
-    })
+/// Reads the repositories that changed. Returns whether any did.
+pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, (now, since): (f64, f64)) -> bool {
+    let due: Vec<usize> = (0..repos.len()).filter(|at| repos[*at].due(flow, now)).collect();
+    let refs = each(&due, |at| repos[*at].refs(flow, since));
+    for (at, refs) in due.iter().zip(refs) {
+        let facts = &mut repos[*at].facts;
+        (facts.integration, facts.production, facts.pending) = (refs.integration, refs.production, refs.pending);
+        (facts.candidates, facts.trees) = (refs.candidates, refs.trees);
+    }
+    let there = |at: &usize| repos[*at].facts.trees.iter().enumerate().filter(|(_, t)| !t.missing).map(|(tree, _)| (*at, tree)).collect::<Vec<_>>();
+    let trees: Vec<(usize, usize)> = due.iter().flat_map(there).collect();
+    let read = each(&trees, |(at, tree)| repos[*at].work(&repos[*at].facts.trees[*tree], since));
+    trees.iter().zip(read).for_each(|((at, tree), read)| repos[*at].facts.trees[*tree] = read);
+    due.iter().for_each(|at| repos[*at].settle(flow, now));
+    let counted = count(repos, hot, now);
+    !due.is_empty() || counted
+}
+
+/// Counts what is uncommitted where it is not known, or may have changed. Returns whether it says something new.
+fn count(repos: &mut [Watched], hot: &BTreeSet<String>, now: f64) -> bool {
+    let wanted: Vec<(usize, usize)> =
+        repos.iter_mut().enumerate().flat_map(|(at, repo)| repo.uncounted(hot, now).into_iter().map(move |tree| (at, tree))).collect();
+    let counts = each(&wanted, |(at, tree)| {
+        let (common, tree) = (&repos[*at].common, &repos[*at].facts.trees[*tree]);
+        (index(common, tree), now, forjen_static::vcs::changed_paths(Path::new(&tree.path)))
+    });
+    let mut changed = false;
+    for ((at, tree), count) in wanted.into_iter().zip(counts) {
+        let repo = &mut repos[at];
+        let tree = &mut repo.facts.trees[tree];
+        changed |= tree.counting || tree.changes != count.2;
+        (tree.changes, tree.counting) = (count.2, false);
+        repo.counts.insert(tree.path.clone(), count);
+    }
+    changed
 }
 
 /// Does `job` for each item, at most `READERS` at once, whatever repository each is of. In their order.
 fn each<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
+    let readers = std::thread::available_parallelism().map_or(2, usize::from).min(READERS).min(items.len());
     let work = || {
         let mine = || Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, items.get(at)?)));
         std::iter::from_fn(mine).map(|(at, item)| (at, job(item))).collect::<Vec<_>>()
     };
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..READERS.min(items.len())).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..readers).map(|_| scope.spawn(work)).collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|why| std::panic::resume_unwind(why))).collect()
     });
     done.sort_by_key(|(at, _)| *at);

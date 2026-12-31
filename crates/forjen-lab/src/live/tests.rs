@@ -358,11 +358,18 @@ fn another_repositorys_deliveries_are_not_this_ones() {
 
 #[test]
 fn a_certification_is_of_what_was_certified() {
-    assert_eq!(graph::certified(true, false, Some(0)), LiveCertified::Exact);
-    assert_eq!(graph::certified(true, false, Some(2)), LiveCertified::Outdated, "what is uncommitted was not certified");
-    assert_eq!(graph::certified(true, false, None), LiveCertified::Outdated, "and what cannot be counted may be there");
-    assert_eq!(graph::certified(false, true, Some(0)), LiveCertified::Outdated);
-    assert_eq!(graph::certified(false, false, Some(0)), LiveCertified::None);
+    let of = |head_proven: bool, earlier_proven: bool, changes: Option<u32>, counting: bool| {
+        let one = Tree { head_proven, earlier_proven, changes, counting, ..tree("x", 'a', None) };
+        let flow = graph::assemble(&facts(vec![repo(vec![one])]), &Git::default());
+        let fact = |id: &str| by(&flow, id).facts.get("uncommitted").cloned();
+        (by(&flow, "worktree:/wt/x").certified, fact("worktree:/wt/x"), fact("repository:api"))
+    };
+    let said = |n: &str| Some(n.to_string());
+    assert_eq!(of(true, false, Some(0), false), (Some(LiveCertified::Exact), said("0"), said("0")));
+    assert_eq!(of(true, false, Some(2), false).0, Some(LiveCertified::Outdated), "what is uncommitted was not certified");
+    assert_eq!(of(true, false, None, false), (Some(LiveCertified::Outdated), None, said("0")), "and what cannot be counted may be there");
+    assert_eq!(of(false, true, Some(0), false).0, Some(LiveCertified::Outdated));
+    assert_eq!(of(false, false, Some(0), false).0, Some(LiveCertified::None));
 }
 
 #[test]

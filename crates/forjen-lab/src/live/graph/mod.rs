@@ -8,12 +8,8 @@ mod people;
 use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::flow::Change;
-use forjen_contract::live::{
-    DeliveryObservation, LiveCertified, LiveCommit, LiveEdge, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveSource, LiveState,
-};
+use forjen_contract::live::{DeliveryObservation, LiveCommit, LiveEdge, LiveFlow, LiveKind, LiveNode, LiveRelation, LiveSource, LiveState};
 use forjen_contract::run::RunView;
-
-pub use code::certified;
 
 use super::orca::OrcaTree;
 use crate::collect::digest;
@@ -74,17 +70,18 @@ pub struct Tree {
     pub branch: String,
     pub head: String,
     pub missing: bool,
-    /// Paths changed and not committed; none when git could not say.
+    /// Paths changed and not committed; none when git could not say, or was not asked yet (`counting`).
     pub changes: Option<u32>,
+    pub counting: bool,
     /// Commits of its branch that are not in the integration branch.
     pub ahead: Option<u32>,
     pub start: String,
     /// The commits made in it that it still holds, the newest first.
     pub made: Vec<LiveCommit>,
     pub touched: Option<f64>,
-    pub certified: Option<LiveCertified>,
-    /// Whether the commit it is at is certified, whatever is uncommitted on top.
+    /// Whether the commit it is at is certified, whatever is uncommitted on top; and one made before it.
     pub head_proven: bool,
+    pub earlier_proven: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]

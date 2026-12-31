@@ -29,7 +29,7 @@ fn worktree(repo: &Repo, tree: &Tree) -> LiveNode {
     let mut one = node(LiveKind::Worktree, tree_id(&tree.path), &repo.name, label.to_string(), (state, why.to_string()), ("git", tree.path.clone()));
     one.commit.clone_from(&tree.head);
     one.commits.clone_from(&tree.made);
-    one.certified = tree.certified;
+    one.certified = if tree.missing { None } else { certified(tree) };
     one.at = tree.touched;
     let facts = [
         ("path", Some(tree.path.clone())),
@@ -187,11 +187,13 @@ enum Reached {
     Unsaid,
 }
 
-/// What a certification of some of a working tree's commits says of it as it is now.
-pub fn certified(head: bool, earlier: bool, changes: Option<u32>) -> LiveCertified {
-    match (head, earlier, changes) {
-        (true, _, Some(0)) => LiveCertified::Exact,
-        (true, ..) | (_, true, _) => LiveCertified::Outdated,
-        _ => LiveCertified::None,
+/// What a certification of some of a working tree's commits says of it as it is now; nothing while it is not
+/// known what is uncommitted on top.
+fn certified(tree: &Tree) -> Option<LiveCertified> {
+    match (tree.head_proven, tree.earlier_proven) {
+        (false, false) => Some(LiveCertified::None),
+        _ if tree.counting => None,
+        (true, _) if tree.changes == Some(0) => Some(LiveCertified::Exact),
+        _ => Some(LiveCertified::Outdated),
     }
 }

@@ -185,7 +185,7 @@ impl Watch {
         let mut changed = sessions != self.sessions;
         self.sessions = sessions;
         let hot = self.hot();
-        changed |= repos::refresh(&mut self.chosen.repos, &self.chosen.flow, &hot, now, since);
+        changed |= repos::refresh(&mut self.chosen.repos, &self.chosen.flow, &hot, (now, since));
         changed |= self.ledger(now, since);
         changed |= self.planned(since);
         changed |= self.observed();
