@@ -1,6 +1,8 @@
 //! Running the `forjen` binary: a fixed argument list, its own process group, a time limit, a cap on what
 //! it may print, and cancellation that stops everything it started. Nothing here interprets the output.
 
+use crate::i18n::tr;
+use crate::trf;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -71,10 +73,10 @@ pub enum ExecError {
 impl std::fmt::Display for ExecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ExecError::Spawn(e) => write!(f, "could not start forjen: {e}"),
-            ExecError::TimedOut(d) => write!(f, "no answer within {} s", d.as_secs()),
-            ExecError::Cancelled => f.write_str("cancelled"),
-            ExecError::TooLarge(cap) => write!(f, "answer larger than {cap} bytes"),
+            ExecError::Spawn(e) => f.write_str(&trf!("could not start forjen: {error}", error = e)),
+            ExecError::TimedOut(d) => f.write_str(&trf!("no answer within {n} s", n = d.as_secs())),
+            ExecError::Cancelled => f.write_str(tr("cancelled")),
+            ExecError::TooLarge(cap) => f.write_str(&trf!("answer larger than {n} bytes", n = cap)),
             ExecError::Io(e) => write!(f, "{e}"),
         }
     }

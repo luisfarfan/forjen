@@ -3,6 +3,7 @@
 //! says whether it was measured or only seen together with something: an association never reads as a
 //! cause.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
@@ -384,7 +385,7 @@ pub struct ExperimentResult {
 
 impl ExperimentResult {
     pub fn name(&self) -> String {
-        self.experiment.get("name").and_then(|v| v.as_str()).unwrap_or("experiment").to_owned()
+        self.experiment.get("name").and_then(|v| v.as_str()).unwrap_or(tr("experiment")).to_owned()
     }
 
     pub fn metric(&self) -> String {
@@ -394,9 +395,9 @@ impl ExperimentResult {
     /// The metric as a person says it: "run time", not `run_seconds`.
     pub fn metric_label(&self) -> String {
         match self.metric().as_str() {
-            "run_seconds" => "run time".to_owned(),
-            "queue_seconds" => "time in queue".to_owned(),
-            "" => "the metric".to_owned(),
+            "run_seconds" => tr("run time").to_owned(),
+            "queue_seconds" => tr("time in queue").to_owned(),
+            "" => tr("the metric").to_owned(),
             other => other.replace('_', " "),
         }
     }

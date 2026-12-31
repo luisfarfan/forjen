@@ -1,6 +1,8 @@
 //! Machines: every host this queue reaches, as its own FORJEN reports it. Pause and resume go through
 //! `engine operate`, after confirmation.
 
+use forjen_desktop_core::i18n::{tr, trn};
+use forjen_desktop_core::trf;
 use std::time::SystemTime;
 
 use forjen_desktop_core::fmt;
@@ -22,13 +24,13 @@ fn now() -> f64 {
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
-        .child(ui::lead("Is each machine healthy, and how busy is it?", cx))
+        .child(ui::lead(tr("Is each machine healthy, and how busy is it?"), cx))
         .children(hub.machines().into_iter().map(|m| machine(entity, hub, &m, cx)))
         .child(reservations(hub, cx))
         .when(hub.machines().len() == 1, |this| {
             this.child(ui::pending(
-                "Only this machine",
-                "Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here.",
+                tr("Only this machine"),
+                tr("Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here."),
                 cx,
             ))
         })
@@ -50,15 +52,15 @@ fn machine(entity: &Entity<Hub>, hub: &Hub, m: &Machine, cx: &App) -> Card {
 fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
     v_flex()
         .gap_4()
-        .when(!s.ledger, |this| this.child(ui::muted("FORJEN has never run work here: there is no history yet. Nothing is wrong.", cx)))
+        .when(!s.ledger, |this| this.child(ui::muted(tr("FORJEN has never run work here: there is no history yet. Nothing is wrong."), cx)))
         .child(host_stats(s, cx))
-        .child(ui::meter(SharedString::from(format!("memory-{}", m.name())), s.host.memory_used_share(), Some("Memory in use".into()), cx))
+        .child(ui::meter(SharedString::from(format!("memory-{}", m.name())), s.host.memory_used_share(), Some(tr("Memory in use").into()), cx))
         .child(capacity(s, cx))
         .child(queue_controls(entity, m, s, cx))
         .child(active(m, s, cx))
         .children(resources(s, cx))
         .when(!s.queue.foreign.is_empty(), |this| {
-            this.child(ui::pill(format!("{} of another FORJEN queue here", fmt::counted(s.queue.foreign.len(), "run")), Tone::Warn, cx))
+            this.child(ui::pill(trn(s.queue.foreign.len(), "{n} run of another FORJEN queue here", "{n} runs of another FORJEN queue here"), Tone::Warn, cx))
         })
         .children(last_operations(s, cx))
         .children(ui::unknowns(&s.host.unknown, cx))
@@ -69,28 +71,28 @@ fn host_stats(s: &Snapshot, cx: &App) -> Div {
     let (h, c) = (&s.host, &s.capacity);
     ui::figures(cx)
         .child(ui::stat(
-            "Cores · load",
+            tr("Cores · load"),
             format!("{} · {}", h.cores, h.load1.map_or(fmt::UNKNOWN.into(), |l| format!("{l:.1}"))),
             // A load at or above the cores is a machine with no room: said, not left neutral.
             match h.load1 {
-                Some(l) if h.cores > 0 && l >= f64::from(h.cores) => format!("{} · load at or above its cores", h.platform),
+                Some(l) if h.cores > 0 && l >= f64::from(h.cores) => trf!("{platform} · load at or above its cores", platform = h.platform),
                 _ => h.platform.clone(),
             },
             if h.load1.is_some_and(|l| h.cores > 0 && l >= f64::from(h.cores)) { Tone::Warn } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat("Memory available", fmt::opt_megabytes(h.available_mb), format!("of {}", fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
+        .child(ui::stat(tr("Memory available"), fmt::opt_megabytes(h.available_mb), trf!("of {total}", total = fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
         .child(ui::stat(
-            "Swap used",
+            tr("Swap used"),
             fmt::opt_megabytes(h.swap_used_mb),
-            if h.pressure.is_some_and(|p| p > 0.0) { "under pressure" } else { "no critical pressure" },
+            if h.pressure.is_some_and(|p| p > 0.0) { tr("under pressure") } else { tr("no critical pressure") },
             if h.pressure.is_some_and(|p| p > 0.0) { Tone::Bad } else { Tone::Muted },
             cx,
         ))
         .child(ui::stat(
-            "Disk free",
+            tr("Disk free"),
             fmt::opt_megabytes(h.disk_free_mb),
-            format!("{} promised to runs", fmt::megabytes(c.disk_promised_mb)),
+            trf!("{size} promised to runs", size = fmt::megabytes(c.disk_promised_mb)),
             Tone::Muted,
             cx,
         ))
@@ -106,19 +108,19 @@ fn capacity(s: &Snapshot, cx: &App) -> Div {
             v_flex()
                 .flex_1()
                 .gap_1()
-                .child(ui::section("Capacity", cx))
-                .child(ui::kv("Heavy slots", format!("{}/{}", c.slots_used, c.slots_total), cx))
-                .child(ui::kv("Interactive", format!("{}/{}", c.interactive_used, c.interactive_total), cx))
-                .child(ui::kv("Reserved memory", fmt::megabytes(c.reserved_mb), cx))
-                .child(ui::kv("Held by resources", fmt::megabytes(c.resources_mb), cx))
-                .child(ui::kv("Another engine holds", fmt::megabytes(c.peers_mb), cx))
-                .child(ui::kv("Queue", format!("{} ({})", s.queue.scope, s.role), cx)),
+                .child(ui::section(tr("Capacity"), cx))
+                .child(ui::kv(tr("Heavy slots"), format!("{}/{}", c.slots_used, c.slots_total), cx))
+                .child(ui::kv(tr("Interactive"), format!("{}/{}", c.interactive_used, c.interactive_total), cx))
+                .child(ui::kv(tr("Reserved memory"), fmt::megabytes(c.reserved_mb), cx))
+                .child(ui::kv(tr("Held by resources"), fmt::megabytes(c.resources_mb), cx))
+                .child(ui::kv(tr("Another engine holds"), fmt::megabytes(c.peers_mb), cx))
+                .child(ui::kv(tr("Queue"), format!("{} ({})", s.queue.scope, s.role), cx)),
         )
-        .child(v_flex().flex_1().gap_1().child(ui::section("What each profile gets now", cx)).children(c.admits.iter().map(|(profile, a)| {
+        .child(v_flex().flex_1().gap_1().child(ui::section(tr("What each profile gets now"), cx)).children(c.admits.iter().map(|(profile, a)| {
             ui::kv(
                 profile.clone(),
                 {
-                    let workers = if a.workers == 1 { "1 worker".to_owned() } else { format!("{} workers", a.workers) };
+                    let workers = trn(a.workers as usize, "{n} worker", "{n} workers");
                     if a.reason.is_empty() { workers } else { format!("{workers} · {}", a.reason) }
                 },
                 cx,
@@ -130,7 +132,11 @@ fn capacity(s: &Snapshot, cx: &App) -> Div {
 fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
     let paused = s.is_paused(now());
     let (action, minutes, label, icon) =
-        if paused { (Action::Resume, None, "Resume", IconName::Play) } else { (Action::Pause, Some(30), "Pause 30 min", IconName::Pause) };
+        if paused {
+            (Action::Resume, None, tr("Resume"), IconName::Play)
+        } else {
+            (Action::Pause, Some(30), tr("Pause 30 min"), IconName::Pause)
+        };
     let (hub, machine) = (entity.clone(), m.clone());
     let id = format!("{}-{}", if paused { "resume" } else { "pause" }, m.name());
     let button = Button::new(SharedString::from(id), label).small().icon(icon).on_click(move |_, window, cx| {
@@ -142,9 +148,9 @@ fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> 
     h_flex()
         .gap_2()
         .items_end()
-        .child(ui::section("Queue", cx))
+        .child(ui::section(tr("Queue"), cx))
         .child(div().flex_1())
-        .when(paused, |this| this.child(ui::pill("paused", Tone::Warn, cx)))
+        .when(paused, |this| this.child(ui::pill(tr("paused"), Tone::Warn, cx)))
         .child(button)
 }
 
@@ -160,18 +166,18 @@ fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
                 h_flex()
                     .gap_2()
                     .items_end()
-                    .child(ui::section("Temporary resources", cx))
-                    .child(ui::muted(format!("{} held · {} memory · {} disk", s.resources.len(), fmt::megabytes(memory), fmt::megabytes(disk)), cx)),
+                    .child(ui::section(tr("Temporary resources"), cx))
+                    .child(ui::muted(trf!("{n} held · {memory} memory · {disk} disk", n = s.resources.len(), memory = fmt::megabytes(memory), disk = fmt::megabytes(disk)), cx)),
             )
             .children(s.resources.iter().map(|r| {
-                let used = r.used.memory_mb.map(|u| format!(" · using {}", fmt::megabytes(u))).unwrap_or_default();
+                let used = r.used.memory_mb.map(|u| trf!(" · using {size}", size = fmt::megabytes(u))).unwrap_or_default();
                 ui::kv(
                     format!("{} {}", r.kind, r.name),
-                    format!("{} mem · {} disk{used}", fmt::megabytes(r.memory_mb), fmt::megabytes(r.disk_mb)),
+                    trf!("{memory} mem · {disk} disk{used}", memory = fmt::megabytes(r.memory_mb), disk = fmt::megabytes(r.disk_mb), used = used),
                     cx,
                 )
             }))
-            .child(ui::muted("Released and cleaned by the engine when their run ends; nothing to do here.", cx))
+            .child(ui::muted(tr("Released and cleaned by the engine when their run ends; nothing to do here."), cx))
     })
 }
 
@@ -180,12 +186,12 @@ fn reservations(hub: &Hub, cx: &App) -> AnyElement {
     match &hub.reservations {
         forjen_desktop_core::source::Source::Idle => div().into_any_element(),
         source => ui::card("machines-2", cx)
-            .child(ui::card_title("Held for other engines on this host", cx))
+            .child(ui::card_title(tr("Held for other engines on this host"), cx))
             .child(ui::source(source, cx, |r| {
                 if r.workers == 0 && r.reserved_mb == 0 {
-                    ui::muted("Nothing: no other engine shares this host's memory now.", cx).into_any_element()
+                    ui::muted(tr("Nothing: no other engine shares this host's memory now."), cx).into_any_element()
                 } else {
-                    ui::kv("Reserved", format!("{} for {}", fmt::megabytes(r.reserved_mb), fmt::counted(r.workers as usize, "worker")), cx)
+                    ui::kv(tr("Reserved"), trf!("{size} for {workers}", size = fmt::megabytes(r.reserved_mb), workers = trn(r.workers as usize, "{n} worker", "{n} workers")), cx)
                         .into_any_element()
                 }
             }))
@@ -195,8 +201,8 @@ fn reservations(hub: &Hub, cx: &App) -> AnyElement {
 
 fn last_operations(s: &Snapshot, cx: &App) -> Option<Div> {
     (!s.operations.is_empty()).then(|| {
-        v_flex().gap_1().child(ui::section("Last operations", cx)).children(s.operations.iter().rev().take(5).map(|o| {
-            let who = if o.actor.is_empty() { String::new() } else { format!(" by {}", o.actor) };
+        v_flex().gap_1().child(ui::section(tr("Last operations"), cx)).children(s.operations.iter().rev().take(5).map(|o| {
+            let who = if o.actor.is_empty() { String::new() } else { trf!(" by {actor}", actor = o.actor) };
             ui::kv(format!("{} {}{who}", o.action, fmt::short_id(&o.target)), format!("{} {}", o.state, o.code), cx)
         }))
     })
@@ -204,7 +210,7 @@ fn last_operations(s: &Snapshot, cx: &App) -> Option<Div> {
 
 fn active(m: &Machine, s: &Snapshot, cx: &App) -> AnyElement {
     if s.active.is_empty() {
-        return ui::muted("Nothing running or waiting.", cx).into_any_element();
+        return ui::muted(tr("Nothing running or waiting."), cx).into_any_element();
     }
     v_flex()
         .gap_1()

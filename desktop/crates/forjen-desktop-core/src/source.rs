@@ -1,6 +1,7 @@
 //! The state of each thing the desktop shows: when it was read, whether that is still recent, and why
 //! not. A value that was never read is never shown as zero.
 
+use crate::trf;
 use std::time::{Duration, SystemTime};
 
 /// Why a source has no current value.
@@ -21,10 +22,10 @@ impl Problem {
         match self {
             Problem::Unreachable(m) | Problem::Unreadable(m) => m.clone(),
             Problem::Refused { code, message } => match code {
-                Some(code) => format!("exit {code}: {message}"),
+                Some(code) => trf!("exit {code}: {message}", code = code, message = message),
                 None => message.clone(),
             },
-            Problem::Unsupported { needs } => format!("not available with this FORJEN: {needs}"),
+            Problem::Unsupported { needs } => trf!("not available with this FORJEN: {needs}", needs = needs),
         }
     }
 }

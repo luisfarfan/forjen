@@ -3,6 +3,8 @@
 //! proportional to the risk: a high-risk operation (it cannot be undone) needs the person to tick that
 //! they understand before the button works, and the record keeps that they did.
 
+use forjen_desktop_core::i18n::{later, tr};
+use forjen_desktop_core::trf;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -19,11 +21,11 @@ use crate::ui::{self, Tone};
 /// What the risk means, said where the person reads first.
 fn risk_banner(risk: Risk) -> Banner {
     let (tone, title, message) = match risk {
-        Risk::Low => (Tone::Muted, "Low risk", "Another operation undoes it."),
-        Risk::Medium => (Tone::Warn, "Medium risk", "It starts work or writes files; it can be undone or run again."),
-        Risk::High => (Tone::Bad, "High risk", "It cannot be undone."),
+        Risk::Low => (Tone::Muted, later("Low risk"), later("Another operation undoes it.")),
+        Risk::Medium => (Tone::Warn, later("Medium risk"), later("It starts work or writes files; it can be undone or run again.")),
+        Risk::High => (Tone::Bad, later("High risk"), later("It cannot be undone.")),
     };
-    Banner::new(tone.status(), title).message(message)
+    Banner::new(tone.status(), tr(title)).message(tr(message))
 }
 
 pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
@@ -54,11 +56,11 @@ pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
                             .child(ui::muted(plan.undo.clone(), cx)),
                     )
                     .when_some(plan.preview.clone(), |this, preview| {
-                        this.child(ui::section("What FORJEN says it will do", cx)).child(
+                        this.child(ui::section(tr("What FORJEN says it will do"), cx)).child(
                             div().p(px(t.spacing.sm)).rounded(px(t.geometry.radius_sm)).bg(c.code_background.hsla()).child(ui::mono(preview, cx)),
                         )
                     })
-                    .child(ui::section("Command", cx))
+                    .child(ui::section(tr("Command"), cx))
                     .child(ui::terminal_command(plan.command_line(), cx))
                     .when_some(plan.acknowledgement(), |this, sentence| {
                         let ack = ack.clone();
@@ -72,14 +74,18 @@ pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
                         )
                     })
                     .child(
-                        Text::new(format!("Recorded in the desktop's log of operations, with its risk ({}), before it is sent.", plan.risk.as_str()))
+                        Text::new(trf!("Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.", risk = tr(match plan.risk {
+                            Risk::Low => later("low risk"),
+                            Risk::Medium => later("medium risk"),
+                            Risk::High => later("high risk"),
+                        })))
                             .role(TextRole::Footnote)
                             .tone(prism_ui::prelude::Tone::Tertiary),
                     ),
             )
             .footer(
                 DialogFooter::new()
-                    .child(DialogClose::new().child(Button::new("cancel", "Cancel").outline()))
+                    .child(DialogClose::new().child(Button::new("cancel", tr("Cancel")).outline()))
                     .child(DialogAction::new().child(confirm)),
             )
             .on_ok(move |_, _, cx| {

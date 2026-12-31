@@ -1,6 +1,8 @@
 //! Where a failed run broke, read from what it printed: the tests, compiler errors or last message its
 //! own tools name. Nothing is inferred: each is a line of the log, and a log no form is known in has none.
 
+use crate::i18n::{tr, trn};
+use crate::trf;
 use std::ops::Range;
 
 use crate::fmt;
@@ -164,17 +166,17 @@ fn message(lines: &[String], i: usize) -> Option<Break> {
 /// How a run went, in a sentence a person reads first. `log` is what was read of what it printed, once it was.
 pub fn verdict(run: &Run, log: Option<&[LogRecord]>, breaks: &[Break]) -> String {
     if run.machine_failure() {
-        return "The machine failed, not the code. Running it again is right.".into();
+        return tr("The machine failed, not the code. Running it again is right.").into();
     }
     match run.outcome() {
-        Outcome::Waiting => "It is waiting for its turn.".into(),
-        Outcome::Active => "It is running.".into(),
-        Outcome::Passed => "It passed.".into(),
-        Outcome::Reused => "It did not run again: the same code had passed already.".into(),
-        Outcome::NotRun => "It never ran.".into(),
-        Outcome::Stopped if run.state_text() == "cancelled" => "Someone stopped it before it ended.".into(),
-        Outcome::Stopped => "It was stopped before it ended.".into(),
-        Outcome::Unknown => "It did not pass, and FORJEN does not know why.".into(),
+        Outcome::Waiting => tr("It is waiting for its turn.").into(),
+        Outcome::Active => tr("It is running.").into(),
+        Outcome::Passed => tr("It passed.").into(),
+        Outcome::Reused => tr("It did not run again: the same code had passed already.").into(),
+        Outcome::NotRun => tr("It never ran.").into(),
+        Outcome::Stopped if run.state_text() == "cancelled" => tr("Someone stopped it before it ended.").into(),
+        Outcome::Stopped => tr("It was stopped before it ended.").into(),
+        Outcome::Unknown => tr("It did not pass, and FORJEN does not know why.").into(),
         Outcome::Failed => broke(log, breaks),
     }
 }
@@ -182,12 +184,12 @@ pub fn verdict(run: &Run, log: Option<&[LogRecord]>, breaks: &[Break]) -> String
 /// What a failed run says of itself: how much broke, or why that is not known.
 fn broke(log: Option<&[LogRecord]>, breaks: &[Break]) -> String {
     match (breaks.first().map(|b| b.kind), log) {
-        (Some(Kind::Test), _) => format!("{} failed.", fmt::counted(breaks.len(), "test")),
-        (Some(Kind::Code), _) => format!("{} in the code.", fmt::counted(breaks.len(), "error")),
-        (Some(Kind::Message), _) => "It ended with an error.".into(),
-        (None, None) => "It failed.".into(),
-        (None, Some([])) => "It failed, and nothing it printed was kept.".into(),
-        (None, Some(_)) => "It failed. FORJEN could not tell where from what it printed.".into(),
+        (Some(Kind::Test), _) => trn(breaks.len(), "{n} test failed.", "{n} tests failed."),
+        (Some(Kind::Code), _) => trn(breaks.len(), "{n} error in the code.", "{n} errors in the code."),
+        (Some(Kind::Message), _) => tr("It ended with an error.").into(),
+        (None, None) => tr("It failed.").into(),
+        (None, Some([])) => tr("It failed, and nothing it printed was kept.").into(),
+        (None, Some(_)) => tr("It failed. FORJEN could not tell where from what it printed.").into(),
     }
 }
 
@@ -200,15 +202,19 @@ pub fn handover(machine: &Machine, run: &Run, breaks: &[Break], which: usize, lo
     let said: Vec<String> = log.get(lines).unwrap_or_default().iter().map(|r| plain(&r.text)).collect();
     let (code, id) = (&run.code, fmt::short_id(&run.id));
     let remote: String = machine.args().iter().map(|a| format!(" {a}")).collect();
-    let dirty = if code.dirty { ", with changes not committed" } else { "" };
-    format!(
-        "The run \"{}\" failed in {} on {} (commit {}{dirty}).\nWorking tree: {}\n\n{all}\n```\n{}\n```\n\nEverything it printed: forjen runs logs {id}{remote}\n",
-        run.label,
-        code.repo,
-        code.branch,
-        fmt::short_id(&code.commit),
-        code.worktree,
-        said.join("\n")
+    let dirty = if code.dirty { tr(", with changes not committed") } else { "" };
+    trf!(
+        "The run \"{label}\" failed in {repo} on {branch} (commit {commit}{dirty}).\nWorking tree: {worktree}\n\n{all}\n```\n{said}\n```\n\nEverything it printed: forjen runs logs {id}{remote}\n",
+        label = run.label,
+        repo = code.repo,
+        branch = code.branch,
+        commit = fmt::short_id(&code.commit),
+        dirty = dirty,
+        worktree = code.worktree,
+        all = all,
+        said = said.join("\n"),
+        id = id,
+        remote = remote
     )
 }
 

@@ -1,5 +1,6 @@
 //! Reading a FORJEN document: valid JSON, a `schema` this desktop was written for, then a shape.
 
+use crate::trf;
 use serde::de::DeserializeOwned;
 
 /// The newest `schema` of each document the desktop reads. A newer one is refused, as the contract asks.
@@ -22,11 +23,16 @@ pub enum DocError {
 impl std::fmt::Display for DocError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DocError::NotJson(e) => write!(f, "the answer is not JSON: {e}"),
+            DocError::NotJson(e) => f.write_str(&trf!("the answer is not JSON: {error}", error = e)),
             DocError::Newer { name, schema } => {
-                write!(f, "{name} schema {schema} is newer than this desktop reads ({KNOWN_SCHEMA}): update FORJEN Desktop")
+                f.write_str(&trf!(
+                    "{name} schema {schema} is newer than this desktop reads ({known}): update FORJEN Desktop",
+                    name = name,
+                    schema = schema,
+                    known = KNOWN_SCHEMA
+                ))
             }
-            DocError::Shape { name, error } => write!(f, "{name} is not in the shape expected: {error}"),
+            DocError::Shape { name, error } => f.write_str(&trf!("{name} is not in the shape expected: {error}", name = name, error = error)),
         }
     }
 }

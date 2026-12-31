@@ -273,6 +273,50 @@ impl Run {
         }
     }
 
+    /// The state as a person reads it: FORJEN's own word in English, one this desktop does not know as it
+    /// came. Logic compares [`Run::state_text`], never this.
+    pub fn state_words(&self) -> &str {
+        use crate::i18n::tr;
+        match self.state_text() {
+            "requested" => tr("requested"),
+            "queued" => tr("queued"),
+            "held" => tr("held"),
+            "admitted" => tr("admitted"),
+            "running" => tr("running"),
+            "suspended" => tr("suspended"),
+            "orphaned" => tr("orphaned"),
+            "passed" => tr("passed"),
+            "failed" => tr("failed"),
+            "interrupted" => tr("interrupted"),
+            "cancelled" => tr("cancelled"),
+            "abandoned" => tr("abandoned"),
+            "reused" => tr("reused"),
+            "withdrawn" => tr("withdrawn"),
+            "rejected" => tr("rejected"),
+            "expired" => tr("expired"),
+            "not-started" => tr("not-started"),
+            other => other,
+        }
+    }
+
+    /// The class of failure as a person reads it, the same way.
+    pub fn class_words(&self) -> Option<&str> {
+        use crate::i18n::tr;
+        Some(match self.class_text()? {
+            "code" => tr("by the check"),
+            "test" => tr("test"),
+            "infrastructure" => tr("infrastructure"),
+            "cancellation" => tr("cancellation"),
+            "admission" => tr("admission"),
+            "oom-confirmed" => tr("oom-confirmed"),
+            "killed-unknown" => tr("killed-unknown"),
+            "timeout" => tr("timeout"),
+            "stalled" => tr("stalled"),
+            "unknown" => tr("unknown"),
+            other => other,
+        })
+    }
+
     pub fn class_text(&self) -> Option<&str> {
         self.class.as_ref().map(|class| match class {
             Named::Known(class) => class.as_str(),

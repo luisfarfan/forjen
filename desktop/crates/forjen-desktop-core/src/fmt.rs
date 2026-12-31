@@ -1,5 +1,8 @@
 //! Numbers for people. An unknown value is "—", never 0.
 
+use crate::i18n::tr;
+use crate::trf;
+
 pub const UNKNOWN: &str = "—";
 
 pub fn seconds(value: f64) -> String {
@@ -45,7 +48,7 @@ pub fn count(value: u64) -> String {
     }
 }
 
-/// `n` of something, as a person says it: "1 run", "3 runs".
+/// `n` of something in English: "1 run", "3 runs". What a screen says uses `i18n::trn`.
 pub fn counted(n: usize, one: &str) -> String {
     format!("{} {one}{}", count(n as u64), if n == 1 { "" } else { "s" })
 }
@@ -66,11 +69,11 @@ pub fn ago(at: f64, now: f64) -> String {
     }
     let d = (now - at).max(0.0);
     match d {
-        d if d < 5.0 => "now".into(),
-        d if d < 60.0 => format!("{d:.0}s ago"),
-        d if d < 3600.0 => format!("{:.0}m ago", d / 60.0),
-        d if d < 86400.0 => format!("{:.0}h ago", d / 3600.0),
-        d => format!("{:.0}d ago", d / 86400.0),
+        d if d < 5.0 => tr("now").into(),
+        d if d < 60.0 => trf!("{n}s ago", n = format!("{d:.0}")),
+        d if d < 3600.0 => trf!("{n}m ago", n = format!("{:.0}", d / 60.0)),
+        d if d < 86400.0 => trf!("{n}h ago", n = format!("{:.0}", d / 3600.0)),
+        d => trf!("{n}d ago", n = format!("{:.0}", d / 86400.0)),
     }
 }
 

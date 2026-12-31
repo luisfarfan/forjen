@@ -2,6 +2,8 @@
 //! (`check-report`) and whether its commands are approved. Each step names who does it and, where a
 //! person must, the command they type; nothing here runs anything.
 
+use crate::i18n::{later, tr, trn};
+use crate::trf;
 use forjen_contract::report::CheckReport;
 
 /// Where a project stands in its adoption, in order.
@@ -28,14 +30,14 @@ impl Stage {
     }
 
     pub const STEPS: [(Stage, &'static str, &'static str); 4] = [
-        (Stage::Unknown, "Read", "FORJEN reads the stack, commands and debt; nothing is run or written."),
+        (Stage::Unknown, later("Read"), later("FORJEN reads the stack, commands and debt; nothing is run or written.")),
         (
             Stage::Read,
-            "Adopt in shadow mode",
-            "The profile and agents' files are written locally, outside version control. Previewed, confirmed, reversible.",
+            later("Adopt in shadow mode"),
+            later("The profile and agents' files are written locally, outside version control. Previewed, confirmed, reversible."),
         ),
-        (Stage::Installed, "Approve the commands", "A person at a terminal approves the commands FORJEN found (`forjen trust`)."),
-        (Stage::Approved, "Verify and version", "`forjen verify` judges each change; adopt versioned when the team agrees."),
+        (Stage::Installed, later("Approve the commands"), later("A person at a terminal approves the commands FORJEN found (`forjen trust`).")),
+        (Stage::Approved, later("Verify and version"), later("`forjen verify` judges each change; adopt versioned when the team agrees.")),
     ];
 }
 
@@ -55,27 +57,30 @@ pub fn plan(check: &CheckReport) -> Vec<Step> {
     let mut steps = Vec::new();
     for kind in &check.absent {
         steps.push(Step {
-            title: format!("Add a {kind} command"),
-            why: format!("Without one, a change's {kind} cannot be judged: every verdict is partial."),
+            title: trf!("Add a {kind} command", kind = kind),
+            why: trf!("Without one, a change's {kind} cannot be judged: every verdict is partial.", kind = kind),
             command: Some("forjen guide start".to_owned()),
         });
     }
     if check.cycle_count > 0 {
         steps.push(Step {
-            title: format!("Break {}", crate::fmt::counted(check.cycle_count as usize, "import cycle")),
+            title: trn(check.cycle_count as usize, "Break {n} import cycle", "Break {n} import cycles"),
             why: check
                 .cycles
                 .first()
-                .map_or_else(|| "Modules that import each other cannot change apart.".to_owned(), |c| format!("For example {}.", c.join(" → "))),
+                .map_or_else(|| tr("Modules that import each other cannot change apart.").to_owned(), |c| trf!("For example {cycle}.", cycle = c.join(" → "))),
             command: Some("forjen guide architecture".to_owned()),
         });
     }
     for h in check.hotspots.iter().take(3) {
         steps.push(Step {
-            title: format!("Simplify {} ({}:{})", h.entity, h.path, h.line),
-            why: format!(
-                "{} {:.0} over a limit of {:.0}, changed {} times: complex code that keeps changing.",
-                h.metric, h.value, h.limit, h.changes
+            title: trf!("Simplify {entity} ({path}:{line})", entity = h.entity, path = h.path, line = h.line),
+            why: trf!(
+                "{metric} {value} over a limit of {limit}, changed {changes} times: complex code that keeps changing.",
+                metric = h.metric,
+                value = format!("{:.0}", h.value),
+                limit = format!("{:.0}", h.limit),
+                changes = h.changes
             ),
             command: Some("forjen guide improve".to_owned()),
         });
@@ -84,15 +89,15 @@ pub fn plan(check: &CheckReport) -> Vec<Step> {
     debt.sort_by_key(|d| std::cmp::Reverse(d.count));
     for d in debt.into_iter().take(3) {
         steps.push(Step {
-            title: format!("Reduce {} ({} over the limit)", d.rule, d.count),
-            why: d.worst.first().map_or_else(String::new, |w| format!("Worst: {} in {}.", w.entity, w.path)),
+            title: trf!("Reduce {rule} ({n} over the limit)", rule = d.rule, n = d.count),
+            why: d.worst.first().map_or_else(String::new, |w| trf!("Worst: {entity} in {path}.", entity = w.entity, path = w.path)),
             command: Some(format!("forjen explain {}", d.rule)),
         });
     }
     if check.duplication_groups > 0 {
         steps.push(Step {
-            title: format!("Merge {}", crate::fmt::counted(check.duplication_groups as usize, "repeated group")),
-            why: "The same code in several places changes in several places.".to_owned(),
+            title: trn(check.duplication_groups as usize, "Merge {n} repeated group", "Merge {n} repeated groups"),
+            why: tr("The same code in several places changes in several places.").to_owned(),
             command: None,
         });
     }

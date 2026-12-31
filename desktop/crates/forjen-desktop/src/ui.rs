@@ -4,6 +4,8 @@
 //! accessibility preferences reach every screen. A control PRISM lacks is added to PRISM, not drawn
 //! here (docs/prism-upstream.md).
 
+use forjen_desktop_core::i18n::tr;
+use forjen_desktop_core::trf;
 use std::time::{Duration, SystemTime};
 
 use forjen_desktop_core::fmt;
@@ -88,11 +90,11 @@ pub fn status(text: impl Into<SharedString>, tone: Tone, _: &App) -> Badge {
 }
 
 pub fn run_state(run: &Run, cx: &App) -> Badge {
-    let mut text = run.state_text().to_owned();
+    let mut text = run.state_words().to_owned();
     // "cancelled · cancellation" says one thing twice; "code" means the check itself failed.
-    let class = run.class_text().filter(|_| run.outcome() != Outcome::Passed).filter(|c| *c != "cancellation");
+    let class = run.class_words().filter(|_| run.outcome() != Outcome::Passed && run.class_text() != Some("cancellation"));
     if let Some(class) = class {
-        text = format!("{text} · {}", if class == "code" { "by the check" } else { class });
+        text = format!("{text} · {class}");
     }
     pill(text, outcome_tone(run.outcome()), cx)
 }
@@ -109,7 +111,7 @@ pub fn run_cell(run: &Run, cx: &App) -> Div {
         Outcome::NotRun => (IconName::CircleMinus, Tone::Muted),
     };
     let quiet = matches!(outcome, Outcome::Passed | Outcome::Reused | Outcome::NotRun);
-    h_row(cx).child(Icon::new(icon).size(14.).tone(tone.ink())).child(Text::new(run.state_text().to_owned()).role(TextRole::Callout).tone(if quiet {
+    h_row(cx).child(Icon::new(icon).size(14.).tone(tone.ink())).child(Text::new(run.state_words().to_owned()).role(TextRole::Callout).tone(if quiet {
         Ink::Secondary
     } else {
         tone.ink()
@@ -287,11 +289,11 @@ fn age(at: SystemTime) -> String {
 pub fn freshness<T>(source: &Source<T>, max_age: Duration, cx: &App) -> Badge {
     let (text, tone) = match (source.freshness(SystemTime::now(), max_age), source.at()) {
         // As it should be: said quietly.
-        (Freshness::Fresh, Some(at)) => (format!("Updated {}", age(at)), Tone::Muted),
-        (Freshness::Old, Some(at)) => (format!("Updated {}", age(at)), Tone::Warn),
-        (Freshness::Stale, Some(at)) => (format!("Stale: last good {}", age(at)), Tone::Warn),
-        _ if source.is_loading() => ("Reading…".to_owned(), Tone::Info),
-        _ => ("No data".to_owned(), Tone::Muted),
+        (Freshness::Fresh, Some(at)) => (trf!("Updated {when}", when = age(at)), Tone::Muted),
+        (Freshness::Old, Some(at)) => (trf!("Updated {when}", when = age(at)), Tone::Warn),
+        (Freshness::Stale, Some(at)) => (trf!("Stale: last good {when}", when = age(at)), Tone::Warn),
+        _ if source.is_loading() => (tr("Reading…").to_owned(), Tone::Info),
+        _ => (tr("No data").to_owned(), Tone::Muted),
     };
     status(text, tone, cx)
 }
@@ -316,17 +318,17 @@ pub fn empty(icon: IconName, title: impl Into<SharedString>, body: impl Into<Sha
 /// Why a source has nothing to show.
 pub fn problem(problem: &Problem, _: &App) -> Banner {
     let (title, tone) = match problem {
-        Problem::Unsupported { .. } => ("Not available with the installed FORJEN", Tone::Info),
-        Problem::Unreachable(_) => ("FORJEN did not answer", Tone::Bad),
-        Problem::Unreadable(_) => ("The answer could not be read", Tone::Bad),
-        Problem::Refused { .. } => ("FORJEN refused", Tone::Warn),
+        Problem::Unsupported { .. } => (tr("Not available with the installed FORJEN"), Tone::Info),
+        Problem::Unreachable(_) => (tr("FORJEN did not answer"), Tone::Bad),
+        Problem::Unreadable(_) => (tr("The answer could not be read"), Tone::Bad),
+        Problem::Refused { .. } => (tr("FORJEN refused"), Tone::Warn),
     };
     Banner::new(tone.status(), title).message(problem.message())
 }
 
 /// A line while a source is read for the first time.
 pub fn reading(cx: &App) -> Div {
-    h_row(cx).child(prism_ui::prelude::Spinner::new()).child(muted("Reading…", cx))
+    h_row(cx).child(prism_ui::prelude::Spinner::new()).child(muted(tr("Reading…"), cx))
 }
 
 /// Renders a source: its problem, a loading line, or the value through `body`.
@@ -336,7 +338,7 @@ pub fn source<T>(source: &Source<T>, cx: &App, body: impl FnOnce(&T) -> AnyEleme
         Source::Stale { last, problem: p } => stack(cx).child(problem(p, cx)).child(body(&last.value)).into_any_element(),
         Source::Failed(p) => problem(p, cx).into_any_element(),
         Source::Loading => reading(cx).into_any_element(),
-        Source::Idle => muted("Not read yet.", cx).into_any_element(),
+        Source::Idle => muted(tr("Not read yet."), cx).into_any_element(),
     }
 }
 
@@ -354,7 +356,7 @@ pub fn section(title: impl Into<SharedString>, cx: &App) -> Div {
 pub fn unknowns(list: &[String], cx: &App) -> Option<Div> {
     (!list.is_empty()).then(|| {
         let tertiary = cx.prism().colors().text_tertiary;
-        div().flex().flex_col().gap(px(cx.prism().tokens().spacing.xxs)).child(section("Not known", cx)).children(list.iter().map(|u| {
+        div().flex().flex_col().gap(px(cx.prism().tokens().spacing.xxs)).child(section(tr("Not known"), cx)).children(list.iter().map(|u| {
             h_row(cx).items_start().child(Icon::new(IconName::Info).size(14.).color(tertiary)).child(muted(u.clone(), cx).flex_1().min_w_0())
         }))
     })
@@ -457,7 +459,7 @@ impl Column {
 pub fn table(id: impl Into<SharedString>, columns: &[Column], rows: Vec<Vec<AnyElement>>, cx: &App) -> Card {
     let id: SharedString = id.into();
     let columns = columns.iter().map(|c| {
-        let column = TableColumn::new(c.title);
+        let column = TableColumn::new(tr(c.title));
         let column = match c.width {
             Some(width) => column.width(width),
             None => column.grow(1.),

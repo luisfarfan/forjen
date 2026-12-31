@@ -2,6 +2,8 @@
 //! under an identifier that makes a retry harmless, and written down. The queue decides; the desktop
 //! never assumes an operation worked until FORJEN says so.
 
+use crate::i18n::{later, tr};
+use crate::trf;
 use forjen_contract::run::RunState;
 use serde_json::{Value, json};
 
@@ -75,7 +77,7 @@ impl Plan {
 
     /// The sentence the person ticks before a high-risk operation can be confirmed.
     pub fn acknowledgement(&self) -> Option<String> {
-        self.risk.needs_acknowledgement().then(|| format!("I understand that \"{}\" cannot be undone.", self.title))
+        self.risk.needs_acknowledgement().then(|| trf!("I understand that \"{title}\" cannot be undone.", title = self.title))
     }
 
     /// Whether it is an operation on a queue (the queue applies an identifier at most once).
@@ -123,9 +125,9 @@ pub enum Blocked {
 impl Blocked {
     pub fn message(&self) -> String {
         match self {
-            Blocked::Observed => "Reported by another system: FORJEN records it but does not supervise it, so it cannot stop or move it.".into(),
-            Blocked::UnknownProvenance => "Where this run came from is not known: no operation is offered on it.".into(),
-            Blocked::Elsewhere(origin) => format!("This run belongs to the queue of {origin}: open it from that machine to act on it."),
+            Blocked::Observed => tr("Reported by another system: FORJEN records it but does not supervise it, so it cannot stop or move it.").into(),
+            Blocked::UnknownProvenance => tr("Where this run came from is not known: no operation is offered on it.").into(),
+            Blocked::Elsewhere(origin) => trf!("This run belongs to the queue of {origin}: open it from that machine to act on it.", origin = origin),
         }
     }
 }
@@ -140,7 +142,7 @@ pub fn guard(run: &Run, home: Option<&str>) -> Result<(), Blocked> {
     }
     let elsewhere = run.log == "remote" || home.is_some_and(|home| !home.is_empty() && !run.origin.is_empty() && run.origin != home);
     if elsewhere {
-        return Err(Blocked::Elsewhere(if run.origin.is_empty() { "another machine".into() } else { run.origin.clone() }));
+        return Err(Blocked::Elsewhere(if run.origin.is_empty() { tr("another machine").into() } else { run.origin.clone() }));
     }
     Ok(())
 }
@@ -180,52 +182,63 @@ pub fn priority_word(level: i32) -> String {
 }
 
 /// The engine's limits on a pause: it always ends by itself.
+/// A priority in the window's words; FORJEN is sent its own.
+pub fn priority_label(word: &str) -> &str {
+    match word {
+        "low" => tr("low"),
+        "normal" => tr("normal"),
+        "high" => tr("high"),
+        "urgent" => tr("urgent"),
+        other => other,
+    }
+}
+
 pub const PAUSE_MINUTES: std::ops::RangeInclusive<u32> = 1..=120;
 
 /// Plans an operation on one run.
 pub fn plan_for_run(machine: &Machine, run: &Run, home: Option<&str>, action: Action, priority: Option<&str>) -> Result<Plan, String> {
     guard(run, home).map_err(|b| b.message())?;
     if !actions_for(run).contains(&action) {
-        return Err(format!("{} does not apply to a run that is {}", action.as_str(), run.state_text()));
+        return Err(trf!("{action} does not apply to a run that is {state}", action = action.as_str(), state = run.state_words()));
     }
     let name = run_name(run);
-    let on = format!("on {}", machine.name());
+    let on = trf!("on {machine}", machine = machine.name());
     let (title, effect, undo, reversibility, params) = match action {
         Action::Cancel => (
-            format!("Cancel {name}"),
-            format!("Stops {name} {on} and everything it started. Its result will be `cancelled`."),
-            "Cannot be undone: the work has to be asked for again.".to_owned(),
+            trf!("Cancel {name}", name = name),
+            trf!("Stops {name} {on} and everything it started. Its result will be `cancelled`.", name = name, on = on),
+            tr("Cannot be undone: the work has to be asked for again.").to_owned(),
             Reversibility::Final,
             Value::Null,
         ),
         Action::Withdraw => (
-            format!("Withdraw {name}"),
-            format!("Takes {name} out of the queue {on} before it starts. Nothing of it will run."),
-            "Cannot be undone: the work has to be asked for again.".to_owned(),
+            trf!("Withdraw {name}", name = name),
+            trf!("Takes {name} out of the queue {on} before it starts. Nothing of it will run.", name = name, on = on),
+            tr("Cannot be undone: the work has to be asked for again.").to_owned(),
             Reversibility::Final,
             Value::Null,
         ),
         Action::Suspend => (
-            format!("Suspend {name}"),
-            format!("Stops {name} in place {on}. It keeps its reservation of the machine."),
-            "Continue it later.".to_owned(),
+            trf!("Suspend {name}", name = name),
+            trf!("Stops {name} in place {on}. It keeps its reservation of the machine.", name = name, on = on),
+            tr("Continue it later.").to_owned(),
             Reversibility::Reversible,
             Value::Null,
         ),
         Action::Continue => {
-            (format!("Continue {name}"), format!("Lets {name} go on {on}."), "Suspend it again.".to_owned(), Reversibility::Reversible, Value::Null)
+            (trf!("Continue {name}", name = name), trf!("Lets {name} go on {on}.", name = name, on = on), tr("Suspend it again.").to_owned(), Reversibility::Reversible, Value::Null)
         }
         Action::Priority => {
-            let (word, level) = priority.and_then(priority_level).ok_or("priority must be low, normal, high or urgent")?;
+            let (word, level) = priority.and_then(priority_level).ok_or_else(|| tr("priority must be low, normal, high or urgent"))?;
             (
-                format!("Priority {word} for {name}"),
-                format!("Moves {name} in the queue {on} to priority {word} ({level})."),
-                format!("Set its priority back (it is {} now).", priority_word(run.priority)),
+                trf!("Priority {word} for {name}", word = priority_label(word), name = name),
+                trf!("Moves {name} in the queue {on} to priority {word} ({level}).", name = name, on = on, word = priority_label(word), level = level),
+                trf!("Set its priority back (it is {word} now).", word = priority_label(&priority_word(run.priority))),
                 Reversibility::Reversible,
                 json!({ "level": level }),
             )
         }
-        Action::Pause | Action::Resume => return Err("not an operation on a run".into()),
+        Action::Pause | Action::Resume => return Err(tr("not an operation on a run").into()),
     };
     let id = OperationId::generate();
     let request = Request::Operate { machine: machine.clone(), action, run: Some(run.id.clone()), id: id.clone(), params };
@@ -238,16 +251,16 @@ pub fn plan_for_queue(machine: &Machine, action: Action, minutes: Option<u32>) -
     let on = machine.name();
     let (title, effect, undo, params) = match action {
         Action::Pause => {
-            let minutes = minutes.filter(|m| PAUSE_MINUTES.contains(m)).ok_or("a pause lasts from 1 to 120 minutes")?;
+            let minutes = minutes.filter(|m| PAUSE_MINUTES.contains(m)).ok_or_else(|| tr("a pause lasts from 1 to 120 minutes"))?;
             (
-                format!("Pause the queue on {on}"),
-                format!("Holds new admissions on {on} for {minutes} min; it ends by itself. Runs already going continue."),
-                "Resume the queue, or let the pause end.".to_owned(),
+                trf!("Pause the queue on {on}", on = on),
+                trf!("Holds new admissions on {on} for {minutes} min; it ends by itself. Runs already going continue.", on = on, minutes = minutes),
+                tr("Resume the queue, or let the pause end.").to_owned(),
                 json!({ "minutes": minutes }),
             )
         }
-        Action::Resume => (format!("Resume the queue on {on}"), format!("Admits new runs on {on} again."), "Pause it again.".to_owned(), Value::Null),
-        _ => return Err("not an operation on a queue".into()),
+        Action::Resume => (trf!("Resume the queue on {on}", on = on), trf!("Admits new runs on {on} again.", on = on), tr("Pause it again.").to_owned(), Value::Null),
+        _ => return Err(tr("not an operation on a queue").into()),
     };
     let id = OperationId::generate();
     let request = Request::Operate { machine: machine.clone(), action, run: None, id: id.clone(), params };
@@ -271,9 +284,9 @@ pub fn plan_resend(entry: &crate::audit::Entry, now: f64) -> Option<Plan> {
     let title = if entry.title.is_empty() { format!("{} {}", entry.action, entry.machine) } else { entry.title.clone() };
     Some(Plan {
         id: id.clone(),
-        effect: format!("Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one."),
-        undo: if final_ { "Cannot be undone, as the first one.".to_owned() } else { "As for the first one.".to_owned() },
-        title: format!("Send again: {title}"),
+        effect: trf!("Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one.", title = title),
+        undo: tr(if final_ { later("Cannot be undone, as the first one.") } else { later("As for the first one.") }).to_owned(),
+        title: trf!("Send again: {title}", title = title),
         reversibility: if final_ { Reversibility::Final } else { Reversibility::Reversible },
         risk: if final_ { Risk::High } else { Risk::Low },
         preview: None,
@@ -290,11 +303,12 @@ pub fn plan_gate(repo: &Path) -> Plan {
     let name = folder_name(repo);
     Plan::new(
         Request::Verify { repo: repo.to_path_buf() },
-        format!("Run the quality gate in {name}"),
-        format!(
-            "Runs the commands {name} approved (tests, lint, format…) through this machine's engine. It can take long and uses the machine; it changes no file."
+        trf!("Run the quality gate in {name}", name = name),
+        trf!(
+            "Runs the commands {name} approved (tests, lint, format…) through this machine's engine. It can take long and uses the machine; it changes no file.",
+            name = name
         ),
-        "Nothing to undo: it only judges. It can be cancelled from Executions while it runs.".into(),
+        tr("Nothing to undo: it only judges. It can be cancelled from Executions while it runs.").into(),
         Risk::Medium,
     )
 }
@@ -304,25 +318,29 @@ pub fn plan_mutation(repo: &Path) -> Plan {
     let name = folder_name(repo);
     Plan::new(
         Request::Mutate { repo: repo.to_path_buf() },
-        format!("Mutation testing in {name}"),
-        format!(
-            "Breaks the critical functions {name}'s profile declares, one small way at a time, and runs their tests each time. Long and heavy; every change is made on a copy."
+        trf!("Mutation testing in {name}", name = name),
+        trf!(
+            "Breaks the critical functions {name}'s profile declares, one small way at a time, and runs their tests each time. Long and heavy; every change is made on a copy.",
+            name = name
         ),
-        "Nothing to undo: the working tree is not touched. It can be cancelled from Executions.".into(),
+        tr("Nothing to undo: the working tree is not touched. It can be cancelled from Executions.").into(),
         Risk::Medium,
     )
 }
 
 /// Plans bringing back the version of a pack kept before this one, or `to`.
 pub fn plan_pack_rollback(pack: &str, installed: &str, to: Option<&str>) -> Plan {
-    let target = to.map_or_else(|| "the version kept before".to_owned(), |v| format!("version {v}"));
+    let target = to.map_or_else(|| tr("the version kept before").to_owned(), |v| trf!("version {version}", version = v));
     Plan::new(
         Request::PackRollback { pack: pack.into(), to: to.map(str::to_owned) },
-        format!("Roll pack {pack} back to {target}"),
-        format!(
-            "Replaces pack {pack} {installed} on this machine with {target}; {installed} is kept. Repositories follow when they update (forjen update, or apply the fleet)."
+        trf!("Roll pack {pack} back to {target}", pack = pack, target = target),
+        trf!(
+            "Replaces pack {pack} {installed} on this machine with {target}; {installed} is kept. Repositories follow when they update (forjen update, or apply the fleet).",
+            pack = pack,
+            installed = installed,
+            target = target
         ),
-        format!("Roll back again to {installed}: it stays in the pack's history."),
+        trf!("Roll back again to {installed}: it stays in the pack's history.", installed = installed),
         Risk::Medium,
     )
 }
@@ -331,9 +349,9 @@ pub fn plan_pack_rollback(pack: &str, installed: &str, to: Option<&str>) -> Plan
 pub fn plan_fleet_apply(manifest: &Path, dry_run: &str) -> Plan {
     let mut plan = Plan::new(
         Request::FleetApply { manifest: manifest.to_path_buf(), dry_run: false },
-        "Apply the fleet".into(),
-        "Updates FORJEN's files in each repository of the fleet that only lags behind. A repository whose profile disagrees with the fleet is left to a person.".into(),
-        "In each repository, `forjen rollback` undoes the last change FORJEN made there.".into(),
+        tr("Apply the fleet").into(),
+        tr("Updates FORJEN's files in each repository of the fleet that only lags behind. A repository whose profile disagrees with the fleet is left to a person.").into(),
+        tr("In each repository, `forjen rollback` undoes the last change FORJEN made there.").into(),
         Risk::Medium,
     );
     plan.preview = Some(dry_run.trim().to_owned());
@@ -346,11 +364,12 @@ pub fn plan_fleet_apply(manifest: &Path, dry_run: &str) -> Plan {
 pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str, expect: Option<String>) -> Plan {
     Plan::new(
         Request::LabPropose { number, pack: pack.map(str::to_owned), expect },
-        format!("Draft a proposal from opportunity {number}"),
-        format!(
-            "Drafts a proposal for \"{summary}\" in FORJEN's lab. Nothing installed or published changes: it has to be evaluated, reviewed by a person and published."
+        trf!("Draft a proposal from opportunity {number}", number = number),
+        trf!(
+            "Drafts a proposal for \"{summary}\" in FORJEN's lab. Nothing installed or published changes: it has to be evaluated, reviewed by a person and published.",
+            summary = summary
         ),
-        "A draft that is not wanted is rejected at review; nothing else to undo.".into(),
+        tr("A draft that is not wanted is rejected at review; nothing else to undo.").into(),
         Risk::Low,
     )
 }
@@ -359,23 +378,24 @@ pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str, expect: Opti
 pub fn plan_evaluate(id: &str) -> Plan {
     Plan::new(
         Request::LabEvaluate(id.into()),
-        format!("Evaluate proposal {id}"),
-        "Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill.".into(),
-        "Nothing to undo: evaluating again replaces the evaluation.".into(),
+        trf!("Evaluate proposal {id}", id = id),
+        tr("Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill.").into(),
+        tr("Nothing to undo: evaluating again replaces the evaluation.").into(),
         Risk::Medium,
     )
 }
 
 /// Plans publishing an approved proposal into its pack's source directory.
 pub fn plan_publish(id: &str, to: Option<&Path>) -> Plan {
-    let place = to.map_or_else(|| "the source directory it was drafted against".to_owned(), |p| p.display().to_string());
+    let place = to.map_or_else(|| tr("the source directory it was drafted against").to_owned(), |p| p.display().to_string());
     Plan::new(
         Request::LabPublish { id: id.into(), to: to.map(Path::to_path_buf) },
-        format!("Publish proposal {id}"),
-        format!(
-            "Writes the reviewed skill files into {place}, under a new version of the pack. Nothing installed changes until the pack is added again."
+        trf!("Publish proposal {id}", id = id),
+        trf!(
+            "Writes the reviewed skill files into {place}, under a new version of the pack. Nothing installed changes until the pack is added again.",
+            place = place
         ),
-        "The source is under version control: revert the commit, or publish a new proposal.".into(),
+        tr("The source is under version control: revert the commit, or publish a new proposal.").into(),
         Risk::Medium,
     )
 }
@@ -385,15 +405,15 @@ pub fn plan_adoption(repo: &Path, mode: AdoptionMode, dry_run: &str) -> Plan {
     let name = folder_name(repo);
     let effect = match mode {
         AdoptionMode::Local => {
-            format!("Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).")
+            trf!("Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).", name = name)
         }
-        AdoptionMode::Versioned => format!("Writes FORJEN's files into {name}, with forjen.toml in the repository: commit it to share it."),
+        AdoptionMode::Versioned => trf!("Writes FORJEN's files into {name}, with forjen.toml in the repository: commit it to share it.", name = name),
     };
     let mut plan = Plan::new(
         Request::Init { repo: repo.to_path_buf(), mode },
-        format!("Adopt FORJEN in {name} ({} mode)", mode.as_str()),
+        trf!("Adopt FORJEN in {name} ({mode} mode)", name = name, mode = mode.as_str()),
         effect,
-        "Rollback undoes the last change FORJEN made here; a file changed since is left alone.".into(),
+        tr("Rollback undoes the last change FORJEN made here; a file changed since is left alone.").into(),
         Risk::Medium,
     );
     plan.preview = Some(dry_run.trim().to_owned());
@@ -405,9 +425,9 @@ pub fn plan_rollback(repo: &Path) -> Plan {
     let name = folder_name(repo);
     Plan::new(
         Request::Rollback { repo: repo.to_path_buf() },
-        format!("Roll back FORJEN's last change in {name}"),
-        "Restores the files FORJEN last wrote here to what they were; files changed since are left alone.".into(),
-        "Apply the change again (adopt or update).".into(),
+        trf!("Roll back FORJEN's last change in {name}", name = name),
+        tr("Restores the files FORJEN last wrote here to what they were; files changed since are left alone.").into(),
+        tr("Apply the change again (adopt or update).").into(),
         Risk::Medium,
     )
 }

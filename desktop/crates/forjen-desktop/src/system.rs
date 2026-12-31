@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use forjen_desktop_core::trf;
+
 /// Opens the platform's terminal in `dir`. The person types the command there: the desktop never types
 /// it for them, so the decision stays theirs and FORJEN sees a person at a terminal.
 pub fn open_terminal(dir: &Path) -> Result<(), String> {
@@ -13,7 +15,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
     };
     match status {
         Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(format!("the terminal did not open ({s})")),
-        Err(e) => Err(format!("the terminal did not open: {e}")),
+        Ok(s) => Err(trf!("the terminal did not open ({status})", status = s)),
+        Err(e) => Err(trf!("the terminal did not open: {error}", error = e)),
     }
 }

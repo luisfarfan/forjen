@@ -2,6 +2,8 @@
 //! checked parts: no free text from a screen reaches the command line unchecked, and nothing goes through
 //! a shell.
 
+use crate::i18n::tr;
+use crate::trf;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -140,7 +142,7 @@ impl RunFilter {
         for (flag, value) in pairs {
             if let Some(value) = value {
                 if !plain(value) {
-                    return Err(format!("{flag}: not a plain value"));
+                    return Err(trf!("{flag}: not a plain value", flag = flag));
                 }
                 args.extend([flag.to_owned(), value.clone()]);
             }
@@ -154,7 +156,7 @@ impl RunFilter {
         if let Some(cursor) = &self.cursor {
             let ok = !cursor.is_empty() && cursor.len() <= 128 && cursor.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.');
             if !ok {
-                return Err("--cursor: not a cursor FORJEN gave".into());
+                return Err(tr("--cursor: not a cursor FORJEN gave").into());
             }
             args.extend(["--cursor".to_owned(), cursor.clone()]);
         }
@@ -385,19 +387,19 @@ const LARGE: usize = 64 * 1024 * 1024;
 
 fn repo_args(repo: &Path) -> Result<Vec<String>, String> {
     if !repo.is_absolute() {
-        return Err("the repository must be an absolute path".into());
+        return Err(tr("the repository must be an absolute path").into());
     }
     Ok(vec!["-C".into(), repo.to_string_lossy().into_owned()])
 }
 
 fn absolute(path: &Path) -> Result<String, String> {
-    if path.is_absolute() { Ok(path.to_string_lossy().into_owned()) } else { Err(format!("{}: must be an absolute path", path.display())) }
+    if path.is_absolute() { Ok(path.to_string_lossy().into_owned()) } else { Err(trf!("{path}: must be an absolute path", path = path.display())) }
 }
 
 /// `-C ROOT harness COMMAND --json`: these commands are run in the harness root.
 fn live_args(roots: &[PathBuf]) -> Result<Vec<String>, String> {
     if roots.is_empty() {
-        return Err("lab live: no repository to look at".into());
+        return Err(tr("lab live: no repository to look at").into());
     }
     let dirs = roots.iter().map(|root| absolute(root));
     ["lab", "live", "--follow"].into_iter().map(|w| Ok(w.to_owned())).chain(dirs).collect()
@@ -408,12 +410,12 @@ fn harness_args(root: &Path, command: &str) -> Result<Vec<String>, String> {
 }
 
 fn checked_run(run: &str) -> Result<String, String> {
-    if run_id_ok(run) { Ok(run.to_owned()) } else { Err("not a run identifier".into()) }
+    if run_id_ok(run) { Ok(run.to_owned()) } else { Err(tr("not a run identifier").into()) }
 }
 
 fn name_ok(name: &str) -> Result<String, String> {
     let ok = plain(name) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) && !name.contains("..");
-    if ok { Ok(name.to_owned()) } else { Err("not a plain name".into()) }
+    if ok { Ok(name.to_owned()) } else { Err(tr("not a plain name").into()) }
 }
 
 impl Request {
@@ -484,7 +486,7 @@ impl Request {
                 };
                 [words(&["runs", "logs"]), vec![checked_run(run)?], words(&["--json"]), from, follow, machine.args()].concat()
             }
-            _ => return Err("not an engine request".into()),
+            _ => return Err(tr("not an engine request").into()),
         })
     }
 
@@ -503,7 +505,7 @@ impl Request {
             Request::Mutate { repo } => (repo, vec!["mutate", "--json"]),
             Request::Doctor { repo } => (repo, vec!["doctor"]),
             Request::DoctorReport { repo } => (repo, vec!["doctor", "--json"]),
-            _ => return Err("not a repository request".into()),
+            _ => return Err(tr("not a repository request").into()),
         };
         Ok([repo_args(repo)?, command.into_iter().map(str::to_owned).collect()].concat())
     }
@@ -540,7 +542,7 @@ impl Request {
                 [words(&["lab", "velocity"]), vec![absolute(repo)?], words(&["--json", "--since-days"]), vec![since_days.to_string()]].concat()
             }
             Request::PipelineDiscover { repo } => [words(&["pipeline", "discover"]), vec![absolute(repo)?], words(&["--json"])].concat(),
-            _ => return Err("not a lab request".into()),
+            _ => return Err(tr("not a lab request").into()),
         })
     }
 
@@ -564,10 +566,10 @@ impl Request {
             Request::LabLive { roots } => live_args(roots)?,
             Request::LabExperiments { dir } => [words(&["lab", "experiments"]), vec![absolute(dir)?], words(&["--json"])].concat(),
             Request::InOrg { request, .. } if request.writes() || matches!(**request, Request::InOrg { .. }) => {
-                return Err("only a read is made for an organization".into());
+                return Err(tr("only a read is made for an organization").into());
             }
             Request::InOrg { request, .. } => request.argv()?,
-            _ => return Err("not an organization's request".into()),
+            _ => return Err(tr("not an organization's request").into()),
         })
     }
 
@@ -579,7 +581,7 @@ impl Request {
             Request::FleetStatus { manifest } if manifest.is_absolute() => {
                 [words(&["fleet", "status", "--json", "--manifest"]), vec![manifest.to_string_lossy().into_owned()]].concat()
             }
-            Request::FleetStatus { .. } => return Err("the manifest must be an absolute path".into()),
+            Request::FleetStatus { .. } => return Err(tr("the manifest must be an absolute path").into()),
             Request::FleetApply { manifest, dry_run } => {
                 let mode = if *dry_run { "--dry-run" } else { "--yes" };
                 [words(&["fleet", "apply", mode, "--manifest"]), vec![absolute(manifest)?]].concat()
@@ -590,7 +592,7 @@ impl Request {
                 let to = to.as_deref().map(|v| name_ok(v).map(|v| vec!["--to".to_owned(), v])).transpose()?.unwrap_or_default();
                 [words(&["pack", "rollback"]), vec![name_ok(pack)?], to].concat()
             }
-            _ => return Err("not a pack or fleet request".into()),
+            _ => return Err(tr("not a pack or fleet request").into()),
         })
     }
 
@@ -605,8 +607,8 @@ impl Request {
         let mut args = vec!["engine".into(), "operate".into(), action.as_str().into(), "--id".into(), id.as_str().into(), "--json".into()];
         match (action.targets_run(), run) {
             (true, Some(run)) => args.extend(["--run".into(), checked_run(run)?]),
-            (true, None) => return Err(format!("{} needs a run", action.as_str())),
-            (false, Some(_)) => return Err(format!("{} takes no run", action.as_str())),
+            (true, None) => return Err(trf!("{action} needs a run", action = action.as_str())),
+            (false, Some(_)) => return Err(trf!("{action} takes no run", action = action.as_str())),
             (false, None) => {}
         }
         if !params.is_null() {
