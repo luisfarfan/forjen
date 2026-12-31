@@ -14,6 +14,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
   for a task; the rest is left out, and a program FORJEN does not know, an organization's own included, is
   `(script)`. What was kept before is cleaned when read, and in the file by the next `lab ingest` or
   `lab import`, with no session lost (`gates.jsonl`: `lab ingest --source rein`).
+  `lab propose` refuses an entry of an older list that names what is no longer kept: list them again.
 
 ### Changed
 

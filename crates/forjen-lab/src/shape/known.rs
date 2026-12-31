@@ -109,15 +109,17 @@ const SUBCOMMANDS: &[(&str, &str)] = &[
     ("dotnet", "add, build, clean, format, new, nuget, pack, publish, remove, restore, run, sln, test, tool, watch"),
     (
         "forjen",
-        "backtest, certified, doctor, engine, engine maintain, engine operate, engine reconcile, engine reservations, \
-         engine snapshot, engine status, explain, fleet, fleet apply, fleet check, fleet plan, fleet status, guide, harness, \
-         harness check, harness checkouts, harness inventory, harness plan, harness status, harness update, harness validate, \
-         init, lab, lab analyze, lab bottlenecks, lab evaluate, lab experiment, lab experiments, lab export, lab extend, \
-         lab flow, lab import, lab ingest, lab live, lab observe, lab opportunities, lab perf, lab proposals, lab propose, \
-         lab publish, lab review, lab snapshot, lab suite, lab velocity, measure, mutate, pack, pack history, pack lint, \
-         pack list, pack rollback, pack show, pipeline, pipeline discover, rollback, run, runs, runs cancel, runs explain, \
-         runs export, runs list, runs logs, runs observe, runs show, runs sync, schema, self, self check, self rollback, \
-         self update, tools, tools check, trust, update, verify",
+        "backtest, certified, check, doctor, engine, engine maintain, engine operate, engine pause, engine profiles, \
+         engine reconcile, engine reservations, engine resume, engine schedule, engine snapshot, engine status, explain, \
+         fleet, fleet apply, fleet status, guide, harness, harness checkouts, harness discover, harness import, harness \
+         init, harness inventory, harness plan, harness resolve, harness status, harness update, harness validate, init, \
+         lab, lab analyze, lab bottlenecks, lab evaluate, lab experiment, lab experiments, lab export, lab extend, lab \
+         flow, lab import, lab ingest, lab live, lab observe, lab opportunities, lab perf, lab proposals, lab propose, \
+         lab publish, lab review, lab snapshot, lab suite, lab velocity, measure, mutate, pack, pack add, pack history, \
+         pack lint, pack list, pack rollback, pack save, pack show, pipeline, pipeline discover, resource, resource list, \
+         resource register, resource release, resource tempdir, rollback, run, runs, runs cancel, runs current, runs \
+         explain, runs export, runs import, runs list, runs logs, runs observe, runs prune, runs show, runs sync, schema, \
+         self, self check, self rollback, self update, tools, tools check, trust, uninstall, update, verify",
     ),
 ];
 
@@ -141,6 +143,31 @@ const TASK_RUNNERS: &[(&str, &str)] = &[
 const PACKAGES: &str = "add, audit, cache, ci, config, create, dedupe, dlx, exec, fetch, i, import, info, init, install, link, \
      list, login, ls, outdated, pack, patch, prune, publish, rebuild, remove, root, run, store, test, uninstall, unlink, update, \
      upgrade, version, view, why, x";
+
+/// Options that take the next word, where a subcommand may still follow. The same letter is another option
+/// elsewhere: `-w` names a workspace to npm and takes nothing in pnpm.
+const VALUES: &[(&str, &str)] = &[
+    ("git", "-C -c --git-dir --work-tree --namespace --exec-path"),
+    ("gh", "-R --repo"),
+    ("docker", "-H --host -c --context --config -l --log-level -f --file -p --project-name --project-directory --profile --env-file"),
+    ("kubectl", "-n --namespace --context --cluster --kubeconfig --user -s --server"),
+    ("cargo", "-C -Z --config --manifest-path --color"),
+    ("go", "-C"),
+    ("uv", "--directory --project --config-file --color"),
+    ("poetry", "-C --directory -P --project"),
+    ("npm", "-w --workspace --prefix -C"),
+    ("pnpm", "-C --dir -F --filter"),
+    ("yarn", "--cwd"),
+    ("bun", "--cwd --filter -F"),
+    ("make", "-C --directory -f --file"),
+    ("just", "-f --justfile -d --working-directory"),
+    ("turbo", "-F --filter --cwd"),
+    ("mvn", "-f --file -pl --projects"),
+    ("gradle", "-p --project-dir"),
+    ("./gradlew", "-p --project-dir"),
+    ("./mvnw", "-f --file -pl --projects"),
+    ("forjen", "--remote"),
+];
 
 /// What tasks are named after, anywhere.
 const TASKS: &str = "
@@ -168,6 +195,15 @@ static TASK: LazyLock<BTreeSet<&str>> = LazyLock::new(|| words(TASKS));
 
 pub(super) fn program(word: &str) -> bool {
     PROGRAM.contains(word)
+}
+
+/// Whether a word is a subcommand of the program's own, not a task a repository names.
+pub(super) fn subcommand(program: &str, word: &str) -> bool {
+    ASKED.get(program).is_some_and(|asked| asked.contains(word))
+}
+
+pub(super) fn takes_a_value(program: &str, option: &str) -> bool {
+    VALUES.iter().any(|(name, options)| *name == program && options.split(' ').any(|one| one == option))
 }
 
 /// Whether a word may follow what a shape already holds (the program, then a first word).

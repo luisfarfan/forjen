@@ -48,3 +48,20 @@ fn the_index_names_every_document_with_its_digest() {
     let back: forjen_contract::index::SchemaIndex = serde_json::from_str(&text).unwrap();
     assert_eq!(back, index, "the index reads back as its own schema says");
 }
+
+/// The lab keeps only the subcommands its table has, FORJEN's own included.
+#[test]
+fn the_lab_knows_every_command_of_forjen() {
+    let mut unknown = Vec::new();
+    for command in crate::Cli::command().get_subcommands().filter(|c| !c.is_hide_set()) {
+        let groups = command.get_subcommands().map(|sub| format!("forjen {} {}", command.get_name(), sub.get_name()));
+        for line in groups.chain([format!("forjen {}", command.get_name())]) {
+            // What `forjen run` runs is the command that counts.
+            let kept = forjen_lab::shape::shapes(&line).pop().map(|(shape, _)| shape);
+            if line != "forjen run" && kept.as_ref() != Some(&line) {
+                unknown.push(line);
+            }
+        }
+    }
+    assert_eq!(unknown, Vec::<String>::new(), "missing from crates/forjen-lab/src/shape/known.rs");
+}

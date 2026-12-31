@@ -299,6 +299,23 @@ fn an_argument_an_older_version_kept_is_not_shown_and_the_next_ingest_lets_it_go
 }
 
 #[test]
+fn a_list_that_names_words_no_longer_kept_is_not_drafted_from() {
+    let lab = Lab::new();
+    lab.pack();
+    let list = |steps: &str| {
+        let summary = format!("5 session(s) ran `{steps}` in this order, and no skill speaks of it");
+        let one = serde_json::json!({"kind": "create", "skills": ["flow-docker"], "basis": "measured", "summary": summary, "support": 5});
+        serde_json::json!({"schema": 1, "pack": "house", "opportunities": [one]}).to_string()
+    };
+    lab.put("home/lab/opportunities.json", &list("docker cp` → `docker exec acme-db` → `curl"));
+    let refused = lab.forjen(&["lab", "propose", "1"], &[]);
+    assert!(refused.code != 0 && refused.err.contains("forjen lab opportunities --pack house"), "{}", refused.err);
+    assert!(!lab.ok(&["lab", "proposals"], &[]).contains("flow-docker"), "nothing was drafted");
+    lab.put("home/lab/opportunities.json", &list("docker cp` → `docker exec` → `curl"));
+    lab.ok(&["lab", "propose", "1", "--consumers", "web"], &[]);
+}
+
+#[test]
 fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_runs() {
     let lab = Lab::new();
     lab.transcripts();

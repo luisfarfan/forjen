@@ -41,7 +41,9 @@ subcommands, the words tasks are usually named with. So `git add src` is `git ad
 `make`, and a program no table has (an organization's own tool, `./deploy.sh`), like the body of a
 here-document, is `(script)`. What 0.13.0 and earlier kept beyond that is left out whenever it is read, and
 the next `lab ingest` writes `sessions.jsonl` without it (`lab ingest --source rein`, `gates.jsonl`); no session is
-lost. A proposal already drafted keeps the text it was written with. A working tree and a branch are kept as digests: sessions in one
+lost. Its kind stays when an option gave it (`git pull --rebase`), and is worked out again when a dropped word
+did. `lab propose` refuses an entry of a list that still names such words; a proposal already drafted keeps the
+text it was written with. A working tree and a branch are kept as digests: sessions in one
 of them are told apart without naming it. The repository is the name of the directory that holds its git
 data, and nothing outside a repository. What is kept passes once more through the engine's redaction, in
 case a shape ever held a value.

@@ -68,7 +68,8 @@ fn command_shape(command: &str) -> String {
 /// A gate kept before only known words were, as it is kept now (see [`shape::cleaned`]).
 pub fn cleaned(mut gate: Gate) -> Gate {
     for slot in gate.slots.iter_mut().filter(|slot| !slot.command.is_empty()) {
-        let shapes = slot.command.split(" && ").map(|one| shape::cleaned(one).map_or_else(|| one.to_string(), |(shape, _)| shape));
+        let shapes =
+            slot.command.split(" && ").map(|one| shape::cleaned(one, shape::kind(one, &[])).map_or_else(|| one.to_string(), |(shape, _)| shape));
         slot.command = shapes.collect::<Vec<_>>().join(" && ");
     }
     gate

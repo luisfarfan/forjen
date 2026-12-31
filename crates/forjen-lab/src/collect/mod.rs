@@ -121,7 +121,7 @@ const FILTERS: &[&str] =
 pub fn cleaned(mut session: Session) -> Session {
     for step in &mut session.steps {
         if let Step::Command { shape, kind, .. } = step
-            && let Some(clean) = shape::cleaned(shape)
+            && let Some(clean) = shape::cleaned(shape, *kind)
         {
             (*shape, *kind) = clean;
         }

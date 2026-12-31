@@ -181,19 +181,22 @@ const NOT_COMMANDS: &[&str] = &[
 /// What stands for a command whose program is not a known one.
 const SCRIPT: &str = "(script)";
 
+/// Whether a directory is one of programs: `/usr/bin`, `node_modules/.bin`, a build's `target/release`.
+fn of_programs(dir: &str) -> bool {
+    let built = dir.split('/').any(|part| part == "target") && (dir.ends_with("/release") || dir.ends_with("/debug"));
+    dir.ends_with("bin") || built
+}
+
 /// The program as a shape names it. A path that is not of a directory of programs is a script of its own.
 fn named(word: &str) -> &str {
     let name = match word.rsplit_once('/') {
         Some((".", _)) => word,
-        Some((dir, name)) if dir.ends_with("bin") => name,
+        Some((dir, name)) if of_programs(dir) => name,
         Some(_) => return SCRIPT,
         None => word,
     };
     if known::program(name) { name } else { SCRIPT }
 }
-
-/// Options that take the next word, before a subcommand: `git -C DIR status`, `pnpm --filter NAME test`.
-const TAKE_A_VALUE: &[&str] = &["-C", "-F", "-c", "-f", "--cwd", "--dir", "--file", "--filter", "--git-dir", "--prefix", "--work-tree"];
 
 /// The program and the known words that say what it was asked. An unknown word ends the shape, unless it
 /// may be an option's (`true`).
@@ -223,21 +226,38 @@ fn shape_of(words: &[String]) -> Option<(String, Vec<String>)> {
     }
     let option = |word: &str| word.starts_with('-');
     let pairs = words.iter().map(String::as_str).zip(words[1..].iter().map(String::as_str));
-    let rest = pairs.filter(|(before, _)| !TAKE_A_VALUE.contains(before)).map(|(before, word)| (word, option(word) || option(before)));
+    let rest = pairs.filter(|(before, _)| !known::takes_a_value(first, before)).map(|(before, word)| (word, option(word) || option(before)));
     let flags = words[1..].iter().filter(|word| option(word)).filter_map(|word| word.trim_start_matches('-').split('=').next());
     Some((asked(first, rest), flags.map(str::to_string).collect()))
 }
 
 /// A shape kept before only known words were, as it is kept now, with its kind; `None` when it is as it
 /// should be. An unknown word in it was an argument or an option's value: what follows may still count.
-pub fn cleaned(shape: &str) -> Option<(String, CommandKind)> {
-    let mut words = shape.split(' ');
-    let clean = match named(words.next().unwrap_or_default()) {
-        SCRIPT => SCRIPT.to_string(),
-        program => asked(program, words.map(|word| (word, true))),
-    };
-    let kind = kind(&clean, &[]);
+///
+/// The names of the options were not kept, and `git pull --rebase` is what it is by one. So a kind the old
+/// words do not give came from an option, and stays; one they give is worked out again from the words left
+/// (a container named `test` verified nothing, and a stray `verify` read as a program was no command).
+pub fn cleaned(shape: &str, kept: CommandKind) -> Option<(String, CommandKind)> {
+    let words: Vec<&str> = shape.split(' ').collect();
+    let first = named(words[0]);
+    if first == SCRIPT {
+        return (shape != SCRIPT).then(|| (SCRIPT.into(), CommandKind::Other));
+    }
+    let from = |at: usize| asked(first, words[at..].iter().map(|word| (*word, true)));
+    let mut clean = from(1);
+    // `pnpm --filter api test` was kept as `pnpm api test`: a package may be named as a task is. The task
+    // is the word that gives the kind.
+    if kind(&clean, &[]) != kept && words.len() > 2 && !known::subcommand(first, words[1]) && kind(&from(2), &[]) == kept {
+        clean = from(2);
+    }
+    let by_an_option = kind(shape, &[]) != kept;
+    let kind = if by_an_option { kept } else { kind(&clean, &[]) };
     (clean != shape).then_some((clean, kind))
+}
+
+/// Whether a shape is one that would be kept now.
+pub fn current(shape: &str) -> bool {
+    cleaned(shape, kind(shape, &[])).is_none()
 }
 
 /// Words that name a check: a command holding one proves something about the code.
@@ -377,6 +397,11 @@ mod tests {
             ("git -C acme-api status", "git status"),
             ("git -C /work/acme log", "git log"),
             ("pnpm --filter api test", "pnpm test"),
+            ("npm --workspace web run test", "npm run test"),
+            ("npm -w web test", "npm test"),
+            ("pnpm -w test", "pnpm test"),
+            ("kubectl -n test --context api get pods", "kubectl get"),
+            ("docker compose -p test --profile web up", "docker compose up"),
         ] {
             assert_eq!(only(line), [shape], "{line}");
         }
@@ -400,18 +425,41 @@ mod tests {
             assert!(!kept.contains("acme") && !kept.contains("hunter2"), "{line}: {kept}");
         }
         assert_eq!(only(".venv/bin/pytest -q && /opt/homebrew/bin/gh pr view 7"), ["pytest", "gh pr view"]);
+        assert_eq!(only("target/release/forjen verify; ./target/debug/forjen lab ingest"), ["forjen verify", "forjen lab ingest"]);
+        assert_eq!(only("/work/target/acme/release/acme-control x; acme/release/make"), ["(script)", "(script)"]);
     }
 
     #[test]
     fn a_shape_kept_before_is_cleaned_and_a_clean_one_is_left_alone() {
-        let clean = |shape: &str| cleaned(shape).map(|(shape, _)| shape);
+        let clean = |shape: &str| cleaned(shape, kind(shape, &[])).map(|(shape, _)| shape);
         assert_eq!(clean("git add src").as_deref(), Some("git add"));
         assert_eq!(clean("git acme-api grep").as_deref(), Some("git grep"));
         assert_eq!(clean("docker compose acme.yml").as_deref(), Some("docker compose"));
-        assert_eq!(cleaned("hunter2"), Some(("(script)".into(), CommandKind::Other)));
+        assert_eq!(cleaned("hunter2", CommandKind::Other), Some(("(script)".into(), CommandKind::Other)));
         for line in ["git worktree add ../x", "pnpm run test:unit", "docker compose up", "cargo test", "ls -la", "./gradlew test", "display: flex"] {
             assert_eq!(clean(&only(line)[0]), None, "{line}");
         }
+    }
+
+    #[test]
+    fn a_cleaned_shape_keeps_the_kind_an_option_gave_and_not_the_one_a_dropped_word_gave() {
+        use CommandKind::{Other, Rebase, Vcs, Verify};
+        for (shape, kept, now) in [
+            // `git pull --rebase origin`: the words alone never said it.
+            ("git pull origin", Rebase, ("git pull", Rebase)),
+            ("git acme-api pull", Rebase, ("git pull", Rebase)),
+            ("git pull origin", Vcs, ("git pull", Vcs)),
+            ("cargo fmt acme", Verify, ("cargo fmt", Verify)),
+            ("pnpm api test", Verify, ("pnpm test", Verify)),
+            ("pnpm acme test", Verify, ("pnpm test", Verify)),
+            // A dropped word gave it: a container, a package, a word of a message.
+            ("docker exec test", Verify, ("docker exec", Other)),
+            ("npm view test", Verify, ("npm view", Other)),
+            ("verify", Verify, ("(script)", Other)),
+        ] {
+            assert_eq!(cleaned(shape, kept), Some((now.0.to_string(), now.1)), "{shape}");
+        }
+        assert_eq!(cleaned("git pull", Rebase), None, "a clean shape is left as it is, kind and all");
     }
 
     #[test]
