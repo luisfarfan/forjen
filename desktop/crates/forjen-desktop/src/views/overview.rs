@@ -45,7 +45,7 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
                 .gap_4()
                 .items_stretch()
                 .flex_wrap()
-                .child(block("proven", "Is the current code proven?".into(), Module::Certification, proven(hub, cx), cx))
+                .child(block("proven", "Is the current code proven?".into(), Module::Repositories, proven(hub, cx), cx))
                 .child(block("time", time_title(hub.org.docs.bottlenecks.value()), Module::Bottlenecks, time_goes(hub, cx), cx)),
         )
 }
@@ -57,7 +57,7 @@ fn organization_alerts(hub: &Hub) -> Vec<Alert> {
     let mut alerts = status.value().map(|s| brief::harness_alerts(&org, s)).unwrap_or_default();
     if let Some(problem) = status.problem() {
         let title = format!("The harness of {org} could not be read");
-        alerts.push(Alert { level: Level::Attention, machine: org.clone(), title, detail: problem.message(), target: Target::Harness });
+        alerts.push(Alert { level: Level::Attention, machine: org.clone(), title, detail: problem.message(), target: Target::Repositories });
     }
     if let Some(set) = certification(hub) {
         alerts.extend(brief::certification_alerts(&org, set, status.value()));
@@ -129,8 +129,7 @@ fn go(i: usize, a: &Alert) -> Button {
         Target::Run { .. } => "Open the run",
         Target::Machine(_) => "Open Machines",
         Target::Executions => "Open Runs",
-        Target::Harness => "Open Harness",
-        Target::Certification => "Open Certification",
+        Target::Repositories => "Open Repositories",
     };
     let target = a.target.clone();
     let button = Button::new(("alert", i), label).small().accessibility_label(format!("{label}: {}", a.title)).on_click(move |_, window, cx| {
@@ -139,8 +138,7 @@ fn go(i: usize, a: &Alert) -> Button {
             Target::Machine(_) => Box::new(Navigate(Module::Machines)),
             // The alert counts the machine's runs: Runs opens on the same scope.
             Target::Executions => Box::new(OpenAllRuns),
-            Target::Harness => Box::new(Navigate(Module::Organization)),
-            Target::Certification => Box::new(Navigate(Module::Certification)),
+            Target::Repositories => Box::new(Navigate(Module::Repositories)),
         };
         window.dispatch_action(action, cx);
     });
@@ -250,7 +248,7 @@ fn proven(hub: &Hub, cx: &App) -> AnyElement {
     if hub.certification.want {
         return reading(cx);
     }
-    if let Some(e) = not_read(&hub.certification.set, "Not read yet: Certification reads it.", cx) {
+    if let Some(e) = not_read(&hub.certification.set, "Not read yet: Repositories reads it.", cx) {
         return e;
     }
     let Some(set) = certification(hub) else { return reading(cx) };

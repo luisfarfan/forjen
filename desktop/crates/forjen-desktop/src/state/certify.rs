@@ -19,7 +19,7 @@ use crate::state::org as reads;
 /// The repositories at most asked about in one read: a fleet larger than this is said, not read whole.
 pub const MOST: usize = 200;
 
-/// What Assurance → Certification shows, and the read that fills it.
+/// What Repositories says of their code, and the read that fills it.
 #[derive(Default)]
 pub struct Certification {
     pub set: Source<CertificationSet>,

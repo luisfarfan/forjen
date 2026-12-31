@@ -38,7 +38,8 @@ pub fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &Path, id: &'static st
         .gap_2()
         .items_center()
         .child(crate::views::quality::project_heading(hub, path, cx).flex_1())
-        .child(crate::views::quality::other_repository(entity, if id == "d-read" { "d-other" } else { "p-other" }))
+        // A page inside Repositories has its own way back to the list.
+        .when(id == "d-read", |this| this.child(crate::views::quality::other_repository(entity, "d-other")))
         .child(
             Button::new(id, "Read again")
                 .small()

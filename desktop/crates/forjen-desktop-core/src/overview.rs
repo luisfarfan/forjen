@@ -26,10 +26,8 @@ pub enum Target {
         id: String,
     },
     Executions,
-    /// The organization's harness (Foundation).
-    Harness,
-    /// Certification (Assurance).
-    Certification,
+    /// The organization's repositories.
+    Repositories,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -8,6 +8,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
+- **FORJEN Desktop, next version**: Repositories answers which repositories need something and what. It joins
+  Harness, Repositories, Packs & fleet, Certification, Code quality and Pipelines: the list first, the one
+  chosen beside it with the command that settles what it needs, and its code, CI and setup as pages of it. The
+  menu goes from 19 entries to 14, and its order no longer needs FORJEN's pillars to be known.
 - **FORJEN Desktop 0.9.0** (released apart on `desktop-v0.9.0`; no change to FORJEN or to what the desktop
   sends): a run that failed opens on where it broke: the tests, the refused code
   or the last error its own tools name in its log, the lines around each, and a text to hand an agent. The rest

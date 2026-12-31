@@ -12,12 +12,11 @@ use prism_ui::prelude::{ActivePrism as _, IconName};
 use crate::actions::{Module, Navigate, OpenPack, OpenProject, OpenRun};
 use crate::hub::Hub;
 
-/// Every screen, named with its area (`Efficiency › Runs`) and found by the question its area answers.
+/// Every screen, named with the one it is inside (`Repositories › Code quality`), found by its other names too.
 fn screens() -> CommandGroup {
     CommandGroup::new().label("Screens").items(Module::ALL.iter().map(|m| {
-        let area = m.area();
-        let label = if area.title() == m.title() { m.title().to_owned() } else { format!("{} › {}", area.title(), m.title()) };
-        CommandItem::new().label(label).icon(m.icon()).keywords([area.question().to_owned()]).action(Box::new(Navigate(*m)))
+        let label = m.parent().map_or_else(|| m.title().to_owned(), |p| format!("{} › {}", p.title(), m.title()));
+        CommandItem::new().label(label).icon(m.icon()).keywords([m.also_called().to_owned()]).action(Box::new(Navigate(*m)))
     }))
 }
 

@@ -221,10 +221,10 @@ impl OrgState {
 /// Where the harness or one of its repositories stands, as a level and a word.
 pub fn harness_state(state: HarnessState) -> (Level, &'static str) {
     match state {
-        HarnessState::Current => (Level::Ok, "current"),
-        HarnessState::Drift => (Level::Attention, "drift"),
+        HarnessState::Current => (Level::Ok, "up to date"),
+        HarnessState::Drift => (Level::Attention, "behind"),
         HarnessState::Moved => (Level::Attention, "moved"),
-        HarnessState::Unable => (Level::Unknown, "not judged"),
+        HarnessState::Unable => (Level::Unknown, "can’t be read"),
         HarnessState::Absent => (Level::Unknown, "not on this machine"),
     }
 }
@@ -535,7 +535,7 @@ mod tests {
             problems: vec![],
         };
         assert_eq!(by_state(&report), [(HarnessState::Current, 2), (HarnessState::Drift, 1)]);
-        assert_eq!(harness_state(HarnessState::Unable), (Level::Unknown, "not judged"), "not judged is never shown as current");
+        assert_eq!(harness_state(HarnessState::Unable), (Level::Unknown, "can’t be read"), "not judged is never shown as current");
         assert_eq!(harness_state(HarnessState::Absent), (Level::Unknown, "not on this machine"), "nor is a repository this machine lacks");
     }
 

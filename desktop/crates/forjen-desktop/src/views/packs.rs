@@ -1,4 +1,4 @@
-//! Foundation › Packs & fleet: the packs on this machine, which version of each the organization's
+//! Repositories › Packs: the packs on this machine, which version of each the organization's
 //! repositories have, what applying the fleet's manifest would change (confirmed), and the approvals and
 //! policy of a repository.
 
@@ -94,7 +94,7 @@ fn fleet_state(hub: &Hub, cx: &App) -> AnyElement {
             .gap_2()
             .when(crate::state::lab::fleet_of_harness(hub), |this| {
                 this.child(ui::muted(
-                    "The repositories of the organization's harness (its fleet.toml). `forjen harness update`, run in the harness, brings any that lag behind up to date; Foundation › Harness says what it would change.",
+                    "The repositories of the organization's harness (its fleet.toml). `forjen harness update`, run in the harness, brings any that lag behind up to date; Repositories says what it would change.",
                     cx,
                 ))
             })
@@ -156,7 +156,7 @@ fn repository_policy(repo_path: Option<&std::path::Path>, hub: &Hub, cx: &App) -
                     .into_any_element()
             }))
             .child(ui::muted(
-                "Changing a rule or a limit is a person's decision, in its own commit. Rolling back FORJEN's own last change is in Projects.",
+                "Changing a rule or a limit is a person's decision, in its own commit. Rolling back FORJEN's own last change is in Setup.",
                 cx,
             ))
             .into_any_element(),
