@@ -8,7 +8,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
-- **FORJEN Desktop, a run that failed opens on where it broke** (not released yet): the tests, the refused code
+- **FORJEN Desktop 0.9.0** (released apart on `desktop-v0.9.0`; no change to FORJEN or to what the desktop
+  sends): a run that failed opens on where it broke: the tests, the refused code
   or the last error its own tools name in its log, the lines around each, and a text to hand an agent. The rest
   is under *Technical details*. Logs are drawn without the codes that colour a terminal. In Live, what several
   sessions do alike (a branch of one name in several repositories, a repository only looked into) is one card.
