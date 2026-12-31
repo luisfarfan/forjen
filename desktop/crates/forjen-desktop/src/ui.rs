@@ -66,15 +66,6 @@ pub fn level_tone(level: Level) -> Tone {
     }
 }
 
-pub fn level_text(level: Level) -> &'static str {
-    match level {
-        Level::Ok => "Healthy",
-        Level::Unknown => "Unknown",
-        Level::Attention => "Needs attention",
-        Level::Critical => "Critical",
-    }
-}
-
 pub fn outcome_tone(outcome: Outcome) -> Tone {
     match outcome {
         Outcome::Passed | Outcome::Reused => Tone::Good,
@@ -260,6 +251,19 @@ pub fn meter(id: impl Into<ElementId>, share: Option<f64>, label: Option<SharedS
     ProgressBar::new(id, full as f32).status(tone.status()).animate(false).when_some(label, ProgressBar::label)
 }
 
+/// Counts as parts of one bar, in the order given; a part of zero is not drawn. The words beside it say
+/// what each is: the bar only shows how they compare.
+pub fn segments(parts: &[(usize, Hsla)], cx: &App) -> Div {
+    let total = parts.iter().map(|(n, _)| n).sum::<usize>().max(1) as f32;
+    let radius = radius(cx);
+    div().flex().w_full().h(px(8.)).gap(px(2.)).children(
+        parts
+            .iter()
+            .filter(|(n, _)| *n > 0)
+            .map(move |(n, color)| div().h_full().w(relative(*n as f32 / total)).min_w(px(4.)).rounded(radius).bg(*color)),
+    )
+}
+
 /// A label and its value, read as a pair: the values of a list share one edge next to the labels, however
 /// wide the screen is.
 pub fn kv(label: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> Div {
@@ -348,12 +352,6 @@ pub fn source<T>(source: &Source<T>, cx: &App, body: impl FnOnce(&T) -> AnyEleme
 /// What a screen answers, in a line or two under the window's title, which already names the screen.
 pub fn lead(text: impl Into<SharedString>, _: &App) -> Div {
     div().min_w_0().max_w(px(720.)).child(Text::secondary(text).role(TextRole::Callout).code_spans())
-}
-
-/// A screen's first line: what it answers, and what can be asked of it as a whole.
-pub fn opening(text: impl Into<SharedString>, actions: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
-    let spacing = cx.prism().tokens().spacing;
-    div().flex().items_start().justify_between().gap(px(spacing.xl)).child(lead(text, cx)).child(h_row(cx).flex_shrink_0().children(actions))
 }
 
 /// A section title inside a screen: nearer to what it names than to what came before it.

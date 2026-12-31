@@ -190,10 +190,31 @@ impl Render for SettingsView {
                         ),
                     ),
             )
+            .child(words(cx))
             .child(diagnostics(&hub_entity, hub, cx))
             .child(session_operations(hub, cx))
             .child(unanswered(&hub_entity, hub, cx))
     }
+}
+
+/// The words every screen uses, once, in plain language.
+fn words(cx: &App) -> Card {
+    const WORDS: [(&str, &str); 7] = [
+        ("Pass", "FORJEN ran the repository's full verification on exactly this code and it passed. Recorded, with the commit."),
+        ("FAIL", "It ran and something got worse or a check failed. The finding names what to fix."),
+        ("Blocked", "FORJEN could not judge it (a tool missing, a folder it cannot read). The reason is shown; it is not a pass."),
+        ("Not on record", "No full verification of this exact code was recorded on this machine yet. Not a failure: `forjen verify` records one."),
+        ("—  (unknown)", "FORJEN has no data for it. Never shown as 0."),
+        ("≥  (at least)", "Only the newest runs are loaded, so the count can be higher. Runs › Load older reads further back."),
+        ("Observed", "A run FORJEN saw but did not supervise (for example, one CI started): counted apart, its time is not measured."),
+    ];
+    ui::card("settings-words", cx).child(ui::card_title("How to read the screens", cx)).children(WORDS.iter().map(|(word, meaning)| {
+        h_flex()
+            .gap_3()
+            .items_start()
+            .child(div().w(px(130.)).flex_shrink_0().child(ui::strong(*word, cx)))
+            .child(ui::muted(*meaning, cx).flex_1().min_w_0())
+    }))
 }
 
 /// Look, light or dark, PRISM's effects policy and density: applied as they are chosen.

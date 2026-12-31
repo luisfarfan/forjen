@@ -109,13 +109,12 @@ pub fn refresh(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
     }
 }
 
-/// What the Overview answers from, for the organization chosen: its harness status, bottlenecks and
-/// experiments (each read once, or again with `again`), then the certification of its repositories.
+/// What the Overview answers from, for the organization chosen: its harness status and its bottlenecks
+/// (each read once, or again with `again`), then the certification of its repositories.
 pub fn overview(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
-    for doc in [OrgDoc::Status, OrgDoc::Bottlenecks, OrgDoc::Experiments] {
+    for doc in [OrgDoc::Status, OrgDoc::Bottlenecks] {
         let possible = match doc {
             OrgDoc::Status => hub.org.harness_root().is_some(),
-            OrgDoc::Experiments => hub.org.experiments_dir().is_some(),
             _ => hub.org.selected.is_some(),
         };
         if possible && (again || hub.org.docs.idle(doc)) {
