@@ -40,15 +40,51 @@ pub fn sessions_of(o: &Opportunity, seen: &BTreeMap<String, Seen>) -> Vec<Seen> 
     list
 }
 
-/// Where they were: each repository with how many of them, the most first. Empty when none is known.
-pub fn places(sessions: &[Seen]) -> String {
+/// Where they were: the three repositories with the most of them, and how many more. Empty when none is known.
+fn places(sessions: &[Seen]) -> String {
+    const SHOWN: usize = 3;
     let mut by: BTreeMap<&str, usize> = BTreeMap::new();
     for s in sessions.iter().filter(|s| !s.repo.is_empty()) {
         *by.entry(&s.repo).or_default() += 1;
     }
     let mut list: Vec<(&str, usize)> = by.into_iter().collect();
     list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    list.iter().map(|(repo, n)| format!("{repo} ({n})")).collect::<Vec<_>>().join(", ")
+    let said = list.iter().take(SHOWN).map(|(repo, n)| format!("{repo} ({n})")).collect::<Vec<_>>().join(", ");
+    if list.len() > SHOWN { format!("{said} {}", trf!("and {n} more", n = list.len() - SHOWN)) } else { said }
+}
+
+/// How many sessions showed it, in which repositories and when the latest was, in one line. FORJEN lists ten
+/// at most: where there were more, the line says that the places and the date are of those listed.
+pub fn seen_line(o: &Opportunity, seen: &BTreeMap<String, Seen>, now: f64) -> Option<String> {
+    let sessions = sessions_of(o, seen);
+    let count = trn((o.support > 0).then_some(o.support as usize)?, "{n} session", "{n} sessions");
+    let latest = sessions.first().filter(|s| s.started > 0.0).map(|s| trf!("the latest {ago}", ago = fmt::ago(s.started, now)));
+    let known: Vec<String> = Some(places(&sessions)).filter(|p| !p.is_empty()).into_iter().chain(latest).collect();
+    let known = known.join(" · ");
+    Some(match (known.is_empty(), sessions.len() < o.support as usize) {
+        (true, _) => count,
+        (false, false) => format!("{count}: {known}"),
+        (false, true) => trf!("{count}. Of the {n} FORJEN lists: {known}", count = count, n = sessions.len(), known = known),
+    })
+}
+
+/// What an opportunity is called: the steps that repeat, when FORJEN's sentence is the one it writes for them
+/// (its count is said apart), else the sentence as it is.
+pub fn title(o: &Opportunity) -> String {
+    let steps = o
+        .summary
+        .strip_prefix(&format!("{} session(s) ran `", o.support))
+        .and_then(|rest| rest.strip_suffix("` in this order, and no skill speaks of it"))
+        .filter(|_| o.kind == "create");
+    steps.unwrap_or(&o.summary).replace('`', "")
+}
+
+/// The order to read them in, by their place in FORJEN's list: changes to a skill that exists first, then new
+/// ones, the most seen first. The place is kept because `lab propose` takes the number of FORJEN's order.
+pub fn reading_order(list: &[Opportunity]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    order.sort_by_key(|&i| (list[i].kind == "create", std::cmp::Reverse(list[i].support)));
+    order
 }
 
 /// A kind of change as a person reads it. One FORJEN may add later keeps its own word.
@@ -237,8 +273,34 @@ mod tests {
         assert_eq!(found.len(), 2, "only those asked for: {found:?}");
         let list = sessions_of(&o, &found);
         assert_eq!(list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["t:new", "t:old", "t:gone"], "the latest first");
-        assert_eq!(places(&list), "api (1), web (1)");
-        assert_eq!(places(&sessions_of(&o, &BTreeMap::new())), "", "nothing known, nothing said");
+        let now = 20.5 + 7200.0;
+        assert_eq!(seen_line(&o, &found, now).unwrap(), "7 sessions. Of the 3 FORJEN lists: api (1), web (1) · the latest 2h ago");
+        let all = Opportunity { support: 3, ..o.clone() };
+        assert_eq!(seen_line(&all, &found, now).unwrap(), "3 sessions: api (1), web (1) · the latest 2h ago");
+        assert_eq!(seen_line(&o, &BTreeMap::new(), now).unwrap(), "7 sessions", "nothing known, nothing said");
+        assert_eq!(seen_line(&Opportunity { support: 0, ..o }, &found, now), None, "not counted is not zero");
+    }
+
+    #[test]
+    fn many_repositories_are_three_and_a_count() {
+        crate::i18n::isolate();
+        let at = |repo: &str| Seen { repo: repo.into(), ..Default::default() };
+        assert_eq!(places(&["a", "b", "c", "d", "e", "e"].map(at)), "e (2), a (1), b (1) and 2 more");
+    }
+
+    #[test]
+    fn a_title_is_the_pattern_only_when_the_sentence_is_the_known_one() {
+        let known = "7 session(s) ran `docker build` → `docker push` in this order, and no skill speaks of it";
+        let of = |summary: &str| title(&Opportunity { summary: summary.into(), ..opportunity("create") });
+        assert_eq!(of(known), "docker build → docker push");
+        assert_eq!(of(&known.replace('7', "8")), known.replace('7', "8").replace('`', ""), "another count is not dropped");
+        assert_eq!(of("Seven sessions ran `build`"), "Seven sessions ran build");
+    }
+
+    #[test]
+    fn changes_to_a_skill_go_first_and_each_keeps_its_place() {
+        let of = |kind: &str, support| Opportunity { support, ..opportunity(kind) };
+        assert_eq!(reading_order(&[of("create", 9), of("create", 12), of("modify", 2), of("retire", 30)]), [3, 2, 1, 0]);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Button, IconName};
+use prism_ui::prelude::{ActivePrism as _, Button, IconName};
 
 use crate::hub::{Hub, LabDoc};
 use crate::ui::{self, Tone};
@@ -78,8 +78,8 @@ fn catalogue(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
         ui::Column::fixed(later("Pack"), 150.).optional(),
         ui::Column::number(later("Sessions"), 72.),
         ui::Column::number(later("Uses"), 56.),
-        ui::Column::number(later("Their sessions' tokens"), 150.).optional(),
-        ui::Column::number(later("Troubled"), 70.),
+        ui::Column::number(later("Their sessions' tokens"), 176.).optional(),
+        ui::Column::number(later("Troubled"), 112.),
         ui::Column::fixed(later("Improve it"), 120.),
     ];
     // A proposal is of a pack a person keeps: what ships inside FORJEN is not changed from here.
@@ -211,7 +211,7 @@ fn search(entity: &Entity<Hub>, pack: String, cx: &App) -> impl IntoElement {
                     let org = hub.org.org();
                     Some(discovery::of_search(Place { org: org.as_ref(), pack: &pack, days: hub.settings.lab_days }))
                 })
-                .outline(),
+                .primary(),
             ),
     )
 }
@@ -221,79 +221,86 @@ fn opportunities(entity: &Entity<Hub>, hub: &Hub, found: &Opportunities, cx: &Ap
     if list.is_empty() {
         return ui::muted(tr("The commands of the sessions show nothing worth a skill in the period."), cx).into_any_element();
     }
-    let repeats = list.iter().any(|o| o.kind == "create");
+    const SHOWN: usize = 5;
+    let order = discovery::reading_order(list);
+    let shown = if hub.lab.every_opportunity { order.len() } else { SHOWN.min(order.len()) };
+    let spacing = cx.prism().tokens().spacing;
+    let more = (order.len() > SHOWN).then(|| {
+        let label = if shown < order.len() { trf!("Show {n} more", n = order.len() - shown) } else { tr("Show less").to_owned() };
+        let hub = entity.clone();
+        let button = Button::new("opportunities-more", label).small().ghost().on_click(move |_, _, cx| {
+            hub.update(cx, |hub, cx| {
+                hub.lab.every_opportunity = !hub.lab.every_opportunity;
+                cx.notify();
+            })
+        });
+        h_flex().px(px(spacing.lg)).py(px(spacing.xs)).border_t_1().border_color(ui::separator_color(cx)).child(button)
+    });
+    // One child: the card puts its own space between its children, and the rows are parted by a line.
+    let rows =
+        v_flex()
+            .children(order[..shown].iter().enumerate().map(|(row, &i)| {
+                opportunity(entity, hub, found, i, cx).when(row > 0, |this| this.border_t_1().border_color(ui::separator_color(cx)))
+            }))
+            .children(more);
     v_flex()
         .gap_2()
-        .when(repeats, |this| {
+        .when(list.iter().any(|o| o.kind == "create"), |this| {
             this.child(ui::caption(
                 tr("A sequence many sessions repeat may be ordinary work: the brief asks the agent to decide first whether it deserves a skill."),
                 cx,
             ))
         })
-        .children(list.iter().enumerate().map(|(i, o)| opportunity(entity, hub, found, i, o, cx)))
+        .child(ui::card("opportunities", cx).padding(0.).child(rows))
         .into_any_element()
 }
 
-/// One opportunity: what it is, what repeats, how much and where, and the brief to act on it.
-fn opportunity(entity: &Entity<Hub>, hub: &Hub, found: &Opportunities, i: usize, o: &Opportunity, cx: &App) -> impl IntoElement {
+/// One opportunity in two lines: what it is and what repeats, then how much, where and when. `i` is its place in
+/// FORJEN's list, whatever row it is drawn in.
+fn opportunity(entity: &Entity<Hub>, hub: &Hub, found: &Opportunities, i: usize, cx: &App) -> Div {
+    let o = &found.opportunities[i];
     let basis = match o.basis {
         // Counted: nothing to warn of.
         Basis::Measured => None,
         Basis::Association => Some(ui::pill(tr("association, not a cause"), Tone::Warn, cx)),
         Basis::Other => Some(ui::pill(tr("basis unknown"), Tone::Muted, cx)),
     };
-    let sessions = discovery::sessions_of(o, &found.seen);
-    let places = discovery::places(&sessions);
-    let brief = copy_brief(SharedString::from(format!("brief-{i}")), tr("Copy the brief"), entity, move |hub| {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let brief = copy_brief(SharedString::from(format!("brief-{i}")), tr("Copy brief"), entity, move |hub| {
         let found = hub.lab.opportunities.value()?;
         let org = hub.org.org();
         let at = Place { org: org.as_ref(), pack: &found.pack, days: hub.settings.lab_days };
         // Opportunities are numbered from 1 in the order FORJEN listed them (`lab propose NUMBER`).
         Some(discovery::of_opportunity(at, i + 1, found.opportunities.get(i)?, &found.seen))
     });
-    ui::card(SharedString::from(format!("opportunity-{}-{i}", found.pack)), cx)
-        .gap_1()
+    let spacing = cx.prism().tokens().spacing;
+    let title = discovery::title(o);
+    // One line in the row; the whole sentence on hover, and in the brief.
+    let whole: SharedString = title.clone().into();
+    h_flex()
+        .gap(px(spacing.md))
+        .px(px(spacing.lg))
+        .py(px(spacing.sm))
+        .items_center()
         .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(ui::pill(discovery::kind(&o.kind), Tone::Info, cx))
-                .children(basis)
-                .child(ui::strong(o.skills.join(", "), cx).flex_1().min_w_0())
-                .children(draft(entity, hub, &found.pack, i, o))
-                .child(brief.outline()),
+            v_flex()
+                .id(SharedString::from(format!("opportunity-{i}")))
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(whole.clone()).build(window, cx))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(ui::pill(discovery::kind(&o.kind), Tone::Info, cx))
+                        .children(basis)
+                        .child(ui::strong(title, cx).flex_1().min_w_0().truncate()),
+                )
+                .children(discovery::seen_line(o, &found.seen, now).map(|line| ui::caption(line, cx).truncate())),
         )
-        .child(ui::body(o.summary.clone(), cx))
-        .when(o.support > 0, |this| {
-            let seen = trn(o.support as usize, "Seen in {n} session", "Seen in {n} sessions");
-            let line = match (places.is_empty(), sessions.len() < o.support as usize) {
-                (true, _) => seen,
-                (false, false) => format!("{seen}: {places}"),
-                (false, true) => trf!("{seen}. Of the {n} FORJEN lists: {places}", seen = seen, n = sessions.len(), places = places),
-            };
-            this.child(ui::muted(line, cx))
-        })
-        .children(latest(&sessions).map(|line| ui::caption(line, cx)))
-}
-
-/// The latest sessions, enough to recognise the work; the brief carries every one listed.
-fn latest(sessions: &[discovery::Seen]) -> Option<String> {
-    const SHOWN: usize = 3;
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let one = |s: &discovery::Seen| {
-        if s.started > 0.0 {
-            let id = s.id.rsplit(':').next().map_or("", fmt::short_id);
-            format!("{} {} ({id})", s.repo, fmt::ago(s.started, now)).trim_start().to_owned()
-        } else {
-            s.id.clone()
-        }
-    };
-    let said = sessions.iter().take(SHOWN).map(one).collect::<Vec<_>>().join(" · ");
-    match sessions.len() {
-        0 => None,
-        n if n > SHOWN => Some(trf!("{sessions} and {n} more in the brief", sessions = said, n = n - SHOWN)),
-        _ => Some(said),
-    }
+        .children(draft(entity, hub, &found.pack, i, o))
+        .child(brief.outline())
 }
 
 /// Drafting it from here: only where FORJEN can do it whole. A new skill needs who receives it, which the

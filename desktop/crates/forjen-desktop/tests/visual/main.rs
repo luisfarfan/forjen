@@ -56,6 +56,14 @@ fn main() {
                 let mut app = Opened::new(scene.size(1320., 1900.), demo::gateway_with(state), language);
                 app.show(module);
                 suite.check_stage(&(format!("{module:?}-{state:?}").to_lowercase() + said), &mut app.stage);
+                if module == Module::Skills && matches!(state, demo::Skills::Many) {
+                    app.click("opportunities-more".into());
+                    suite.check_stage(&format!("skills-many-all{said}"), &mut app.stage);
+                    // The narrowest window, tall enough to see the whole list.
+                    let mut app = Opened::new(scene.size(960., 1300.), demo::gateway_with(state), language);
+                    app.show(module);
+                    suite.check_stage(&format!("skills-many{said}"), &mut app.stage);
+                }
             }
         }
     }

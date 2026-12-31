@@ -284,8 +284,8 @@ fn opportunities(n: usize) -> Value {
         json!({"kind": "create", "skills": [format!("flow-{}", s.join("-").replace(' ', "-"))], "support": support, "basis": "measured", "evidence": ids,
                "summary": format!("{support} session(s) ran `{}` in this order, and no skill speaks of it", s.join("` → `"))})
     });
-    let modify = json!({"kind": "modify", "summary": "Sessions that used `api` ended in trouble more often than the rest", "skills": ["api"], "support": 4,
-                        "basis": "association", "evidence": [session_id(1), session_id(4)]});
+    let modify = json!({"kind": "modify", "summary": "4 of 11 sessions with `api` ended in trouble (36%), against 12% of the 83 without it; seen together, not shown to cause it", "skills": ["api"], "support": 4,
+                        "basis": "association", "evidence": [session_id(1), session_id(4), session_id(6), session_id(9)]});
     json!({"schema": 1, "pack": "house", "opportunities": create.chain([modify]).collect::<Vec<_>>()})
 }
 

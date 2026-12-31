@@ -106,6 +106,8 @@ pub struct Lab {
     pub experiments: BTreeMap<PathBuf, Source<ExperimentResult>>,
     /// The catalogue arrived before any pack was chosen: look for opportunities once it is known.
     pub want_opportunities: bool,
+    /// Every opportunity is listed, not only the first ones.
+    pub every_opportunity: bool,
     /// The pack open in Skills and Governance.
     pub selected_pack: Option<String>,
 }
@@ -121,6 +123,7 @@ impl Lab {
         self.proposals = Source::Idle;
         self.pack_history.clear();
         self.selected_pack = None;
+        self.every_opportunity = false;
     }
 
     /// Forgets the fleet and its preview: they were of another manifest.

@@ -54,6 +54,35 @@ fn a_brief_is_copied_and_nothing_is_sent(cx: &mut TestAppContext) {
     assert!(!has(cx, &o, "propose-1") && !has(cx, &o, "propose-2"), "no change is made as an organization");
 }
 
+/// The screen reads changes first and then the most seen, but `lab propose` takes the number of FORJEN's list.
+#[gpui_kit::test]
+fn a_list_in_another_order_keeps_forjen_s_numbers_and_shows_five_first(cx: &mut TestAppContext) {
+    let new = |i: usize| {
+        let support = 10 + i;
+        format!(
+            r#"{{"kind":"create","summary":"{support} session(s) ran `build{i}` → `sign` in this order, and no skill speaks of it","skills":["flow-{i}"],"support":{support},"basis":"measured","evidence":["t:{i}"]}}"#
+        )
+    };
+    let modify = r#"{"kind":"modify","summary":"api ends in trouble","skills":["api"],"support":4,"basis":"association","evidence":["t:2"]}"#;
+    let list: Vec<String> = (1..=6).map(new).chain([modify.to_owned()]).collect();
+    let many = format!(r#"{{"schema":1,"pack":"house","opportunities":[{}]}}"#, list.join(","));
+    let o = open_shared(cx, Arc::new(recorded_acme().answer(&for_org("acme", found()), 0, &many)), seed_orgs);
+    navigate(cx, &o, Module::Skills);
+
+    // FORJEN's seventh is a change: first here. Its first two are the least seen: the ones left out.
+    assert!(has(cx, &o, "brief-6") && has(cx, &o, "brief-2"));
+    assert!(!has(cx, &o, "brief-1") && !has(cx, &o, "brief-0"));
+    assert!(copied(cx, &o, "brief-6").contains("lab propose 7 --pack house --expect"));
+    let most_seen = copied(cx, &o, "brief-5");
+    assert!(most_seen.contains("lab propose 6 --pack house") && most_seen.contains("`build6`"), "{most_seen}");
+
+    click(cx, &o, "opportunities-more");
+    let last = copied(cx, &o, "brief-0");
+    assert!(last.contains("lab propose 1 --pack house") && last.contains("`build1`"), "{last}");
+    click(cx, &o, "opportunities-more");
+    assert!(!has(cx, &o, "brief-0"));
+}
+
 #[gpui_kit::test]
 fn a_draft_is_offered_from_here_only_where_forjen_can_make_it(cx: &mut TestAppContext) {
     // The sessions could not be read here: the list is shown all the same, with their ids.

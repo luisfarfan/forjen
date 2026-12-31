@@ -27,10 +27,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Brief copied. Paste it in Claude Code or Codex, in the repository you work in.",
         "Encargo copiado. Pégalo en Claude Code o Codex, en el repositorio donde trabajas.",
     ),
-    ("Seen in {n} session", "Visto en {n} sesión"),
-    ("Seen in {n} sessions", "Visto en {n} sesiones"),
-    ("{seen}. Of the {n} FORJEN lists: {places}", "{seen}. De las {n} que FORJEN lista: {places}"),
-    ("{sessions} and {n} more in the brief", "{sessions} y {n} más en el encargo"),
+    ("the latest {ago}", "la última {ago}"),
+    ("{count}. Of the {n} FORJEN lists: {known}", "{count}. De las {n} que FORJEN lista: {known}"),
     // The brief.
     ("Decide whether this deserves a new skill, and write it if it does.", "Decide si esto merece un skill nuevo y, si lo merece, escríbelo."),
     ("Find what this skill gets wrong or leaves out, and improve it.", "Encuentra qué dice mal o qué le falta a este skill, y mejóralo."),
