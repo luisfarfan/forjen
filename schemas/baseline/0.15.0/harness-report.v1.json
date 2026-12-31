@@ -1,0 +1,147 @@
+{
+  "$defs": {
+    "Conflict": {
+      "additionalProperties": false,
+      "description": "Two things that cannot both be the organization's.",
+      "properties": {
+        "between": {
+          "description": "The repositories or files in conflict, sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable: `skill:<n>`, `rule:<n>`, `command:<n>`, `identity:<id>`, `policy:<repo>:<what>`.",
+          "type": "string"
+        },
+        "resolved": {
+          "default": false,
+          "description": "A `[[resolution]]` decided it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "between"
+      ],
+      "type": "object"
+    },
+    "HarnessRepo": {
+      "additionalProperties": false,
+      "description": "One repository of the fleet against the harness.",
+      "properties": {
+        "changes": {
+          "description": "What `update` would do there, as `fleet status` words it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "The fleet's `id`, or the discovered identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "new_path": {
+          "description": "For `moved`: where it is, relative to the harness root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "problems": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/HarnessState"
+        }
+      },
+      "required": [
+        "path",
+        "state"
+      ],
+      "type": "object"
+    },
+    "HarnessState": {
+      "description": "Where the harness stands.",
+      "oneOf": [
+        {
+          "enum": [
+            "current",
+            "drift",
+            "unable"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "moved",
+          "description": "Not where the fleet lists it, but found by its `id`: `new_path` says where.",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "Not on this machine: nothing at its fleet path, and nothing under the workspace roots has its `id`.\nReported, never a failure: a machine need not hold every repository of the fleet.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen harness plan|validate|status --json`.",
+  "properties": {
+    "conflicts": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Conflict"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "type": "string"
+    },
+    "org": {
+      "type": "string"
+    },
+    "problems": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "repos": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/HarnessRepo"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "state": {
+      "$ref": "#/$defs/HarnessState"
+    }
+  },
+  "required": [
+    "forjen",
+    "org",
+    "state"
+  ],
+  "title": "HarnessReport",
+  "type": "object"
+}
