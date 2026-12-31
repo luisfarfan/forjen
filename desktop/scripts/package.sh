@@ -51,7 +51,7 @@ PLIST
     mkdir -p dist/dmg-root
     cp -R "$app" dist/dmg-root/
     ln -s /Applications dist/dmg-root/Applications
-    hdiutil create -quiet -volname "FORJEN Desktop" -srcfolder dist/dmg-root -ov -format UDZO "dist/FORJEN-Desktop-$version.dmg"
+    hdiutil create -volname "FORJEN Desktop" -srcfolder dist/dmg-root -ov -format UDZO "dist/FORJEN-Desktop-$version.dmg"
     rm -rf dist/dmg-root
     ;;
 Linux)
