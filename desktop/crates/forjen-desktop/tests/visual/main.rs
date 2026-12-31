@@ -66,10 +66,8 @@ fn draw(suite: &mut Suite, module: Module, scene: Scene) {
         suite.check_stage("executions-detail", &mut app.stage);
     }
     if module == Module::Live {
-        for (control, view) in [("2", "live-list"), ("1", "live-timeline")] {
-            app.click((ElementId::from("live-mode"), control).into());
-            suite.check_stage(view, &mut app.stage);
-        }
+        app.click(("live-row", 0usize).into());
+        suite.check_stage("live-detail", &mut app.stage);
     }
 }
 

@@ -134,11 +134,6 @@ fn a_forjen_that_does_not_answer_is_said_not_hidden(cx: &mut TestAppContext) {
     });
 }
 
-/// One of the values of a segmented control.
-fn segment(control: &'static str, at: &'static str) -> gpui_kit::ElementId {
-    (gpui_kit::ElementId::from(control), at).into()
-}
-
 fn click(cx: &mut TestAppContext, o: &Opened, id: impl Into<gpui_kit::ElementId>) {
     let id = id.into();
     cx.update_window(o.window.into(), |_, window, cx| {

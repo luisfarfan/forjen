@@ -256,7 +256,17 @@ performance report are digests, bottleneck rows are FORJEN's per kind and have n
   passes found it idle (no app work); the delay was not reproduced and its cause is not established.
 - The accessibility tree exposes controls, not text or tables (`docs/prism-upstream.md` 13).
 
-## Live (2026-12-13)
+## Live board (2026-12-30)
+
+| | |
+|---|---|
+| A real document of 437 nodes and 364 relations (21 repositories) | 4 pieces that need a person, 6 moving |
+| Putting it together, debug build, one run | 2 ms, only when the document changes |
+| The first document from FORJEN 0.13.0, load average ~10 | 8.0 s (5.0 s user, 16.1 s system): the time is the engine's |
+
+Not measured: frames, energy. The figures below are of the graph it replaced.
+
+## Live, the graph of 0.7.0 (2026-12-13)
 
 MacBook Pro M5, 120 Hz, release build, gpui-pre, window of 1320 × 860, 20 real repositories of one
 organization. `FORJEN_DESKTOP_REPORT_FRAMES=900` pans and zooms the picture for 900 frames and prints what each

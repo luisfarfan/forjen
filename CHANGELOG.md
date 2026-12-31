@@ -12,8 +12,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
   sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
   Figures are a row on the page, pairs of label and value read together, and only what asks for something has
   colour. The organization, whose runs, the machine and the grouping of Performance are menus; the filters of Runs
-  and Live are segmented controls; the list of runs takes the whole window. A run opens on why it ended so. The
-  zoom of Live is over the picture. Counts are said as a person does ("1 run", "3 runs") and moments to the
+  are segmented controls; the list of runs takes the whole window. A run opens on why it ended so. **Live** shows
+  pieces of work instead of a graph of every node: what needs a person, what moves, what was left halfway and what
+  was merged, each with its steps per repository and its story (`desktop/docs/live-board.md`). The marks of a run that waits or was stopped, which
+  drew nothing in the application, are drawn. Counts are said as a person does ("1 run", "3 runs") and moments to the
   minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
   content.
 
@@ -33,7 +35,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 - **FORJEN Desktop 0.7.0** (released apart on `desktop-v0.7.0`; needs FORJEN 0.13 for it): **Live**, under
   Engineering Flow, draws the live flow as a graph, a time line and a list for the organization, a repository or
   a session, with the path of what is selected and the evidence behind it. Drawn natively, no new dependency;
-  `desktop/docs/live-graph.md`.
+  replaced later by the live board, `desktop/docs/live-board.md`.
 
 - **FORJEN Desktop 0.6.0** (released apart on `desktop-v0.6.0`), no change to FORJEN: an engineering
   control plane. The sidebar names all 18 screens under their pillars; the toolbar holds the screen, the
