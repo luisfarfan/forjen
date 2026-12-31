@@ -38,6 +38,5 @@ badges: a screen a FORJEN version cannot feed says so itself), `Toolbar`/`Toolba
 GPUI Kit's `Command` (the palette), `DataTable` (the run table), `Input`, `Dialog` and `Tooltip`, all
 themed by PRISM.
 
-Not proposed yet: the live graph (`live-graph.md`) is a canvas with a camera, bands, culling and text that gives
-way with the zoom. The camera and the canvas could be a PRISM component; the stages and bands are FORJEN's. It
-has one user today. A second one would be the reason to move it.
+Not proposed yet: the track of steps of the live board (`views/live/track.rs`, `live-board.md`), a row of marks joined
+by a line. It has one user today. A second one would be the reason to move it.

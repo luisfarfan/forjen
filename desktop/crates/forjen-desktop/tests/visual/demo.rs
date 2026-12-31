@@ -140,50 +140,88 @@ fn log() -> String {
 fn live() -> String {
     let t = now();
     let node = |id: &str, kind: &str, repo: &str, label: &str, state: &str, why: &str, ago: f64| {
-        json!({"id": id, "kind": kind, "repo": repo, "label": label, "state": state, "why": why, "at": t - ago,
-               "source": if kind == "session" || kind == "agent" { "claude-code" } else { "git" }, "evidence": id})
+        let source = match kind {
+            _ if label.starts_with("codex") => "codex",
+            "session" | "agent" => "claude-code",
+            "verification" => "ledger",
+            _ => "git",
+        };
+        json!({"id": id, "kind": kind, "repo": repo, "label": label, "state": state, "why": why, "at": t - ago, "source": source, "evidence": id})
     };
-    let mut worktree = node("worktree:/work/api", "worktree", "api", "feat/rate-limits", "active", "a session works in it", 40.);
-    worktree["commit"] = json!("29bea771a4fc34757d89dee733e3c28c7b59767d");
-    worktree["certified"] = json!("outdated");
-    worktree["facts"] = json!({"uncommitted": "3"});
-    worktree["commits"] = json!([
-        {"commit": "29bea771a4fc34757d89dee733e3c28c7b59767d", "at": t - 1500., "subject": "Refuse the request after the burst"},
-        {"commit": "51c0de71a4fc34757d89dee733e3c28c7b59767d", "at": t - 4100., "subject": "Count requests per tenant"},
-    ]);
+    let commit = |c: char| c.to_string().repeat(40);
+    // A tree at a commit, with what it holds.
+    let tree = |repo: &str, branch: &str, state: &str, at: char, uncommitted: u32, subjects: &[&str], ago: f64| {
+        let mut one = node(&format!("tree:{repo}:{branch}"), "worktree", repo, branch, state, "", ago);
+        one["commit"] = json!(commit(at));
+        one["facts"] = json!({"uncommitted": uncommitted.to_string(), "ahead": subjects.len().to_string(), "path": format!("/work/{repo}/{}", branch.replace('/', "-"))});
+        let made = subjects.iter().enumerate().map(|(i, s)| json!({"commit": commit(at), "at": t - ago - 900. * i as f64, "subject": s}));
+        one["commits"] = made.collect();
+        one
+    };
+    let at = |mut one: Value, c: char| {
+        one["commit"] = json!(commit(c));
+        one
+    };
     let nodes = json!([
         node("repository:api", "repository", "api", "api", "active", "two sessions are working in it", 12.),
-        node("repository:web", "repository", "web", "web", "active", "a check is running", 60.),
-        node("repository:search", "repository", "search", "search", "idle", "nothing under way", 90_000.),
-        node("session:1", "session", "api", "Rate limits per tenant", "active", "its turn is in progress", 12.),
-        node("agent:1", "agent", "api", "explorer", "done", "it answered", 900.),
-        node("agent:2", "agent", "api", "test writer", "active", "its turn is in progress", 20.),
-        worktree,
-        node("candidate:1", "candidate", "api", "Rate limits", "failed", "its check failed", 300.),
-        node("ci:1", "verification", "api", "unit tests", "failed", "1 of 413 tests failed", 280.),
-        node("session:2", "session", "api", "Upgrade the HTTP client", "idle", "its turn ended", 2400.),
-        node("worktree:/work/api-http", "worktree", "api", "chore/http-client", "idle", "nobody is in it", 2400.),
-        node("pull:1", "pull", "api", "Upgrade the HTTP client", "blocked", "it waits for a review", 2300.),
-        node("branch:api:origin/main", "branch", "api", "main", "done", "the branch changes integrate into", 86_000.),
-        node("deployment:1", "deployment", "api", "production", "passed", "the last release is served", 86_000.),
-        node("session:3", "session", "web", "Cart totals with discounts", "waiting", "it waits for a permission", 130.),
-        node("worktree:/work/web", "worktree", "web", "fix/cart-totals", "active", "a session works in it", 130.),
-        node("ci:2", "verification", "web", "integration tests", "active", "started 4 minutes ago", 240.),
-        node("branch:web:origin/main", "branch", "web", "main", "done", "the branch changes integrate into", 50_000.),
+        node("session:1", "session", "api", "claude-code 3fa9c21b", "active", "a turn is in progress", 12.),
+        node("agent:1", "agent", "api", "explorer", "done", "it finished", 900.),
+        node("agent:2", "agent", "api", "test writer", "active", "not finished, and writing its record", 20.),
+        tree("api", "feat/rate-limits", "active", 'a', 3, &["Refuse the request after the burst", "Count requests per tenant"], 40.),
+        tree("web", "feat/rate-limits", "active", 'b', 0, &["Say when a tenant can try again"], 600.),
+        tree("billing", "feat/rate-limits", "active", 'c', 0, &["Read the limit of each plan"], 1500.),
+        at(node("run:1", "verification", "web", "integration tests", "active", "running", 240.), 'b'),
+        at(node("run:2", "verification", "billing", "unit tests", "passed", "passed", 1400.), 'c'),
+        node("pull:3", "pull", "billing", "#118", "waiting", "open", 1300.),
+        node("session:2", "session", "api", "claude-code 91be07d4", "idle", "open; its last turn ended", 2400.),
+        tree("api", "claude/http-client-upgrade-4c81e2", "idle", 'd', 0, &["Move every call to the new client"], 2500.),
+        at(node("candidate:1", "candidate", "api", "http-client-upgrade", "failed", "CI failed on this commit", 2300.), 'd'),
+        at(node("run:3", "verification", "api", "unit tests", "failed", "1 of 413 tests failed", 2300.), 'd'),
+        node("session:3", "session", "web", "claude-code 5d20aa17", "blocked", "it is waiting for a person's answer", 130.),
+        tree("web", "fix/cart-totals", "idle", 'e', 1, &["Add the discount before the tax"], 200.),
+        node("session:4", "session", "search", "codex 77f3c0e9", "active", "a turn started and has not ended", 30.),
+        tree("search", "feat/synonyms", "active", 'f', 5, &[], 60.),
+        tree("api", "chore/licences", "idle", '1', 0, &["Name the licence of each package"], 14_000.),
+        tree("web", "chore/licences", "idle", '2', 0, &["Name the licence of each package"], 14_400.),
+        tree("search", "docs/ranking", "idle", '3', 2, &[], 30_000.),
+        tree("api", "fix/timeouts", "idle", '4', 0, &["Give up after ten seconds"], 21_000.),
+        tree("web", "feat/dark-receipts", "idle", '5', 0, &["Draw receipts in the dark"], 32_000.),
+        at(node("run:4", "verification", "api", "unit tests", "passed", "passed", 20_000.), '4'),
+        node("run:5", "verification", "search", "Nightly index 0f3b2a91c", "failed", "failed: rebuild index", 26_000.),
+        node("branch:api:origin/main", "branch", "api", "origin/main", "done", "changes integrate here", 20_000.),
+        node("branch:web:origin/main", "branch", "web", "origin/main", "done", "changes integrate here", 30_000.),
+        node("branch:search:origin/main", "branch", "search", "origin/main", "done", "changes integrate here", 50_000.),
+        node("deployment:1", "deployment", "api", "production", "passed", "it succeeded", 18_000.),
     ]);
     let edge =
-        |from: &str, to: &str, relation: &str| json!({"from": from, "to": to, "relation": relation, "basis": "commit 29bea771a", "source": "git"});
-    let document = json!({"schema": 1, "at": t, "since": t - 86_400., "org": "acme", "machine": "studio", "forjen": "0.13.0", "nodes": nodes, "edges": [
-        edge("session:1", "agent:1", "started"), edge("session:1", "agent:2", "started"), edge("session:1", "worktree:/work/api", "works-in"),
-        edge("worktree:/work/api", "candidate:1", "offered"), edge("candidate:1", "ci:1", "verified"),
-        edge("session:2", "worktree:/work/api-http", "works-in"), edge("worktree:/work/api-http", "pull:1", "offered"),
-        edge("branch:api:origin/main", "deployment:1", "delivered"),
-        edge("session:3", "worktree:/work/web", "works-in"), edge("worktree:/work/web", "ci:2", "verified"),
-    ], "sources": [
-        {"name": "git", "state": "read", "detail": "3 repositories", "newest": t - 12.},
+        |from: &str, to: &str, relation: &str| json!({"from": from, "to": to, "relation": relation, "basis": "commit aaaaaaaaa", "source": "git"});
+    let http = "tree:api:claude/http-client-upgrade-4c81e2";
+    let edges = json!([
+        edge("session:1", "agent:1", "started"),
+        edge("session:1", "agent:2", "started"),
+        edge("session:1", "tree:api:feat/rate-limits", "works-in"),
+        edge("session:1", "tree:web:feat/rate-limits", "works-in"),
+        edge("session:1", "tree:billing:feat/rate-limits", "works-in"),
+        edge("tree:web:feat/rate-limits", "run:1", "verified"),
+        edge("tree:billing:feat/rate-limits", "run:2", "verified"),
+        edge("tree:billing:feat/rate-limits", "pull:3", "offered"),
+        edge("session:2", http, "works-in"),
+        edge(http, "candidate:1", "offered"),
+        edge("candidate:1", "run:3", "verified"),
+        edge("session:3", "tree:web:fix/cart-totals", "works-in"),
+        edge("session:4", "tree:search:feat/synonyms", "works-in"),
+        edge("tree:api:fix/timeouts", "run:4", "verified"),
+        edge("tree:api:fix/timeouts", "branch:api:origin/main", "integrated"),
+        edge("tree:api:fix/timeouts", "deployment:1", "delivered"),
+        edge("tree:web:feat/dark-receipts", "branch:web:origin/main", "integrated"),
+        edge("branch:search:origin/main", "run:5", "verified"),
+    ]);
+    let document = json!({"schema": 1, "at": t, "since": t - 86_400., "org": "acme", "machine": "studio", "forjen": "0.13.0", "nodes": nodes, "edges": edges,
+    "sources": [
+        {"name": "git", "state": "read", "detail": "4 repositories", "newest": t - 12.},
         {"name": "claude-code", "state": "read", "detail": "3 sessions", "newest": t - 12.},
         {"name": "rein", "state": "absent", "detail": "none here"},
-    ], "unknowns": ["what another machine has open"]});
+    ], "unknowns": ["what is open on another machine is not seen here"]});
     format!("{document}\n")
 }
 

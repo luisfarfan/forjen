@@ -23,7 +23,7 @@ pub fn run() {
     // The appearance is applied before the first frame, so the window never flashes another look; a
     // damaged settings file is reported by the hub, and the defaults are used meanwhile.
     let settings = forjen_desktop_core::settings::Settings::load(&forjen_desktop_core::settings::data_dir()).unwrap_or_default();
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         prism_ui::init(appearance::prism_settings(&settings), cx);
         actions::bind_keys(cx);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());

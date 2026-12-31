@@ -48,52 +48,32 @@ fn the_live_flow_is_followed_only_on_its_screen_and_for_the_organization_chosen(
 }
 
 #[gpui_kit::test]
-fn the_live_flow_is_gone_through_by_level_by_list_and_by_key(cx: &mut TestAppContext) {
+fn a_change_opens_beside_the_board_and_closes(cx: &mut TestAppContext) {
     let o = open_with(cx, recorded_live(), seed_orgs);
     navigate(cx, &o, Module::Live);
-    assert!(has(cx, &o, "live-canvas") && has(cx, &o, "live-panel"), "the graph and what it comes from");
-    click(cx, &o, segment("live-mode", "2"));
-    assert!(has(cx, &o, "live-list-rows-1") && !has(cx, &o, "live-canvas"), "the same as text");
-    // The first row under the repository is its session: it opens in the panel, with a way to its work.
-    click(cx, &o, "live-list-rows-1");
-    assert!(has(cx, &o, "live-follow-one"));
-    click(cx, &o, "live-follow-one");
-    assert!(has(cx, &o, "live-session") && has(cx, &o, "live-repo"), "its level, and the way back");
-    click(cx, &o, "live-repo");
-    assert!(!has(cx, &o, "live-session"));
-    click(cx, &o, segment("live-only", "2"));
-    assert!(has(cx, &o, "live-list-rows-2") && !has(cx, &o, "live-list-rows-3"), "the candidate and the check that failed, under their repository");
-    click(cx, &o, "live-org");
-    click(cx, &o, segment("live-only", "0"));
-    click(cx, &o, segment("live-mode", "1"));
-    assert!(has(cx, &o, "live-timeline-rows-0"));
-    click(cx, &o, segment("live-mode", "0"));
-    click(cx, &o, "live-canvas");
-    for key in ["right", "enter", "down", "right", "+", "-", "0", "escape", "escape"] {
-        cx.simulate_keystrokes(o.window.into(), key);
-        cx.run_until_parked();
-    }
-    assert!(has(cx, &o, "live-canvas") && !has(cx, &o, "live-repo"), "escape leaves what is selected, then the level");
+    assert!(has(cx, &o, "live-board") && !has(cx, &o, "live-panel"), "nothing is open until it is asked for");
+    click(cx, &o, gpui_kit::ElementId::from(("live-row", 0usize)));
+    assert!(has(cx, &o, "live-panel"));
+    click(cx, &o, "live-close");
+    assert!(!has(cx, &o, "live-panel"));
 }
 
 #[gpui_kit::test]
-fn the_keyboard_alone_goes_through_the_live_flow(cx: &mut TestAppContext) {
+fn the_keyboard_alone_goes_through_the_work(cx: &mut TestAppContext) {
     let o = open_with(cx, recorded_live(), seed_orgs);
     navigate(cx, &o, Module::Live);
-    let press = |cx: &mut TestAppContext, keys: &[&str]| {
-        for key in keys {
-            cx.simulate_keystrokes(o.window.into(), key);
-            cx.run_until_parked();
-        }
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.simulate_keystrokes(o.window.into(), key);
+        cx.run_until_parked();
     };
-    press(cx, &["down", "enter"]);
-    assert!(has(cx, &o, "live-repo") || has(cx, &o, "live-session"), "the graph took the keyboard when it opened");
-    press(cx, &["escape", "escape"]);
-    click(cx, &o, segment("live-mode", "2"));
-    press(cx, &["down"]);
-    assert!(has(cx, &o, "live-follow-one"), "the first row under its repository");
-    press(cx, &["down", "up", "enter"]);
-    assert!(has(cx, &o, "live-session"));
+    press(cx, "down");
+    assert!(has(cx, &o, "live-panel"), "the board took the keyboard when it opened");
+    for key in ["down", "up", "up"] {
+        press(cx, key);
+    }
+    assert!(has(cx, &o, "live-panel"), "the ends stay where they are");
+    press(cx, "escape");
+    assert!(!has(cx, &o, "live-panel"));
 }
 
 #[gpui_kit::test]
@@ -101,6 +81,6 @@ fn a_forjen_without_the_live_flow_says_what_it_needs(cx: &mut TestAppContext) {
     let gateway = Arc::new(recorded_org(true));
     let o = open_shared(cx, gateway.clone(), seed_orgs);
     navigate(cx, &o, Module::Live);
-    assert!(!has(cx, &o, "live-canvas"));
+    assert!(!has(cx, &o, "live-row"));
     assert_eq!(gateway.asked(&live_of("acme")), 0);
 }
