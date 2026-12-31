@@ -14,6 +14,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
+- **`lab live --follow` says something in under two seconds where it took eleven** (21 repositories, 149 working
+  trees). Each repository's history is read once instead of asking git about each pair of commits, working trees
+  are read side by side whatever repository they are of, and the first document no longer waits for what is
+  uncommitted to be counted: until then `uncommitted` is `counting`, `certified` is left out where it depends on
+  it, and the next document has both. Without `--follow` the one document has every count, as before. The schema does
+  not change. In Desktop, Live says what is still being counted, and a first reading left before it ends is there
+  on coming back. See [the evidence](docs/evidence/live-flow.md).
 - **FORJEN Desktop, next version**: Repositories answers which repositories need something and what. It joins
   Harness, Repositories, Packs & fleet, Certification, Code quality and Pipelines: the list first, the one
   chosen beside it with the command that settles what it needs, and its code, CI and setup as pages of it. The

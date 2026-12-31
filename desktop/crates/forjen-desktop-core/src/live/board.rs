@@ -178,7 +178,14 @@ impl<'a> Evidence<'a> {
 
     fn steps(&self) -> [Step; 5] {
         let done = |yes: bool| if yes { Step::Done } else { Step::NotYet };
-        let code = if self.being_written() { Step::Now } else { Step::Done };
+        // Until its files are counted it is not known whether the code is all committed.
+        let code = if uncounted(self.of) {
+            Step::NotYet
+        } else if self.being_written() {
+            Step::Now
+        } else {
+            Step::Done
+        };
         let check = match self.checked() {
             Checked::Not => Step::NotYet,
             Checked::Waiting(_) | Checked::Running(_) => Step::Now,
@@ -201,7 +208,8 @@ impl<'a> Evidence<'a> {
         }
         let into = self.merged.first().map(|b| short_branch(&b.label));
         let merged = || into.map_or_else(|| tr("Merged").to_string(), |branch| trf!("Merged into {branch}", branch = branch));
-        (self.is_merged() && uncommitted(self.of) == 0).then(merged)
+        let merged = (self.is_merged() && uncommitted(self.of) == 0).then(merged)?;
+        Some(if uncounted(self.of) { trf!("{merged}; counting files not committed", merged = merged) } else { merged })
     }
 
     fn checking(&self) -> Option<String> {
@@ -223,6 +231,9 @@ impl<'a> Evidence<'a> {
         let dirty = uncommitted(self.of) as usize;
         if dirty > 0 {
             return trn(dirty, "{n} file not committed", "{n} files not committed");
+        }
+        if uncounted(self.of) {
+            return tr("Counting files not committed").into();
         }
         if !made(self.of) {
             return tr("Nothing written yet").into();
@@ -270,7 +281,9 @@ pub fn build(flow: &LiveFlow) -> Board {
             "{n} open pull requests last read more than a day ago: they may be closed by now",
         )
     };
-    let left_out = (unsaved > 0).then(trees).into_iter().chain((unread > 0).then(pulls)).collect();
+    let counting = flow.nodes.iter().filter(|n| n.kind == LiveKind::Worktree && uncounted(n)).count();
+    let counted = || trn(counting, "Counting files not committed in {n} working tree", "Counting files not committed in {n} working trees");
+    let left_out = (counting > 0).then(counted).into_iter().chain((unsaved > 0).then(trees)).chain((unread > 0).then(pulls)).collect();
     Board { work, older, left_out }
 }
 
@@ -323,6 +336,11 @@ fn people(all: &[Work]) -> String {
             trf!("{sessions} of {names}", sessions = sessions, names = names.into_iter().collect::<Vec<_>>().join(tr(" and ")))
         }
     }
+}
+
+/// Whether FORJEN has yet to count what a tree holds uncommitted: it is not known to be clean.
+pub fn uncounted(tree: &LiveNode) -> bool {
+    tree.facts.get("uncommitted").is_some_and(|n| n == "counting")
 }
 
 fn uncommitted(tree: &LiveNode) -> u32 {

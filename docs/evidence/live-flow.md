@@ -26,3 +26,22 @@ started without a tree of their own, one session working in several repositories
 it was watched, failed and cancelled CI, and three services whose served revision was the last deployment's.
 Seen only in fixtures: GitLab, a failed deployment, a rollback, a service that serves another revision than the
 one deployed, a commit integrated by squash, and a rejected candidate.
+
+## The first document, 2026-12-31
+
+On the same machine, 18 cores, with a release build; the organization had grown to 21 repositories, 149 working
+trees, 639 nodes and 673 relations. Four runs of each build in turn, load average 15 to 17:
+
+| `lab live --follow` | Before (median, range) | After (median, range) |
+|---|---|---|
+| First document | 11.13 s (10.37–12.16) | 1.73 s (1.58–1.90), uncommitted counts pending |
+| Document with every count | the same one | 5.24 s (4.95–5.32) |
+
+Before, a first document took some 1,150 runs of git: 290 asked one after another whether a commit was in a
+history, 137 counted what a tree held uncommitted, and the trees of one repository waited for each other. The `--json`
+documents of both builds, read in turn, had the same nodes, states, facts, relations and counts, except for what
+also changed between two readings by one build.
+
+At once, by the number of questions to git (three runs each, load average 22 to 48, medians, first document and
+document with counts): 4: 2.72 and 7.12 s; 8: 1.96 and 5.62 s; 12: 1.73 and 5.11 s; 18: 1.68 and 5.05 s. It stays at 8,
+what it was before, or the number of cores when that is less.

@@ -48,6 +48,26 @@ fn the_live_flow_is_followed_only_on_its_screen_and_for_the_organization_chosen(
 }
 
 #[gpui_kit::test]
+fn a_first_reading_left_before_it_ends_is_there_on_coming_back_and_nothing_else_is_followed(cx: &mut TestAppContext) {
+    let gateway = Arc::new(recorded_live());
+    let o = open_shared(cx, gateway.clone(), seed_orgs);
+    // Left before FORJEN had time to say anything.
+    o.hub.update(cx, |hub, cx| {
+        hub.set_module(Module::Live, cx);
+        hub.set_module(Module::Overview, cx);
+        assert!(hub.live.started() && !hub.live.following());
+    });
+    cx.run_until_parked();
+    o.hub.read_with(cx, |hub, _| {
+        assert_eq!(hub.live.flow.value().map(|f| f.org.as_str()), Some("acme"), "what it read is kept");
+        assert!(!hub.live.started() && hub.live.changes.is_empty(), "it ended with that, and what nobody saw change is not news");
+    });
+    cx.executor().advance_clock(std::time::Duration::from_secs(600));
+    cx.run_until_parked();
+    assert_eq!(gateway.asked(&live_of("acme")), 1, "nothing is followed while its screen is hidden");
+}
+
+#[gpui_kit::test]
 fn a_change_opens_beside_the_board_and_closes(cx: &mut TestAppContext) {
     let o = open_with(cx, recorded_live(), seed_orgs);
     navigate(cx, &o, Module::Live);
