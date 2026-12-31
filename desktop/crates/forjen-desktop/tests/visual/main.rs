@@ -5,7 +5,7 @@
 mod demo;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use forjen_desktop::actions::{Module, Navigate};
 use forjen_desktop::hub::Hub;
@@ -57,6 +57,9 @@ fn main() {
 fn draw(suite: &mut Suite, module: Module, scene: Scene) {
     let mut app = Opened::new(scene, demo::gateway());
     app.show(module);
+    if module == Module::Live {
+        app.wait_for(("live-row", 0usize).into());
+    }
     suite.check_stage(&format!("{module:?}").to_lowercase(), &mut app.stage);
     if scene.width < 1000. {
         return;
@@ -117,6 +120,16 @@ impl Opened {
 
     fn show(&mut self, module: Module) {
         self.stage.update(|window, cx| window.dispatch_action(Box::new(Navigate(module)), cx)).expect("the window is open");
+    }
+
+    /// Live is read on a thread of its own, which settling the stage does not wait for.
+    fn wait_for(&mut self, id: ElementId) {
+        use gpui_kit::test::TestWindowExt as _;
+        let began = Instant::now();
+        while self.stage.update(|window, _| window.try_find(id.clone()).is_none()).expect("the window is open") {
+            assert!(began.elapsed() < Duration::from_secs(30), "{id:?} was not drawn");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn click(&mut self, id: ElementId) {
