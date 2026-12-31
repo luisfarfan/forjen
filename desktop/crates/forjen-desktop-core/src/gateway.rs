@@ -714,7 +714,8 @@ impl<G: Gateway> Organization<'_, G> {
 fn not_offered(answer: &Answer, what: &str) -> Option<Problem> {
     let text = String::from_utf8_lossy(&answer.stderr);
     let usage = text.lines().find(|l| l.contains("unrecognized subcommand") || l.contains("unexpected argument"))?;
-    (answer.code == Some(2)).then(|| Problem::Unsupported { needs: trf!("a FORJEN that offers `forjen {what}` ({usage})", what = what, usage = usage.trim()) })
+    (answer.code == Some(2))
+        .then(|| Problem::Unsupported { needs: trf!("a FORJEN that offers `forjen {what}` ({usage})", what = what, usage = usage.trim()) })
 }
 
 fn parse_log_line(line: &str) -> Option<LogRecord> {

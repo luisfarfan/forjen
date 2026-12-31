@@ -10,18 +10,35 @@ use std::time::{Duration, Instant};
 use forjen_desktop::actions::{Module, Navigate};
 use forjen_desktop::hub::Hub;
 use forjen_desktop::shell::Shell;
+use forjen_desktop_core::i18n;
 use forjen_desktop_core::request::Machine;
-use forjen_desktop_core::settings::{Look, Settings, ThemeChoice};
+use forjen_desktop_core::settings::{Language, Look, Settings, ThemeChoice};
 use gpui_kit::base::Root;
 use gpui_kit::{App, AppContext, ElementId, Entity};
 use prism_ui::prelude::{ColorMode, Prism, VisualLanguage};
 use prism_visual::{Scene, Stage, Suite};
+
+/// The screens that are said in Spanish all through (Bottlenecks draws a table of `views/organization.rs`).
+const SPANISH: [Module; 10] = [
+    Module::Live,
+    Module::Flow,
+    Module::Agents,
+    Module::Executions,
+    Module::Machines,
+    Module::Performance,
+    Module::Evolution,
+    Module::Experiments,
+    Module::Skills,
+    Module::Settings,
+];
 
 fn main() {
     if !prism_visual::supported() {
         println!("forjen-desktop: skipped, captures need the macOS renderer");
         return;
     }
+    // What is drawn does not depend on the language of the machine.
+    i18n::isolate();
     let only = std::env::var("FORJEN_SCREEN").ok();
     let mut suite = Suite::new("forjen-desktop");
     let glass = |mode| Scene::new(VisualLanguage::LiquidGlass, mode);
@@ -39,13 +56,19 @@ fn main() {
     for module in Module::ALL.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
         let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live);
         for scene in full.into_iter().chain(looks.into_iter().filter(|_| every_look)) {
-            draw(&mut suite, module, scene);
+            draw(&mut suite, module, scene, Language::English);
+        }
+        // Spanish is longer: the screens in it, at the usual size and at the narrowest.
+        if SPANISH.contains(&module) {
+            for scene in [full[0], full[2]] {
+                draw(&mut suite, module, scene, Language::Spanish);
+            }
         }
     }
     if only.is_none() {
         // FORJEN does not answer: nothing made up, and what to do about it.
         for module in [Module::Overview, Module::Executions, Module::Machines] {
-            let mut app = Opened::new(full[0], Default::default());
+            let mut app = Opened::new(full[0], Default::default(), Language::English);
             app.show(module);
             suite.check_stage(&format!("silent-{module:?}").to_lowercase(), &mut app.stage);
         }
@@ -54,26 +77,27 @@ fn main() {
 }
 
 /// A screen as it opens, and what one click further shows where there is room to judge it.
-fn draw(suite: &mut Suite, module: Module, scene: Scene) {
-    let mut app = Opened::new(scene, demo::gateway());
+fn draw(suite: &mut Suite, module: Module, scene: Scene, language: Language) {
+    let mut app = Opened::new(scene, demo::gateway(), language);
+    let said = if language == Language::Spanish { "-es" } else { "" };
     app.show(module);
     if module == Module::Live {
         app.wait_for(("live-row", 0usize).into());
     }
-    suite.check_stage(&format!("{module:?}").to_lowercase(), &mut app.stage);
+    suite.check_stage(&(format!("{module:?}").to_lowercase() + said), &mut app.stage);
     if scene.width < 1000. {
         return;
     }
     if module == Module::Executions {
         app.hub(|hub, cx| hub.select_run(Machine::Local, demo::FAILED.into(), cx));
-        suite.check_stage("executions-detail", &mut app.stage);
+        suite.check_stage(&format!("executions-detail{said}"), &mut app.stage);
         app.click("run-log".into());
         app.click("run-technical".into());
-        suite.check_stage("executions-detail-open", &mut app.stage);
+        suite.check_stage(&format!("executions-detail-open{said}"), &mut app.stage);
     }
     if module == Module::Live {
         app.click(("live-row", 0usize).into());
-        suite.check_stage("live-detail", &mut app.stage);
+        suite.check_stage(&format!("live-detail{said}"), &mut app.stage);
     }
 }
 
@@ -84,7 +108,7 @@ struct Opened {
 }
 
 impl Opened {
-    fn new(scene: Scene, gateway: forjen_desktop_core::gateway::Recording) -> Self {
+    fn new(scene: Scene, gateway: forjen_desktop_core::gateway::Recording, language: Language) -> Self {
         let dir = tempfile::tempdir().expect("a folder for the settings");
         let dark = scene.settings.color_mode == ColorMode::Dark;
         let settings = Settings {
@@ -95,6 +119,7 @@ impl Opened {
                 VisualLanguage::MaterialExpressive => Look::MaterialExpressive,
                 VisualLanguage::Minimal => Look::Minimal,
             },
+            language,
             ..demo::settings()
         };
         settings.save(dir.path()).expect("the settings are saved");

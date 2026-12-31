@@ -1,5 +1,6 @@
 //! The improvement lab's documents (FORJEN 0.4.0).
 
+use forjen_desktop_core::i18n::tr;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -246,8 +247,12 @@ impl Lab {
     /// Asks the person for an experiment file (TOML, written down before the change) and compares it
     /// against the runs of the last 30 days. Reading it changes nothing.
     pub fn pick_experiment(cx: &mut Context<Hub>) {
-        let picked =
-            cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Compare experiment".into()) });
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr("Compare experiment").into()),
+        });
         cx.spawn(async move |this: WeakEntity<Hub>, cx: &mut AsyncApp| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             let Some(file) = paths.into_iter().next() else { return };

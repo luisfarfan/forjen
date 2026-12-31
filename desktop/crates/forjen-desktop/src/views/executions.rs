@@ -1,6 +1,8 @@
 //! Executions: the queue and the history of a machine, a run's detail, its explanation and its log as
 //! it is written. Every action on a run is planned, shown and confirmed before it is sent.
 
+use forjen_desktop_core::i18n::{self, later, tr};
+use forjen_desktop_core::trf;
 use std::sync::Arc;
 
 use forjen_desktop_core::fmt;
@@ -23,15 +25,17 @@ mod detail;
 /// Key, heading, width, and how soon it leaves when the window is narrow (0 stays: it says which run it
 /// is and how it went).
 const COLUMNS: [(&str, &str, f32, u8); 8] = [
-    ("state", "State", 170., 0),
-    ("run", "Run", 190., 0),
-    ("repo", "Repository · branch", 220., 1),
-    ("who", "Who", 130., 3),
-    ("requested", "Asked", 84., 0),
-    ("queue", "Queue", 70., 4),
-    ("time", "Run time", 84., 2),
-    ("rss", "Peak RSS", 84., 5),
+    ("state", later("State"), 170., 0),
+    ("run", later("Run"), 190., 0),
+    ("repo", later("Repository · branch"), 220., 1),
+    ("who", later("Who"), 130., 3),
+    ("requested", later("Asked"), 92., 0),
+    ("queue", later("Queue"), 70., 4),
+    ("time", later("Run time"), 84., 2),
+    ("rss", later("Peak RSS"), 84., 5),
 ];
+
+const FILTER_HINT: &str = later("Filter by id, label, repository, branch, agent, task…");
 
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
@@ -74,7 +78,7 @@ impl TableDelegate for RunTable {
     fn column(&self, ix: usize, _: &App) -> Column {
         let (ix, width) = self.columns[ix];
         let (key, name, ..) = COLUMNS[ix];
-        let column = Column::new(key, name).width(px(width));
+        let column = Column::new(key, tr(name)).width(px(width));
         if ix >= 5 { column.text_right() } else { column }
     }
 
@@ -89,7 +93,7 @@ impl TableDelegate for RunTable {
             0 => h_flex()
                 .gap_1()
                 .child(ui::run_cell(run, cx))
-                .when(run.provenance == Provenance::Observed, |this| this.child(ui::pill("observed", Tone::Muted, cx)))
+                .when(run.provenance == Provenance::Observed, |this| this.child(ui::pill(tr("observed"), Tone::Muted, cx)))
                 .into_any_element(),
             1 => text(if run.check.is_empty() { run.label.clone() } else { format!("{} ({})", run.label, run.check) }),
             2 => text(if run.code.branch.is_empty() { run.code.repo.clone() } else { format!("{} · {}", run.code.repo, run.code.branch) }),
@@ -105,7 +109,7 @@ impl TableDelegate for RunTable {
         let run = self.rows.get(row)?;
         Some(
             match self.columns.get(col)?.0 {
-                0 => run.state_text().to_owned(),
+                0 => run.state_words().to_owned(),
                 1 => run.label.clone(),
                 2 => run.code.repo.clone(),
                 3 => run.requester_text(),
@@ -119,15 +123,15 @@ impl TableDelegate for RunTable {
         if self.failed {
             return ui::empty(
                 IconName::TriangleAlert,
-                "The runs could not be read",
-                "FORJEN did not give this machine's run history; the reason is above the table. Read again from the toolbar.",
+                tr("The runs could not be read"),
+                tr("FORJEN did not give this machine's run history; the reason is above the table. Read again from the toolbar."),
                 cx,
             );
         }
         ui::empty(
             IconName::Inbox,
-            "No runs",
-            "Nothing in this history matches. FORJEN records a run for every `forjen run`, verification and observed CI job.",
+            tr("No runs"),
+            tr("Nothing in this history matches. FORJEN records a run for every `forjen run`, verification and observed CI job."),
             cx,
         )
     }
@@ -139,7 +143,7 @@ pub struct Executions {
     outcome: Option<Outcome>,
     provenance: Option<Provenance>,
     table: Entity<TableState<RunTable>>,
-    seen: (u64, usize, Option<String>),
+    seen: (u64, usize, Option<String>, i18n::Lang),
     /// The width the table has, to choose its columns by.
     room: f32,
     panel: detail::Panel,
@@ -148,7 +152,7 @@ pub struct Executions {
 
 impl Executions {
     pub fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by id, label, repository, branch, agent, task…"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(FILTER_HINT)));
         let table = cx.new(|cx| {
             TableState::new(RunTable { rows: vec![], loading: true, failed: false, columns: columns_for(1080.) }, window, cx)
                 .col_movable(false)
@@ -171,7 +175,10 @@ impl Executions {
                     }
                 }
             }),
-            cx.observe(&hub, |this, _, cx| this.sync(cx)),
+            cx.observe_in(&hub, window, |this, _, window, cx| {
+                this.translate(window, cx);
+                this.sync(cx)
+            }),
         ];
         Executions {
             hub,
@@ -179,10 +186,17 @@ impl Executions {
             outcome: None,
             provenance: None,
             table,
-            seen: (u64::MAX, 0, None),
+            seen: (u64::MAX, 0, None, i18n::lang()),
             room: 0.,
             panel: Default::default(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// The filter keeps its placeholder: written again when the language changes.
+    fn translate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.seen.3 != i18n::lang() {
+            self.search.update(cx, |s, cx| s.set_placeholder(tr(FILTER_HINT), window, cx));
         }
     }
 
@@ -204,7 +218,7 @@ impl Executions {
         let hub = self.hub.read(cx);
         let machine = hub.selected_machine.clone();
         let revision = hub.histories.get(&machine).map_or(0, |h| h.history.revision());
-        let key = (revision, machine_key(&machine), scope_key(hub));
+        let key = (revision, machine_key(&machine), scope_key(hub), i18n::lang());
         if key != self.seen {
             self.rebuild(cx);
         } else {
@@ -238,7 +252,7 @@ impl Executions {
             ),
             None => (vec![], 0, true, false),
         };
-        self.seen = (revision, machine_key(&machine), scope_key(hub));
+        self.seen = (revision, machine_key(&machine), scope_key(hub), i18n::lang());
         self.table.update(cx, |t, cx| {
             t.delegate_mut().rows = rows;
             t.delegate_mut().loading = loading;
@@ -291,12 +305,12 @@ impl Executions {
         let spacing = cx.prism().tokens().spacing;
         let entity = cx.entity();
         let outcomes = [
-            (None, "All"),
-            (Some(Outcome::Active), "Running"),
-            (Some(Outcome::Waiting), "Waiting"),
-            (Some(Outcome::Failed), "Failed"),
-            (Some(Outcome::Stopped), "Stopped"),
-            (Some(Outcome::Passed), "Passed"),
+            (None, tr("All")),
+            (Some(Outcome::Active), tr("Running")),
+            (Some(Outcome::Waiting), tr("Waiting")),
+            (Some(Outcome::Failed), tr("Failed")),
+            (Some(Outcome::Stopped), tr("Stopped")),
+            (Some(Outcome::Passed), tr("Passed")),
         ];
         let by_outcome = {
             let entity = entity.clone();
@@ -304,7 +318,7 @@ impl Executions {
         };
         let observed = {
             let entity = entity.clone();
-            Checkbox::new("observed").checked(self.provenance == Some(Provenance::Observed)).label("Observed only").on_change(move |on, _, cx| {
+            Checkbox::new("observed").checked(self.provenance == Some(Provenance::Observed)).label(tr("Observed only")).on_change(move |on, _, cx| {
                 entity.update(cx, |this, cx| {
                     this.provenance = on.then_some(Provenance::Observed);
                     this.rebuild(cx);
@@ -334,11 +348,11 @@ impl Executions {
         let m = machine.clone();
         let held = fmt::count(h.history.len() as u64);
         let read = if h.complete {
-            "the whole history"
+            tr("the whole history")
         } else if h.cursors {
-            "older runs can be loaded"
+            tr("older runs can be loaded")
         } else {
-            "older runs can be loaded (this FORJEN reads them by asking for more)"
+            tr("older runs can be loaded (this FORJEN reads them by asking for more)")
         };
         h_flex()
             .gap_2()
@@ -349,14 +363,17 @@ impl Executions {
                 this.child(ui::freshness(&h.load, forjen_desktop_core::cadence::max_age(kind_of(&machine)), cx))
             })
             .when(!h.history.is_empty(), |this| {
-                this.child(ui::caption(format!("{} of the {held} newest runs · {read}", fmt::count(shown as u64)), cx))
+                this.child(ui::caption(
+                    trf!("{shown} of the {held} newest runs · {read}", shown = fmt::count(shown as u64), held = held, read = read),
+                    cx,
+                ))
             })
             .when(h.let_go > 0 || h.history.len() >= crate::state::histories::HELD, |this| {
-                this.child(ui::pill(format!("holding the newest {held}: filter by repository or state to look further"), Tone::Warn, cx))
+                this.child(ui::pill(trf!("holding the newest {held}: filter by repository or state to look further", held = held), Tone::Warn, cx))
             })
             .when(!h.complete && !h.history.is_empty() && h.history.len() < crate::state::histories::HELD, |this| {
                 this.child(
-                    Button::new("more", "Load older")
+                    Button::new("more", tr("Load older"))
                         .small()
                         .outline()
                         .loading(h.paging)
@@ -370,9 +387,9 @@ impl Executions {
 /// Whose runs: the chosen organization's, or every organization's (the machine's).
 fn scope(entity: &Entity<Executions>, org: &str, every: bool) -> Picker {
     let entity = entity.clone();
-    Picker::new("runs-scope", "Runs of")
+    Picker::new("runs-scope", tr("Runs of"))
         .size(ControlSize::Small)
-        .options([org.to_owned(), "every organization".to_owned()])
+        .options([org.to_owned(), tr("every organization").to_owned()])
         .selected(usize::from(every))
         .on_select(move |i, _, cx| {
             entity.update(cx, |this, cx| {
@@ -388,7 +405,7 @@ fn scope(entity: &Entity<Executions>, org: &str, every: bool) -> Picker {
 /// Whose queue and history, when this one reaches others.
 fn which_machine(entity: &Entity<Executions>, hub: &Hub) -> Picker {
     let (entity, machines) = (entity.clone(), hub.machines());
-    Picker::new("runs-machine", "Machine")
+    Picker::new("runs-machine", tr("Machine"))
         .size(ControlSize::Small)
         .options(machines.iter().map(|m| m.name().to_owned()))
         .selected(machines.iter().position(|m| *m == hub.selected_machine))

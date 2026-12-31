@@ -2,6 +2,7 @@
 //! as it happens. Leaving the screen, choosing another organization or closing the app ends it; nothing
 //! is followed in the background.
 
+use forjen_desktop_core::i18n::tr;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,9 +135,9 @@ pub fn ensure(hub: &mut Hub, cx: &mut Context<Hub>) {
     (hub.live.asked, hub.live.shows) = (Some(asked.clone()), Some(asked.clone()));
     if asked.roots.is_empty() {
         let why = if asked.org.is_some() {
-            "choose the harness folder of this organization in Settings"
+            tr("choose the harness folder of this organization in Settings")
         } else {
-            "no repository was seen on this machine yet"
+            tr("no repository was seen on this machine yet")
         };
         hub.live.arrived(Err(Problem::Refused { code: None, message: why.into() }));
         return;
@@ -158,7 +159,7 @@ fn read(client: &Shared, caps: &Capabilities, asked: &Asked, stop: &CancelToken,
     let ended = client.lab_as(asked.org.as_ref()).live(caps, asked.roots.clone(), stop, &mut send);
     let problem = match ended {
         Err(problem) => Some(problem),
-        Ok(Some(code)) if code != 0 => Some(Problem::Refused { code: Some(code), message: "FORJEN could not follow these repositories".into() }),
+        Ok(Some(code)) if code != 0 => Some(Problem::Refused { code: Some(code), message: tr("FORJEN could not follow these repositories").into() }),
         Ok(_) => None,
     };
     if let Some(problem) = problem.filter(|_| !stop.is_cancelled()) {
@@ -208,7 +209,7 @@ fn ended(hub: &mut Hub, began: Instant, cx: &mut Context<Hub>) -> Option<Duratio
     if !again && hub.live.flow.problem().is_none() {
         hub.live.arrived(Err(Problem::Refused {
             code: None,
-            message: "FORJEN stopped each time it was asked to follow: read again to try once more".into(),
+            message: tr("FORJEN stopped each time it was asked to follow: read again to try once more").into(),
         }));
     }
     cx.notify();

@@ -103,8 +103,7 @@ fn names(text: &str) -> BTreeSet<&str> {
 #[test]
 fn every_marked_text_has_its_spanish() {
     let used = used();
-    let missing: Vec<String> =
-        used.iter().filter(|(k, _)| !SPANISH_TEXTS.contains_key(k.as_str())).map(|(k, f)| format!("{f}: {k:?}")).collect();
+    let missing: Vec<String> = used.iter().filter(|(k, _)| !SPANISH_TEXTS.contains_key(k.as_str())).map(|(k, f)| format!("{f}: {k:?}")).collect();
     assert!(missing.is_empty(), "add these to i18n/es:\n{}", missing.join("\n"));
 }
 

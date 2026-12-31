@@ -97,8 +97,7 @@ fn of_locale(locale: &str) -> Lang {
     if primary.eq_ignore_ascii_case("es") { Lang::Spanish } else { Lang::English }
 }
 
-static SPANISH_TEXTS: LazyLock<HashMap<&'static str, &'static str>> =
-    LazyLock::new(|| es::TABLES.iter().flat_map(|t| t.iter().copied()).collect());
+static SPANISH_TEXTS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| es::TABLES.iter().flat_map(|t| t.iter().copied()).collect());
 
 /// `english` in the window's language.
 pub fn tr(english: &'static str) -> &'static str {

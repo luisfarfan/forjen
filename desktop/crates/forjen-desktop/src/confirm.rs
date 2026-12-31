@@ -74,13 +74,16 @@ pub fn ask(hub: &Entity<Hub>, plan: Plan, window: &mut Window, cx: &mut App) {
                         )
                     })
                     .child(
-                        Text::new(trf!("Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.", risk = tr(match plan.risk {
-                            Risk::Low => later("low risk"),
-                            Risk::Medium => later("medium risk"),
-                            Risk::High => later("high risk"),
-                        })))
-                            .role(TextRole::Footnote)
-                            .tone(prism_ui::prelude::Tone::Tertiary),
+                        Text::new(trf!(
+                            "Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.",
+                            risk = tr(match plan.risk {
+                                Risk::Low => later("low risk"),
+                                Risk::Medium => later("medium risk"),
+                                Risk::High => later("high risk"),
+                            })
+                        ))
+                        .role(TextRole::Footnote)
+                        .tone(prism_ui::prelude::Tone::Tertiary),
                     ),
             )
             .footer(

@@ -3,8 +3,14 @@
 pub const TEXTS: &[(&str, &str)] = &[
     ("Is each machine healthy, and how busy is it?", "¿Cada máquina está bien y cuánto trabajo tiene?"),
     ("Only this machine", "Solo esta máquina"),
-    ("Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here.", "Escribe en Configuración las remotas que esta cola declara en [engine.remotes.NAME] (por ejemplo legion, ci-vm) para verlas aquí."),
-    ("FORJEN has never run work here: there is no history yet. Nothing is wrong.", "FORJEN nunca ha ejecutado trabajo aquí: todavía no hay historial. No hay ningún problema."),
+    (
+        "Name the remotes this queue declares under [engine.remotes.NAME] (for example legion, ci-vm) in Settings to see them here.",
+        "Escribe en Configuración las remotas que esta cola declara en [engine.remotes.NAME] (por ejemplo legion, ci-vm) para verlas aquí.",
+    ),
+    (
+        "FORJEN has never run work here: there is no history yet. Nothing is wrong.",
+        "FORJEN nunca ha ejecutado trabajo aquí: todavía no hay historial. No hay ningún problema.",
+    ),
     ("Memory in use", "Memoria en uso"),
     ("{n} run of another FORJEN queue here", "{n} ejecución de otra cola de FORJEN aquí"),
     ("{n} runs of another FORJEN queue here", "{n} ejecuciones de otra cola de FORJEN aquí"),
@@ -34,7 +40,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{n} held · {memory} memory · {disk} disk", "{n} ocupados · {memory} de memoria · {disk} de disco"),
     (" · using {size}", " · usa {size}"),
     ("{memory} mem · {disk} disk{used}", "{memory} mem · {disk} disco{used}"),
-    ("Released and cleaned by the engine when their run ends; nothing to do here.", "El motor los libera y limpia al terminar su ejecución; no tienes que hacer nada."),
+    (
+        "Released and cleaned by the engine when their run ends; nothing to do here.",
+        "El motor los libera y limpia al terminar su ejecución; no tienes que hacer nada.",
+    ),
     ("Held for other engines on this host", "Reservado para otros motores de esta máquina"),
     ("Nothing: no other engine shares this host's memory now.", "Nada: ahora ningún otro motor comparte la memoria de esta máquina."),
     ("Reserved", "Reservado"),

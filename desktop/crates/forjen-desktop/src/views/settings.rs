@@ -81,8 +81,7 @@ impl SettingsView {
             return;
         }
         self.said_in = i18n::lang();
-        let fields =
-            [(&self.binary, BINARY_HINT), (&self.manifest, MANIFEST_HINT), (&self.governance, GOVERNANCE_HINT), (&self.orgs, ORGS_HINT)];
+        let fields = [(&self.binary, BINARY_HINT), (&self.manifest, MANIFEST_HINT), (&self.governance, GOVERNANCE_HINT), (&self.orgs, ORGS_HINT)];
         for (field, hint) in fields {
             field.update(cx, |f, cx| f.set_placeholder(tr(hint), window, cx));
         }
@@ -230,7 +229,10 @@ fn words(cx: &App) -> Card {
         (later("Pass"), later("FORJEN ran the repository's full verification on exactly this code and it passed. Recorded, with the commit.")),
         (later("FAIL"), later("It ran and something got worse or a check failed. The finding names what to fix.")),
         (later("Blocked"), later("FORJEN could not judge it (a tool missing, a folder it cannot read). The reason is shown; it is not a pass.")),
-        (later("Not on record"), later("No full verification of this exact code was recorded on this machine yet. Not a failure: `forjen verify` records one.")),
+        (
+            later("Not on record"),
+            later("No full verification of this exact code was recorded on this machine yet. Not a failure: `forjen verify` records one."),
+        ),
         (later("—  (unknown)"), later("FORJEN has no data for it. Never shown as 0.")),
         (later("≥  (at least)"), later("Only the newest runs are loaded, so the count can be higher. Runs › Load older reads further back.")),
         (later("Observed"), later("A run FORJEN saw but did not supervise (for example, one CI started): counted apart, its time is not measured.")),

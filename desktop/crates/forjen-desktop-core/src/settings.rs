@@ -271,7 +271,13 @@ mod tests {
     #[test]
     fn the_appearance_round_trips_in_plain_words() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = Settings { language: Language::Spanish, look: Look::MaterialExpressive, effects: Effects::Performance, density: Density::Compact, ..Default::default() };
+        let settings = Settings {
+            language: Language::Spanish,
+            look: Look::MaterialExpressive,
+            effects: Effects::Performance,
+            density: Density::Compact,
+            ..Default::default()
+        };
         settings.save(dir.path()).unwrap();
         let text = std::fs::read_to_string(Settings::file(dir.path())).unwrap();
         assert!(text.contains("look = \"material-expressive\""), "{text}");

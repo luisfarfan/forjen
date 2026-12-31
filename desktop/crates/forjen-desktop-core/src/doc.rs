@@ -24,14 +24,12 @@ impl std::fmt::Display for DocError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DocError::NotJson(e) => f.write_str(&trf!("the answer is not JSON: {error}", error = e)),
-            DocError::Newer { name, schema } => {
-                f.write_str(&trf!(
-                    "{name} schema {schema} is newer than this desktop reads ({known}): update FORJEN Desktop",
-                    name = name,
-                    schema = schema,
-                    known = KNOWN_SCHEMA
-                ))
-            }
+            DocError::Newer { name, schema } => f.write_str(&trf!(
+                "{name} schema {schema} is newer than this desktop reads ({known}): update FORJEN Desktop",
+                name = name,
+                schema = schema,
+                known = KNOWN_SCHEMA
+            )),
             DocError::Shape { name, error } => f.write_str(&trf!("{name} is not in the shape expected: {error}", name = name, error = error)),
         }
     }

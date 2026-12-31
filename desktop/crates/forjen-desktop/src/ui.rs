@@ -111,11 +111,9 @@ pub fn run_cell(run: &Run, cx: &App) -> Div {
         Outcome::NotRun => (IconName::CircleMinus, Tone::Muted),
     };
     let quiet = matches!(outcome, Outcome::Passed | Outcome::Reused | Outcome::NotRun);
-    h_row(cx).child(Icon::new(icon).size(14.).tone(tone.ink())).child(Text::new(run.state_words().to_owned()).role(TextRole::Callout).tone(if quiet {
-        Ink::Secondary
-    } else {
-        tone.ink()
-    }))
+    h_row(cx)
+        .child(Icon::new(icon).size(14.).tone(tone.ink()))
+        .child(Text::new(run.state_words().to_owned()).role(TextRole::Callout).tone(if quiet { Ink::Secondary } else { tone.ink() }))
 }
 
 /// A content card. Its material is PRISM's for cards: never native glass under the Balanced policy,

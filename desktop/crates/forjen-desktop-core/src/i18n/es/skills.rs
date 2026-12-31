@@ -1,11 +1,17 @@
 //! Skills.
 
 pub const TEXTS: &[(&str, &str)] = &[
-    ("Which skills do the agents have, which do they use, and which are worth improving?", "¿Qué skills tienen los agentes, cuáles usan y cuáles vale la pena mejorar?"),
+    (
+        "Which skills do the agents have, which do they use, and which are worth improving?",
+        "¿Qué skills tienen los agentes, cuáles usan y cuáles vale la pena mejorar?",
+    ),
     ("Skills", "Skills"),
     ("Worth improving", "Vale la pena mejorar"),
     ("Worth improving in {pack}", "Vale la pena mejorar en {pack}"),
-    ("FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet.", "FORJEN busca oportunidades en un paquete a la vez; ningún paquete instalado tiene skills todavía."),
+    (
+        "FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet.",
+        "FORJEN busca oportunidades en un paquete a la vez; ningún paquete instalado tiene skills todavía.",
+    ),
     ("Every skill, by use in the lab's period", "Todos los skills, por uso en el período del laboratorio"),
     ("Packs", "Paquetes"),
     ("No skill installed in a pack, and none seen in use.", "No hay ningún skill instalado en un paquete ni se vio usar ninguno."),
@@ -18,9 +24,15 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Troubled", "Con problemas"),
     ("pack not known", "paquete desconocido"),
     ("not recorded", "no registrado"),
-    ("{used} of {total} skills used in the period{listed}. Tokens are those of whole sessions that used the skill, without cache reads: they overlap and are not its own cost.{added}", "{used} de {total} skills usados en el período{listed}. Los tokens son de las sesiones completas que usaron el skill, sin lecturas de caché: se solapan y no son su costo propio.{added}"),
+    (
+        "{used} of {total} skills used in the period{listed}. Tokens are those of whole sessions that used the skill, without cache reads: they overlap and are not its own cost.{added}",
+        "{used} de {total} skills usados en el período{listed}. Los tokens son de las sesiones completas que usaron el skill, sin lecturas de caché: se solapan y no son su costo propio.{added}",
+    ),
     ("; the {n} most used are listed", "; se listan los {n} más usados"),
-    (" A skill used at several versions adds them: a session that used two counts twice.", " Un skill usado en varias versiones las suma: una sesión que usó dos cuenta dos veces."),
+    (
+        " A skill used at several versions adds them: a session that used two counts twice.",
+        " Un skill usado en varias versiones las suma: una sesión que usó dos cuenta dos veces.",
+    ),
     ("unreadable pack.toml", "pack.toml ilegible"),
     ("{n} skill", "{n} skill"),
     ("{n} skills", "{n} skills"),

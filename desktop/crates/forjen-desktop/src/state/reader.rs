@@ -1,5 +1,6 @@
 //! How the hub reaches FORJEN: the client, the reads in flight, and the token that stops them all.
 
+use forjen_desktop_core::i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +30,7 @@ pub struct Reader {
 }
 
 fn no_binary() -> Problem {
-    Problem::Unreachable("the forjen binary was not found: install FORJEN, or set its path in Settings (or FORJEN_DESKTOP_BIN)".into())
+    Problem::Unreachable(tr("the forjen binary was not found: install FORJEN, or set its path in Settings (or FORJEN_DESKTOP_BIN)").into())
 }
 
 /// A queue apart, for demonstrations and tests (`FORJEN_ISOLATED_ENGINE` passed through as is).

@@ -225,14 +225,24 @@ pub fn plan_for_run(machine: &Machine, run: &Run, home: Option<&str>, action: Ac
             Reversibility::Reversible,
             Value::Null,
         ),
-        Action::Continue => {
-            (trf!("Continue {name}", name = name), trf!("Lets {name} go on {on}.", name = name, on = on), tr("Suspend it again.").to_owned(), Reversibility::Reversible, Value::Null)
-        }
+        Action::Continue => (
+            trf!("Continue {name}", name = name),
+            trf!("Lets {name} go on {on}.", name = name, on = on),
+            tr("Suspend it again.").to_owned(),
+            Reversibility::Reversible,
+            Value::Null,
+        ),
         Action::Priority => {
             let (word, level) = priority.and_then(priority_level).ok_or_else(|| tr("priority must be low, normal, high or urgent"))?;
             (
                 trf!("Priority {word} for {name}", word = priority_label(word), name = name),
-                trf!("Moves {name} in the queue {on} to priority {word} ({level}).", name = name, on = on, word = priority_label(word), level = level),
+                trf!(
+                    "Moves {name} in the queue {on} to priority {word} ({level}).",
+                    name = name,
+                    on = on,
+                    word = priority_label(word),
+                    level = level
+                ),
                 trf!("Set its priority back (it is {word} now).", word = priority_label(&priority_word(run.priority))),
                 Reversibility::Reversible,
                 json!({ "level": level }),
@@ -259,7 +269,12 @@ pub fn plan_for_queue(machine: &Machine, action: Action, minutes: Option<u32>) -
                 json!({ "minutes": minutes }),
             )
         }
-        Action::Resume => (trf!("Resume the queue on {on}", on = on), trf!("Admits new runs on {on} again.", on = on), tr("Pause it again.").to_owned(), Value::Null),
+        Action::Resume => (
+            trf!("Resume the queue on {on}", on = on),
+            trf!("Admits new runs on {on} again.", on = on),
+            tr("Pause it again.").to_owned(),
+            Value::Null,
+        ),
         _ => return Err(tr("not an operation on a queue").into()),
     };
     let id = OperationId::generate();
@@ -284,7 +299,10 @@ pub fn plan_resend(entry: &crate::audit::Entry, now: f64) -> Option<Plan> {
     let title = if entry.title.is_empty() { format!("{} {}", entry.action, entry.machine) } else { entry.title.clone() };
     Some(Plan {
         id: id.clone(),
-        effect: trf!("Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one.", title = title),
+        effect: trf!(
+            "Sends again \"{title}\", confirmed earlier and never answered. If the first one arrived, the queue ignores this one.",
+            title = title
+        ),
         undo: tr(if final_ { later("Cannot be undone, as the first one.") } else { later("As for the first one.") }).to_owned(),
         title: trf!("Send again: {title}", title = title),
         reversibility: if final_ { Reversibility::Final } else { Reversibility::Reversible },
@@ -405,7 +423,10 @@ pub fn plan_adoption(repo: &Path, mode: AdoptionMode, dry_run: &str) -> Plan {
     let name = folder_name(repo);
     let effect = match mode {
         AdoptionMode::Local => {
-            trf!("Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).", name = name)
+            trf!(
+                "Writes FORJEN's files into {name}, with the profile kept beside its git data: nothing enters its history (shadow mode).",
+                name = name
+            )
         }
         AdoptionMode::Versioned => trf!("Writes FORJEN's files into {name}, with forjen.toml in the repository: commit it to share it.", name = name),
     };

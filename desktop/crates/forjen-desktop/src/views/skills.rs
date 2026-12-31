@@ -2,10 +2,10 @@
 //! use, and the opportunities it found. A skill is created or changed through a proposal (Skill Evolution),
 //! never written from here.
 
-use forjen_desktop_core::i18n::{later, tr, trn};
-use forjen_desktop_core::trf;
 use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{later, tr, trn};
 use forjen_desktop_core::model::lab::{Basis, Opportunity, PackEntry};
+use forjen_desktop_core::trf;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

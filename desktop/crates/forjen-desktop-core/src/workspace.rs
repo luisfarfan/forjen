@@ -58,7 +58,7 @@ pub fn checkout_text(s: &CheckoutSummary) -> Option<String> {
         (s.idle, tr("idle 30 days")),
     ];
     let words: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
-    let head = trn(s.total as usize, "{n} checkout", "{n} checkouts");
+    let head = trn(s.total, "{n} checkout", "{n} checkouts");
     Some(if words.is_empty() { head } else { format!("{head}: {}", words.join(" · ")) })
 }
 

@@ -19,7 +19,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("It cannot be undone.", "No se puede deshacer."),
     ("What FORJEN says it will do", "Lo que FORJEN dice que va a hacer"),
     ("Command", "Comando"),
-    ("Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.", "Antes de enviarse queda anotada en el registro de operaciones de la app, con su riesgo ({risk})."),
+    (
+        "Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.",
+        "Antes de enviarse queda anotada en el registro de operaciones de la app, con su riesgo ({risk}).",
+    ),
     ("low risk", "bajo"),
     ("medium risk", "medio"),
     ("high risk", "alto"),

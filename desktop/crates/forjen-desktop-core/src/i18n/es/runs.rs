@@ -62,13 +62,22 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("no answer within {n} s", "no respondió en {n} s"),
     ("answer larger than {n} bytes", "la respuesta supera los {n} bytes"),
     ("the answer is not JSON: {error}", "la respuesta no es JSON: {error}"),
-    ("{name} schema {schema} is newer than this desktop reads ({known}): update FORJEN Desktop", "el esquema {schema} de {name} es más nuevo que el que lee esta app ({known}): actualiza FORJEN Desktop"),
+    (
+        "{name} schema {schema} is newer than this desktop reads ({known}): update FORJEN Desktop",
+        "el esquema {schema} de {name} es más nuevo que el que lee esta app ({known}): actualiza FORJEN Desktop",
+    ),
     ("{name} is not in the shape expected: {error}", "{name} no tiene la forma esperada: {error}"),
-    ("{line}: a harness root cannot contain a comma here; leave a space after a comma between two organizations", "{line}: la raíz de un arnés no puede tener una coma aquí; deja un espacio después de la coma entre dos organizaciones"),
+    (
+        "{line}: a harness root cannot contain a comma here; leave a space after a comma between two organizations",
+        "{line}: la raíz de un arnés no puede tener una coma aquí; deja un espacio después de la coma entre dos organizaciones",
+    ),
     ("{path}: the harness root of {name} must be an absolute path", "{path}: la raíz del arnés de {name} debe ser una ruta absoluta"),
     ("{name} is named twice", "{name} aparece dos veces"),
     ("this operation cannot be undone and was not acknowledged", "esta operación no se puede deshacer y no se confirmó que lo entiendes"),
-    ("the desktop stopped before FORJEN answered; plan it again to run it", "la app se cerró antes de que FORJEN respondiera; prepárala de nuevo para ejecutarla"),
+    (
+        "the desktop stopped before FORJEN answered; plan it again to run it",
+        "la app se cerró antes de que FORJEN respondiera; prepárala de nuevo para ejecutarla",
+    ),
     ("The machine failed, not the code. Running it again is right.", "Falló la máquina, no el código. Vale la pena volver a ejecutarla."),
     ("It is waiting for its turn.", "Está esperando su turno."),
     ("It is running.", "Se está ejecutando."),
@@ -87,5 +96,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("It failed, and nothing it printed was kept.", "Falló y no se guardó nada de lo que imprimió."),
     ("It failed. FORJEN could not tell where from what it printed.", "Falló. FORJEN no pudo saber dónde a partir de lo que imprimió."),
     (", with changes not committed", ", con cambios sin commit"),
-    ("The run \"{label}\" failed in {repo} on {branch} (commit {commit}{dirty}).\nWorking tree: {worktree}\n\n{all}\n```\n{said}\n```\n\nEverything it printed: forjen runs logs {id}{remote}\n", "La ejecución \"{label}\" falló en {repo}, rama {branch} (commit {commit}{dirty}).\nCopia de trabajo: {worktree}\n\n{all}\n```\n{said}\n```\n\nTodo lo que imprimió: forjen runs logs {id}{remote}\n"),
+    (
+        "The run \"{label}\" failed in {repo} on {branch} (commit {commit}{dirty}).\nWorking tree: {worktree}\n\n{all}\n```\n{said}\n```\n\nEverything it printed: forjen runs logs {id}{remote}\n",
+        "La ejecución \"{label}\" falló en {repo}, rama {branch} (commit {commit}{dirty}).\nCopia de trabajo: {worktree}\n\n{all}\n```\n{said}\n```\n\nTodo lo que imprimió: forjen runs logs {id}{remote}\n",
+    ),
 ];

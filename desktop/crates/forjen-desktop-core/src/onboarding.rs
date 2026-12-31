@@ -65,10 +65,10 @@ pub fn plan(check: &CheckReport) -> Vec<Step> {
     if check.cycle_count > 0 {
         steps.push(Step {
             title: trn(check.cycle_count as usize, "Break {n} import cycle", "Break {n} import cycles"),
-            why: check
-                .cycles
-                .first()
-                .map_or_else(|| tr("Modules that import each other cannot change apart.").to_owned(), |c| trf!("For example {cycle}.", cycle = c.join(" → "))),
+            why: check.cycles.first().map_or_else(
+                || tr("Modules that import each other cannot change apart.").to_owned(),
+                |c| trf!("For example {cycle}.", cycle = c.join(" → ")),
+            ),
             command: Some("forjen guide architecture".to_owned()),
         });
     }

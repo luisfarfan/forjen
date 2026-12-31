@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use forjen_contract::live::{LiveFlow, LiveKind, LiveNode, LiveRelation, LiveState};
 
-use crate::fmt;
+use crate::i18n::{later, tr, trn};
+use crate::trf;
 
 /// A change is followed through these, in this order.
-pub const STEPS: [&str; 5] = ["Code", "Checks", "Proposed", "Merged", "Released"];
+pub const STEPS: [&str; 5] = [later("Code"), later("Checks"), later("Proposed"), later("Merged"), later("Released")];
 /// A provider's answer older than this says nothing of now, in seconds.
 const RECENT: f64 = 86_400.;
-const NOBODY: &str = "Nobody on it";
+const NOBODY: &str = later("Nobody on it");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
@@ -196,39 +197,40 @@ impl<'a> Evidence<'a> {
 
     fn arrived(&self) -> Option<String> {
         if !self.released.is_empty() {
-            return Some("Released".into());
+            return Some(tr("Released").into());
         }
-        let into = self.merged.first().map_or_else(String::new, |b| format!(" into {}", short_branch(&b.label)));
-        (self.is_merged() && uncommitted(self.of) == 0).then(|| format!("Merged{into}"))
+        let into = self.merged.first().map(|b| short_branch(&b.label));
+        let merged = || into.map_or_else(|| tr("Merged").to_string(), |branch| trf!("Merged into {branch}", branch = branch));
+        (self.is_merged() && uncommitted(self.of) == 0).then(merged)
     }
 
     fn checking(&self) -> Option<String> {
         match self.checked() {
-            Checked::Waiting(c) => Some(format!("Waiting to run {}", check_name(&c.label))),
-            Checked::Running(c) => Some(format!("Running {}", check_name(&c.label))),
-            Checked::Failed(Some(c)) => Some(sentence(&format!("{} failed", check_name(&c.label)))),
-            Checked::Failed(None) => Some("Its checks failed".into()),
+            Checked::Waiting(c) => Some(trf!("Waiting to run {check}", check = check_name(&c.label))),
+            Checked::Running(c) => Some(trf!("Running {check}", check = check_name(&c.label))),
+            Checked::Failed(Some(c)) => Some(sentence(&trf!("{check} failed", check = check_name(&c.label)))),
+            Checked::Failed(None) => Some(tr("Its checks failed").into()),
             Checked::Not | Checked::Passed => None,
         }
     }
 
     fn offered(&self) -> Option<String> {
         let blocked = self.proposed.iter().find(|p| p.state == LiveState::Blocked);
-        blocked.map(|p| sentence(&p.why)).or_else(|| (!self.proposed.is_empty()).then(|| "Proposed, not merged yet".into()))
+        blocked.map(|p| sentence(&p.why)).or_else(|| (!self.proposed.is_empty()).then(|| tr("Proposed, not merged yet").into()))
     }
 
     fn written(&self) -> String {
         let dirty = uncommitted(self.of) as usize;
         if dirty > 0 {
-            return format!("{} not committed", fmt::counted(dirty, "file"));
+            return trn(dirty, "{n} file not committed", "{n} files not committed");
         }
         if !made(self.of) {
-            return "Nothing written yet".into();
+            return tr("Nothing written yet").into();
         }
         match self.checked() {
-            Checked::Passed => "Checked, not proposed yet",
-            _ if self.checks.is_empty() => "Not checked yet",
-            _ => "Changed since its last check",
+            Checked::Passed => tr("Checked, not proposed yet"),
+            _ if self.checks.is_empty() => tr("Not checked yet"),
+            _ => tr("Changed since its last check"),
         }
         .into()
     }
@@ -254,11 +256,21 @@ pub fn build(flow: &LiveFlow) -> Board {
     work.retain(|w| w.group != Group::Merged || w.at >= flow.since);
     work.sort_by(|a, b| a.group.cmp(&b.group).then(b.at.total_cmp(&a.at)).then_with(|| a.id.cmp(&b.id)));
     let (older, work) = work.into_iter().partition(|w| w.group == Group::Stopped && w.at < flow.since);
-    let left_out = [
-        (unsaved, "older working tree", "with files not committed, untouched in this window"),
-        (unread, "open pull request", "last read more than a day ago: they may be closed by now"),
-    ];
-    let left_out = left_out.into_iter().filter(|(n, ..)| *n > 0).map(|(n, what, why)| format!("{} {why}", fmt::counted(n, what))).collect();
+    let trees = || {
+        trn(
+            unsaved,
+            "{n} older working tree with files not committed, untouched in this window",
+            "{n} older working trees with files not committed, untouched in this window",
+        )
+    };
+    let pulls = || {
+        trn(
+            unread,
+            "{n} open pull request last read more than a day ago: they may be closed by now",
+            "{n} open pull requests last read more than a day ago: they may be closed by now",
+        )
+    };
+    let left_out = (unsaved > 0).then(trees).into_iter().chain((unread > 0).then(pulls)).collect();
     Board { work, older, left_out }
 }
 
@@ -301,13 +313,14 @@ fn joined(mut all: Vec<Work>) -> Option<Work> {
 
 /// Who is on them: the only one, or how many and with what.
 fn people(all: &[Work]) -> String {
-    let on: Vec<&str> = all.iter().map(|w| w.who.as_str()).filter(|w| !w.starts_with(NOBODY)).collect();
+    let on: Vec<&str> = all.iter().map(|w| w.who.as_str()).filter(|w| !w.starts_with(tr(NOBODY))).collect();
     match on.as_slice() {
         [] => all.first().map_or_else(String::new, |w| w.who.clone()),
         [one] => (*one).to_owned(),
         several => {
             let names: BTreeSet<&str> = several.iter().map(|w| w.split(',').next().unwrap_or(w)).collect();
-            format!("{} of {}", fmt::counted(several.len(), "session"), names.into_iter().collect::<Vec<_>>().join(" and "))
+            let sessions = trn(several.len(), "{n} session", "{n} sessions");
+            trf!("{sessions} of {names}", sessions = sessions, names = names.into_iter().collect::<Vec<_>>().join(tr(" and ")))
         }
     }
 }
@@ -463,7 +476,7 @@ impl<'a> Read<'a> {
     /// What who works on it says by itself, whatever its parts say; nothing once it stopped.
     fn asks(&self, owner: &LiveNode) -> Option<(Group, String)> {
         match owner.state {
-            LiveState::Blocked => Some((Group::NeedsYou, format!("{} is waiting for your answer", self.provider(owner)))),
+            LiveState::Blocked => Some((Group::NeedsYou, trf!("{who} is waiting for your answer", who = self.provider(owner)))),
             LiveState::Failed => Some((Group::NeedsYou, sentence(&owner.why))),
             LiveState::Active | LiveState::Waiting => Some((Group::Working, String::new())),
             _ => None,
@@ -476,10 +489,10 @@ impl<'a> Read<'a> {
             return (Group::Merged, String::new());
         }
         if let Some(p) = open.iter().find(|p| p.steps[1] == Step::Failed) {
-            return (Group::NeedsYou, format!("{} in {}, and nobody is on it", p.says, p.repo));
+            return (Group::NeedsYou, trf!("{what} in {repo}, and nobody is on it", what = p.says, repo = p.repo));
         }
         if let Some(p) = open.iter().find(|p| self.waits(p)) {
-            return (Group::NeedsYou, format!("{} in {}", p.says, p.repo));
+            return (Group::NeedsYou, trf!("{what} in {repo}", what = p.says, repo = p.repo));
         }
         let running = open.iter().any(|p| p.steps[1] == Step::Now);
         (if running { Group::Working } else { Group::Stopped }, String::new())
@@ -493,7 +506,7 @@ impl<'a> Read<'a> {
     fn unowned(&self, part: Part) -> Work {
         let open = if self.settled(&part) { &[][..] } else { std::slice::from_ref(&part) };
         let (group, needs) = self.standing(open);
-        let who = if group == Group::Working { format!("{NOBODY}, a check is running") } else { NOBODY.into() };
+        let who = if group == Group::Working { trf!("{nobody}, a check is running", nobody = tr(NOBODY)) } else { tr(NOBODY).into() };
         Work { id: part.id.clone(), title: self.called(&part), group, who, needs, at: part.at, parts: vec![part], merged: 0 }
     }
 
@@ -513,14 +526,14 @@ impl<'a> Read<'a> {
         let most = names.into_iter().max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(name, _)| name);
         match most.and_then(|name| parts.iter().find(|p| p.branch == name)) {
             Some(part) => self.called(part),
-            None if owner.repo.is_empty() => "Outside the repositories".to_string(),
-            None => format!("Looking into {}", owner.repo),
+            None if owner.repo.is_empty() => tr("Outside the repositories").to_string(),
+            None => trf!("Looking into {repo}", repo = owner.repo),
         }
     }
 
     /// What a part is called by itself: the repository's own checkout is on a branch that names no work.
     fn called(&self, part: &Part) -> String {
-        if self.is_main(part) { format!("Directly on {} of {}", part.branch, part.repo) } else { title(&part.branch) }
+        if self.is_main(part) { trf!("Directly on {branch} of {repo}", branch = part.branch, repo = part.repo) } else { title(&part.branch) }
     }
 
     fn is_main(&self, part: &Part) -> bool {
@@ -550,15 +563,15 @@ impl<'a> Read<'a> {
             }
         }
         let doing = match owner.state {
-            LiveState::Active if helpers > 0 => format!("working with {}", fmt::counted(helpers, "helper")),
-            LiveState::Active => "working now".into(),
-            LiveState::Waiting => "waiting its turn".into(),
-            LiveState::Blocked => "stopped, waiting for you".into(),
-            LiveState::Idle => "finished its turn, still open".into(),
-            LiveState::Done | LiveState::Passed => "closed".into(),
-            LiveState::Failed => "failed".into(),
-            LiveState::Cancelled => "stopped".into(),
-            LiveState::Stale | LiveState::Unknown => "not known if it is still on it".into(),
+            LiveState::Active if helpers > 0 => trn(helpers, "working with {n} helper", "working with {n} helpers"),
+            LiveState::Active => tr("working now").into(),
+            LiveState::Waiting => tr("waiting its turn").into(),
+            LiveState::Blocked => tr("stopped, waiting for you").into(),
+            LiveState::Idle => tr("finished its turn, still open").into(),
+            LiveState::Done | LiveState::Passed => tr("closed").into(),
+            LiveState::Failed => tr("failed").into(),
+            LiveState::Cancelled => tr("stopped").into(),
+            LiveState::Stale | LiveState::Unknown => tr("not known if it is still on it").into(),
         };
         format!("{name}, {doing}")
     }
@@ -570,9 +583,9 @@ impl<'a> Read<'a> {
             let title = match n.kind {
                 LiveKind::Verification => {
                     let branch = self.behind(&n.id, LiveRelation::Verified).find(|b| b.kind == LiveKind::Branch)?;
-                    sentence(&format!("{} is failing on {}", check_name(&n.label), short_branch(&branch.label)))
+                    sentence(&trf!("{check} is failing on {branch}", check = check_name(&n.label), branch = short_branch(&branch.label)))
                 }
-                LiveKind::Deployment => format!("The delivery to {} failed", n.label),
+                LiveKind::Deployment => trf!("The delivery to {place} failed", place = n.label),
                 _ => return None,
             };
             let (id, at) = (n.id.clone(), n.at.unwrap_or(0.));

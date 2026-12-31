@@ -2,6 +2,8 @@
 //! change goes through here: queue operations, quality gates and mutation runs, adoptions, pack rollbacks,
 //! fleet updates and the lab's drafts, evaluations and publications.
 
+use forjen_desktop_core::i18n::tr;
+use forjen_desktop_core::trf;
 use std::sync::Arc;
 
 use forjen_desktop_core::audit::{Audit, Entry, epoch_now};
@@ -71,9 +73,9 @@ impl Operations {
     pub fn execute(&mut self, plan: Plan, acknowledged: bool, reader: &mut Reader, cx: &mut Context<Hub>) {
         let mut entry = Activity { title: plan.title.clone(), command: plan.command_line(), at: epoch_now(), state: ActivityState::Sending };
         let refused = if reader.client().is_none() {
-            Some("not sent: the forjen binary was not found".to_owned())
+            Some(tr("not sent: the forjen binary was not found").to_owned())
         } else {
-            self.audit.confirmed(&plan, acknowledged).err().map(|e| format!("not sent: {e}"))
+            self.audit.confirmed(&plan, acknowledged).err().map(|e| trf!("not sent: {why}", why = e))
         };
         if let Some(why) = refused {
             entry.state = ActivityState::Failed(why);

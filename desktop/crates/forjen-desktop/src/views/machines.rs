@@ -60,7 +60,11 @@ fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
         .child(active(m, s, cx))
         .children(resources(s, cx))
         .when(!s.queue.foreign.is_empty(), |this| {
-            this.child(ui::pill(trn(s.queue.foreign.len(), "{n} run of another FORJEN queue here", "{n} runs of another FORJEN queue here"), Tone::Warn, cx))
+            this.child(ui::pill(
+                trn(s.queue.foreign.len(), "{n} run of another FORJEN queue here", "{n} runs of another FORJEN queue here"),
+                Tone::Warn,
+                cx,
+            ))
         })
         .children(last_operations(s, cx))
         .children(ui::unknowns(&s.host.unknown, cx))
@@ -81,7 +85,13 @@ fn host_stats(s: &Snapshot, cx: &App) -> Div {
             if h.load1.is_some_and(|l| h.cores > 0 && l >= f64::from(h.cores)) { Tone::Warn } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat(tr("Memory available"), fmt::opt_megabytes(h.available_mb), trf!("of {total}", total = fmt::opt_megabytes(h.total_mb)), Tone::Muted, cx))
+        .child(ui::stat(
+            tr("Memory available"),
+            fmt::opt_megabytes(h.available_mb),
+            trf!("of {total}", total = fmt::opt_megabytes(h.total_mb)),
+            Tone::Muted,
+            cx,
+        ))
         .child(ui::stat(
             tr("Swap used"),
             fmt::opt_megabytes(h.swap_used_mb),
@@ -132,11 +142,7 @@ fn capacity(s: &Snapshot, cx: &App) -> Div {
 fn queue_controls(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {
     let paused = s.is_paused(now());
     let (action, minutes, label, icon) =
-        if paused {
-            (Action::Resume, None, tr("Resume"), IconName::Play)
-        } else {
-            (Action::Pause, Some(30), tr("Pause 30 min"), IconName::Pause)
-        };
+        if paused { (Action::Resume, None, tr("Resume"), IconName::Play) } else { (Action::Pause, Some(30), tr("Pause 30 min"), IconName::Pause) };
     let (hub, machine) = (entity.clone(), m.clone());
     let id = format!("{}-{}", if paused { "resume" } else { "pause" }, m.name());
     let button = Button::new(SharedString::from(id), label).small().icon(icon).on_click(move |_, window, cx| {
@@ -162,13 +168,10 @@ fn resources(s: &Snapshot, cx: &App) -> Option<Div> {
         let memory: u64 = s.resources.iter().map(|r| r.memory_mb).sum();
         v_flex()
             .gap_1()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_end()
-                    .child(ui::section(tr("Temporary resources"), cx))
-                    .child(ui::muted(trf!("{n} held · {memory} memory · {disk} disk", n = s.resources.len(), memory = fmt::megabytes(memory), disk = fmt::megabytes(disk)), cx)),
-            )
+            .child(h_flex().gap_2().items_end().child(ui::section(tr("Temporary resources"), cx)).child(ui::muted(
+                trf!("{n} held · {memory} memory · {disk} disk", n = s.resources.len(), memory = fmt::megabytes(memory), disk = fmt::megabytes(disk)),
+                cx,
+            )))
             .children(s.resources.iter().map(|r| {
                 let used = r.used.memory_mb.map(|u| trf!(" · using {size}", size = fmt::megabytes(u))).unwrap_or_default();
                 ui::kv(
@@ -191,8 +194,16 @@ fn reservations(hub: &Hub, cx: &App) -> AnyElement {
                 if r.workers == 0 && r.reserved_mb == 0 {
                     ui::muted(tr("Nothing: no other engine shares this host's memory now."), cx).into_any_element()
                 } else {
-                    ui::kv(tr("Reserved"), trf!("{size} for {workers}", size = fmt::megabytes(r.reserved_mb), workers = trn(r.workers as usize, "{n} worker", "{n} workers")), cx)
-                        .into_any_element()
+                    ui::kv(
+                        tr("Reserved"),
+                        trf!(
+                            "{size} for {workers}",
+                            size = fmt::megabytes(r.reserved_mb),
+                            workers = trn(r.workers as usize, "{n} worker", "{n} workers")
+                        ),
+                        cx,
+                    )
+                    .into_any_element()
                 }
             }))
             .into_any_element(),

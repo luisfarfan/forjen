@@ -23,7 +23,10 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
         .child(ui::lead(
             match hub.org.org() {
                 Some(org) => {
-                    trf!("What did {org}'s AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.", org = org.as_str())
+                    trf!(
+                        "What did {org}'s AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.",
+                        org = org.as_str()
+                    )
                 }
                 None => tr("What did the AI agents do? Their sessions, models, tokens and tool errors, and the runs each asked for.").to_owned(),
             },
@@ -144,8 +147,11 @@ pub fn usage_table(title: &str, rows: &[Usage], counts_uses: bool, cx: &App) -> 
             let mut names: Vec<&str> = idle.iter().map(|u| u.name.as_str()).collect();
             names.dedup();
             this.child(ui::caption(
-                trf!("{n} available but not used in the period: {names}.", n = idle.len(), names = names.iter().take(30).copied().collect::<Vec<_>>().join(", "))
-                    + if names.len() > 30 { " …" } else { "" },
+                trf!(
+                    "{n} available but not used in the period: {names}.",
+                    n = idle.len(),
+                    names = names.iter().take(30).copied().collect::<Vec<_>>().join(", ")
+                ) + if names.len() > 30 { " …" } else { "" },
                 cx,
             ))
         })
