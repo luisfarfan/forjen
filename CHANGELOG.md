@@ -6,6 +6,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-31
+
 ### Fixed
 
 - **The lab kept some arguments inside the shape of a command**: a directory (`git add src`), a container
@@ -15,6 +17,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
   `(script)`. What was kept before is cleaned when read, and in the file by the next `lab ingest` or
   `lab import`, with no session lost (`gates.jsonl`: `lab ingest --source rein`).
   `lab propose` refuses an entry of an older list that names what is no longer kept: list them again.
+
+- **A check that could not be proven shows what the run with the planted failure printed.** When that run
+  failed for another reason, `forjen verify` showed the end of the run that had passed, and nothing said what
+  had failed.
 
 ### Changed
 
@@ -33,12 +39,6 @@ behaviour; the `schema` number of each document is the compatibility contract.
   that waits or was stopped, which drew nothing in the application, are drawn. Counts are said as a person does
   ("1 run", "3 runs") and moments to the minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
   content.
-
-### Fixed
-
-- **A check that could not be proven shows what the run with the planted failure printed.** When that run
-  failed for another reason, `forjen verify` showed the end of the run that had passed, and nothing said what
-  had failed.
 
 ## [0.13.0] - 2026-12-13
 
