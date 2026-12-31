@@ -69,11 +69,12 @@ impl Home {
         self.json(&["runs", "list", "--json", "--limit", "100"])["runs"].as_array().unwrap().clone()
     }
 
-    /// Waits until some run is in `state` and returns it.
+    /// Waits until some run is in `state` and returns it. A run that ended says so before what it registered
+    /// is released: it is returned once that is settled too.
     fn until(&self, state: &str) -> Value {
         let began = Instant::now();
         loop {
-            if let Some(run) = self.runs().into_iter().find(|run| run["state"] == state) {
+            if let Some(run) = self.runs().into_iter().find(|run| run["state"] == state && run["cleanup"] != "cleaning") {
                 return run;
             }
             assert!(began.elapsed() < Duration::from_secs(30), "no run became {state}: {:?}", self.runs());

@@ -19,6 +19,12 @@ behaviour; the `schema` number of each document is the compatibility contract.
   ("1 run", "3 runs") and moments to the minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
   content.
 
+### Fixed
+
+- **A check that could not be proven shows what the run with the planted failure printed.** When that run
+  failed for another reason, `forjen verify` showed the end of the run that had passed, and nothing said what
+  had failed.
+
 ## [0.13.0] - 2026-12-13
 
 ### Added
