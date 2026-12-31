@@ -258,10 +258,13 @@ performance report are digests, bottleneck rows are FORJEN's per kind and have n
 
 ## Where a run broke (2026-12-31)
 
-`forjen-desktop-core::failure` over the 14 failed runs of one machine whose logs were kept, compared with what each
-log's own summary counts: the failed tests of the ten Vitest runs (1 to 20 each), the one refused line of clippy, and
-the last error of three emulators that found their port taken. Nothing is inferred: a log in another form shows its
-last lines and says so. The class stays FORJEN's: those three are recorded as `code`, though the port was the cause.
+`forjen-desktop-core::failure` over the 297 failed runs of one machine in two days whose logs were kept. The first
+version, tried on 14 of them, left 169 of the 297 unread, most of them pytest's; with pytest's sections and esbuild's
+errors, 45 are. Where pytest prints its summary, the count is the same in 96 of 97 (one names two errors alike, said
+once). Ten Vitest runs were compared the same way: the same count in each.
+
+Nothing is inferred: a log in another form (a script's own test report, a wrapper's refusal) shows its last lines and
+says so. The class stays FORJEN's: emulators that found their port taken are recorded as `code`.
 
 ## Live board (2026-12-30)
 
