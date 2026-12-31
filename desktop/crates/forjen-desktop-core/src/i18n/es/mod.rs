@@ -8,8 +8,12 @@ mod lab;
 mod live;
 mod machines;
 mod ops;
+mod organization;
+mod overview;
+mod quality;
 mod reports;
 mod runs;
+mod screens;
 mod settings;
 mod shell;
 mod skills;
@@ -26,8 +30,12 @@ pub(super) const TABLES: &[&[(&str, &str)]] = &[
     live::TEXTS,
     machines::TEXTS,
     ops::TEXTS,
+    organization::TEXTS,
+    overview::TEXTS,
+    quality::TEXTS,
     reports::TEXTS,
     runs::TEXTS,
+    screens::TEXTS,
     settings::TEXTS,
     shell::TEXTS,
     skills::TEXTS,

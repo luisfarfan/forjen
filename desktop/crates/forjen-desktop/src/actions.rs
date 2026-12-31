@@ -1,33 +1,34 @@
 //! What the keyboard, the menus and the command palette can ask for.
 
+use forjen_desktop_core::i18n::spanish;
+use forjen_desktop_core::i18n::{later, tr};
 use gpui_kit::{Action, App, KeyBinding, actions};
 use prism_ui::prelude::IconName;
 use serde::Deserialize;
 
-/// The screens, grouped by the pillar they serve (see [`Area`]), in the order of their tabs.
+/// The screens, in the order of the menu; a screen inside another ([`Module::parent`]) follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 pub enum Module {
     Overview,
-    // Foundation: the standard and what each repository receives.
-    Organization,
-    Projects,
-    Governance,
-    Skills,
-    Pipelines,
-    // Assurance: proof on the exact tree.
-    Certification,
-    Quality,
-    // Engineering Flow: from a plan to an integrated change.
     Live,
-    Flow,
-    Delivery,
-    Agents,
-    // Efficiency: what verifying costs and where it waits.
     Executions,
+    Repositories,
+    // One repository, opened from the list.
+    Quality,
+    Pipelines,
+    Setup,
+    // What the organization gives every repository.
+    Organization,
+    Governance,
     Machines,
+    // Where time goes.
+    Flow,
     Performance,
     Bottlenecks,
-    // Evolution: the standard changed on evidence.
+    Delivery,
+    // The agents and what they are taught.
+    Agents,
+    Skills,
     Evolution,
     Experiments,
     Settings,
@@ -36,115 +37,89 @@ pub enum Module {
 impl Module {
     pub const ALL: [Module; 19] = [
         Module::Overview,
-        Module::Organization,
-        Module::Projects,
-        Module::Governance,
-        Module::Skills,
-        Module::Pipelines,
-        Module::Certification,
-        Module::Quality,
         Module::Live,
-        Module::Flow,
-        Module::Delivery,
-        Module::Agents,
         Module::Executions,
+        Module::Repositories,
+        Module::Quality,
+        Module::Pipelines,
+        Module::Setup,
+        Module::Organization,
+        Module::Governance,
         Module::Machines,
+        Module::Flow,
         Module::Performance,
         Module::Bottlenecks,
+        Module::Delivery,
+        Module::Agents,
+        Module::Skills,
         Module::Evolution,
         Module::Experiments,
         Module::Settings,
     ];
 
+    /// The pages of one repository, and the ones about all of them.
+    pub const OF_A_REPOSITORY: [Module; 3] = [Module::Quality, Module::Pipelines, Module::Setup];
+    pub const OF_ALL_REPOSITORIES: [Module; 3] = [Module::Repositories, Module::Organization, Module::Governance];
+
     /// Each screen's title and icon, in the order of [`Module::ALL`] (the order the enum declares).
     const LOOK: [(&'static str, IconName); 19] = [
-        ("Overview", IconName::LayoutDashboard),
-        ("Harness", IconName::Building2),
-        ("Repositories", IconName::Folder),
-        ("Packs & fleet", IconName::Inbox),
-        ("Skills", IconName::BookOpen),
-        ("Pipelines", IconName::GalleryVerticalEnd),
-        ("Certification", IconName::CircleCheck),
-        ("Code quality", IconName::ChartPie),
-        ("Live", IconName::Play),
-        ("Verification", IconName::Map),
-        ("Delivery", IconName::Calendar),
-        ("Agents", IconName::Bot),
-        ("Runs", IconName::SquareTerminal),
-        ("Machines", IconName::HardDrive),
-        ("Performance", IconName::Network),
-        ("Bottlenecks", IconName::TriangleAlert),
-        ("Skill proposals", IconName::RefreshCw),
-        ("Experiments", IconName::FileText),
-        ("Settings", IconName::Settings),
+        (later("Overview"), IconName::LayoutDashboard),
+        (later("Live"), IconName::Play),
+        (later("Runs"), IconName::SquareTerminal),
+        (later("Repositories"), IconName::Folder),
+        (later("Code quality"), IconName::ChartPie),
+        ("CI/CD", IconName::GalleryVerticalEnd),
+        (later("Setup"), IconName::Settings),
+        (later("Standard"), IconName::Building2),
+        (later("Packs"), IconName::Inbox),
+        (later("Machines"), IconName::HardDrive),
+        (later("Verification"), IconName::Map),
+        (later("Performance"), IconName::Network),
+        (later("Bottlenecks"), IconName::TriangleAlert),
+        (later("Delivery"), IconName::Calendar),
+        (later("Agents"), IconName::Bot),
+        (later("Skills"), IconName::BookOpen),
+        (later("Skill proposals"), IconName::RefreshCw),
+        (later("Experiments"), IconName::FileText),
+        (later("Settings"), IconName::Settings),
     ];
 
     pub fn title(self) -> &'static str {
-        Self::LOOK[self as usize].0
+        tr(Self::LOOK[self as usize].0)
     }
 
     pub fn icon(self) -> IconName {
         Self::LOOK[self as usize].1
     }
 
-    /// The pillar the screen serves.
-    pub fn area(self) -> Area {
-        match self {
-            Module::Overview => Area::Overview,
-            Module::Organization | Module::Projects | Module::Governance | Module::Skills | Module::Pipelines => Area::Foundation,
-            Module::Certification | Module::Quality => Area::Assurance,
-            Module::Live | Module::Flow | Module::Delivery | Module::Agents => Area::Flow,
-            Module::Executions | Module::Machines | Module::Performance | Module::Bottlenecks => Area::Efficiency,
-            Module::Evolution | Module::Experiments => Area::Evolution,
-            Module::Settings => Area::Settings,
-        }
-    }
-}
-
-/// The sidebar: the constitution's four pillars, with an overview before them and the settings after.
-/// Each groups screens ([`Module`]); an area is never stored apart from the screen in view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-pub enum Area {
-    Overview,
-    Foundation,
-    Assurance,
-    Flow,
-    Efficiency,
-    Evolution,
-    Settings,
-}
-
-impl Area {
-    pub const ALL: [Area; 7] = [Area::Overview, Area::Foundation, Area::Assurance, Area::Flow, Area::Efficiency, Area::Evolution, Area::Settings];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Area::Overview => "Overview",
-            Area::Foundation => "Foundation",
-            Area::Assurance => "Assurance",
-            Area::Flow => "Engineering Flow",
-            Area::Efficiency => "Efficiency",
-            Area::Evolution => "Evolution",
-            Area::Settings => "Settings",
-        }
+    /// The screen this one is opened from, when it is not in the menu itself.
+    pub fn parent(self) -> Option<Module> {
+        let inside = self != Module::Repositories && (Self::OF_A_REPOSITORY.contains(&self) || Self::OF_ALL_REPOSITORIES.contains(&self));
+        inside.then_some(Module::Repositories)
     }
 
-    /// The question the area answers, said under its name.
-    pub fn question(self) -> &'static str {
-        match self {
-            Area::Overview => "How is our engineering, and what needs attention?",
-            Area::Foundation => "What standard each repository receives, from where, and what an update would change.",
-            Area::Assurance => "Which changes are proven on their exact tree, and what made things worse.",
-            Area::Flow => "What is being developed now, how far each change has come, and what verifying it took.",
-            Area::Efficiency => "Where verification waits, runs, fails and repeats, and on which machine.",
-            Area::Evolution => "What was tried, what it changed, and what to improve next, on evidence.",
-            Area::Settings => "This desktop: the binary, the organizations, the machines and the look.",
-        }
+    /// The menu, in its order.
+    pub fn menu() -> impl Iterator<Item = Module> {
+        Module::ALL.into_iter().filter(|m| m.parent().is_none())
     }
 
-    /// Its screens, in the order of its tabs.
-    pub fn modules(self) -> impl Iterator<Item = Module> {
-        Module::ALL.into_iter().filter(move |m| m.area() == self)
+    /// Other words a person may search the screen by: its names and these, in both languages.
+    pub fn also_called(self) -> [&'static str; 4] {
+        let english = Self::LOOK[self as usize].0;
+        let words = self.words();
+        [english, spanish(english), words, spanish(words)]
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Module::Repositories => later("projects certification certified proven harness behind drift moved"),
+            Module::Quality => later("debt hotspots gate mutation tests"),
+            Module::Pipelines => later("pipelines workflows jobs github actions gitlab"),
+            Module::Setup => later("adopt adoption stack commands improvement plan rollback"),
+            Module::Organization => later("harness tools workspace checkouts worktrees inventory update"),
+            Module::Governance => later("fleet versions policy approvals"),
+            _ => "",
+        }
     }
 }
 
@@ -152,11 +127,6 @@ impl Area {
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = forjen, no_json)]
 pub struct Navigate(pub Module);
-
-/// Opens an area at the screen last shown in it.
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = forjen, no_json)]
-pub struct OpenArea(pub Area);
 
 /// Opens a run in Executions.
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
@@ -217,8 +187,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!(","), Navigate(Module::Settings), None),
         KeyBinding::new("escape", CloseDetail, Some(SHELL_CONTEXT)),
     ];
-    for (key, area) in DIGITS.iter().zip(Area::ALL.iter()) {
-        bindings.push(KeyBinding::new(key, OpenArea(*area), None));
+    for (key, screen) in DIGITS.iter().zip(Module::menu()) {
+        bindings.push(KeyBinding::new(key, Navigate(screen), None));
     }
     cx.bind_keys(bindings);
 }
@@ -232,20 +202,16 @@ mod tests {
         for (i, module) in Module::ALL.iter().enumerate() {
             assert_eq!(*module as usize, i, "{module:?}: ALL follows the declaration, the titles follow ALL");
         }
-        assert_eq!(Module::Organization.title(), "Harness");
+        assert_eq!(Module::Organization.title(), "Standard");
         assert_eq!(Module::Settings.title(), "Settings");
     }
 
     #[test]
-    fn every_screen_belongs_to_one_area_and_every_area_has_a_screen() {
-        use super::Area;
-        let mut seen = 0;
-        for area in Area::ALL {
-            let screens: Vec<Module> = area.modules().collect();
-            assert!(!screens.is_empty(), "{area:?} has no screen");
-            assert!(screens.iter().all(|m| m.area() == area));
-            seen += screens.len();
+    fn a_screen_is_in_the_menu_or_inside_one_that_is() {
+        assert_eq!(Module::menu().count(), 14);
+        for m in Module::ALL {
+            assert!(m.parent().is_none_or(|p| p.parent().is_none()), "{m:?}");
         }
-        assert_eq!(seen, Module::ALL.len(), "each screen is in exactly one area");
+        assert_eq!(Module::Quality.parent(), Some(Module::Repositories));
     }
 }

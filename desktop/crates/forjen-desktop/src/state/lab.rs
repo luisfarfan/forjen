@@ -356,7 +356,7 @@ fn fetch_as_org<T: Send + 'static>(
     );
 }
 
-/// Foundation › Harness shows what each repository receives: from the harness's fleet, read once.
+/// Repositories shows what each repository receives: from the harness's fleet, read once.
 pub fn ensure_harness_fleet(hub: &mut Hub, cx: &mut Context<Hub>) {
     if fleet_of_harness(hub) && matches!(hub.lab.fleet, Source::Idle) {
         hub.refresh_lab(LabDoc::Fleet, cx);

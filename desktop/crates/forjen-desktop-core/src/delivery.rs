@@ -137,6 +137,8 @@ fn unit(name: &str) -> &str {
         "hours" => tr("hours"),
         "minutes" => tr("minutes"),
         "percent" => tr("percent"),
+        "releases per week" => tr("releases per week"),
+        "changes per week" => tr("changes per week"),
         other => other,
     }
 }

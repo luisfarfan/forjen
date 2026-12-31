@@ -26,8 +26,8 @@ use crate::hub::Hub;
 use crate::ui::{self, Tone};
 
 /// The width from which a window has room for the panel beside the work.
-const PANEL_FROM: Pixels = px(1160.);
-const PANEL: Pixels = px(360.);
+pub(super) const PANEL_FROM: Pixels = px(1160.);
+pub(super) const PANEL: Pixels = px(360.);
 const REPO: Pixels = px(168.);
 const MINUTE: Duration = Duration::from_secs(60);
 /// How long something that changed is said to have just changed, in seconds.

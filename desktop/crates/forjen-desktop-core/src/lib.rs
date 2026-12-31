@@ -9,7 +9,7 @@
 //! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
 //! - [`live`] lays out what is being developed now as a graph (FORJEN 0.13.0).
 //! - [`org`] keeps one organization's harness, bottlenecks and experiments apart from every other's.
-//! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview and Assurance.
+//! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview; [`repositories`] lists them with what each needs.
 //! - [`workspace`] counts a workspace's checkouts and groups what each repository is made of.
 
 pub mod audit;
@@ -33,6 +33,7 @@ pub mod org;
 pub mod overview;
 pub mod perf;
 pub mod projects;
+pub mod repositories;
 pub mod request;
 pub mod settings;
 pub mod skills;

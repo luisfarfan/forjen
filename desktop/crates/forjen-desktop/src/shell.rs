@@ -1,6 +1,8 @@
 //! The window: sidebar, top bar, the screen in view and a status bar. It owns the hub and routes the
 //! actions of the keyboard, the menus and the palette.
 
+use forjen_desktop_core::i18n::tr;
+use forjen_desktop_core::trf;
 use std::time::Instant;
 
 use forjen_desktop_core::request::Machine;
@@ -14,8 +16,7 @@ use prism_ui::prelude::{
 };
 
 use crate::actions::{
-    Area, CloseDetail, Module, Navigate, OpenAllRuns, OpenArea, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar,
-    ToggleTheme,
+    CloseDetail, Module, Navigate, OpenAllRuns, OpenPack, OpenProject, OpenRun, Refresh, SHELL_CONTEXT, TogglePalette, ToggleSidebar, ToggleTheme,
 };
 use crate::hub::{ActivityState, Hub};
 use crate::ui::{self, Tone};
@@ -44,7 +45,7 @@ pub struct Shell {
     focus: FocusHandle,
     executions: Entity<views::executions::Executions>,
     settings: Entity<views::settings::SettingsView>,
-    projects: Entity<views::projects::ProjectsView>,
+    repositories: Entity<views::repositories::RepositoriesView>,
     live: Entity<views::live::LiveView>,
     notified: usize,
     started: Instant,
@@ -63,7 +64,7 @@ impl Shell {
         crate::appearance::apply(&settings, cx);
         let executions = cx.new(|cx| views::executions::Executions::new(hub.clone(), window, cx));
         let settings = cx.new(|cx| views::settings::SettingsView::new(hub.clone(), window, cx));
-        let projects = cx.new(|cx| views::projects::ProjectsView::new(hub.clone(), window, cx));
+        let repositories = cx.new(|cx| views::repositories::RepositoriesView::new(hub.clone(), window, cx));
         let live = cx.new(|cx| views::live::LiveView::new(hub.clone(), window, cx));
         let subscriptions = vec![
             cx.observe_in(&hub, window, Self::on_hub),
@@ -80,7 +81,7 @@ impl Shell {
             focus,
             executions,
             settings,
-            projects,
+            repositories,
             live,
             notified: 0,
             started,
@@ -103,7 +104,9 @@ impl Shell {
                 ActivityState::Answered(a) if a.done() => {
                     Notification::success(format!("{}: {}", activity.title, if a.message.is_empty() { &a.state } else { &a.message }))
                 }
-                ActivityState::Answered(a) => Notification::warning(format!("{}: refused ({}) {}", activity.title, a.code, a.message)),
+                ActivityState::Answered(a) => {
+                    Notification::warning(trf!("{title}: refused ({code}) {message}", title = activity.title, code = a.code, message = a.message))
+                }
                 ActivityState::Failed(e) => Notification::error(format!("{}: {e}", activity.title)),
                 ActivityState::Sending => continue,
             };
@@ -134,16 +137,6 @@ impl Shell {
         self.hub.update(cx, |hub, cx| hub.set_module(action.0, cx));
     }
 
-    /// An area opens at the screen last shown in it, else its first.
-    fn open_area(&mut self, action: &OpenArea, _: &mut Window, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, cx| {
-            let module = hub.last_in_area.get(&action.0).copied().or_else(|| action.0.modules().next());
-            if let Some(module) = module {
-                hub.set_module(module, cx);
-            }
-        });
-    }
-
     fn open_run(&mut self, action: &OpenRun, _: &mut Window, cx: &mut Context<Self>) {
         let machine = if action.machine == "local" { Some(Machine::Local) } else { Machine::remote(&action.machine) };
         let Some(machine) = machine else { return };
@@ -158,9 +151,9 @@ impl Shell {
     fn open_project(&mut self, action: &OpenProject, _: &mut Window, cx: &mut Context<Self>) {
         let path = std::path::PathBuf::from(&action.0);
         self.hub.update(cx, |hub, cx| {
-            crate::hub::choose_project(hub, path.clone());
-            hub.set_module(Module::Projects, cx);
-            hub.repos.refresh(&path, &mut hub.reader, cx);
+            crate::hub::choose_project(hub, path);
+            hub.set_module(Module::Repositories, cx);
+            cx.notify();
         });
     }
 
@@ -188,6 +181,9 @@ impl Shell {
     fn close_detail(&mut self, _: &CloseDetail, _: &mut Window, cx: &mut Context<Self>) {
         self.hub.update(cx, |hub, cx| {
             hub.focus = None;
+            if hub.module == Module::Repositories {
+                hub.selected_project = None;
+            }
             cx.notify();
         });
     }
@@ -202,15 +198,18 @@ impl Shell {
         // A screen this FORJEN cannot serve says so itself; a badge here would read as a count.
         let item = |m: Module| {
             SidebarItem::new(SharedString::from(format!("nav-{m:?}")), m.title(), m.icon())
-                .selected(current == m)
+                .selected(current == m || current.parent() == Some(m))
                 .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(m)), cx))
         };
-        let section = |area: Area| SidebarSection::new(area.title()).items(area.modules().map(item));
-        let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
+        // The menu's groups: each screen up to the next group's first.
+        let group = |section: SidebarSection, from: Module, to: Module| {
+            section.items(Module::menu().filter(move |m| (from as usize..to as usize).contains(&(*m as usize))).map(item))
+        };
+        let version = hub.caps.value().map_or_else(|| tr("not connected").to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
         let t = prism.tokens();
         let mark = img(crate::brand::symbol(prism.is_dark())).size(px(t.geometry.control_md)).flex_shrink_0();
-        // Every screen in view, under the pillar it serves: where one is, and a click from any other.
+        // What a person opens every day first; a screen inside another is reached from it.
         Sidebar::new("forjen-sidebar")
             .width(SIDEBAR_WIDTH)
             .collapsed(narrow)
@@ -219,12 +218,9 @@ impl Shell {
                     ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
                 ),
             )
-            .section(SidebarSection::untitled().item(item(Module::Overview)))
-            .section(section(Area::Foundation))
-            .section(section(Area::Assurance))
-            .section(section(Area::Flow))
-            .section(section(Area::Efficiency))
-            .section(section(Area::Evolution))
+            .section(group(SidebarSection::untitled(), Module::Overview, Module::Flow))
+            .section(group(SidebarSection::new(tr("Time and delivery")), Module::Flow, Module::Agents))
+            .section(group(SidebarSection::new(tr("Agents and skills")), Module::Agents, Module::Settings))
             // Pinned below the scrolling list: always one click away, whatever the window's height.
             .footer_section(SidebarSection::untitled().item(item(Module::Settings)))
     }
@@ -235,23 +231,23 @@ impl Shell {
         if list.is_empty() {
             // Found by itself from the repositories the history names; else one click on its harness folder.
             let (looking, hub) = (crate::state::discover::looking(hub), self.hub.clone());
-            let label = if looking { "Looking for your organization…" } else { "Choose an organization…" };
+            let label = if looking { tr("Looking for your organization…") } else { tr("Choose an organization…") };
             return Button::new("org-pick", label)
                 .small()
                 .outline()
                 .disabled(looking)
-                .tooltip("Its harness folder: none was found in this machine's history")
+                .tooltip(tr("Its harness folder: none was found in this machine's history"))
                 .on_click(move |_, _, cx| hub.update(cx, |_, cx| crate::state::discover::pick(cx)))
                 .into_any_element();
         }
         let names: Vec<String> = list.iter().map(|o| o.name.clone()).collect();
         let chosen = hub.org.name().and_then(|name| names.iter().position(|n| *n == name));
         let hub = self.hub.clone();
-        Picker::new("organization", "Organization")
+        Picker::new("organization", tr("Organization"))
             .value_only()
             .size(ControlSize::Small)
             // This machine, no organization: its own projects, on every screen.
-            .options(names.iter().cloned().chain(["This machine".to_owned()]))
+            .options(names.iter().cloned().chain([tr("This machine").to_owned()]))
             .selected(chosen.unwrap_or(names.len()))
             .on_select(move |i, _, cx| {
                 hub.update(cx, |hub, cx| match names.get(i) {
@@ -268,7 +264,7 @@ impl Shell {
             // With the sidebar hidden the window's controls sit over the toolbar: leave them their room.
             .reserve_window_controls(self.collapsed)
             .leading(
-                IconButton::new("toggle-sidebar", IconName::PanelLeft, "Show or hide the sidebar")
+                IconButton::new("toggle-sidebar", IconName::PanelLeft, tr("Show or hide the sidebar"))
                     .shortcut("⌘B")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             )
@@ -276,24 +272,24 @@ impl Shell {
             // The organization every screen reads for: global context, in view on every screen.
             .trailing(self.organizations(hub))
             .trailing(
-                Button::new("search", "Search")
+                Button::new("search", tr("Search"))
                     .ghost()
                     .small()
                     .icon(IconName::Search)
                     .shortcut(crate::actions::PALETTE_LABEL)
                     .show_shortcut()
-                    .tooltip("Find a screen, repository, run, pack or machine")
+                    .tooltip(tr("Find a screen, repository, run, pack or machine"))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePalette), cx)),
             )
             .trailing(
                 ToolbarGroup::new("toolbar-actions")
                     .child(
-                        IconButton::new("refresh", IconName::RefreshCw, "Read again")
+                        IconButton::new("refresh", IconName::RefreshCw, tr("Read again"))
                             .shortcut("⌘R")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
                     )
                     .child(
-                        IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, "Switch between light and dark")
+                        IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, tr("Switch between light and dark"))
                             .shortcut("⇧⌘L")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
                     ),
@@ -319,12 +315,14 @@ impl Shell {
                         .id("settings-problem")
                         .cursor_pointer()
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Settings)), cx))
-                        .child(ui::pill(format!("settings not read, defaults in use: {p}"), Tone::Bad, cx)),
+                        .child(ui::pill(trf!("settings not read, defaults in use: {why}", why = p), Tone::Bad, cx)),
                 )
             })
             .child(div().flex_1())
-            .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| this.child(format!("first frame {ms:.0} ms")))
-            .child(if live { "Updates by itself" } else { "Updates when asked (⌘R)" })
+            .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| {
+                this.child(trf!("first frame {ms} ms", ms = format!("{ms:.0}")))
+            })
+            .child(if live { tr("Updates by itself") } else { tr("Updates when asked (⌘R)") })
     }
 
     fn content(&self, hub: &Hub, cx: &App) -> AnyElement {
@@ -332,7 +330,7 @@ impl Shell {
             Module::Overview => views::overview::render(hub, cx).into_any_element(),
             Module::Executions => self.executions.clone().into_any_element(),
             Module::Machines => views::machines::render(&self.hub, hub, cx).into_any_element(),
-            Module::Projects => self.projects.clone().into_any_element(),
+            Module::Repositories => self.repositories.clone().into_any_element(),
             Module::Live => self.live.clone().into_any_element(),
             Module::Quality => views::quality::render(&self.hub, hub, cx).into_any_element(),
             Module::Agents => views::agents::render(hub, cx).into_any_element(),
@@ -340,7 +338,7 @@ impl Shell {
             Module::Governance => views::packs::governance(&self.hub, hub, cx).into_any_element(),
             Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
-            Module::Certification => views::certification::render(&self.hub, hub, cx).into_any_element(),
+            Module::Setup => views::setup::render(&self.hub, hub, cx).into_any_element(),
             Module::Flow | Module::Delivery | Module::Pipelines | Module::Organization | Module::Bottlenecks | Module::Experiments => {
                 self.engineering(hub, cx)
             }
@@ -375,8 +373,15 @@ impl Render for Shell {
         let status = self.status_bar(hub, cx);
         // One scroll per screen: a screen opens at its top, not where the previous one was left.
         let scroll_id = SharedString::from(format!("content-{:?}", hub.module));
-        let shell =
-            AppShell::new().toolbar(toolbar).content(div().id(scroll_id).size_full().min_h_0().overflow_y_scroll().child(content)).status_bar(status);
+        let shell = AppShell::new()
+            .toolbar(toolbar)
+            .content(
+                v_flex()
+                    .size_full()
+                    .children(views::repositories::pages(hub, cx))
+                    .child(div().id(scroll_id).flex_1().w_full().min_h_0().overflow_y_scroll().child(content)),
+            )
+            .status_bar(status);
         let narrow = window.viewport_size().width < px(RAIL_BELOW);
         let shell = if self.collapsed { shell } else { shell.sidebar(self.sidebar(hub, narrow, cx)) };
         div()
@@ -385,7 +390,6 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::navigate))
             .on_action(cx.listener(Self::open_all_runs))
-            .on_action(cx.listener(Self::open_area))
             .on_action(cx.listener(Self::open_run))
             .on_action(cx.listener(Self::open_project))
             .on_action(cx.listener(Self::open_pack))

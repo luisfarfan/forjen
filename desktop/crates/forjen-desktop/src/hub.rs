@@ -3,6 +3,7 @@
 //! the state, on the main thread. Each part of the state is owned by a collaborator in `state`; the hub
 //! decides what is read when.
 
+use forjen_desktop_core::trf;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,14 +48,12 @@ pub struct Hub {
     pub live: crate::state::live::Live,
     /// The organization chosen and what was read for it, apart from every other organization's.
     pub org: OrgState,
-    /// Whether HEAD's tree of each repository in view is certified (Assurance → Certification).
+    /// Whether HEAD's tree of each repository in view is certified (Repositories).
     pub certification: crate::state::certify::Certification,
     pub doctor: Source<DoctorReport>,
     /// What this machine's engine holds for another engine on it to count.
     pub reservations: Source<Reservations>,
     pub module: Module,
-    /// The screen last shown in each area: an area opens where it was left.
-    pub last_in_area: HashMap<crate::actions::Area, Module>,
     pub window_active: bool,
     pub selected_machine: Machine,
     pub selected_project: Option<PathBuf>,
@@ -117,7 +116,6 @@ impl Hub {
             doctor: Source::default(),
             reservations: Source::default(),
             module: Module::Overview,
-            last_in_area: HashMap::new(),
             window_active: true,
             selected_machine: Machine::Local,
             selected_project: None,
@@ -231,7 +229,8 @@ impl Hub {
             }
             Module::Settings => self.refresh_doctor(cx),
             Module::Live => crate::state::live::restart(self, cx),
-            Module::Projects | Module::Quality => {
+            Module::Repositories => crate::state::org::repositories(self, true, cx),
+            Module::Setup | Module::Quality => {
                 if let Some(path) = self.selected_project.clone() {
                     self.repos.refresh(&path, &mut self.reader, cx);
                 }
@@ -239,7 +238,6 @@ impl Hub {
             Module::Machines => self.refresh_reservations(cx),
             Module::Delivery | Module::Pipelines => refresh_repo_doc(self, true, cx),
             Module::Organization | Module::Bottlenecks | Module::Experiments => crate::state::org::refresh(self, true, cx),
-            Module::Certification => crate::state::certify::refresh(self, true, cx),
             Module::Overview => crate::state::org::overview(self, true, cx),
         }
     }
@@ -413,7 +411,6 @@ impl Hub {
             return;
         }
         self.module = module;
-        self.last_in_area.insert(module.area(), module);
         if let Some(view) = org_view(module) {
             self.org.view = view;
         }
@@ -434,19 +431,16 @@ impl Hub {
                 self.ensure_history(&Machine::Local, false, cx);
                 return crate::state::org::overview(self, false, cx);
             }
-            Module::Projects | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),
+            Module::Repositories => return crate::state::org::repositories(self, false, cx),
+            Module::Setup | Module::Quality => return crate::state::org::refresh_repository_screen(self, self.module, cx),
             Module::Delivery | Module::Pipelines => {
                 crate::state::org::refresh_repository_screen(self, self.module, cx);
                 return refresh_repo_doc(self, false, cx);
             }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
             Module::Organization | Module::Bottlenecks | Module::Experiments => {
-                if self.module == Module::Organization {
-                    crate::state::lab::ensure_harness_fleet(self, cx);
-                }
                 return crate::state::org::refresh(self, false, cx);
             }
-            Module::Certification => return crate::state::certify::refresh(self, false, cx),
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
             Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),
             _ => {}
@@ -520,7 +514,7 @@ pub fn choose_project(hub: &mut Hub, path: PathBuf) {
 pub fn open_default_project(hub: &mut Hub, cx: &mut Context<Hub>) -> bool {
     if hub.selected_project.is_some()
         || hub.choosing_project
-        || !matches!(hub.module, Module::Projects | Module::Quality | Module::Delivery | Module::Pipelines)
+        || !matches!(hub.module, Module::Setup | Module::Quality | Module::Delivery | Module::Pipelines)
     {
         return false;
     }
@@ -535,9 +529,9 @@ pub fn open_default_project(hub: &mut Hub, cx: &mut Context<Hub>) -> bool {
     let paths: Vec<&std::path::Path> = repos.iter().map(|r| r.path.as_path()).collect();
     let best = forjen_desktop_core::projects::most_recent(&paths, &hub.projects()).map(|i| &repos[i]);
     let (path, reason) = match best {
-        Some(r) => (r.path.clone(), format!("{}: the most recent activity on this machine", r.name)),
+        Some(r) => (r.path.clone(), trf!("{name}: the most recent activity on this machine", name = r.name)),
         None => match repos.first() {
-            Some(r) => (r.path.clone(), format!("{}: the first listed (no run of any is recorded on this machine)", r.name)),
+            Some(r) => (r.path.clone(), trf!("{name}: the first listed (no run of any is recorded on this machine)", name = r.name)),
             None => return false,
         },
     };

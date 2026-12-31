@@ -28,6 +28,12 @@ Latin American Spanish, plain and short, with "tú". One word for one thing, eve
 | app | app |
 | Settings | Configuración |
 | Read again | Volver a leer |
+| Overview / Setup / Standard | Resumen / Preparación / Estándar |
+| Proven | probado |
+| Behind / Moved (a repository) | atrasado / movido |
+| quality gate | control de calidad |
+| bottleneck / experiment | cuello de botella / experimento |
+| baseline / candidate | base / propuesta |
 
 Never translated: what FORJEN prints (reasons, rule and check names, log lines), commands, paths, branch
 names, JSON keys and element ids.

@@ -18,20 +18,6 @@ use gpui_kit::{App, AppContext, ElementId, Entity};
 use prism_ui::prelude::{ColorMode, Prism, VisualLanguage};
 use prism_visual::{Scene, Stage, Suite};
 
-/// The screens that are said in Spanish all through (Bottlenecks draws a table of `views/organization.rs`).
-const SPANISH: [Module; 10] = [
-    Module::Live,
-    Module::Flow,
-    Module::Agents,
-    Module::Executions,
-    Module::Machines,
-    Module::Performance,
-    Module::Evolution,
-    Module::Experiments,
-    Module::Skills,
-    Module::Settings,
-];
-
 fn main() {
     if !prism_visual::supported() {
         println!("forjen-desktop: skipped, captures need the macOS renderer");
@@ -54,15 +40,13 @@ fn main() {
         Scene::new(VisualLanguage::Minimal, ColorMode::Light).size(1320., 860.),
     ];
     for module in Module::ALL.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
-        let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live);
+        let every_look = matches!(module, Module::Overview | Module::Executions | Module::Live | Module::Repositories);
         for scene in full.into_iter().chain(looks.into_iter().filter(|_| every_look)) {
             draw(&mut suite, module, scene, Language::English);
         }
-        // Spanish is longer: the screens in it, at the usual size and at the narrowest.
-        if SPANISH.contains(&module) {
-            for scene in [full[0], full[2]] {
-                draw(&mut suite, module, scene, Language::Spanish);
-            }
+        // Spanish is longer: every screen in it, at the usual size and at the narrowest.
+        for scene in [full[0], full[2]] {
+            draw(&mut suite, module, scene, Language::Spanish);
         }
     }
     if only.is_none() {
@@ -94,6 +78,13 @@ fn draw(suite: &mut Suite, module: Module, scene: Scene, language: Language) {
         app.click("run-log".into());
         app.click("run-technical".into());
         suite.check_stage(&format!("executions-detail-open{said}"), &mut app.stage);
+    }
+    if module == Module::Repositories {
+        app.click(("needs", 1usize).into());
+        suite.check_stage(&format!("repositories-detail{said}"), &mut app.stage);
+        app.click("repositories-all".into());
+        app.click(("quiet", 0usize).into());
+        suite.check_stage(&format!("repositories-detail-in-order{said}"), &mut app.stage);
     }
     if module == Module::Live {
         app.click(("live-row", 0usize).into());

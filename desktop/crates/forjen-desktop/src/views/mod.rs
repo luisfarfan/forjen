@@ -2,7 +2,6 @@
 //! selection are entities.
 
 pub mod agents;
-pub mod certification;
 pub mod delivery;
 pub mod executions;
 pub mod flow;
@@ -13,8 +12,9 @@ pub mod organization;
 pub mod overview;
 pub mod packs;
 pub mod pipelines;
-pub mod projects;
 pub mod quality;
+pub mod repositories;
 pub mod settings;
+pub mod setup;
 pub mod skills;
 pub mod workspace;

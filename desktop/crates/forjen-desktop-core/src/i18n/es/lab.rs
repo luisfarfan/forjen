@@ -106,7 +106,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Which changes to the agents' skills are proposed, and are they better?",
         "¿Qué cambios a los skills de los agentes se proponen, y son mejores?",
     ),
-    ("Skill proposals", "Las propuestas de skills"),
+    ("Skill proposals", "Propuestas de skills"),
     ("SkillLens and SkillOpt-Sleep", "SkillLens y SkillOpt-Sleep"),
     (
         "They run as lab extensions under the engine (`forjen lab extend NAME`, declared in $FORJEN_HOME/lab/extensions.toml). What they find arrives here as opportunities in Skills and as proposals above, with the same evaluation and review as any other; their own reports are not a versioned contract, so nothing is shown in their name.",

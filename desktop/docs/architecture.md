@@ -49,7 +49,7 @@ was chosen since, so one organization's documents are never shown for another. A
 than the one shown is dropped. Reads run on the background executor; only their results touch the state.
 
 **Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: Verification Flow, Delivery and
-Pipelines need 0.6.0's documents and say so on an older binary; Certification needs `certification` and
+Pipelines need 0.6.0's documents and say so on an older binary; the proof of current code in Repositories needs `certification` and
 Harness's tools `tools-report` (both listed by `forjen schema` when offered, verified against 0.11.1). `schema --features` names the features a
 binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-propose-expect`), and each
 is used only where offered. A remote may run another FORJEN than this machine; its answers say so (no
@@ -72,11 +72,10 @@ vocabulary on PRISM components and tokens. Nothing in the views names a colour (
 type and radii come from PRISM's tokens, while a few layout widths (the run detail, a column of labels)
 are still fixed in points.
 
-**Navigation.** `Module` is a screen and the unit of `Navigate`; `Area` (Overview, Foundation, Assurance,
-Engineering Flow, Efficiency, Evolution, Settings) is derived from it (`Module::area`), never stored
-apart, so every operation, confirmation and test addresses a screen as before. The hub remembers the
-screen last shown in each area. The organization chosen (`OrgState`) is shown in the sidebar on every
-screen; Harness, Bottlenecks, Experiments, Certification, the Overview and a fleet derived from the
+**Navigation.** `Module` is a screen and the unit of `Navigate`. The menu lists the ones that are not inside
+another (`Module::parent`): the pages of one repository (Code quality, CI/CD, Setup) and what the
+organization gives them all (Standard, Packs) open from Repositories. The organization chosen
+(`OrgState`) is shown in the toolbar on every screen; Repositories, Bottlenecks, Experiments, the Overview and a fleet derived from the
 harness's `fleet.toml` all follow it, and each forgets what it read for another.
 
 **Views** are functions of the hub plus small entities for input state (search, settings fields).

@@ -107,6 +107,11 @@ pub fn tr(english: &'static str) -> &'static str {
     }
 }
 
+/// `english` in Spanish whatever the window's language: for what is found in either language.
+pub fn spanish(english: &'static str) -> &'static str {
+    SPANISH_TEXTS.get(english).copied().unwrap_or(english)
+}
+
 /// Marks a text that is kept and translated later with [`tr`], so the test knows of it.
 pub const fn later(english: &'static str) -> &'static str {
     english

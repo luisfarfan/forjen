@@ -2,6 +2,8 @@
 //! integration branch's history and the lab's records. A measure FORJEN could not take is shown absent,
 //! with FORJEN's reason, never as 0; each figure says what it rests on.
 
+use forjen_desktop_core::i18n::tr;
+use forjen_desktop_core::trf;
 use std::path::Path;
 
 use forjen_contract::flow::{Measure, VelocityReport};
@@ -18,7 +20,7 @@ use crate::ui::{self, Tone};
 use crate::views::quality::choose_project;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::lead("How fast do changes reach the main branch, and how often do they break something?", cx);
+    let header = ui::lead(tr("How fast do changes reach the main branch, and how often do they break something?"), cx);
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Delivery, "d", cx);
     };
@@ -38,9 +40,10 @@ pub fn project_bar(entity: &Entity<Hub>, hub: &Hub, path: &Path, id: &'static st
         .gap_2()
         .items_center()
         .child(crate::views::quality::project_heading(hub, path, cx).flex_1())
-        .child(crate::views::quality::other_repository(entity, if id == "d-read" { "d-other" } else { "p-other" }))
+        // A page inside Repositories has its own way back to the list.
+        .when(id == "d-read", |this| this.child(crate::views::quality::other_repository(entity, "d-other")))
         .child(
-            Button::new(id, "Read again")
+            Button::new(id, tr("Read again"))
                 .small()
                 .outline()
                 .icon(IconName::RefreshCw)
@@ -53,13 +56,21 @@ fn report(r: &VelocityReport, cx: &App) -> Div {
     let days = ((r.until - r.since) / 86_400.0).max(0.0);
     let (known, absent): (Vec<&Measure>, Vec<&Measure>) = r.measures.iter().partition(|m| delivery::figure(m).is_some());
     ui::stack(cx)
-        .child(ui::muted(format!("{} on {} (its first-parent history), over the last {} days.", r.repo, r.branch, delivery::number(days)), cx))
+        .child(ui::muted(
+            trf!(
+                "{repo} on {branch} (its first-parent history), over the last {days} days.",
+                repo = r.repo,
+                branch = r.branch,
+                days = delivery::number(days)
+            ),
+            cx,
+        ))
         .child(ui::figures(cx).children(known.iter().map(|m| measured(m, cx))))
         .when(!known.is_empty(), |this| {
-            this.child(ui::section("How each is measured", cx))
+            this.child(ui::section(tr("How each is measured"), cx))
                 .children(known.iter().map(|m| ui::kv(delivery::measure_title(&m.name), m.basis.clone(), cx)))
         })
-        .when(!absent.is_empty(), |this| this.child(ui::section("Absent, and why", cx)).children(absent.iter().map(|m| missing(m, cx))))
+        .when(!absent.is_empty(), |this| this.child(ui::section(tr("Absent, and why"), cx)).children(absent.iter().map(|m| missing(m, cx))))
 }
 
 fn measured(m: &Measure, cx: &App) -> impl IntoElement {
@@ -72,6 +83,6 @@ fn measured(m: &Measure, cx: &App) -> impl IntoElement {
 
 fn missing(m: &Measure, cx: &App) -> impl IntoElement {
     let why = delivery::why_absent(m);
-    let why = if delivery::not_recorded(m) { format!("Not on record: {why}. It measures {}.", m.basis) } else { why };
+    let why = if delivery::not_recorded(m) { trf!("Not on record: {why}. It measures {basis}.", why = why, basis = m.basis) } else { why };
     ui::kv(delivery::measure_title(&m.name), why, cx)
 }

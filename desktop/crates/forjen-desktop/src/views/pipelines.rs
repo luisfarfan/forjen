@@ -5,7 +5,8 @@
 
 use forjen_contract::pipeline::{Job, Pipeline, PipelineMap, RepoPipelines, StepKind, Unknown};
 use forjen_desktop_core::delivery;
-use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{tr, trn};
+use forjen_desktop_core::trf;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,7 +18,7 @@ use crate::views::delivery::project_bar;
 use crate::views::quality::choose_project;
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::lead("What does the repository's CI/CD do? Read from its files; nothing is run.", cx);
+    let header = ui::lead(tr("What does the repository's CI/CD do? Read from its files; nothing is run."), cx);
     let Some(path) = hub.selected_project.clone() else {
         return choose_project(hub, header, Module::Pipelines, "p", cx);
     };
@@ -26,13 +27,13 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     ui::screen(cx)
         .child(header)
         .child(project_bar(entity, hub, &path, "p-read", repo.pipelines.is_loading(), cx))
-        .child(ui::muted("Read from the files; nothing was run. How long a job takes, or whether it ran, comes from runs.", cx))
+        .child(ui::muted(tr("Read from the files; nothing was run. How long a job takes, or whether it ran, comes from runs."), cx))
         .child(ui::source(&repo.pipelines, cx, |m| map(m, cx).into_any_element()))
 }
 
 fn map(m: &PipelineMap, cx: &App) -> Div {
     if m.repos.is_empty() {
-        return ui::stack(cx).child(ui::muted("FORJEN found no repository here.", cx));
+        return ui::stack(cx).child(ui::muted(tr("FORJEN found no repository here."), cx));
     }
     ui::stack(cx).children(m.repos.iter().map(|r| repository(r, cx)))
 }
@@ -43,30 +44,36 @@ fn repository(r: &RepoPipelines, cx: &App) -> Div {
     ui::stack(cx)
         .child(
             ui::figures(cx)
-                .child(ui::stat("Pipelines", s.pipelines.to_string(), r.systems.join(", "), Tone::Muted, cx))
-                .child(ui::stat("Jobs", s.jobs.to_string(), format!("{} verify · {} deploy", s.verifying_jobs, s.deploying_jobs), Tone::Muted, cx))
+                .child(ui::stat(tr("Pipelines"), s.pipelines.to_string(), r.systems.join(", "), Tone::Muted, cx))
                 .child(ui::stat(
-                    "Steps",
-                    s.steps.to_string(),
-                    format!("{} of the repository's runners", fmt::counted(r.tasks.len(), "task")),
+                    tr("Jobs"),
+                    s.jobs.to_string(),
+                    trf!("{verify} verify · {deploy} deploy", verify = s.verifying_jobs, deploy = s.deploying_jobs),
                     Tone::Muted,
                     cx,
                 ))
                 .child(ui::stat(
-                    "References",
+                    tr("Steps"),
+                    s.steps.to_string(),
+                    trn(r.tasks.len(), "{n} task of the repository's runners", "{n} tasks of the repository's runners"),
+                    Tone::Muted,
+                    cx,
+                ))
+                .child(ui::stat(
+                    tr("References"),
                     s.resolved.to_string(),
-                    format!("resolved · {} not", s.unknown),
+                    trf!("resolved · {n} not", n = s.unknown),
                     if s.unknown > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 )),
         )
         .when(!kinds.is_empty(), |this| {
-            this.child(ui::section("Steps by what they do", cx))
+            this.child(ui::section(tr("Steps by what they do"), cx))
                 .child(h_flex().gap_1().flex_wrap().children(kinds.iter().map(|(k, n)| ui::pill(format!("{} {n}", k.name()), kind_tone(*k), cx))))
         })
-        .when(r.pipelines.is_empty(), |this| this.child(ui::muted("No pipeline declared (GitHub Actions or GitLab CI).", cx)))
+        .when(r.pipelines.is_empty(), |this| this.child(ui::muted(tr("No pipeline declared (GitHub Actions or GitLab CI)."), cx)))
         .children(r.pipelines.iter().map(|p| pipeline(&r.repo, p, cx)))
-        .when(!r.unknowns.is_empty(), |this| this.child(ui::section("Not resolved", cx)).children(r.unknowns.iter().map(|u| unknown(u, cx))))
+        .when(!r.unknowns.is_empty(), |this| this.child(ui::section(tr("Not resolved"), cx)).children(r.unknowns.iter().map(|u| unknown(u, cx))))
 }
 
 fn kind_tone(kind: StepKind) -> Tone {
@@ -81,8 +88,8 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
     let title = if p.name.is_empty() { p.file.clone() } else { p.name.clone() };
     let concurrency = match (p.concurrency.is_empty(), p.cancel_in_progress) {
         (true, _) => None,
-        (false, true) => Some(format!("one at a time per {} (a newer run cancels the older)", p.concurrency)),
-        (false, false) => Some(format!("one at a time per {}", p.concurrency)),
+        (false, true) => Some(trf!("one at a time per {group} (a newer run cancels the older)", group = p.concurrency)),
+        (false, false) => Some(trf!("one at a time per {group}", group = p.concurrency)),
     };
     ui::card(SharedString::from(format!("pipeline-{repo}-{}", p.file)), cx)
         .gap_2()
@@ -91,7 +98,7 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
                 .gap_2()
                 .items_center()
                 .child(ui::strong(title, cx))
-                .when(p.reusable, |this| this.child(ui::pill("reusable", Tone::Info, cx)))
+                .when(p.reusable, |this| this.child(ui::pill(tr("reusable"), Tone::Info, cx)))
                 .children(p.triggers.iter().map(|t| ui::pill(t.event.clone(), Tone::Muted, cx)))
                 .child(div().flex_1())
                 .child(ui::mono_muted(p.file.clone(), cx)),
@@ -102,21 +109,21 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
 
 fn job(j: &Job, cx: &App) -> impl IntoElement {
     let name = if j.name.is_empty() || j.name == j.id { j.id.clone() } else { format!("{} · {}", j.id, j.name) };
-    let mut facts: Vec<String> = vec![fmt::counted(j.steps.len(), "step")];
+    let mut facts: Vec<String> = vec![trn(j.steps.len(), "{n} step", "{n} steps")];
     if !j.needs.is_empty() {
-        facts.push(format!("after {}", j.needs.join(", ")));
+        facts.push(trf!("after {jobs}", jobs = j.needs.join(", ")));
     }
     if let Some(size) = j.matrix_size {
-        facts.push(format!("matrix of {size}"));
+        facts.push(trf!("matrix of {size}", size = size));
     }
     if !j.environment.is_empty() {
-        facts.push(format!("environment {}", j.environment));
+        facts.push(trf!("environment {name}", name = j.environment));
     }
     if let Some(minutes) = j.timeout_minutes {
-        facts.push(format!("timeout {} min", delivery::number(minutes)));
+        facts.push(trf!("timeout {minutes} min", minutes = delivery::number(minutes)));
     }
     if let Some(calls) = &j.calls {
-        facts.push(format!("calls {}", calls.target));
+        facts.push(trf!("calls {target}", target = calls.target));
     }
     v_flex()
         .gap_0p5()
@@ -126,8 +133,8 @@ fn job(j: &Job, cx: &App) -> impl IntoElement {
                 .items_center()
                 .child(ui::body(name, cx).w(px(280.)).truncate())
                 .children(j.kinds.iter().map(|k| ui::pill(k.name(), kind_tone(*k), cx)))
-                .when(j.deploys, |this| this.child(ui::pill("deploys", Tone::Warn, cx)))
-                .when(j.continue_on_error, |this| this.child(ui::pill("failure allowed", Tone::Warn, cx))),
+                .when(j.deploys, |this| this.child(ui::pill(tr("deploys"), Tone::Warn, cx)))
+                .when(j.continue_on_error, |this| this.child(ui::pill(tr("failure allowed"), Tone::Warn, cx))),
         )
         .child(ui::caption(facts.join(" · "), cx))
 }

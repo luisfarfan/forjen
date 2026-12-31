@@ -613,7 +613,7 @@ fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut 
 
     navigate(cx, &o, Module::Organization);
     assert!(has(cx, &o, "org-read") && has(cx, &o, "org-plan"), "the harness drew");
-    assert_eq!(gateway.asked(&acme_status), 1, "not read again on the Harness screen");
+    assert_eq!(gateway.asked(&acme_status), 1, "not read again on the Standard page");
     o.hub.read_with(cx, |hub, _| {
         let status = hub.org.docs.status.value().expect("acme's status");
         assert_eq!(status.org, "acme");
@@ -675,7 +675,7 @@ fn certification_is_read_for_the_organization_chosen_and_says_pass_absence_and_b
         .refuse("-C /work/billing certified --json", 126, "forjen: not a git repository");
     let gateway = Arc::new(recording);
     let o = open_shared(cx, gateway.clone(), seed_orgs);
-    navigate(cx, &o, Module::Certification);
+    navigate(cx, &o, Module::Repositories);
     o.hub.read_with(cx, |hub, _| {
         let set = hub.certification.set.value().expect("read for acme");
         assert_eq!(set.org.as_deref(), Some("acme"));
@@ -712,7 +712,7 @@ fn certification_asks_no_repository_this_machine_lacks_and_stops_when_the_status
         .refuse(&for_org("beta", R::HarnessStatus { root: "/work/beta-harness".into() }), 2, "forjen: no harness.toml here");
     let gateway = Arc::new(recording);
     let o = open_shared(cx, gateway.clone(), seed_orgs);
-    navigate(cx, &o, Module::Certification);
+    navigate(cx, &o, Module::Repositories);
     o.hub.read_with(cx, |hub, _| {
         let set = hub.certification.set.value().expect("read for acme");
         assert_eq!(set.tally(), Tally { proven: 0, not_on_record: 4, not_judged: 0 }, "an absent clone is not BLOCKED");
@@ -747,23 +747,40 @@ fn a_fleet_preview_is_never_applied_to_another_manifest(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn each_area_opens_where_it_was_left(cx: &mut TestAppContext) {
-    use crate::actions::{Area, OpenArea};
+fn the_menu_holds_the_screens_that_are_not_inside_another(cx: &mut TestAppContext) {
     let o = open(cx, recorded());
-    // Every screen is in the sidebar, under its pillar: one click from any other.
     for m in Module::ALL {
-        assert!(has(cx, &o, &format!("nav-{m:?}")), "{m:?} is in the sidebar");
+        assert_eq!(has(cx, &o, &format!("nav-{m:?}")), m.parent().is_none(), "{m:?}");
     }
-    let area = |cx: &mut TestAppContext, a: Area| {
-        cx.update_window(o.window.into(), |_, window, cx| window.dispatch_action(Box::new(OpenArea(a)), cx)).unwrap();
-        cx.run_until_parked();
-    };
-    area(cx, Area::Efficiency);
-    o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, Module::Executions, "an area opens at its first screen"));
-    navigate(cx, &o, Module::Machines);
-    area(cx, Area::Overview);
-    area(cx, Area::Efficiency);
-    o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, Module::Machines, "and then where it was left"));
+}
+
+#[gpui_kit::test]
+fn a_repository_chosen_in_the_list_is_told_beside_it_and_its_pages_open_on_it(cx: &mut TestAppContext) {
+    let unproven = ["api", "web", "services/catalog", "search"]
+        .into_iter()
+        .fold(recorded_org(true), |r, repo| r.answer(&format!("-C /work/{repo} certified --json"), 1, "null\n"));
+    let o = open_shared(cx, Arc::new(unproven), seed_orgs);
+    navigate(cx, &o, Module::Repositories);
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project, None, "none is opened for the person: the list is the answer"));
+    assert!(!has(cx, &o, "repository-panel"));
+
+    // The most serious first: billing, then web.
+    click(cx, &o, ("needs", 1usize));
+    let web = std::path::PathBuf::from("/work/web");
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project.as_ref(), Some(&web)));
+    assert!(has(cx, &o, "repository-panel") && has(cx, &o, "repository-update"), "with the command that settles it");
+
+    click(cx, &o, "repository-open-Pipelines");
+    o.hub.read_with(cx, |hub, _| assert_eq!((hub.module, hub.selected_project.as_ref()), (Module::Pipelines, Some(&web))));
+    click(cx, &o, "repository-back");
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, Module::Repositories));
+    click(cx, &o, "repository-close");
+    assert!(!has(cx, &o, "repository-panel"));
+
+    // What needs nothing is one line until it is asked for.
+    click(cx, &o, "repositories-all");
+    click(cx, &o, ("quiet", 0usize));
+    o.hub.read_with(cx, |hub, _| assert_eq!(hub.selected_project.as_deref(), Some(std::path::Path::new("/work/api"))));
 }
 
 #[gpui_kit::test]
@@ -879,5 +896,13 @@ fn every_screen_draws_in_every_look_light_and_dark(cx: &mut TestAppContext) {
                 o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, module, "{look:?} {theme:?}"));
             }
         }
+    }
+}
+
+#[test]
+fn a_screen_is_found_by_its_words_in_both_languages() {
+    let words = crate::actions::Module::Organization.also_called();
+    for word in ["Standard", "Estándar", "harness", "arnés"] {
+        assert!(words.iter().any(|w| w.contains(word)), "{word} is not among {words:?}");
     }
 }
