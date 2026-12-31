@@ -1,6 +1,7 @@
 //! How far a change has come, as one line of steps: done, now, failed or not yet. The same marks stand
 //! beside each step's story in the panel.
 
+use forjen_desktop_core::i18n::tr;
 use forjen_desktop_core::live::board::{STEPS, Step};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,10 +17,10 @@ const MARK: f32 = 18.;
 
 pub fn word(step: Step) -> &'static str {
     match step {
-        Step::NotYet => "not yet",
-        Step::Now => "now",
-        Step::Done => "done",
-        Step::Failed => "failed",
+        Step::NotYet => tr("not yet"),
+        Step::Now => tr("now"),
+        Step::Done => tr("done"),
+        Step::Failed => tr("failed"),
     }
 }
 
@@ -50,7 +51,7 @@ pub fn mark(step: Step, cx: &App) -> Div {
 
 pub fn track(steps: &[Step; 5], room: f32, cx: &App) -> Stateful<Div> {
     let c = cx.prism().colors();
-    let said: Vec<String> = STEPS.iter().zip(steps).map(|(name, step)| format!("{name} {}", word(*step))).collect();
+    let said: Vec<String> = STEPS.iter().zip(steps).map(|(name, step)| format!("{} {}", tr(name), word(*step))).collect();
     h_flex().id("track").role(Role::Image).aria_label(said.join(", ")).flex_shrink_0().children(steps.iter().enumerate().map(|(i, step)| {
         // The line that leads to a step is as sure as the step is.
         let reached = *step != Step::NotYet;
@@ -73,5 +74,5 @@ pub fn names(before: Pixels, cx: &App) -> Div {
         .px(px(spacing.lg))
         .pb(px(spacing.xs))
         .child(div().w(before).flex_shrink_0())
-        .child(h_flex().flex_shrink_0().children(STEPS.iter().map(|name| div().w(px(WIDE)).flex().justify_center().child(ui::caption(*name, cx)))))
+        .child(h_flex().flex_shrink_0().children(STEPS.iter().map(|name| div().w(px(WIDE)).flex().justify_center().child(ui::caption(tr(name), cx)))))
 }

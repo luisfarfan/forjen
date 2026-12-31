@@ -2,6 +2,7 @@
 //! consume a pack and at which version, and what a proposal changes in its pack. Nothing here decides; it
 //! groups what FORJEN reported.
 
+use crate::i18n::later;
 use crate::model::lab::{FleetReport, PackCatalog, Proposal};
 
 /// One repository of the fleet that receives a pack.
@@ -70,9 +71,9 @@ pub fn proposal_changes(p: &Proposal) -> Vec<FileChange> {
         .files
         .iter()
         .filter_map(|f| f.get("path").and_then(|v| v.as_str()))
-        .map(|path| FileChange { path: path.to_owned(), change: if p.kind == "create" { "added" } else { "written" } })
+        .map(|path| FileChange { path: path.to_owned(), change: if p.kind == "create" { later("added") } else { later("written") } })
         .collect();
-    changes.extend(p.removes.iter().map(|path| FileChange { path: path.clone(), change: "removed" }));
+    changes.extend(p.removes.iter().map(|path| FileChange { path: path.clone(), change: later("removed") }));
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     changes
 }

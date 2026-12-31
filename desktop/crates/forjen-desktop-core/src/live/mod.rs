@@ -13,22 +13,23 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::doc::{self, DocError};
+use crate::i18n::{tr, trn};
 
 /// Changes kept to be shown, the newest first.
 pub const KEPT: usize = 200;
 
 pub fn state_name(state: LiveState) -> &'static str {
     match state {
-        LiveState::Active => "active",
-        LiveState::Waiting => "waiting",
-        LiveState::Blocked => "blocked",
-        LiveState::Idle => "idle",
-        LiveState::Done => "done",
-        LiveState::Passed => "passed",
-        LiveState::Failed => "failed",
-        LiveState::Cancelled => "cancelled",
-        LiveState::Stale => "stale",
-        LiveState::Unknown => "unknown",
+        LiveState::Active => tr("active"),
+        LiveState::Waiting => tr("waiting"),
+        LiveState::Blocked => tr("blocked"),
+        LiveState::Idle => tr("idle"),
+        LiveState::Done => tr("done"),
+        LiveState::Passed => tr("passed"),
+        LiveState::Failed => tr("failed"),
+        LiveState::Cancelled => tr("cancelled"),
+        LiveState::Stale => tr("stale"),
+        LiveState::Unknown => tr("unknown"),
     }
 }
 
@@ -68,7 +69,11 @@ pub fn read(bytes: &[u8]) -> Result<LiveFlow, DocError> {
     }
     let mut flow: LiveFlow = doc::from_value(value, "live-flow")?;
     if left_out > 0 {
-        flow.unknowns.push(format!("{} of a kind this version of the desktop does not know: not shown", crate::fmt::counted(left_out, "thing")));
+        flow.unknowns.push(trn(
+            left_out,
+            "{n} thing of a kind this version of the desktop does not know: not shown",
+            "{n} things of a kind this version of the desktop does not know: not shown",
+        ));
     }
     Ok(flow)
 }

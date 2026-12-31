@@ -5,14 +5,17 @@
 mod panel;
 mod track;
 
+use forjen_desktop_core::brief;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use forjen_contract::live::{LiveFlow, LiveNode};
 use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{self, later, tr, trn};
 use forjen_desktop_core::live::board::{self, Board, Group, Part, Work};
 use forjen_desktop_core::source::Source;
+use forjen_desktop_core::trf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -33,10 +36,12 @@ const JUST: f64 = 120.;
 /// Repositories a card lists, and rows a list shows, until all are asked for.
 const PARTS: usize = 4;
 const ROWS: usize = 6;
+const SEARCH_HINT: &str = later("Find a change or a repository");
 
 /// What is drawn, and what it was made from: made again only when that changes.
 struct Drawn {
     revision: u64,
+    lang: i18n::Lang,
     flow: Arc<LiveFlow>,
     board: Board,
 }
@@ -85,7 +90,7 @@ fn repos(work: &Work) -> String {
 
 impl LiveView {
     pub fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find a change or a repository"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_HINT)));
         let subscriptions = vec![
             cx.subscribe_in(&search, window, |_, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -133,24 +138,27 @@ impl LiveView {
             }
             _ => {}
         }
-        if self.drawn.as_ref().is_none_or(|d| d.revision != hub.read(cx).live.revision) {
+        if self.drawn.as_ref().is_none_or(|d| d.revision != hub.read(cx).live.revision || d.lang != i18n::lang()) {
             cx.notify();
         }
     }
 
-    /// The board of the document held, made again only when the document changed.
-    fn draw(&mut self, cx: &App) {
+    /// The board of the document held, made again only when the document or the language changed.
+    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawn.as_ref().is_some_and(|d| d.lang != i18n::lang()) {
+            self.search.update(cx, |s, cx| s.set_placeholder(tr(SEARCH_HINT), window, cx));
+        }
         let live = &self.hub.read(cx).live;
         let Some(flow) = live.flow.value().cloned() else {
             (self.drawn, self.selected) = (None, None);
             return;
         };
-        if self.drawn.as_ref().is_some_and(|d| d.revision == live.revision) {
+        if self.drawn.as_ref().is_some_and(|d| d.revision == live.revision && d.lang == i18n::lang()) {
             return;
         }
         let board = board::build(&flow);
         self.selected.take_if(|id| board.part(id).is_none());
-        self.drawn = Some(Rc::new(Drawn { revision: live.revision, flow, board }));
+        self.drawn = Some(Rc::new(Drawn { revision: live.revision, lang: i18n::lang(), flow, board }));
     }
 
     fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -202,12 +210,13 @@ impl LiveView {
         let search = self.search.read(cx).value().to_string();
         let of = |group: Group| drawn.board.of(group).filter(|w| w.matches(&search)).collect::<Vec<_>>();
         out.drawn.push(self.headline(&drawn.board, cx).into_any_element());
-        for (group, title, says) in [
-            (Group::NeedsYou, "Needs you", "Stopped until somebody acts."),
-            (Group::Working, "Moving on its own", "Somebody is on it, or a check is running."),
+        for (group, one, many, says) in [
+            (Group::NeedsYou, later("Needs you"), later("Need you"), tr("Stopped until somebody acts.")),
+            (Group::Working, later("Moving on its own"), later("Moving on their own"), tr("Somebody is on it, or a check is running.")),
         ] {
             let work = of(group);
             if !work.is_empty() {
+                let title = tr(if work.len() == 1 { one } else { many });
                 out.drawn.push(heading(title, work.len(), says, cx).into_any_element());
             }
             for one in work {
@@ -219,13 +228,13 @@ impl LiveView {
             stopped.extend(drawn.board.older.iter().filter(|w| w.matches(&search)));
         }
         let older = drawn.board.older.iter().filter(|w| w.matches(&search)).count();
-        self.list("stopped", ("Left halfway", "Not merged, and nobody is on it."), &stopped, older, &mut out, cx);
-        self.list("merged", ("Merged in the last day", ""), &of(Group::Merged), 0, &mut out, cx);
+        self.list("stopped", (tr("Left halfway"), tr("Not merged, and nobody is on it.")), &stopped, older, &mut out, cx);
+        self.list("merged", (tr("Merged in the last day"), ""), &of(Group::Merged), 0, &mut out, cx);
         if out.drawn.len() == 1 {
             let (title, body) = if search.trim().is_empty() {
-                ("Nothing under way", "No session and no change that is not merged were seen here.")
+                (tr("Nothing under way"), tr("No session and no change that is not merged were seen here."))
             } else {
-                ("Nothing matches", "No change and no repository here is called that.")
+                (tr("Nothing matches"), tr("No change and no repository here is called that."))
             };
             out.drawn.push(ui::empty(IconName::Inbox, title, body, cx).into_any_element());
         }
@@ -239,23 +248,16 @@ impl LiveView {
         let count = |group| board.of(group).count();
         let (needs, working) = (count(Group::NeedsYou), count(Group::Working));
         let title = match (needs, working) {
-            (0, 0) => "Nothing is moving right now".to_string(),
-            (0, 1) => "1 change is moving, and nothing needs you".to_string(),
-            (0, n) => format!("{n} changes are moving, and nothing needs you"),
-            (1, _) => "1 thing needs you".to_string(),
-            (n, _) => format!("{n} things need you"),
+            (0, 0) => tr("Nothing is moving right now").to_string(),
+            (0, n) => trn(n, "{n} change is moving, and nothing needs you", "{n} changes are moving, and nothing needs you"),
+            (n, _) => trn(n, "{n} thing needs you", "{n} things need you"),
         };
-        let mut rest = Vec::new();
-        if needs > 0 {
-            rest.push(format!("{working} moving on {}", if working == 1 { "its own" } else { "their own" }));
-        }
-        rest.push(format!("{} left halfway", count(Group::Stopped)));
-        rest.push(format!("{} merged in the last day", count(Group::Merged)));
+        let said = said_of_the_rest(needs, working, count(Group::Stopped), count(Group::Merged));
         let live = &self.hub.read(cx).live;
         let (word, tone) = match (&live.flow, live.following()) {
-            (Source::Ready(_), true) => ("Live", Tone::Good),
-            _ if live.started() => ("Reading…", Tone::Info),
-            _ => ("Not live: as last read", Tone::Warn),
+            (Source::Ready(_), true) => (tr("Live"), Tone::Good),
+            _ if live.started() => (tr("Reading…"), Tone::Info),
+            _ => (tr("Not live: as last read"), Tone::Warn),
         };
         h_flex()
             .items_start()
@@ -266,7 +268,7 @@ impl LiveView {
                     .min_w_0()
                     .gap(px(spacing.xs))
                     .child(Text::new(title).role(TextRole::Title1))
-                    .child(ui::lead(format!("{}.", rest.join(", ")), cx)),
+                    .children((!said.is_empty()).then(|| ui::lead(said, cx))),
             )
             .child(
                 v_flex()
@@ -325,7 +327,7 @@ impl LiveView {
         }
         let mut rest = Vec::new();
         if work.merged > 0 {
-            rest.push(format!("{} already merged", fmt::counted(work.merged, "other part")));
+            rest.push(trn(work.merged, "{n} other part already merged", "{n} other parts already merged"));
         }
         let hidden = work.parts.len() - shown;
         if hidden > 0 || !rest.is_empty() {
@@ -338,7 +340,9 @@ impl LiveView {
                     .py(px(spacing.xs))
                     .border_t_1()
                     .border_color(ui::separator_color(cx))
-                    .when(hidden > 0, |row| row.child(self.more(("live-more", block), format!("Show {hidden} more repositories"), id, cx)))
+                    .when(hidden > 0, |row| {
+                        row.child(self.more(("live-more", block), trn(hidden, "Show {n} more repository", "Show {n} more repositories"), id, cx))
+                    })
                     .children(rest.into_iter().map(|text| ui::caption(text, cx))),
             );
         }
@@ -395,7 +399,7 @@ impl LiveView {
             } else {
                 Ink::Secondary
             })))
-            .when(self.just_changed(work, part, cx), |row| row.child(div().flex_shrink_0().child(ui::pill("Just now", Tone::Info, cx))))
+            .when(self.just_changed(work, part, cx), |row| row.child(div().flex_shrink_0().child(ui::pill(tr("Just now"), Tone::Info, cx))))
             .child(Icon::new(IconName::ChevronRight).size(14.).color(cx.prism().colors().text_tertiary))
             .test_support()
     }
@@ -413,7 +417,8 @@ impl LiveView {
         let mut rows = v_flex();
         for one in &work[..shown] {
             let Some(part) = one.parts.first() else { continue };
-            let says = if one.parts.len() > 1 { format!("{} in each, the last: {}", one.parts.len(), part.says) } else { part.says.clone() };
+            let says =
+                if one.parts.len() > 1 { trf!("{n} in each, the last: {what}", n = one.parts.len(), what = part.says) } else { part.says.clone() };
             let says = if id == "merged" { part.says.clone() } else { says };
             rows = rows.child(
                 self.row(part, out.parts.len(), format!("{}, {}: {says}", one.title, repos(one)), cx)
@@ -432,7 +437,7 @@ impl LiveView {
         if hidden > 0 {
             rows = rows.child(div().px(px(spacing.lg)).py(px(spacing.xs)).border_t_1().border_color(ui::separator_color(cx)).child(self.more(
                 (id, 0usize),
-                format!("Show {hidden} more"),
+                trf!("Show {n} more", n = hidden),
                 id.to_string(),
                 cx,
             )));
@@ -441,14 +446,29 @@ impl LiveView {
     }
 }
 
+/// What the headline leaves out, in a sentence; a part with nothing to count is not said.
+fn said_of_the_rest(needs: usize, working: usize, stopped: usize, merged: usize) -> String {
+    let mut parts = Vec::new();
+    if needs > 0 && working > 0 {
+        parts.push(trn(working, "{n} moving on its own", "{n} moving on their own"));
+    }
+    if stopped > 0 {
+        parts.push(trn(stopped, "1 left halfway", "{n} left halfway"));
+    }
+    if merged > 0 {
+        parts.push(trn(merged, "1 merged in the last day", "{n} merged in the last day"));
+    }
+    if parts.is_empty() { String::new() } else { format!("{}.", brief::names(&parts)) }
+}
+
 /// Where a node is told in full: its run here, or its page.
 fn goes(id: impl Into<ElementId>, one: &LiveNode) -> Option<Button> {
     let (run, url) = (one.evidence.clone(), one.url.clone());
     if url.starts_with("https://") {
-        return Some(Button::new(id, "Open its page").small().on_click(move |_, _, cx| cx.open_url(&url)));
+        return Some(Button::new(id, tr("Open its page")).small().on_click(move |_, _, cx| cx.open_url(&url)));
     }
     (one.source == "ledger").then(|| {
-        Button::new(id, "Open the run").small().on_click(move |_, window, cx| {
+        Button::new(id, tr("Open the run")).small().on_click(move |_, window, cx| {
             window.dispatch_action(Box::new(OpenRun { machine: "local".into(), id: run.clone() }), cx);
         })
     })
@@ -469,17 +489,21 @@ fn heading(title: &str, count: usize, says: &str, cx: &App) -> impl IntoElement 
 fn foot(drawn: &Drawn, cx: &App) -> impl IntoElement {
     let flow = &drawn.flow;
     let read: Vec<String> = flow.sources.iter().filter(|s| s.state == "read").map(|s| s.name.clone()).collect();
-    let bad = flow.sources.iter().filter(|s| s.state == "unreadable").map(|s| format!("{} could not be read: {}", s.name, s.detail));
+    let bad = flow
+        .sources
+        .iter()
+        .filter(|s| s.state == "unreadable")
+        .map(|s| trf!("{source} could not be read: {detail}", source = s.name, detail = s.detail));
     let not: Vec<String> = bad.chain(drawn.board.left_out.iter().cloned()).chain(flow.unknowns.iter().cloned()).collect();
-    v_flex()
-        .gap(px(cx.prism().tokens().spacing.xs))
-        .children(ui::unknowns(&not, cx))
-        .child(ui::caption(format!("Read {} on {} from {}.", ago(flow.at), flow.machine, read.join(", ")), cx))
+    v_flex().gap(px(cx.prism().tokens().spacing.xs)).children(ui::unknowns(&not, cx)).child(ui::caption(
+        trf!("Read {ago} on {machine} from {sources}.", ago = ago(flow.at), machine = flow.machine, sources = read.join(", ")),
+        cx,
+    ))
 }
 
 impl Render for LiveView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.draw(cx);
+        self.draw(window, cx);
         let hub = self.hub.read(cx);
         let spacing = cx.prism().tokens().spacing;
         let problem = match &hub.live.flow {
@@ -495,7 +519,7 @@ impl Render for LiveView {
             None if problem.is_some() => vec![],
             None => vec![
                 ui::reading(cx).into_any_element(),
-                ui::muted("The first reading goes through every repository and session: it can take some seconds.", cx).into_any_element(),
+                ui::muted(tr("The first reading goes through every repository and session: it can take some seconds."), cx).into_any_element(),
             ],
         };
         let board = div()

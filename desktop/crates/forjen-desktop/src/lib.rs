@@ -15,7 +15,13 @@ mod ui;
 mod ui_tests;
 mod views;
 
+use forjen_desktop_core::i18n::{self, tr};
 use gpui_kit::*;
+
+/// The application's menu, in the window's language.
+fn set_menu(cx: &mut App) {
+    cx.set_menus([Menu::new("FORJEN").items([MenuItem::action(tr("Quit FORJEN Desktop"), actions::Quit)])]);
+}
 
 /// Opens the window and runs until it is quit.
 pub fn run() {
@@ -24,10 +30,12 @@ pub fn run() {
     // damaged settings file is reported by the hub, and the defaults are used meanwhile.
     let settings = forjen_desktop_core::settings::Settings::load(&forjen_desktop_core::settings::data_dir()).unwrap_or_default();
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
+        i18n::set(i18n::resolve(settings.language));
+        gpui_kit::component::set_locale(i18n::lang().code());
         prism_ui::init(appearance::prism_settings(&settings), cx);
         actions::bind_keys(cx);
         cx.on_action(|_: &actions::Quit, cx| cx.quit());
-        cx.set_menus([Menu::new("FORJEN").items([MenuItem::action("Quit FORJEN Desktop", actions::Quit)])]);
+        set_menu(cx);
         let mut options = prism_ui::window_options("FORJEN", size(1320., 860.), cx);
         options.window_min_size = Some(size(px(960.), px(600.)));
         options.app_id = Some("dev.forjen.desktop".into());

@@ -57,6 +57,8 @@ fn open_with(cx: &mut TestAppContext, gateway: Recording, seed: impl FnOnce(&std
 
 /// Opens the window; the test keeps `gateway` to count what was asked of it.
 fn open_shared(cx: &mut TestAppContext, gateway: Arc<Recording>, seed: impl FnOnce(&std::path::Path)) -> Opened {
+    // English whatever the machine speaks: a test changes the language itself.
+    forjen_desktop_core::i18n::isolate();
     cx.update(|cx| {
         prism_ui::init(prism_ui::PrismSettings::default(), cx);
         crate::actions::bind_keys(cx);
@@ -866,6 +868,22 @@ fn the_appearance_chosen_reaches_prism_and_is_kept(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_language_chosen_changes_the_window_at_once_and_is_kept(cx: &mut TestAppContext) {
+    use forjen_desktop_core::i18n::{self, Lang};
+    use forjen_desktop_core::settings::{Language, Settings};
+    let o = open(cx, recorded_lab());
+    let dir = o.hub.read_with(cx, |hub, _| hub.dir.clone());
+    for (chosen, spoken) in [(Language::Spanish, Lang::Spanish), (Language::English, Lang::English)] {
+        cx.update(|cx| crate::appearance::change(&o.hub, cx, |s| s.language = chosen));
+        cx.run_until_parked();
+        assert_eq!((i18n::lang(), Settings::load(&dir).unwrap().language), (spoken, chosen));
+        for module in Module::ALL {
+            navigate(cx, &o, module);
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn every_screen_draws_in_every_look_light_and_dark(cx: &mut TestAppContext) {
     use forjen_desktop_core::settings::{Look, ThemeChoice};
     let o = open(cx, recorded_lab());
@@ -878,5 +896,13 @@ fn every_screen_draws_in_every_look_light_and_dark(cx: &mut TestAppContext) {
                 o.hub.read_with(cx, |hub, _| assert_eq!(hub.module, module, "{look:?} {theme:?}"));
             }
         }
+    }
+}
+
+#[test]
+fn a_screen_is_found_by_its_words_in_both_languages() {
+    let words = crate::actions::Module::Organization.also_called();
+    for word in ["Standard", "Estándar", "harness", "arnés"] {
+        assert!(words.iter().any(|w| w.contains(word)), "{word} is not among {words:?}");
     }
 }

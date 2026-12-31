@@ -6,6 +6,12 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- **FORJEN Desktop, next version**: the desktop speaks Spanish as well as English. *Settings › Language* follows
+  the system or fixes one, and changes the window at once. What FORJEN itself prints (reasons, rule and check
+  names, log lines, commands) stays as it is written.
+
 ### Changed
 
 - **FORJEN Desktop, next version**: Repositories answers which repositories need something and what. It joins

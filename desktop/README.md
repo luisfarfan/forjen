@@ -87,6 +87,9 @@ engine does not offer yet.
 What FORJEN does not offer yet is shown as such, on a dashed card naming what is missing; see
 [docs/contract-extensions.md](docs/contract-extensions.md).
 
+Texts are in English in the code and in Spanish in `forjen-desktop-core/src/i18n/es/`; a test fails when one has no
+translation. The words used are in `docs/glossary.md`.
+
 Keys: ⌘K search screens, projects, runs, packs, skills, proposals and machines, ⌘1–⌘9 the first nine of the menu, ⌘R read again, ⌘B sidebar, ⇧⌘L theme, ⌘, settings, Esc
 closes the detail (Ctrl on Linux).
 

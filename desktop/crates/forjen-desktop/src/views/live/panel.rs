@@ -1,9 +1,10 @@
 //! The story of one change: each step, what is on record of it and where to read more.
 
 use forjen_contract::live::{LiveFlow, LiveKind, LiveNode, LiveState};
-use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{tr, trn};
 use forjen_desktop_core::live::board::{self, Part, STEPS, Step, Work};
 use forjen_desktop_core::live::state_name;
+use forjen_desktop_core::trf;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -41,7 +42,7 @@ pub fn render(work: &Work, part: &Part, flow: &LiveFlow, cx: &Context<LiveView>)
                         .child(ui::muted(if work.parts.is_empty() { work.needs.clone() } else { work.who.clone() }, cx)),
                 )
                 .child(
-                    IconButton::new("live-close", IconName::X, "Close")
+                    IconButton::new("live-close", IconName::X, tr("Close"))
                         .shortcut("esc")
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
@@ -63,7 +64,7 @@ pub fn render(work: &Work, part: &Part, flow: &LiveFlow, cx: &Context<LiveView>)
         .child(v_flex().children(stories.into_iter().enumerate().map(|(i, story)| step(i, part.steps[i], story, cx))))
         .children(
             one.and_then(|n| n.facts.get("path"))
-                .map(|path| v_flex().gap(px(spacing.xxs)).child(ui::caption("Where it is", cx)).child(ui::mono_muted(path.clone(), cx))),
+                .map(|path| v_flex().gap(px(spacing.xxs)).child(ui::caption(tr("Where it is"), cx)).child(ui::mono_muted(path.clone(), cx))),
         )
         .into_any_element()
 }
@@ -84,9 +85,9 @@ fn step(i: usize, state: Step, story: Vec<AnyElement>, cx: &App) -> impl IntoEle
                 .min_w_0()
                 .gap(px(spacing.xxs))
                 .pb(px(spacing.lg))
-                .child(ui::strong(STEPS[i], cx))
+                .child(ui::strong(tr(STEPS[i]), cx))
                 .children(story)
-                .when(empty, |this| this.child(ui::muted("Nothing on record yet.", cx))),
+                .when(empty, |this| this.child(ui::muted(tr("Nothing on record yet."), cx))),
         )
 }
 
@@ -95,14 +96,17 @@ fn code(tree: Option<&LiveNode>, cx: &App) -> Vec<AnyElement> {
     let mut out = Vec::new();
     let dirty: usize = tree.facts.get("uncommitted").and_then(|n| n.parse().ok()).unwrap_or(0);
     if dirty > 0 {
-        out.push(ui::muted(format!("{} not committed", fmt::counted(dirty, "file")), cx).into_any_element());
+        out.push(ui::muted(trn(dirty, "{n} file not committed", "{n} files not committed"), cx).into_any_element());
     }
     if let Some(last) = tree.commits.first() {
-        out.push(ui::muted(format!("{}, the last {}", fmt::counted(tree.commits.len(), "commit"), ago(last.at)), cx).into_any_element());
+        out.push(
+            ui::muted(trf!("{commits}, the last {ago}", commits = trn(tree.commits.len(), "{n} commit", "{n} commits"), ago = ago(last.at)), cx)
+                .into_any_element(),
+        );
     }
     out.extend(tree.commits.iter().take(ROWS).map(|c| ui::body(c.subject.clone(), cx).into_any_element()));
     if tree.commits.len() > ROWS {
-        out.push(ui::caption(format!("and {} earlier", tree.commits.len() - ROWS), cx).into_any_element());
+        out.push(ui::caption(trf!("and {n} earlier", n = tree.commits.len() - ROWS), cx).into_any_element());
     }
     out
 }
@@ -120,7 +124,7 @@ fn checks(all: &[&LiveNode], tree: Option<&LiveNode>, cx: &App) -> Vec<AnyElemen
     let rows = all.iter().take(ROWS).enumerate().map(|(i, c)| {
         let old = !here.is_empty() && !c.commit.is_empty() && c.commit != here;
         let when = c.at.map_or_else(String::new, ago);
-        let when = if old { format!("{when}, on an earlier commit") } else { when };
+        let when = if old { trf!("{when}, on an earlier commit", when = when) } else { when };
         v_flex()
             .pb(px(cx.prism().tokens().spacing.xs))
             .child(
@@ -135,15 +139,18 @@ fn checks(all: &[&LiveNode], tree: Option<&LiveNode>, cx: &App) -> Vec<AnyElemen
     });
     let mut out: Vec<AnyElement> = rows.collect();
     if all.len() > ROWS {
-        out.push(ui::caption(format!("and {} more", all.len() - ROWS), cx).into_any_element());
+        out.push(ui::caption(trf!("and {n} more", n = all.len() - ROWS), cx).into_any_element());
     }
     out
 }
 
 fn proposed(all: &[&LiveNode], cx: &App) -> Vec<AnyElement> {
     let row = |(i, one): (usize, &&LiveNode)| {
-        let what =
-            if one.kind == LiveKind::Pull { format!("Pull request {}", one.label) } else { format!("Branch {} offered to be merged", one.label) };
+        let what = if one.kind == LiveKind::Pull {
+            trf!("Pull request {name}", name = one.label)
+        } else {
+            trf!("Branch {name} offered to be merged", name = one.label)
+        };
         v_flex()
             .items_start()
             .child(ui::body(what, cx))
@@ -156,5 +163,5 @@ fn proposed(all: &[&LiveNode], cx: &App) -> Vec<AnyElement> {
 
 /// The branches or places that have it.
 fn reached(all: &[&LiveNode], cx: &App) -> Vec<AnyElement> {
-    all.iter().map(|one| ui::body(format!("In {}", one.label), cx).into_any_element()).collect()
+    all.iter().map(|one| ui::body(trf!("In {place}", place = one.label), cx).into_any_element()).collect()
 }

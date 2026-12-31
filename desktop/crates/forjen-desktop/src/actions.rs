@@ -1,5 +1,7 @@
 //! What the keyboard, the menus and the command palette can ask for.
 
+use forjen_desktop_core::i18n::spanish;
+use forjen_desktop_core::i18n::{later, tr};
 use gpui_kit::{Action, App, KeyBinding, actions};
 use prism_ui::prelude::IconName;
 use serde::Deserialize;
@@ -61,29 +63,29 @@ impl Module {
 
     /// Each screen's title and icon, in the order of [`Module::ALL`] (the order the enum declares).
     const LOOK: [(&'static str, IconName); 19] = [
-        ("Overview", IconName::LayoutDashboard),
-        ("Live", IconName::Play),
-        ("Runs", IconName::SquareTerminal),
-        ("Repositories", IconName::Folder),
-        ("Code quality", IconName::ChartPie),
+        (later("Overview"), IconName::LayoutDashboard),
+        (later("Live"), IconName::Play),
+        (later("Runs"), IconName::SquareTerminal),
+        (later("Repositories"), IconName::Folder),
+        (later("Code quality"), IconName::ChartPie),
         ("CI/CD", IconName::GalleryVerticalEnd),
-        ("Setup", IconName::Settings),
-        ("Standard", IconName::Building2),
-        ("Packs", IconName::Inbox),
-        ("Machines", IconName::HardDrive),
-        ("Verification", IconName::Map),
-        ("Performance", IconName::Network),
-        ("Bottlenecks", IconName::TriangleAlert),
-        ("Delivery", IconName::Calendar),
-        ("Agents", IconName::Bot),
-        ("Skills", IconName::BookOpen),
-        ("Skill proposals", IconName::RefreshCw),
-        ("Experiments", IconName::FileText),
-        ("Settings", IconName::Settings),
+        (later("Setup"), IconName::Settings),
+        (later("Standard"), IconName::Building2),
+        (later("Packs"), IconName::Inbox),
+        (later("Machines"), IconName::HardDrive),
+        (later("Verification"), IconName::Map),
+        (later("Performance"), IconName::Network),
+        (later("Bottlenecks"), IconName::TriangleAlert),
+        (later("Delivery"), IconName::Calendar),
+        (later("Agents"), IconName::Bot),
+        (later("Skills"), IconName::BookOpen),
+        (later("Skill proposals"), IconName::RefreshCw),
+        (later("Experiments"), IconName::FileText),
+        (later("Settings"), IconName::Settings),
     ];
 
     pub fn title(self) -> &'static str {
-        Self::LOOK[self as usize].0
+        tr(Self::LOOK[self as usize].0)
     }
 
     pub fn icon(self) -> IconName {
@@ -101,15 +103,21 @@ impl Module {
         Module::ALL.into_iter().filter(|m| m.parent().is_none())
     }
 
-    /// Other words a person may search the screen by.
-    pub fn also_called(self) -> &'static str {
+    /// Other words a person may search the screen by: its names and these, in both languages.
+    pub fn also_called(self) -> [&'static str; 4] {
+        let english = Self::LOOK[self as usize].0;
+        let words = self.words();
+        [english, spanish(english), words, spanish(words)]
+    }
+
+    fn words(self) -> &'static str {
         match self {
-            Module::Repositories => "projects certification certified proven harness behind drift moved",
-            Module::Quality => "debt hotspots gate mutation tests",
-            Module::Pipelines => "pipelines workflows jobs github actions gitlab",
-            Module::Setup => "adopt adoption stack commands improvement plan rollback",
-            Module::Organization => "harness tools workspace checkouts worktrees inventory update",
-            Module::Governance => "fleet versions policy approvals",
+            Module::Repositories => later("projects certification certified proven harness behind drift moved"),
+            Module::Quality => later("debt hotspots gate mutation tests"),
+            Module::Pipelines => later("pipelines workflows jobs github actions gitlab"),
+            Module::Setup => later("adopt adoption stack commands improvement plan rollback"),
+            Module::Organization => later("harness tools workspace checkouts worktrees inventory update"),
+            Module::Governance => later("fleet versions policy approvals"),
             _ => "",
         }
     }

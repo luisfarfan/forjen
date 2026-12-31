@@ -1,6 +1,7 @@
 //! How the organization chosen is read: each document on demand, with `FORJEN_ORG` set for that request
 //! alone, and settled only if the organization is still the one chosen (its ticket) when it answers.
 
+use forjen_desktop_core::i18n::tr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -234,7 +235,7 @@ pub fn pick_folder(prompt: &'static str, cx: &mut Context<Hub>, then: impl FnOnc
 /// Reads `docs` (`harness discover`, `checkouts` or `inventory` of ROOT) of a workspace the person
 /// chooses: reads it, runs nothing. Another workspace than the one before forgets what was read of that one.
 pub fn pick_workspace(docs: &'static [OrgDoc], cx: &mut Context<Hub>) {
-    pick_folder("Read this workspace", cx, move |hub, dir, cx| {
+    pick_folder(tr("Read this workspace"), cx, move |hub, dir, cx| {
         hub.org.choose_workspace(dir);
         read_all(hub, docs, cx);
     });
@@ -270,7 +271,7 @@ pub fn read_all(hub: &mut Hub, docs: &[OrgDoc], cx: &mut Context<Hub>) {
 
 /// Chooses the folder of the organization's experiments, kept in the desktop's settings.
 pub fn pick_experiments(cx: &mut Context<Hub>) {
-    pick_folder("Read the experiments of this folder", cx, set_experiments);
+    pick_folder(tr("Read the experiments of this folder"), cx, set_experiments);
 }
 
 /// The organization chosen keeps `dir` as its experiments folder; what depends on it is read again.

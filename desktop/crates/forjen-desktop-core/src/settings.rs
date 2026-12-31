@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::trf;
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
@@ -12,6 +14,19 @@ pub enum ThemeChoice {
     System,
     Light,
     Dark,
+}
+
+/// The language of the window's own words.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    /// The Mac's.
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "es")]
+    Spanish,
 }
 
 /// The visual language of the window (PRISM UI's four). Kept as words so the file reads plainly and an
@@ -102,9 +117,9 @@ pub fn parse_orgs(text: &str, before: &[OrgEntry]) -> Result<Vec<OrgEntry>, Stri
         let mut previous_root = false;
         for part in raw.split(',') {
             if previous_root && !part.is_empty() && !part.starts_with(char::is_whitespace) && !part.contains('=') {
-                return Err(format!(
-                    "{}: a harness root cannot contain a comma here; leave a space after a comma between two organizations",
-                    raw.trim()
+                return Err(trf!(
+                    "{line}: a harness root cannot contain a comma here; leave a space after a comma between two organizations",
+                    line = raw.trim()
                 ));
             }
             previous_root = part.contains('=') && !part.trim_end().ends_with('=');
@@ -116,10 +131,10 @@ pub fn parse_orgs(text: &str, before: &[OrgEntry]) -> Result<Vec<OrgEntry>, Stri
         let harness = match root {
             "" => None,
             r if Path::new(r).is_absolute() => Some(PathBuf::from(r)),
-            r => return Err(format!("{r}: the harness root of {name} must be an absolute path")),
+            r => return Err(trf!("{path}: the harness root of {name} must be an absolute path", path = r, name = name)),
         };
         if list.iter().any(|o| o.name == name) {
-            return Err(format!("{name} is named twice"));
+            return Err(trf!("{name} is named twice", name = name));
         }
         let experiments = before.iter().find(|o| o.name == name).and_then(|o| o.experiments.clone());
         list.push(OrgEntry { name: name.to_owned(), harness, experiments });
@@ -136,6 +151,7 @@ pub fn orgs_text(list: &[OrgEntry]) -> String {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Language,
     pub theme: ThemeChoice,
     pub look: Look,
     pub effects: Effects,
@@ -165,6 +181,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: Language::System,
             theme: ThemeChoice::System,
             look: Look::LiquidGlass,
             effects: Effects::Balanced,
@@ -254,12 +271,19 @@ mod tests {
     #[test]
     fn the_appearance_round_trips_in_plain_words() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = Settings { look: Look::MaterialExpressive, effects: Effects::Performance, density: Density::Compact, ..Default::default() };
+        let settings = Settings {
+            language: Language::Spanish,
+            look: Look::MaterialExpressive,
+            effects: Effects::Performance,
+            density: Density::Compact,
+            ..Default::default()
+        };
         settings.save(dir.path()).unwrap();
         let text = std::fs::read_to_string(Settings::file(dir.path())).unwrap();
         assert!(text.contains("look = \"material-expressive\""), "{text}");
         assert!(text.contains("effects = \"performance\""), "{text}");
         assert!(text.contains("density = \"compact\""), "{text}");
+        assert!(text.contains("language = \"es\""), "{text}");
         assert_eq!(Settings::load(dir.path()).unwrap(), settings);
     }
 
@@ -270,6 +294,7 @@ mod tests {
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!((s.theme, s.cadence), (ThemeChoice::Dark, Cadence::Relaxed));
         assert_eq!((s.look, s.effects, s.density), (Look::LiquidGlass, Effects::Balanced, Density::Regular));
+        assert_eq!(s.language, Language::System);
     }
 
     #[test]

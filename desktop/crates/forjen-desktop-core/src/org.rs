@@ -6,6 +6,7 @@
 //! when another organization is chosen: an answer to a read made for an organization no longer chosen
 //! (or chosen again since) is dropped by its [`Ticket`].
 
+use crate::i18n::tr;
 use std::path::{Path, PathBuf};
 
 use forjen_contract::harness::{DiscoveredRepo, HarnessState, KnowledgeClass};
@@ -221,11 +222,11 @@ impl OrgState {
 /// Where the harness or one of its repositories stands, as a level and a word.
 pub fn harness_state(state: HarnessState) -> (Level, &'static str) {
     match state {
-        HarnessState::Current => (Level::Ok, "up to date"),
-        HarnessState::Drift => (Level::Attention, "behind"),
-        HarnessState::Moved => (Level::Attention, "moved"),
-        HarnessState::Unable => (Level::Unknown, "can’t be read"),
-        HarnessState::Absent => (Level::Unknown, "not on this machine"),
+        HarnessState::Current => (Level::Ok, tr("up to date")),
+        HarnessState::Drift => (Level::Attention, tr("behind")),
+        HarnessState::Moved => (Level::Attention, tr("moved")),
+        HarnessState::Unable => (Level::Unknown, tr("can’t be read")),
+        HarnessState::Absent => (Level::Unknown, tr("not on this machine")),
     }
 }
 
@@ -241,11 +242,11 @@ pub fn by_state(report: &HarnessReport) -> Vec<(HarnessState, usize)> {
 /// A knowledge class in words: which of them the harness can take in.
 pub fn class_text(class: KnowledgeClass) -> &'static str {
     match class {
-        KnowledgeClass::ForjenOwned => "FORJEN's",
-        KnowledgeClass::Portable => "portable",
-        KnowledgeClass::RepoSpecific => "repository's own",
-        KnowledgeClass::Adapter => "adapter",
-        KnowledgeClass::SecretBearing => "holds a credential",
+        KnowledgeClass::ForjenOwned => tr("FORJEN's"),
+        KnowledgeClass::Portable => tr("portable"),
+        KnowledgeClass::RepoSpecific => tr("repository's own"),
+        KnowledgeClass::Adapter => tr("adapter"),
+        KnowledgeClass::SecretBearing => tr("holds a credential"),
     }
 }
 
@@ -307,10 +308,10 @@ pub fn experiment_status(e: &ListedExperiment) -> (Level, String) {
 /// A verdict in words: too few runs is never "no difference".
 pub fn verdict_text(verdict: &str) -> &str {
     match verdict {
-        "insufficient-evidence" => "insufficient evidence: nothing is said",
-        "no-difference" => "no difference the runs can tell from chance",
-        "lower" => "lower",
-        "higher" => "higher",
+        "insufficient-evidence" => tr("insufficient evidence: nothing is said"),
+        "no-difference" => tr("no difference the runs can tell from chance"),
+        "lower" => tr("lower"),
+        "higher" => tr("higher"),
         other => other,
     }
 }

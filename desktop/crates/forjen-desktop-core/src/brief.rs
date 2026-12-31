@@ -2,6 +2,8 @@
 //! repositories need a person, and why its checks take the time they take. A document not read gives no
 //! answer, never a zero.
 
+use crate::i18n::{tr, trn};
+use crate::trf;
 use std::path::{Component, Path, PathBuf};
 
 use forjen_contract::harness::{Conflict, HarnessRepo, HarnessReport, HarnessState};
@@ -24,8 +26,8 @@ pub fn names(list: &[String]) -> String {
     match list {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] if list.len() <= 3 => format!("{} and {last}", first.join(", ")),
-        _ => format!("{} and {} more", list[..3].join(", "), list.len() - 3),
+        [first @ .., last] if list.len() <= 3 => trf!("{first} and {last}", first = first.join(", "), last = last),
+        _ => trf!("{first} and {n} more", first = list[..3].join(", "), n = list.len() - 3),
     }
 }
 
@@ -45,42 +47,56 @@ pub fn harness_alerts(org: &str, report: &HarnessReport) -> Vec<Alert> {
         |c| conflict(c),
         |list| {
             let ids: Vec<String> = list.iter().map(|c| c.id.clone()).collect();
-            (format!("{} conflicts between repositories", list.len()), format!("Someone has to decide each one: {}.", names(&ids)))
+            (trf!("{n} conflicts between repositories", n = list.len()), trf!("Someone has to decide each one: {ids}.", ids = names(&ids)))
         },
     );
     said.extend(say(
         &of(HarnessState::Drift),
         |r| {
             let detail = match r.changes.len() {
-                0 => "An update would bring it up to date.".to_owned(),
-                n => format!("An update would make {}. Repositories shows each one.", crate::fmt::counted(n, "change")),
+                0 => tr("An update would bring it up to date.").to_owned(),
+                n => trn(
+                    n,
+                    "An update would make {n} change. Repositories shows each one.",
+                    "An update would make {n} changes. Repositories shows each one.",
+                ),
             };
-            (format!("{} is behind the standard", name(r)), detail)
+            (trf!("{repo} is behind the standard", repo = name(r)), detail)
         },
-        |list| (format!("{} repositories are behind the standard", list.len()), format!("An update would bring them up to date: {}.", all(list))),
+        |list| {
+            (
+                trf!("{n} repositories are behind the standard", n = list.len()),
+                trf!("An update would bring them up to date: {repos}.", repos = all(list)),
+            )
+        },
     ));
     said.extend(say(
         &of(HarnessState::Unable),
         |r| {
             (
-                format!("{} can’t be checked", name(r)),
-                r.problems.first().map_or_else(|| "Repositories says why.".to_owned(), |p| format!("FORJEN says: {p}.")),
+                trf!("{repo} can’t be checked", repo = name(r)),
+                r.problems.first().map_or_else(|| tr("Repositories says why.").to_owned(), |p| trf!("FORJEN says: {why}.", why = p)),
             )
         },
-        |list| (format!("{} repositories can’t be checked", list.len()), format!("Repositories says why for each: {}.", all(list))),
+        |list| (trf!("{n} repositories can’t be checked", n = list.len()), trf!("Repositories says why for each: {repos}.", repos = all(list))),
     ));
     said.extend(say(
         &of(HarnessState::Moved),
         |r| {
-            let to = r.new_path.as_deref().unwrap_or("another folder");
-            (format!("{} moved to another folder", name(r)), format!("It is now in {to}. The list of repositories still has {}.", r.path))
+            let to = r.new_path.as_deref().unwrap_or(tr("another folder"));
+            let detail = trf!("It is now in {to}. The list of repositories still has {path}.", to = to, path = r.path);
+            (trf!("{repo} moved to another folder", repo = name(r)), detail)
         },
         |list| {
-            (format!("{} repositories moved to another folder", list.len()), format!("The list of repositories has their old paths: {}.", all(list)))
+            (
+                trf!("{n} repositories moved to another folder", n = list.len()),
+                trf!("The list of repositories has their old paths: {repos}.", repos = all(list)),
+            )
         },
     ));
     if let Some(first) = report.problems.first() {
-        said.push((crate::fmt::counted(report.problems.len(), "problem") + " in the organization’s harness", first.clone()));
+        let n = report.problems.len();
+        said.push((trn(n, "{n} problem in the organization’s harness", "{n} problems in the organization’s harness"), first.clone()));
     }
     said.into_iter().map(|(title, detail)| attention(org, title, detail, Target::Repositories)).collect()
 }
@@ -95,15 +111,26 @@ pub fn conflict(c: &Conflict) -> (String, String) {
     let between = names(&c.between);
     match kind {
         "skill" | "rule" | "command" => {
-            let n = if c.between.len() == 2 { "Two".to_owned() } else { c.between.len().to_string() };
-            (format!("{n} versions of the {what} {kind}"), format!("In {between}. Someone has to choose which one stays."))
+            let n = if c.between.len() == 2 { tr("Two").to_owned() } else { c.between.len().to_string() };
+            let title = match kind {
+                "skill" => trf!("{n} versions of the {what} skill", n = n, what = what),
+                "rule" => trf!("{n} versions of the {what} rule", n = n, what = what),
+                _ => trf!("{n} versions of the {what} command", n = n, what = what),
+            };
+            (title, trf!("In {between}. Someone has to choose which one stays.", between = between))
         }
         "policy" => {
             let (repo, rule) = what.split_once(':').unwrap_or((what, "profile"));
-            (format!("{repo} disagrees with the organization on {rule}"), "Someone has to decide which one is right.".to_owned())
+            (
+                trf!("{repo} disagrees with the organization on {rule}", repo = repo, rule = rule),
+                tr("Someone has to decide which one is right.").to_owned(),
+            )
         }
-        "identity" => ("The same repository is in several folders".to_owned(), format!("In {between}. Someone has to choose which one counts.")),
-        _ => (format!("Undecided conflict: {}", c.id), format!("Between {between}.")),
+        "identity" => (
+            tr("The same repository is in several folders").to_owned(),
+            trf!("In {between}. Someone has to choose which one counts.", between = between),
+        ),
+        _ => (trf!("Undecided conflict: {id}", id = c.id), trf!("Between {between}.", between = between)),
     }
 }
 
@@ -128,10 +155,13 @@ pub fn certification_alerts(org: &str, set: &CertificationSet, harness: Option<&
         .collect();
     say(
         &blocked,
-        |(name, why)| (format!("The code of {name} can’t be checked"), format!("FORJEN says: {why}")),
+        |(name, why)| (trf!("The code of {name} can’t be checked", name = name), trf!("FORJEN says: {why}", why = why)),
         |list| {
             let all: Vec<String> = list.iter().map(|(n, _)| (*n).to_owned()).collect();
-            (format!("The code of {} repositories can’t be checked", list.len()), format!("Repositories says why for each: {}.", names(&all)))
+            (
+                trf!("The code of {n} repositories can’t be checked", n = list.len()),
+                trf!("Repositories says why for each: {repos}.", repos = names(&all)),
+            )
         },
     )
     .into_iter()
@@ -141,14 +171,14 @@ pub fn certification_alerts(org: &str, set: &CertificationSet, harness: Option<&
 
 /// Why a check costs its time, in a sentence. A kind FORJEN may add later keeps its own word.
 pub fn why_slow(b: &Bottleneck) -> String {
-    let runs = crate::fmt::counted(b.runs as usize, "run");
+    let runs = trn(b.runs as usize, "{n} run", "{n} runs");
     match b.kind.as_str() {
-        "slow" if b.runs > 0 => format!("Slow: about {} each time", crate::fmt::seconds(b.hours * 3600.0 / f64::from(b.runs))),
-        "slow" => "Slow".to_owned(),
-        "waiting" => format!("Waits for its turn: {runs}"),
-        "failing" => format!("Fails: {runs}"),
-        "flaky" => "Unreliable: it fails and passes on the same code".to_owned(),
-        "repeated" => format!("Repeated: {runs} on code already proven"),
+        "slow" if b.runs > 0 => trf!("Slow: about {time} each time", time = crate::fmt::seconds(b.hours * 3600.0 / f64::from(b.runs))),
+        "slow" => tr("Slow").to_owned(),
+        "waiting" => trf!("Waits for its turn: {runs}", runs = runs),
+        "failing" => trf!("Fails: {runs}", runs = runs),
+        "flaky" => tr("Unreliable: it fails and passes on the same code").to_owned(),
+        "repeated" => trf!("Repeated: {runs} on code already proven", runs = runs),
         other => format!("{other}: {runs}"),
     }
 }

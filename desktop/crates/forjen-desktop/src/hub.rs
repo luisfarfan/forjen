@@ -3,6 +3,7 @@
 //! the state, on the main thread. Each part of the state is owned by a collaborator in `state`; the hub
 //! decides what is read when.
 
+use forjen_desktop_core::trf;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -528,9 +529,9 @@ pub fn open_default_project(hub: &mut Hub, cx: &mut Context<Hub>) -> bool {
     let paths: Vec<&std::path::Path> = repos.iter().map(|r| r.path.as_path()).collect();
     let best = forjen_desktop_core::projects::most_recent(&paths, &hub.projects()).map(|i| &repos[i]);
     let (path, reason) = match best {
-        Some(r) => (r.path.clone(), format!("{}: the most recent activity on this machine", r.name)),
+        Some(r) => (r.path.clone(), trf!("{name}: the most recent activity on this machine", name = r.name)),
         None => match repos.first() {
-            Some(r) => (r.path.clone(), format!("{}: the first listed (no run of any is recorded on this machine)", r.name)),
+            Some(r) => (r.path.clone(), trf!("{name}: the first listed (no run of any is recorded on this machine)", name = r.name)),
             None => return false,
         },
     };

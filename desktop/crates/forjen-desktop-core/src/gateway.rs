@@ -2,6 +2,8 @@
 //! Every read and every write goes through here, so a screen never touches FORJEN's files, its ledger
 //! or its SQLite.
 
+use crate::i18n::tr;
+use crate::trf;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -34,7 +36,7 @@ impl Answer {
         let text = String::from_utf8_lossy(&self.stderr);
         let text = text.trim();
         let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
-        if line.is_empty() { "no message".into() } else { line.chars().take(400).collect() }
+        if line.is_empty() { tr("no message").into() } else { line.chars().take(400).collect() }
     }
 }
 
@@ -95,7 +97,7 @@ impl Recording {
         Ok(self.answers.get(&args).cloned().unwrap_or_else(|| Answer {
             code: Some(2),
             stdout: Vec::new(),
-            stderr: format!("not recorded: {args}").into_bytes(),
+            stderr: trf!("not recorded: {args}", args = args).into_bytes(),
         }))
     }
 }
@@ -223,9 +225,9 @@ impl Capabilities {
             };
             // A newer engine that lacks the document is not told to update to an older one.
             let needs = if version_of(&self.version) < version_of(since) {
-                format!("FORJEN {since} or later; this one is {}", self.version)
+                trf!("FORJEN {since} or later; this one is {version}", since = since, version = self.version)
             } else {
-                format!("the document `{schema}`, which this FORJEN ({}) does not offer", self.version)
+                trf!("the document `{schema}`, which this FORJEN ({version}) does not offer", schema = schema, version = self.version)
             };
             Err(Problem::Unsupported { needs })
         }
@@ -427,7 +429,7 @@ impl<G: Gateway> Client<G> {
     /// Sends an operation. A refusal is an answer, not an error: it comes back as `rejected`.
     pub fn operate(&self, request: &Request, cancel: &CancelToken) -> Result<OperationAnswer, Problem> {
         if !matches!(request, Request::Operate { .. }) {
-            return Err(Problem::Unreadable("not an operation".into()));
+            return Err(Problem::Unreadable(tr("not an operation").into()));
         }
         self.get(request.clone(), &[0, 1], "engine-operation", cancel)
     }
@@ -437,7 +439,7 @@ impl<G: Gateway> Client<G> {
     pub fn execute(&self, plan: &crate::ops::Plan, cancel: &CancelToken) -> Result<Executed, Problem> {
         let request = plan.request();
         if !request.writes() {
-            return Err(Problem::Unreadable("not a change".into()));
+            return Err(Problem::Unreadable(tr("not a change").into()));
         }
         let answer_of = |state: &str, code: Option<i32>, message: String| OperationAnswer {
             id: plan.id.as_str().into(),
@@ -712,7 +714,8 @@ impl<G: Gateway> Organization<'_, G> {
 fn not_offered(answer: &Answer, what: &str) -> Option<Problem> {
     let text = String::from_utf8_lossy(&answer.stderr);
     let usage = text.lines().find(|l| l.contains("unrecognized subcommand") || l.contains("unexpected argument"))?;
-    (answer.code == Some(2)).then(|| Problem::Unsupported { needs: format!("a FORJEN that offers `forjen {what}` ({})", usage.trim()) })
+    (answer.code == Some(2))
+        .then(|| Problem::Unsupported { needs: trf!("a FORJEN that offers `forjen {what}` ({usage})", what = what, usage = usage.trim()) })
 }
 
 fn parse_log_line(line: &str) -> Option<LogRecord> {

@@ -24,6 +24,7 @@ pub mod fmt;
 pub mod gateway;
 pub mod governance;
 pub mod history;
+pub mod i18n;
 pub mod live;
 pub mod model;
 pub mod onboarding;

@@ -1,0 +1,32 @@
+//! What the screens share: how a source is said, and the confirmation of every change.
+
+pub const TEXTS: &[(&str, &str)] = &[
+    ("Updated {when}", "Actualizado {when}"),
+    ("Stale: last good {when}", "Desactualizado: último dato bueno {when}"),
+    ("Reading…", "Leyendo…"),
+    ("No data", "Sin datos"),
+    ("Not available with the installed FORJEN", "No disponible con el FORJEN instalado"),
+    ("FORJEN did not answer", "FORJEN no respondió"),
+    ("The answer could not be read", "No se pudo leer la respuesta"),
+    ("FORJEN refused", "FORJEN se negó"),
+    ("Not read yet.", "Todavía sin leer."),
+    ("Not known", "No se sabe"),
+    ("Low risk", "Riesgo bajo"),
+    ("Another operation undoes it.", "Otra operación lo deshace."),
+    ("Medium risk", "Riesgo medio"),
+    ("It starts work or writes files; it can be undone or run again.", "Inicia trabajo o escribe archivos; se puede deshacer o repetir."),
+    ("High risk", "Riesgo alto"),
+    ("It cannot be undone.", "No se puede deshacer."),
+    ("What FORJEN says it will do", "Lo que FORJEN dice que va a hacer"),
+    ("Command", "Comando"),
+    (
+        "Recorded in the desktop's log of operations, with its risk ({risk}), before it is sent.",
+        "Antes de enviarse queda anotada en el registro de operaciones de la app, con su riesgo ({risk}).",
+    ),
+    ("low risk", "bajo"),
+    ("medium risk", "medio"),
+    ("high risk", "alto"),
+    ("Cancel", "Cancelar"),
+    ("the terminal did not open ({status})", "no se abrió la terminal ({status})"),
+    ("the terminal did not open: {error}", "no se abrió la terminal: {error}"),
+];

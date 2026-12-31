@@ -3,6 +3,7 @@
 //! kept only if the same organization, with the same harness, is still chosen, and the job is stopped
 //! when it is not.
 
+use forjen_desktop_core::i18n::tr;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -99,7 +100,7 @@ pub fn refresh(hub: &mut Hub, again: bool, cx: &mut Context<Hub>) {
             let mut repos = Vec::with_capacity(list.len());
             for (name, path) in list {
                 if k.is_cancelled() || cancel.is_cancelled() {
-                    return Err(Problem::Unreachable("stopped: no longer in view".into()));
+                    return Err(Problem::Unreachable(tr("stopped: no longer in view").into()));
                 }
                 // A repository FORJEN refuses is not judged; a FORJEN without the command stops the read.
                 let state = match c.certified(&caps, &path, &cancel) {

@@ -2,6 +2,7 @@
 //! data directory. The queue records every operation too; this record adds what the person was shown
 //! and confirmed, and lets an operation whose answer was lost be sent again under the same identifier.
 
+use crate::i18n::tr;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -128,7 +129,7 @@ impl Audit {
     /// here unless the person acknowledged it.
     pub fn confirmed(&self, plan: &Plan, acknowledged: bool) -> Result<(), String> {
         if plan.risk.needs_acknowledgement() && !acknowledged {
-            return Err("this operation cannot be undone and was not acknowledged".into());
+            return Err(tr("this operation cannot be undone and was not acknowledged").into());
         }
         self.record(&Self::entry(plan, "confirmed", "", "", acknowledged))
     }
@@ -152,7 +153,7 @@ impl Audit {
     pub fn abandoned(&self, entry: &Entry) -> Result<(), String> {
         let mut answer = entry.clone();
         (answer.at, answer.phase, answer.state) = (epoch_now(), "interrupted".into(), String::new());
-        answer.message = "the desktop stopped before FORJEN answered; plan it again to run it".into();
+        answer.message = tr("the desktop stopped before FORJEN answered; plan it again to run it").into();
         self.record(&answer)
     }
 

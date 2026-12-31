@@ -3,7 +3,9 @@
 //! never written from here.
 
 use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{later, tr, trn};
 use forjen_desktop_core::model::lab::{Basis, Opportunity, PackEntry};
+use forjen_desktop_core::trf;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,23 +22,26 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .justify_between()
-                .child(ui::lead("Which skills do the agents have, which do they use, and which are worth improving?", cx))
+                .child(ui::lead(tr("Which skills do the agents have, which do they use, and which are worth improving?"), cx))
                 .child(refresh_button("skills-read", entity, hub.lab.report.is_loading() || hub.lab.packs.is_loading(), LabDoc::Packs)),
         )
-        .children(lab_missing(hub, "Skills", cx))
+        .children(lab_missing(hub, tr("Skills"), cx))
         // What is worth improving first: the action of this screen.
-        .child(ui::section(format!("Worth improving{}", hub.lab.opportunity_pack().map(|p| format!(" in {p}")).unwrap_or_default()), cx))
+        .child(ui::section(
+            hub.lab.opportunity_pack().map_or_else(|| tr("Worth improving").to_owned(), |p| trf!("Worth improving in {pack}", pack = p)),
+            cx,
+        ))
         .child(match (&hub.lab.opportunities, hub.lab.opportunity_pack()) {
             (forjen_desktop_core::source::Source::Idle, None) => {
-                ui::muted("FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet.", cx).into_any_element()
+                ui::muted(tr("FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet."), cx).into_any_element()
             }
             (source, _) => ui::source(source, cx, |o| {
                 opportunities(entity, hub.org.org(), &o.pack, &o.opportunities, hub.caps.value().is_some_and(|c| c.feature("lab-propose-expect")), cx)
             }),
         })
-        .child(ui::section("Every skill, by use in the lab's period", cx))
+        .child(ui::section(tr("Every skill, by use in the lab's period"), cx))
         .child(catalogue(hub, cx))
-        .child(ui::section("Packs", cx))
+        .child(ui::section(tr("Packs"), cx))
         .child(ui::source(&hub.lab.packs, cx, |c| {
             v_flex().gap_2().children(c.packs.iter().map(|p| pack_card(entity, hub, p, cx))).into_any_element()
         }))
@@ -54,13 +59,13 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
     let packs = catalog.into_iter().flat_map(|c| c.packs.iter().map(|p| (p.name.as_str(), p.skills.as_slice())));
     let rows = forjen_desktop_core::skills::rows(packs, report.map_or(&[][..], |r| r.skills.as_slice()));
     if rows.is_empty() {
-        return ui::source(&hub.lab.packs, cx, |_| ui::muted("No skill installed in a pack, and none seen in use.", cx).into_any_element());
+        return ui::source(&hub.lab.packs, cx, |_| ui::muted(tr("No skill installed in a pack, and none seen in use."), cx).into_any_element());
     }
     let total = rows.len();
     let used = rows.iter().filter(|r| r.use_.as_ref().is_some_and(|u| u.used())).count();
     let added = rows.iter().any(|r| r.use_.as_ref().is_some_and(|u| u.versions > 1 && u.used()));
     // Not in the report is "not seen"; the report not read is "not read": neither is 0.
-    let absent = if report.is_some() { "not seen" } else { "not read" };
+    let absent = tr(if report.is_some() { later("not seen") } else { later("not read") });
     let n = |v: Option<String>, missing: &'static str| -> AnyElement {
         match v {
             Some(v) => ui::body(v, cx).into_any_element(),
@@ -69,12 +74,12 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
     };
     const SHOWN: usize = 60;
     let columns = [
-        ui::Column::text("Skill"),
-        ui::Column::fixed("Pack", 150.).optional(),
-        ui::Column::number("Sessions", 72.),
-        ui::Column::number("Uses", 56.),
-        ui::Column::number("Their sessions' tokens", 150.).optional(),
-        ui::Column::number("Troubled", 70.),
+        ui::Column::text(later("Skill")),
+        ui::Column::fixed(later("Pack"), 150.).optional(),
+        ui::Column::number(later("Sessions"), 72.),
+        ui::Column::number(later("Uses"), 56.),
+        ui::Column::number(later("Their sessions' tokens"), 150.).optional(),
+        ui::Column::number(later("Troubled"), 70.),
     ];
     let body: Vec<Vec<AnyElement>> = rows
         .iter()
@@ -83,12 +88,12 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
             let u = r.use_.as_ref();
             vec![
                 ui::strong(r.name.clone(), cx).truncate().into_any_element(),
-                ui::caption(r.pack.clone().unwrap_or_else(|| "pack not known".into()), cx).truncate().into_any_element(),
+                ui::caption(r.pack.clone().unwrap_or_else(|| tr("pack not known").into()), cx).truncate().into_any_element(),
                 n(u.map(|u| u.sessions.to_string()), absent),
                 n(u.map(|u| u.invocations.to_string()), absent),
                 n(
                     u.filter(|u| u.tokens.without_cache_reads() > 0).map(|u| fmt::count(u.tokens.without_cache_reads())),
-                    if u.is_some() { "not recorded" } else { absent },
+                    if u.is_some() { tr("not recorded") } else { absent },
                 ),
                 n(u.map(|u| u.troubled.to_string()), absent),
             ]
@@ -97,10 +102,12 @@ fn catalogue(hub: &Hub, cx: &App) -> AnyElement {
     v_flex()
         .gap_2()
         .child(ui::caption(
-            format!(
-                "{used} of {total} skills used in the period{}. Tokens are those of whole sessions that used the skill, without cache reads: they overlap and are not its own cost.{}",
-                if total > SHOWN { format!("; the {SHOWN} most used are listed") } else { String::new() },
-                if added { " A skill used at several versions adds them: a session that used two counts twice." } else { "" }
+            trf!(
+                "{used} of {total} skills used in the period{listed}. Tokens are those of whole sessions that used the skill, without cache reads: they overlap and are not its own cost.{added}",
+                used = used,
+                total = total,
+                listed = if total > SHOWN { trf!("; the {n} most used are listed", n = SHOWN) } else { String::new() },
+                added = if added { tr(" A skill used at several versions adds them: a session that used two counts twice.") } else { "" }
             ),
             cx,
         ))
@@ -120,7 +127,7 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
                 .items_center()
                 .child(div().font_semibold().child(p.name.clone()))
                 .child(ui::pill(
-                    if p.valid { p.version.clone() } else { "unreadable pack.toml".into() },
+                    if p.valid { p.version.clone() } else { tr("unreadable pack.toml").into() },
                     if p.valid { Tone::Info } else { Tone::Bad },
                     cx,
                 ))
@@ -129,22 +136,22 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
                 .child(ui::muted(
                     format!(
                         "{} · {} · {}",
-                        fmt::counted(p.skills.len(), "skill"),
-                        fmt::counted(p.rules.len(), "rule"),
-                        fmt::counted(p.commands.len(), "command")
+                        trn(p.skills.len(), "{n} skill", "{n} skills"),
+                        trn(p.rules.len(), "{n} rule", "{n} rules"),
+                        trn(p.commands.len(), "{n} command", "{n} commands")
                     ),
                     cx,
                 ))
                 .when(!p.skills.is_empty(), |this| {
                     this.child(
-                        Button::new(SharedString::from(format!("pack-opps-{}", p.name)), "Opportunities")
+                        Button::new(SharedString::from(format!("pack-opps-{}", p.name)), tr("Opportunities"))
                             .small()
                             .ghost()
                             .selected(open)
                             .on_click(move |_, _, cx| h2.update(cx, |hub, cx| hub.select_pack(name2.clone(), cx))),
                     )
                 })
-                .child(Button::new(SharedString::from(format!("pack-{}", p.name)), "Versions and consumers").small().ghost().on_click(
+                .child(Button::new(SharedString::from(format!("pack-{}", p.name)), tr("Versions and consumers")).small().ghost().on_click(
                     move |_, window, cx| {
                         h.update(cx, |hub, cx| hub.select_pack(name.clone(), cx));
                         window.dispatch_action(Box::new(crate::actions::Navigate(crate::actions::Module::Governance)), cx);
@@ -152,21 +159,21 @@ fn pack_card(entity: &Entity<Hub>, hub: &Hub, p: &PackEntry, cx: &App) -> impl I
                 )),
         )
         .when(!p.description.is_empty(), |this| this.child(ui::muted(p.description.clone(), cx)))
-        .when(!p.owner.is_empty(), |this| this.child(ui::kv("Owner", p.owner.clone(), cx)))
+        .when(!p.owner.is_empty(), |this| this.child(ui::kv(tr("Owner"), p.owner.clone(), cx)))
 }
 
 fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opportunity], checked: bool, cx: &App) -> AnyElement {
     if list.is_empty() {
-        return ui::muted("The sessions show nothing worth changing in the period.", cx).into_any_element();
+        return ui::muted(tr("The sessions show nothing worth changing in the period."), cx).into_any_element();
     }
     v_flex()
         .gap_2()
         .children(list.iter().enumerate().map(|(i, o)| {
             let basis = match o.basis {
                 // How it was found, not a verdict: no tone says good or bad.
-                Basis::Measured => ui::pill("measured", Tone::Muted, cx),
-                Basis::Association => ui::pill("association, not a cause", Tone::Warn, cx),
-                Basis::Other => ui::pill("basis unknown", Tone::Muted, cx),
+                Basis::Measured => ui::pill(tr("measured"), Tone::Muted, cx),
+                Basis::Association => ui::pill(tr("association, not a cause"), Tone::Warn, cx),
+                Basis::Other => ui::pill(tr("basis unknown"), Tone::Muted, cx),
             };
             // Opportunities are numbered from 1 in the order FORJEN listed them (`lab propose NUMBER`).
             let number = (i + 1) as u32;
@@ -183,12 +190,12 @@ fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opp
                         .child(ui::pill(o.kind.clone(), Tone::Info, cx))
                         .child(ui::strong(o.summary.clone(), cx).flex_1())
                         .child(basis)
-                        .child(ui::muted(format!("seen {}×", o.support), cx))
+                        .child(ui::muted(trf!("seen {n}×", n = o.support), cx))
                         // A change is never made as an organization from here (only reads are): the
                         // organization's list is drafted from at a terminal, where FORJEN_ORG is the person's.
                         .when(org.is_none(), |this| {
                             this.child(
-                                Button::new(SharedString::from(format!("propose-{number}")), "Draft a proposal…")
+                                Button::new(SharedString::from(format!("propose-{number}")), tr("Draft a proposal…"))
                                     .small()
                                     .outline()
                                     .on_click(move |_, window, cx| crate::confirm::ask(&hub, plan.clone(), window, cx)),
@@ -205,9 +212,9 @@ fn opportunities(entity: &Entity<Hub>, org: Option<Org>, pack: &str, list: &[Opp
                         cx,
                     ))
                 })
-                .when(!o.skills.is_empty(), |this| this.child(ui::muted(format!("Skills: {}", o.skills.join(", ")), cx)))
+                .when(!o.skills.is_empty(), |this| this.child(ui::muted(trf!("Skills: {names}", names = o.skills.join(", ")), cx)))
                 // Session ids are evidence to look up, not to read: how many, and the first one.
-                .when_some(o.evidence.first(), |this, first| this.child(ui::caption(format!("For example, session {first}"), cx)))
+                .when_some(o.evidence.first(), |this, first| this.child(ui::caption(trf!("For example, session {id}", id = first), cx)))
         }))
         .into_any_element()
 }

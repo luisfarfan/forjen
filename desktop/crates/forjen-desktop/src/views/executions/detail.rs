@@ -3,9 +3,11 @@
 
 use forjen_desktop_core::failure::{self, Break};
 use forjen_desktop_core::fmt;
+use forjen_desktop_core::i18n::{later, tr, trn};
 use forjen_desktop_core::model::run::{Explanation, Outcome, Provenance, Run, RunDetail};
 use forjen_desktop_core::ops::{self, PRIORITIES};
 use forjen_desktop_core::request::{Action, Machine};
+use forjen_desktop_core::trf;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -60,7 +62,7 @@ impl Executions {
                     this.child(
                         v_flex()
                             .gap(px(spacing.xs))
-                            .child(ui::strong("Runs it started", cx))
+                            .child(ui::strong(tr("Runs it started"), cx))
                             .children(d.children.iter().map(|c| child_row(&f.machine, c, cx))),
                     )
                 })
@@ -106,7 +108,7 @@ impl Executions {
                 });
                 this.children(rows)
             })
-            .when(breaks.len() > NAMED, |this| this.child(ui::caption(format!("and {} more, in the full log", breaks.len() - NAMED), cx)))
+            .when(breaks.len() > NAMED, |this| this.child(ui::caption(trf!("and {n} more, in the full log", n = breaks.len() - NAMED), cx)))
     }
 
     fn show(&mut self, which: usize, cx: &mut Context<Self>) {
@@ -133,16 +135,16 @@ impl Executions {
             return ui::reading(cx).into_any_element();
         }
         if f.log.is_empty() {
-            let none = if run.is_open() { "It has printed nothing yet." } else { "Nothing it printed was kept." };
+            let none = tr(if run.is_open() { later("It has printed nothing yet.") } else { later("Nothing it printed was kept.") });
             return ui::muted(none, cx).into_any_element();
         }
         let one = broke(f, run).get(self.panel.which);
         let whole = self.panel.log.unwrap_or(run.is_open());
         let failed = run.outcome() == Outcome::Failed;
         let title = match one {
-            _ if whole => "Everything it printed",
-            Some(_) => "Where it broke",
-            None => "The last it printed",
+            _ if whole => tr("Everything it printed"),
+            Some(_) => tr("Where it broke"),
+            None => tr("The last it printed"),
         };
         let lines = one.map_or(f.log.len().saturating_sub(LAST)..f.log.len(), |b| b.lines.clone());
         let handed = failed.then(|| failure::handover(&f.machine, run, broke(f, run), self.panel.which, &f.log));
@@ -155,23 +157,23 @@ impl Executions {
                     .child(ui::strong(title, cx))
                     .children(follow_status(f, cx))
                     .child(div().flex_1())
-                    .child(ui::caption(fmt::counted(f.log.len(), "line"), cx)),
+                    .child(ui::caption(trn(f.log.len(), "{n} line", "{n} lines"), cx)),
             )
             .child(
                 h_flex()
                     .gap(px(spacing.sm))
                     .children(handed.map(|text| {
-                        Button::new("run-handover", "Copy for the agent").small().icon(IconName::Copy).on_click(move |_, _, cx| {
+                        Button::new("run-handover", tr("Copy for the agent")).small().icon(IconName::Copy).on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                         })
                     }))
-                    .child(Button::new("run-log", if whole { "Show less" } else { "Open the full log" }).small().outline().on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    .child(Button::new("run-log", if whole { tr("Show less") } else { tr("Open the full log") }).small().outline().on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.panel.log = Some(!whole);
                             this.go_to_break(cx);
                             cx.notify();
-                        },
-                    ))),
+                        }),
+                    )),
             )
             // What was printed can be long: what to do with it stays in view above it.
             .child(if whole { self.whole(f.log.len(), cx) } else { excerpt(f, lines, one, cx) })
@@ -202,7 +204,7 @@ impl Executions {
         let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };
         v_flex()
             .items_start()
-            .child(Button::new("run-technical", "Technical details").small().ghost().icon(icon).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("run-technical", tr("Technical details")).small().ghost().icon(icon).on_click(cx.listener(|this, _, _, cx| {
                 this.panel.technical = !this.panel.technical;
                 cx.notify();
             })))
@@ -272,7 +274,7 @@ fn excerpt(f: &Focus, lines: std::ops::Range<usize>, one: Option<&Break>, cx: &A
 fn head(run: &Run, cx: &App) -> impl IntoElement {
     let spacing = cx.prism().tokens().spacing;
     let place = [run.code.repo.as_str(), run.code.branch.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-    let asked = format!("asked by {}, {}", run.requester_text(), fmt::ago(run.requested, now()));
+    let asked = trf!("asked by {who}, {when}", who = run.requester_text(), when = fmt::ago(run.requested, now()));
     h_flex()
         .items_start()
         .gap(px(spacing.sm))
@@ -285,12 +287,12 @@ fn head(run: &Run, cx: &App) -> impl IntoElement {
                 .child(ui::muted(place, cx))
                 .child(ui::muted(asked, cx))
                 .when(run.provenance == Provenance::Observed, |this| {
-                    this.child(ui::muted("Reported by another system: FORJEN did not supervise or measure it.", cx))
+                    this.child(ui::muted(tr("Reported by another system: FORJEN did not supervise or measure it."), cx))
                 }),
         )
         .child(ui::run_state(run, cx))
         .child(
-            IconButton::new("run-close", IconName::X, "Close")
+            IconButton::new("run-close", IconName::X, tr("Close"))
                 .shortcut("esc")
                 .small()
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(CloseDetail), cx)),
@@ -300,7 +302,7 @@ fn head(run: &Run, cx: &App) -> impl IntoElement {
 /// What can be done to it; nothing for a run that ended.
 fn actions(hub: &Entity<Hub>, machine: &Machine, run: &Run, home: Option<&str>, cx: &App) -> Option<AnyElement> {
     if let Err(blocked) = ops::guard(run, home) {
-        return run.is_open().then(|| ui::pending("Not acted on from here", &blocked.message(), cx).into_any_element());
+        return run.is_open().then(|| ui::pending(tr("Not acted on from here"), &blocked.message(), cx).into_any_element());
     }
     let available = ops::offered(run, home);
     if available.is_empty() {
@@ -335,21 +337,18 @@ fn ask(
 }
 
 fn priority_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, word: &'static str) -> Button {
-    Button::new(SharedString::from(format!("priority-{word}")), format!("Priority {word}")).small().outline().on_click(ask(
-        hub,
-        machine,
-        run,
-        Action::Priority,
-        Some(word),
-    ))
+    Button::new(SharedString::from(format!("priority-{word}")), trf!("Priority {word}", word = ops::priority_label(word)))
+        .small()
+        .outline()
+        .on_click(ask(hub, machine, run, Action::Priority, Some(word)))
 }
 
 fn action_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, action: Action) -> Button {
     let label = match action {
-        Action::Cancel => "Cancel",
-        Action::Withdraw => "Withdraw",
-        Action::Suspend => "Suspend",
-        Action::Continue => "Continue",
+        Action::Cancel => tr("Cancel"),
+        Action::Withdraw => tr("Withdraw"),
+        Action::Suspend => tr("Suspend"),
+        Action::Continue => tr("Continue"),
         _ => action.as_str(),
     };
     let button = Button::new(SharedString::from(format!("op-{}", action.as_str())), label).small();
@@ -359,13 +358,13 @@ fn action_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, action: Action
 
 /// What it took, in the words of who waited for it.
 fn figures(run: &Run, cx: &App) -> impl IntoElement {
-    let commit = format!("{}{}", fmt::short_id(&run.code.commit), if run.code.dirty { ", with changes not committed" } else { "" });
+    let commit = format!("{}{}", fmt::short_id(&run.code.commit), if run.code.dirty { tr(", with changes not committed") } else { "" });
     v_flex()
         .gap(px(cx.prism().tokens().spacing.xxs))
-        .when(run.started.is_some(), |this| this.child(ui::kv("Ran for", fmt::seconds(run.run_seconds), cx)))
-        .child(ui::kv("Waited for its turn", fmt::seconds(run.queue_seconds), cx))
-        .when_some(run.usage.peak_rss_mb, |this, mb| this.child(ui::kv("Memory", fmt::megabytes(mb), cx)))
-        .when(!run.code.commit.is_empty(), |this| this.child(ui::kv("Commit", commit, cx)))
+        .when(run.started.is_some(), |this| this.child(ui::kv(tr("Ran for"), fmt::seconds(run.run_seconds), cx)))
+        .child(ui::kv(tr("Waited for its turn"), fmt::seconds(run.queue_seconds), cx))
+        .when_some(run.usage.peak_rss_mb, |this, mb| this.child(ui::kv(tr("Memory"), fmt::megabytes(mb), cx)))
+        .when(!run.code.commit.is_empty(), |this| this.child(ui::kv(tr("Commit"), commit, cx)))
 }
 
 fn facts(f: &Focus, run: &Run, cx: &App) -> impl IntoElement {
@@ -374,29 +373,29 @@ fn facts(f: &Focus, run: &Run, cx: &App) -> impl IntoElement {
     let told = says_more(run, broke(f, run));
     v_flex()
         .gap_1()
-        .child(ui::section("Run", cx))
-        .child(ui::kv("Identifier", run.id.clone(), cx))
-        .child(ui::kv("Known by", if run.provenance == Provenance::Observed { "another system's report" } else { "FORJEN ran it" }, cx))
-        .child(ui::kv("Working tree", run.code.worktree.clone(), cx))
-        .child(ui::kv("Asked by", format!("{} {}", run.requester.kind, run.requester.name), cx))
-        .when(!run.requester.session.is_empty(), |this| this.child(ui::kv("Session (digest)", run.requester.session.clone(), cx)))
-        .when(!labels.is_empty(), |this| this.child(ui::kv("Labels", labels.join(" "), cx)))
+        .child(ui::section(tr("Run"), cx))
+        .child(ui::kv(tr("Identifier"), run.id.clone(), cx))
+        .child(ui::kv(tr("Known by"), if run.provenance == Provenance::Observed { tr("another system's report") } else { tr("FORJEN ran it") }, cx))
+        .child(ui::kv(tr("Working tree"), run.code.worktree.clone(), cx))
+        .child(ui::kv(tr("Asked by"), format!("{} {}", run.requester.kind, run.requester.name), cx))
+        .when(!run.requester.session.is_empty(), |this| this.child(ui::kv(tr("Session (digest)"), run.requester.session.clone(), cx)))
+        .when(!labels.is_empty(), |this| this.child(ui::kv(tr("Labels"), labels.join(" "), cx)))
         .child(ui::kv(
-            "Exit code · signal",
+            tr("Exit code · signal"),
             format!("{} · {}", opt(run.exit_code.map(|c| c.to_string())), opt(run.signal.map(|s| s.to_string()))),
             cx,
         ))
-        .child(ui::kv("Profile · workers", format!("{} · {}", run.profile, opt(run.workers.map(|w| w.to_string()))), cx))
-        .child(ui::kv("Memory reserved", fmt::opt_megabytes(run.memory_mb), cx))
-        .child(ui::kv("Processor time", fmt::opt_seconds(run.usage.cpu_seconds), cx))
-        .child(ui::kv("Priority · attempt", format!("{} · {}", ops::priority_word(run.priority), run.attempt), cx))
+        .child(ui::kv(tr("Profile · workers"), format!("{} · {}", run.profile, opt(run.workers.map(|w| w.to_string()))), cx))
+        .child(ui::kv(tr("Memory reserved"), fmt::opt_megabytes(run.memory_mb), cx))
+        .child(ui::kv(tr("Processor time"), fmt::opt_seconds(run.usage.cpu_seconds), cx))
+        .child(ui::kv(tr("Priority · attempt"), format!("{} · {}", ops::priority_label(&ops::priority_word(run.priority)), run.attempt), cx))
         .when(run.usage.pressure_seconds.is_some(), |this| {
-            this.child(ui::kv("Short of memory for", fmt::opt_seconds(run.usage.pressure_seconds), cx))
+            this.child(ui::kv(tr("Short of memory for"), fmt::opt_seconds(run.usage.pressure_seconds), cx))
         })
-        .child(ui::kv("Cleanup", run.cleanup.clone(), cx))
-        .when_some(run.reused_from.clone(), |this, r| this.child(ui::kv("Reused proof of", fmt::short_id(&r).to_owned(), cx)))
-        .when_some(run.retry_of.clone(), |this, r| this.child(ui::kv("Retry of", fmt::short_id(&r).to_owned(), cx)))
-        .when(f.duplicates_dropped > 0, |this| this.child(ui::kv("Log lines received twice", f.duplicates_dropped.to_string(), cx)))
+        .child(ui::kv(tr("Cleanup"), run.cleanup.clone(), cx))
+        .when_some(run.reused_from.clone(), |this, r| this.child(ui::kv(tr("Reused proof of"), fmt::short_id(&r).to_owned(), cx)))
+        .when_some(run.retry_of.clone(), |this, r| this.child(ui::kv(tr("Retry of"), fmt::short_id(&r).to_owned(), cx)))
+        .when(f.duplicates_dropped > 0, |this| this.child(ui::kv(tr("Log lines received twice"), f.duplicates_dropped.to_string(), cx)))
         .children(f.explanation.value().map(|e| explained(e, told, cx)))
         .children(f.explanation.problem().map(|p| ui::problem(p, cx)))
 }
@@ -405,19 +404,19 @@ fn facts(f: &Focus, run: &Run, cx: &App) -> impl IntoElement {
 fn evidence(e: &Explanation, cx: &App) -> impl IntoElement {
     v_flex()
         .children(e.evidence.iter().map(|t| ui::muted(t.clone(), cx)))
-        .children(e.waits.iter().map(|w| ui::muted(format!("Waited {}: {}", fmt::seconds(w.seconds), w.reason), cx)))
+        .children(e.waits.iter().map(|w| ui::muted(trf!("Waited {time}: {reason}", time = fmt::seconds(w.seconds), reason = w.reason), cx)))
 }
 
 /// The rest of the explanation; its evidence too, unless it was told above.
 fn explained(e: &Explanation, told: bool, cx: &App) -> impl IntoElement {
     v_flex()
         .gap_1()
-        .when(!told, |this| this.child(ui::section("What FORJEN recorded", cx)).child(ui::muted(e.verdict.clone(), cx)).child(evidence(e, cx)))
+        .when(!told, |this| this.child(ui::section(tr("What FORJEN recorded"), cx)).child(ui::muted(e.verdict.clone(), cx)).child(evidence(e, cx)))
         .when(!e.neighbours.is_empty(), |this| {
-            this.child(ui::section("Ran at the same time", cx)).children(e.neighbours.iter().take(8).map(|n| {
+            this.child(ui::section(tr("Ran at the same time"), cx)).children(e.neighbours.iter().take(8).map(|n| {
                 ui::kv(
                     format!("{} ({})", n.label, n.state),
-                    format!("{} together · {}", fmt::seconds(n.overlap_seconds), fmt::opt_megabytes(n.peak_rss_mb)),
+                    trf!("{time} together · {memory}", time = fmt::seconds(n.overlap_seconds), memory = fmt::opt_megabytes(n.peak_rss_mb)),
                     cx,
                 )
             }))
@@ -428,7 +427,7 @@ fn explained(e: &Explanation, told: bool, cx: &App) -> impl IntoElement {
 fn events(d: &RunDetail, cx: &App) -> Option<Div> {
     let start = d.events.first()?.at;
     let rows = d.events.iter().map(|e| ui::kv(e.kind.clone(), format!("+{}", fmt::seconds(e.at - start)), cx));
-    Some(v_flex().gap_1().child(ui::section("Events", cx)).children(rows))
+    Some(v_flex().gap_1().child(ui::section(tr("Events"), cx)).children(rows))
 }
 
 fn child_row(machine: &Machine, run: &Run, cx: &App) -> impl IntoElement {
@@ -445,10 +444,12 @@ fn child_row(machine: &Machine, run: &Run, cx: &App) -> impl IntoElement {
 /// What the follow of the log is doing, in words.
 fn follow_status(f: &Focus, cx: &App) -> Option<AnyElement> {
     let (text, tone) = match f.follow {
-        Follow::Running => ("following live".to_owned(), Tone::Good),
-        Follow::Wanted => ("starting to follow".to_owned(), Tone::Info),
-        Follow::Waiting { attempt } => (format!("connection lost: reconnecting (attempt {attempt} of {RECONNECTS})"), Tone::Warn),
-        Follow::GaveUp => ("could not follow the log: reopen the run to try again".to_owned(), Tone::Bad),
+        Follow::Running => (tr("following live").to_owned(), Tone::Good),
+        Follow::Wanted => (tr("starting to follow").to_owned(), Tone::Info),
+        Follow::Waiting { attempt } => {
+            (trf!("connection lost: reconnecting (attempt {attempt} of {total})", attempt = attempt, total = RECONNECTS), Tone::Warn)
+        }
+        Follow::GaveUp => (tr("could not follow the log: reopen the run to try again").to_owned(), Tone::Bad),
         Follow::Idle | Follow::Ended => return None,
     };
     Some(ui::status(text, tone, cx).into_any_element())

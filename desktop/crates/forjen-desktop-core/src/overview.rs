@@ -1,6 +1,8 @@
 //! The state of everything at a glance, judged only from what FORJEN reported: a machine that did not
 //! answer is "unknown", not "fine".
 
+use crate::i18n::{tr, trn};
+use crate::trf;
 use forjen_contract::run::FailureClass;
 
 use crate::history::History;
@@ -70,21 +72,27 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
     let at = || Target::Machine(name.to_owned());
     let mut alerts = Vec::new();
     if s.host.pressure.is_some_and(|p| p > 0.0) {
-        alerts.push(alert(Level::Critical, name, "Memory pressure", "The machine reports critical memory pressure: new heavy work waits.", at()));
+        alerts.push(alert(
+            Level::Critical,
+            name,
+            tr("Memory pressure"),
+            tr("The machine reports critical memory pressure: new heavy work waits."),
+            at(),
+        ));
     }
     if s.host.memory_used_share().is_some_and(|u| u > 0.9) {
-        alerts.push(alert(Level::Attention, name, "Memory almost full", "Less than a tenth of the memory is available.", at()));
+        alerts.push(alert(Level::Attention, name, tr("Memory almost full"), tr("Less than a tenth of the memory is available."), at()));
     }
     if s.is_paused(now) {
-        alerts.push(alert(Level::Attention, name, "Queue paused", "No new run is admitted until the pause ends.", at()));
+        alerts.push(alert(Level::Attention, name, tr("Queue paused"), tr("No new run is admitted until the pause ends."), at()));
     }
     for run in s.active.iter().filter(|r| r.state.known() == Some(forjen_contract::run::RunState::Orphaned)) {
         let target = Target::Run { machine: name.to_owned(), id: run.id.clone() };
         alerts.push(alert(
             Level::Critical,
             name,
-            format!("Orphaned run {}", run.label),
-            "Its supervisor is gone and its processes are still there.",
+            trf!("Orphaned run {name}", name = run.label),
+            tr("Its supervisor is gone and its processes are still there."),
             target,
         ));
     }
@@ -92,8 +100,12 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
         alerts.push(alert(
             Level::Attention,
             name,
-            "Cleanup pending",
-            format!("{} left something that could not be removed or proven theirs.", crate::fmt::counted(s.pending_cleanup(), "run")),
+            tr("Cleanup pending"),
+            trn(
+                s.pending_cleanup(),
+                "{n} run left something that could not be removed or proven theirs.",
+                "{n} runs left something that could not be removed or proven theirs.",
+            ),
             at(),
         ));
     }
@@ -101,8 +113,12 @@ fn snapshot_alerts(name: &str, s: &Snapshot, now: f64) -> Vec<Alert> {
         alerts.push(alert(
             Level::Attention,
             name,
-            "Another FORJEN queue on this machine",
-            format!("{} of another queue: admission does not count them.", crate::fmt::counted(s.queue.foreign.len(), "run")),
+            tr("Another FORJEN queue on this machine"),
+            trn(
+                s.queue.foreign.len(),
+                "{n} run of another queue: admission does not count it.",
+                "{n} runs of another queue: admission does not count them.",
+            ),
             at(),
         ));
     }
@@ -115,16 +131,19 @@ fn machine_alerts(name: &str, source: &Source<Snapshot>, now: f64) -> Vec<Alert>
         if let Some(problem) = source.problem() {
             // This machine's own refusal says what to fix; another's is a line of ssh, which Machines shows.
             let (title, detail) = if name == Machine::Local.name() {
-                ("FORJEN does not answer on this machine".to_owned(), problem.message())
+                (tr("FORJEN does not answer on this machine").to_owned(), problem.message())
             } else {
-                (format!("{name} does not answer"), "Its runs and its load are unknown until it does. Machines shows what it said.".to_owned())
+                (
+                    trf!("{name} does not answer", name = name),
+                    tr("Its runs and its load are unknown until it does. Machines shows what it said.").to_owned(),
+                )
             };
             alerts.push(alert(Level::Attention, name, title, detail, Target::Machine(name.to_owned())));
         }
         return alerts;
     };
     if let Some(problem) = source.problem() {
-        let title = format!("{name}: showing an older reading");
+        let title = trf!("{name}: showing an older reading", name = name);
         alerts.push(alert(Level::Attention, name, title, problem.message(), Target::Machine(name.to_owned())));
     }
     alerts.extend(snapshot_alerts(name, s, now));
@@ -163,8 +182,8 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
             alerts.push(alert(
                 Level::Critical,
                 "local",
-                format!("{} ran out of memory in the last 24 hours", crate::fmt::counted(d.oom, "run")),
-                "The system ended them: they say nothing about the code.",
+                trn(d.oom, "{n} run ran out of memory in the last 24 hours", "{n} runs ran out of memory in the last 24 hours"),
+                tr("The system ended them: they say nothing about the code."),
                 Target::Executions,
             ));
         }
@@ -173,8 +192,12 @@ pub fn assess(machines: &[(String, &Source<Snapshot>)], local_history: Option<&H
             alerts.push(alert(
                 Level::Attention,
                 "local",
-                format!("{} failed because of the machine in the last 24 hours", crate::fmt::counted(other, "run")),
-                "The code was not the cause: they are worth running again.",
+                trn(
+                    other,
+                    "{n} run failed because of the machine in the last 24 hours",
+                    "{n} runs failed because of the machine in the last 24 hours",
+                ),
+                tr("The code was not the cause: they are worth running again."),
                 Target::Executions,
             ));
         }

@@ -1,6 +1,8 @@
 //! The window: sidebar, top bar, the screen in view and a status bar. It owns the hub and routes the
 //! actions of the keyboard, the menus and the palette.
 
+use forjen_desktop_core::i18n::tr;
+use forjen_desktop_core::trf;
 use std::time::Instant;
 
 use forjen_desktop_core::request::Machine;
@@ -102,7 +104,9 @@ impl Shell {
                 ActivityState::Answered(a) if a.done() => {
                     Notification::success(format!("{}: {}", activity.title, if a.message.is_empty() { &a.state } else { &a.message }))
                 }
-                ActivityState::Answered(a) => Notification::warning(format!("{}: refused ({}) {}", activity.title, a.code, a.message)),
+                ActivityState::Answered(a) => {
+                    Notification::warning(trf!("{title}: refused ({code}) {message}", title = activity.title, code = a.code, message = a.message))
+                }
                 ActivityState::Failed(e) => Notification::error(format!("{}: {e}", activity.title)),
                 ActivityState::Sending => continue,
             };
@@ -201,7 +205,7 @@ impl Shell {
         let group = |section: SidebarSection, from: Module, to: Module| {
             section.items(Module::menu().filter(move |m| (from as usize..to as usize).contains(&(*m as usize))).map(item))
         };
-        let version = hub.caps.value().map_or_else(|| "not connected".to_owned(), |c| format!("FORJEN {}", c.version));
+        let version = hub.caps.value().map_or_else(|| tr("not connected").to_owned(), |c| format!("FORJEN {}", c.version));
         let prism = cx.prism();
         let t = prism.tokens();
         let mark = img(crate::brand::symbol(prism.is_dark())).size(px(t.geometry.control_md)).flex_shrink_0();
@@ -215,8 +219,8 @@ impl Shell {
                 ),
             )
             .section(group(SidebarSection::untitled(), Module::Overview, Module::Flow))
-            .section(group(SidebarSection::new("Time and delivery"), Module::Flow, Module::Agents))
-            .section(group(SidebarSection::new("Agents and skills"), Module::Agents, Module::Settings))
+            .section(group(SidebarSection::new(tr("Time and delivery")), Module::Flow, Module::Agents))
+            .section(group(SidebarSection::new(tr("Agents and skills")), Module::Agents, Module::Settings))
             // Pinned below the scrolling list: always one click away, whatever the window's height.
             .footer_section(SidebarSection::untitled().item(item(Module::Settings)))
     }
@@ -227,23 +231,23 @@ impl Shell {
         if list.is_empty() {
             // Found by itself from the repositories the history names; else one click on its harness folder.
             let (looking, hub) = (crate::state::discover::looking(hub), self.hub.clone());
-            let label = if looking { "Looking for your organization…" } else { "Choose an organization…" };
+            let label = if looking { tr("Looking for your organization…") } else { tr("Choose an organization…") };
             return Button::new("org-pick", label)
                 .small()
                 .outline()
                 .disabled(looking)
-                .tooltip("Its harness folder: none was found in this machine's history")
+                .tooltip(tr("Its harness folder: none was found in this machine's history"))
                 .on_click(move |_, _, cx| hub.update(cx, |_, cx| crate::state::discover::pick(cx)))
                 .into_any_element();
         }
         let names: Vec<String> = list.iter().map(|o| o.name.clone()).collect();
         let chosen = hub.org.name().and_then(|name| names.iter().position(|n| *n == name));
         let hub = self.hub.clone();
-        Picker::new("organization", "Organization")
+        Picker::new("organization", tr("Organization"))
             .value_only()
             .size(ControlSize::Small)
             // This machine, no organization: its own projects, on every screen.
-            .options(names.iter().cloned().chain(["This machine".to_owned()]))
+            .options(names.iter().cloned().chain([tr("This machine").to_owned()]))
             .selected(chosen.unwrap_or(names.len()))
             .on_select(move |i, _, cx| {
                 hub.update(cx, |hub, cx| match names.get(i) {
@@ -260,7 +264,7 @@ impl Shell {
             // With the sidebar hidden the window's controls sit over the toolbar: leave them their room.
             .reserve_window_controls(self.collapsed)
             .leading(
-                IconButton::new("toggle-sidebar", IconName::PanelLeft, "Show or hide the sidebar")
+                IconButton::new("toggle-sidebar", IconName::PanelLeft, tr("Show or hide the sidebar"))
                     .shortcut("⌘B")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx)),
             )
@@ -268,24 +272,24 @@ impl Shell {
             // The organization every screen reads for: global context, in view on every screen.
             .trailing(self.organizations(hub))
             .trailing(
-                Button::new("search", "Search")
+                Button::new("search", tr("Search"))
                     .ghost()
                     .small()
                     .icon(IconName::Search)
                     .shortcut(crate::actions::PALETTE_LABEL)
                     .show_shortcut()
-                    .tooltip("Find a screen, repository, run, pack or machine")
+                    .tooltip(tr("Find a screen, repository, run, pack or machine"))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePalette), cx)),
             )
             .trailing(
                 ToolbarGroup::new("toolbar-actions")
                     .child(
-                        IconButton::new("refresh", IconName::RefreshCw, "Read again")
+                        IconButton::new("refresh", IconName::RefreshCw, tr("Read again"))
                             .shortcut("⌘R")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx)),
                     )
                     .child(
-                        IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, "Switch between light and dark")
+                        IconButton::new("theme", if dark { IconName::Sun } else { IconName::Moon }, tr("Switch between light and dark"))
                             .shortcut("⇧⌘L")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx)),
                     ),
@@ -311,12 +315,14 @@ impl Shell {
                         .id("settings-problem")
                         .cursor_pointer()
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(Navigate(Module::Settings)), cx))
-                        .child(ui::pill(format!("settings not read, defaults in use: {p}"), Tone::Bad, cx)),
+                        .child(ui::pill(trf!("settings not read, defaults in use: {why}", why = p), Tone::Bad, cx)),
                 )
             })
             .child(div().flex_1())
-            .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| this.child(format!("first frame {ms:.0} ms")))
-            .child(if live { "Updates by itself" } else { "Updates when asked (⌘R)" })
+            .when_some(self.first_frame.filter(|_| hub.module == Module::Settings), |this, ms| {
+                this.child(trf!("first frame {ms} ms", ms = format!("{ms:.0}")))
+            })
+            .child(if live { tr("Updates by itself") } else { tr("Updates when asked (⌘R)") })
     }
 
     fn content(&self, hub: &Hub, cx: &App) -> AnyElement {

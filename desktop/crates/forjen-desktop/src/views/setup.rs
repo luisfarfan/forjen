@@ -1,6 +1,8 @@
 //! Repositories › Setup: what FORJEN reads in one repository (stack, commands, debt, harness), and adopting
 //! it step by step, starting in shadow mode.
 
+use forjen_desktop_core::i18n::{tr, trn};
+use forjen_desktop_core::trf;
 use std::path::Path;
 
 use forjen_desktop_core::fmt;
@@ -19,7 +21,7 @@ use crate::ui::{self, Tone};
 use crate::views::quality::{choose_project, project_heading};
 
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let header = ui::lead("What FORJEN found in the repository, and the steps to use it there. Nothing is run.", cx);
+    let header = ui::lead(tr("What FORJEN found in the repository, and the steps to use it there. Nothing is run."), cx);
     match &hub.selected_project {
         None => choose_project(hub, header, Module::Setup, "s", cx),
         Some(path) => ui::screen(cx).child(header).child(project(entity, hub, path, cx)),
@@ -34,7 +36,7 @@ fn project(entity: &Entity<Hub>, hub: &Hub, path: &Path, cx: &App) -> impl IntoE
         .gap_4()
         .child(
             h_flex().justify_between().child(project_heading(hub, path, cx)).child(
-                Button::new("read-project", "Read again")
+                Button::new("read-project", tr("Read again"))
                     .small()
                     .outline()
                     .icon(IconName::RefreshCw)
@@ -53,40 +55,40 @@ fn overview(c: &CheckReport, cx: &App) -> impl IntoElement {
         .gap_3()
         .when(lines == 0, |this| {
             this.child(ui::pending(
-                "An empty project",
-                "No code yet. Start it so that mistakes are caught by commands from the first change: formatter, linter, types, a first test (`forjen guide start`), then adopt FORJEN below.",
+                tr("An empty project"),
+                tr("No code yet. Start it so that mistakes are caught by commands from the first change: formatter, linter, types, a first test (`forjen guide start`), then adopt FORJEN below."),
                 cx,
             ))
         })
         .child(
             ui::figures(cx).child(ui::stat(
-                    "Stack",
+                    tr("Stack"),
                     c.stacks.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ").chars().take(40).collect::<String>(),
-                    if c.git { "git repository" } else { "not a git repository" },
+                    if c.git { tr("git repository") } else { tr("not a git repository") },
                     Tone::Muted,
                     cx,
                 ))
-                .child(ui::stat("Code lines", fmt::count(u64::from(lines)), format!("{} languages", c.code_lines.len()), Tone::Muted, cx))
+                .child(ui::stat(tr("Code lines"), fmt::count(u64::from(lines)), trn(c.code_lines.len(), "{n} language", "{n} languages"), Tone::Muted, cx))
                 .child(ui::stat(
-                    "Over the limits now",
+                    tr("Over the limits now"),
                     debt.to_string(),
-                    format!("{} hotspots", c.hotspots.len()),
+                    trn(c.hotspots.len(), "{n} hotspot", "{n} hotspots"),
                     if debt > 0 { Tone::Warn } else { Tone::Good },
                     cx,
                 ))
                 .child(ui::stat(
-                    "Import cycles",
+                    tr("Import cycles"),
                     c.cycle_count.to_string(),
-                    format!("{} repeated groups", c.duplication_groups),
+                    trn(c.duplication_groups as usize, "{n} repeated group", "{n} repeated groups"),
                     if c.cycle_count > 0 { Tone::Warn } else { Tone::Muted },
                     cx,
                 )),
         )
         .child(
             ui::card("projects-1", cx)
-                .child(ui::card_title("Commands FORJEN found (none was run)", cx))
+                .child(ui::card_title(tr("Commands FORJEN found (none was run)"), cx))
                 .children(c.proposals.iter().map(|p| ui::kv(format!("{} ({:?})", p.id, p.kind).to_lowercase(), p.run.clone(), cx)))
-                .when(!c.absent.is_empty(), |this| this.child(ui::kv("Missing kinds of verification", c.absent.join(", "), cx))),
+                .when(!c.absent.is_empty(), |this| this.child(ui::kv(tr("Missing kinds of verification"), c.absent.join(", "), cx))),
         )
         .children(ui::unknowns(&c.limitations, cx))
 }
@@ -108,26 +110,26 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         .and_then(|list| list.into_iter().find(|r| r.path == path).and_then(|r| r.state))
         .zip(entity.read(cx).org.name());
     ui::card("projects-2", cx)
-        .child(ui::card_title("Adoption", cx))
+        .child(ui::card_title(tr("Adoption"), cx))
         .when_some(managed, |this, (state, org)| {
             let (_, word) = forjen_desktop_core::org::harness_state(state);
             // A sentence, not a key-value row: a row truncates it.
-            this.child(ui::kv("Managed by", format!("{org}'s harness ({word})"), cx))
-                .child(ui::caption("`forjen harness update` in the harness keeps it in step. The steps below adopt a repository on its own.", cx))
+            this.child(ui::kv(tr("Managed by"), trf!("{org}'s harness ({state})", org = org, state = word), cx))
+                .child(ui::caption(tr("`forjen harness update` in the harness keeps it in step. The steps below adopt a repository on its own."), cx))
         })
         .child(stepper(stage, cx))
         .when_some(repo.check.value().map(|c| c.harness.clone()), |this, h| {
-            this.child(ui::kv("Agents", if h.agents.is_empty() { fmt::UNKNOWN.to_owned() } else { h.agents.join(", ") }, cx))
+            this.child(ui::kv(tr("Agents"), if h.agents.is_empty() { fmt::UNKNOWN.to_owned() } else { h.agents.join(", ") }, cx))
                 .children(h.warnings.iter().map(|w| ui::pill(w.clone(), Tone::Warn, cx)))
         })
         .child(
             h_flex()
                 .gap_2()
-                .child(show("plan-local", "What shadow mode would write", AdoptionMode::Local))
-                .child(show("plan-versioned", "What versioned mode would write", AdoptionMode::Versioned))
+                .child(show("plan-local", tr("What shadow mode would write"), AdoptionMode::Local))
+                .child(show("plan-versioned", tr("What versioned mode would write"), AdoptionMode::Versioned))
                 .when(installed == Some(true), |this| {
                     this.child(
-                        Button::new("rollback", "Roll back FORJEN's last change")
+                        Button::new("rollback", tr("Roll back FORJEN's last change"))
                             .small()
                             .outline()
                             .icon(IconName::Undo2)
@@ -142,8 +144,8 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
         .when_some(plan_text, |this, (mode, text)| {
             let (hub, path) = (entity.clone(), path.to_path_buf());
             let label = match mode {
-                AdoptionMode::Local => "Adopt in shadow mode (local)…",
-                AdoptionMode::Versioned => "Adopt versioned…",
+                AdoptionMode::Local => tr("Adopt in shadow mode (local)…"),
+                AdoptionMode::Versioned => tr("Adopt versioned…"),
             };
             this.child(
                 h_flex().child(
@@ -154,7 +156,7 @@ fn adoption(entity: &Entity<Hub>, repo: &Repo, path: &Path, cx: &App) -> impl In
                 ),
             )
         })
-        .child(ui::muted("Approving the repository's commands is a person's decision, at a terminal of their own:", cx))
+        .child(ui::muted(tr("Approving the repository's commands is a person's decision, at a terminal of their own:"), cx))
         .child(ui::terminal_command(format!("cd {} && forjen trust", fmt::shell_word(&path.display().to_string())), cx))
 }
 
@@ -181,10 +183,10 @@ fn stepper(stage: Stage, cx: &App) -> impl IntoElement {
                 h_flex()
                     .gap_2()
                     .child(ui::pill((i + 1).to_string(), tone, cx))
-                    .child(ui::strong(title, cx))
+                    .child(ui::strong(tr(title), cx))
                     .when(done, |this| this.child(Icon::new(IconName::Check).size(14.).tone(Tone::Good.ink()))),
             )
-            .child(ui::caption(what, cx))
+            .child(ui::caption(tr(what), cx))
     }))
 }
 
@@ -194,9 +196,9 @@ fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
     let dir = fmt::shell_word(&path.display().to_string());
     ui::card("projects-3", cx)
         .gap_2()
-        .child(ui::card_title("Improvement plan", cx))
+        .child(ui::card_title(tr("Improvement plan"), cx))
         .when(steps.is_empty(), |this| {
-            this.child(ui::muted("Nothing stands out: every kind of verification exists, nothing is over its limits.", cx))
+            this.child(ui::muted(tr("Nothing stands out: every kind of verification exists, nothing is over its limits."), cx))
         })
         .children(steps.into_iter().take(8).enumerate().map(|(i, s)| {
             v_flex()
@@ -205,5 +207,5 @@ fn improvement(c: &CheckReport, path: &Path, cx: &App) -> impl IntoElement {
                 .when(!s.why.is_empty(), |this| this.child(ui::muted(s.why, cx)))
                 .when_some(s.command, |this, c| this.child(ui::mono_muted(format!("cd {dir} && {c}"), cx)))
         }))
-        .child(ui::muted("Each step is a change of its own, judged by `forjen verify` like any other; no limit is raised to get there.", cx))
+        .child(ui::muted(tr("Each step is a change of its own, judged by `forjen verify` like any other; no limit is raised to get there."), cx))
 }

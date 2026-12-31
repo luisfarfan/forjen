@@ -2,6 +2,7 @@
 //! ranked, the bottlenecks they show, and how a day compares with the others. A figure from too few runs
 //! is marked as such, never ranked as if it were known.
 
+use crate::i18n::tr;
 use crate::model::lab::Group;
 use crate::model::run::{Outcome, Run};
 
@@ -23,11 +24,11 @@ impl Rank {
 
     pub fn label(self) -> &'static str {
         match self {
-            Rank::QueueP95 => "Waiting (p95)",
-            Rank::RunP95 => "Running (p95)",
-            Rank::Failures => "Failures",
-            Rank::Memory => "Peak memory",
-            Rank::Runs => "Runs",
+            Rank::QueueP95 => tr("Waiting (p95)"),
+            Rank::RunP95 => tr("Running (p95)"),
+            Rank::Failures => tr("Failures"),
+            Rank::Memory => tr("Peak memory"),
+            Rank::Runs => tr("Runs"),
         }
     }
 

@@ -2,6 +2,8 @@
 //! current code is proven and what it needs from a person. Built from the harness status, the
 //! certification and the projects; what was not read says so.
 
+use crate::i18n::{tr, trn};
+use crate::trf;
 use std::path::{Path, PathBuf};
 
 use forjen_contract::harness::{HarnessReport, HarnessState};
@@ -33,33 +35,33 @@ impl Row {
     pub fn needs(&self) -> Option<String> {
         match (self.standard, &self.code) {
             (Some(HarnessState::Drift), _) => Some(match self.changes.len() {
-                0 => "An update".to_owned(),
-                n => format!("An update with {}", crate::fmt::counted(n, "change")),
+                0 => tr("An update").to_owned(),
+                n => trn(n, "An update with {n} change", "An update with {n} changes"),
             }),
-            (Some(HarnessState::Moved), _) => Some("Its new folder in the organization’s list".to_owned()),
-            (Some(HarnessState::Unable), _) => Some("A look at why it can’t be read".to_owned()),
-            (_, Some(Certified::NotJudged(_))) => Some("A look at why its code can’t be checked".to_owned()),
+            (Some(HarnessState::Moved), _) => Some(tr("Its new folder in the organization’s list").to_owned()),
+            (Some(HarnessState::Unable), _) => Some(tr("A look at why it can’t be read").to_owned()),
+            (_, Some(Certified::NotJudged(_))) => Some(tr("A look at why its code can’t be checked").to_owned()),
             _ => None,
         }
     }
 
     pub fn standard_text(&self) -> (Level, &'static str) {
         match self.standard {
-            Some(HarnessState::Current) => (Level::Ok, "Up to date"),
-            Some(HarnessState::Drift) => (Level::Attention, "Behind"),
-            Some(HarnessState::Moved) => (Level::Attention, "Moved"),
-            Some(HarnessState::Unable) => (Level::Critical, "Can’t be read"),
-            Some(HarnessState::Absent) => (Level::Unknown, "Not on this machine"),
-            None => (Level::Unknown, "No organization"),
+            Some(HarnessState::Current) => (Level::Ok, tr("Up to date")),
+            Some(HarnessState::Drift) => (Level::Attention, tr("Behind")),
+            Some(HarnessState::Moved) => (Level::Attention, tr("Moved")),
+            Some(HarnessState::Unable) => (Level::Critical, tr("Can’t be read")),
+            Some(HarnessState::Absent) => (Level::Unknown, tr("Not on this machine")),
+            None => (Level::Unknown, tr("No organization")),
         }
     }
 
     pub fn code_text(&self) -> (Level, &'static str) {
         match &self.code {
-            Some(Certified::Proven(_)) => (Level::Ok, "Proven"),
-            Some(Certified::NotOnRecord) => (Level::Unknown, "Not checked yet"),
-            Some(Certified::NotJudged(_)) => (Level::Critical, "Can’t be checked"),
-            None => (Level::Unknown, "Not read"),
+            Some(Certified::Proven(_)) => (Level::Ok, tr("Proven")),
+            Some(Certified::NotOnRecord) => (Level::Unknown, tr("Not checked yet")),
+            Some(Certified::NotJudged(_)) => (Level::Critical, tr("Can’t be checked")),
+            None => (Level::Unknown, tr("Not read")),
         }
     }
 
@@ -123,12 +125,12 @@ pub fn of_machine(projects: &[Project], set: Option<&CertificationSet>) -> Vec<R
 pub fn headline(rows: &[Row]) -> String {
     let here = rows.iter().filter(|r| r.path.is_some()).count();
     match (rows.iter().filter(|r| r.needs().is_some()).count(), here) {
-        (_, 0) => "No repository on this machine".to_owned(),
-        (0, 1) => "The repository needs nothing".to_owned(),
-        (0, n) => format!("None of the {n} repositories needs anything"),
-        (1, 1) => "The repository needs something".to_owned(),
-        (1, n) => format!("1 of {n} repositories needs something"),
-        (needs, n) => format!("{needs} of {n} repositories need something"),
+        (_, 0) => tr("No repository on this machine").to_owned(),
+        (0, 1) => tr("The repository needs nothing").to_owned(),
+        (0, n) => trf!("None of the {n} repositories needs anything", n = n),
+        (1, 1) => tr("The repository needs something").to_owned(),
+        (1, n) => trf!("1 of {n} repositories needs something", n = n),
+        (needs, n) => trf!("{needs} of {n} repositories need something", needs = needs, n = n),
     }
 }
 
@@ -137,15 +139,16 @@ pub fn in_order(rows: &[&Row]) -> String {
     let proven = rows.iter().filter(|r| matches!(r.code, Some(Certified::Proven(_)))).count();
     let read = rows.iter().any(|r| r.code.is_some());
     let code = match proven {
-        _ if !read => "whether their current code is proven is not read yet".to_owned(),
-        0 => "none has a full check of its current code on record".to_owned(),
-        n if n == rows.len() => "their current code is proven".to_owned(),
-        n => format!("the current code of {n} is proven"),
+        _ if !read => tr("whether their current code is proven is not read yet").to_owned(),
+        0 => tr("none has a full check of its current code on record").to_owned(),
+        n if n == rows.len() => tr("their current code is proven").to_owned(),
+        n => trf!("the current code of {n} is proven", n = n),
     };
     if rows.iter().all(|r| r.standard == Some(HarnessState::Current)) {
-        format!("They follow the standard, and {code}.")
+        trf!("They follow the standard, and {code}.", code = code)
     } else {
-        format!("{}{}.", code[..1].to_uppercase(), &code[1..])
+        let mut chars = code.chars();
+        chars.next().map_or_else(String::new, |first| format!("{}{}.", first.to_uppercase(), chars.as_str()))
     }
 }
 

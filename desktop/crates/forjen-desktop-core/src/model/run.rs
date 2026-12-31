@@ -2,6 +2,7 @@
 //! a state, class or kind this desktop does not know is kept by name and treated as "not passed, reason
 //! unknown" (docs/contracts.md).
 
+use crate::i18n::later;
 use std::collections::BTreeMap;
 
 use forjen_contract::run::{FailureClass, RunKind, RunState};
@@ -236,6 +237,41 @@ pub enum Outcome {
     Unknown,
 }
 
+/// The states a person is told, as FORJEN writes them.
+const STATE_WORDS: [&str; 17] = [
+    later("requested"),
+    later("queued"),
+    later("held"),
+    later("admitted"),
+    later("running"),
+    later("suspended"),
+    later("orphaned"),
+    later("passed"),
+    later("failed"),
+    later("interrupted"),
+    later("cancelled"),
+    later("abandoned"),
+    later("reused"),
+    later("withdrawn"),
+    later("rejected"),
+    later("expired"),
+    later("not-started"),
+];
+
+/// Each class of failure and how it is said.
+const CLASS_WORDS: [(&str, &str); 10] = [
+    ("code", later("by the check")),
+    ("test", later("test")),
+    ("infrastructure", later("infrastructure")),
+    ("cancellation", later("cancellation")),
+    ("admission", later("admission")),
+    ("oom-confirmed", later("oom-confirmed")),
+    ("killed-unknown", later("killed-unknown")),
+    ("timeout", later("timeout")),
+    ("stalled", later("stalled")),
+    ("unknown", later("unknown")),
+];
+
 impl Run {
     pub fn is_open(&self) -> bool {
         self.state.known().is_some_and(|s| !s.is_final())
@@ -271,6 +307,19 @@ impl Run {
             Named::Known(state) => state.as_str(),
             Named::Other(text) => text,
         }
+    }
+
+    /// The state as a person reads it: FORJEN's own word in English, one this desktop does not know as it
+    /// came. Logic compares [`Run::state_text`], never this.
+    pub fn state_words(&self) -> &str {
+        let text = self.state_text();
+        STATE_WORDS.iter().find(|word| **word == text).map_or(text, |word| crate::i18n::tr(word))
+    }
+
+    /// The class of failure as a person reads it, the same way.
+    pub fn class_words(&self) -> Option<&str> {
+        let text = self.class_text()?;
+        Some(CLASS_WORDS.iter().find(|(class, _)| *class == text).map_or(text, |(_, said)| crate::i18n::tr(said)))
     }
 
     pub fn class_text(&self) -> Option<&str> {

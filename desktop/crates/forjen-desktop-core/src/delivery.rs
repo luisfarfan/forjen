@@ -4,6 +4,8 @@
 //! reported (FORJEN never adds them: they may be the same executions); a measure FORJEN left absent stays
 //! absent, with its reason, never 0; a repeat is proven only when FORJEN says it was measured.
 
+use crate::i18n::{later, tr, trn};
+use crate::trf;
 use forjen_contract::flow::{ChangeTrace, FlowReport, FlowTotals, Link, Measure, Verification};
 use forjen_contract::pipeline::{RepoPipelines, StepKind};
 
@@ -30,9 +32,9 @@ pub fn repeated_share(t: &FlowTotals) -> Option<f64> {
 /// How a repeat is known, in words, and whether it is proven (the records name the same code).
 pub fn repeat_basis(basis: &str) -> (&'static str, bool) {
     match basis {
-        "same-code" => ("same code, measured", true),
-        "no-task-between" => ("likely the same code, not proven", false),
-        _ => ("basis unknown", false),
+        "same-code" => (tr("same code, measured"), true),
+        "no-task-between" => (tr("likely the same code, not proven"), false),
+        _ => (tr("basis unknown"), false),
     }
 }
 
@@ -96,16 +98,16 @@ pub fn changes_by_cost(report: &FlowReport) -> Vec<&ChangeTrace> {
 /// A measure's name for people. One FORJEN adds later is shown by its own name.
 pub fn measure_title(name: &str) -> String {
     let known = match name {
-        "lead-time" => "Lead time",
-        "throughput" => "Throughput",
-        "deployment-frequency" => "Deployment frequency",
-        "change-failure-rate" => "Change failure rate",
-        "recovery-time" => "Recovery time",
-        "verification-minutes-per-change" => "Verification per change",
-        "tokens-per-change" => "Tokens per change",
+        "lead-time" => later("Lead time"),
+        "throughput" => later("Throughput"),
+        "deployment-frequency" => later("Deployment frequency"),
+        "change-failure-rate" => later("Change failure rate"),
+        "recovery-time" => later("Recovery time"),
+        "verification-minutes-per-change" => later("Verification per change"),
+        "tokens-per-change" => later("Tokens per change"),
         other => return other.replace('-', " "),
     };
-    known.to_owned()
+    tr(known).to_owned()
 }
 
 /// A number as FORJEN rounded it, without a trailing `.0`.
@@ -121,14 +123,26 @@ pub fn figure(m: &Measure) -> Option<String> {
     }
     m.value.filter(|v| v.is_finite()).map(|v| match m.unit.as_str() {
         // Hundreds of thousands are read at a glance as "245.0k", not counted digit by digit.
-        "tokens" => format!("{} tokens", crate::fmt::count(v.max(0.0) as u64)),
-        _ => format!("{} {}", number(v), m.unit),
+        "tokens" => trf!("{n} tokens", n = crate::fmt::count(v.max(0.0) as u64)),
+        _ => format!("{} {}", number(v), unit(&m.unit)),
     })
 }
 
 /// FORJEN 0.12.0 writes 0 gate minutes per change when no planner gate is recorded in the repository
 /// (its basis reads gates, and none were read): that is "not recorded", never a measured zero. The
 /// contract says a measure is never zero for "unknown" (`docs/engine-gaps.md` 13).
+/// A measure's unit in words; one this desktop does not know stays as FORJEN wrote it.
+fn unit(name: &str) -> &str {
+    match name {
+        "hours" => tr("hours"),
+        "minutes" => tr("minutes"),
+        "percent" => tr("percent"),
+        "releases per week" => tr("releases per week"),
+        "changes per week" => tr("changes per week"),
+        other => other,
+    }
+}
+
 pub fn not_recorded(m: &Measure) -> bool {
     m.name.starts_with("verification-") && m.value == Some(0.0)
 }
@@ -137,7 +151,7 @@ pub fn not_recorded(m: &Measure) -> bool {
 /// (FORJEN's definition of the measure is then shown apart).
 pub fn why_absent(m: &Measure) -> String {
     if not_recorded(m) {
-        format!("No planner gate is recorded in this repository: 0 was written for {} changes, which is not a measurement.", m.count)
+        trf!("No planner gate is recorded in this repository: 0 was written for {n} changes, which is not a measurement.", n = m.count)
     } else {
         m.basis.clone()
     }
@@ -147,21 +161,21 @@ pub fn why_absent(m: &Measure) -> String {
 /// changes it is a rate of.
 pub fn observed(m: &Measure) -> String {
     let n = m.count;
-    let s = if n == 1 { "" } else { "s" };
+    let n = n as usize;
     match m.name.as_str() {
-        "lead-time" => format!("{n} merge{s}"),
-        "change-failure-rate" => format!("{n} revert{s} of landed changes"),
-        "recovery-time" => format!("{n} recover{}", if n == 1 { "y" } else { "ies" }),
-        "deployment-frequency" => format!("{n} release{s}"),
-        "throughput" | "tokens-per-change" | "verification-minutes-per-change" => format!("{n} change{s} landed"),
-        _ => format!("{n} observed"),
+        "lead-time" => trn(n, "{n} merge", "{n} merges"),
+        "change-failure-rate" => trn(n, "{n} revert of landed changes", "{n} reverts of landed changes"),
+        "recovery-time" => trn(n, "{n} recovery", "{n} recoveries"),
+        "deployment-frequency" => trn(n, "{n} release", "{n} releases"),
+        "throughput" | "tokens-per-change" | "verification-minutes-per-change" => trn(n, "{n} change landed", "{n} changes landed"),
+        _ => trf!("{n} observed", n = n),
     }
 }
 
 /// Its quantiles, when it has them.
 pub fn spread(m: &Measure) -> Option<String> {
     match (m.p50, m.p90) {
-        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {} {}", number(p50), number(p90), m.unit)),
+        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {} {}", number(p50), number(p90), unit(&m.unit))),
         _ => None,
     }
 }

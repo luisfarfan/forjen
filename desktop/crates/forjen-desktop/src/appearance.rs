@@ -2,6 +2,7 @@
 //! (forjen-desktop-core); this is the one place they become PRISM's types, and the one place the window's
 //! look is changed: PRISM then re-themes its components and GPUI Kit's widgets together.
 
+use forjen_desktop_core::i18n::{self, later, tr};
 use forjen_desktop_core::settings::{Density, Effects, Look, Settings, ThemeChoice};
 use gpui_kit::App;
 use prism_ui::prelude::{ActivePrism as _, ColorMode, PerformancePolicy, Prism, PrismSettings, Rgba, VisualLanguage};
@@ -45,24 +46,33 @@ pub fn density(density: Density) -> prism_ui::Density {
     }
 }
 
+/// The looks are PRISM's own names.
 pub fn look_name(look: Look) -> &'static str {
     language(look).name()
 }
 
 pub fn effects_name(effects: Effects) -> &'static str {
-    policy(effects).name()
+    tr(match effects {
+        Effects::Balanced => later("Balanced"),
+        Effects::Performance => later("Performance"),
+        Effects::VisualFidelity => later("Visual Fidelity"),
+    })
 }
 
 pub fn effects_hint(effects: Effects) -> &'static str {
-    match effects {
-        Effects::Balanced => "Native glass on navigation and floating surfaces; tables, logs and cards stay solid.",
-        Effects::Performance => "No native glass inside the window: the lightest on the GPU and the battery.",
-        Effects::VisualFidelity => "Native glass wherever macOS can draw it; costs more on screens with many cards.",
-    }
+    tr(match effects {
+        Effects::Balanced => later("Native glass on navigation and floating surfaces; tables, logs and cards stay solid."),
+        Effects::Performance => later("No native glass inside the window: the lightest on the GPU and the battery."),
+        Effects::VisualFidelity => later("Native glass wherever macOS can draw it; costs more on screens with many cards."),
+    })
 }
 
 pub fn density_name(d: Density) -> &'static str {
-    density(d).name()
+    tr(match d {
+        Density::Compact => later("Compact"),
+        Density::Regular => later("Regular"),
+        Density::Comfortable => later("Comfortable"),
+    })
 }
 
 /// The PRISM settings the desktop's settings describe.
@@ -78,6 +88,7 @@ pub fn prism_settings(s: &Settings) -> PrismSettings {
 /// Brings the window's look in step with `s`. Nothing is done when PRISM already has it: an update
 /// recomputes the tokens and redraws every window.
 pub fn apply(s: &Settings, cx: &mut App) {
+    speak(s, cx);
     let wanted = prism_settings(s);
     let current = *cx.prism().settings();
     if (current.language, current.color_mode, current.density, current.performance_policy, current.brand)
@@ -93,6 +104,19 @@ pub fn apply(s: &Settings, cx: &mut App) {
         current.performance_policy = wanted.performance_policy;
         current.brand = wanted.brand;
     });
+}
+
+/// Says the window's words in the language chosen: the menu, the widgets' own words and every screen,
+/// drawn again. Nothing is done when the window already speaks it.
+fn speak(s: &Settings, cx: &mut App) {
+    let wanted = i18n::resolve(s.language);
+    if i18n::lang() == wanted {
+        return;
+    }
+    i18n::set(wanted);
+    gpui_kit::component::set_locale(wanted.code());
+    crate::set_menu(cx);
+    cx.refresh_windows();
 }
 
 /// Changes the desktop's settings with `edit`, saves them and brings the window in step; a change of

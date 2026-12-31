@@ -4,9 +4,12 @@
 
 mod panel;
 
+use forjen_desktop_core::i18n::{later, tr, trn};
+use forjen_desktop_core::trf;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use forjen_desktop_core::i18n;
 use forjen_desktop_core::projects::{self, Project};
 use forjen_desktop_core::repositories::{self as list, Row};
 use forjen_desktop_core::source::Source;
@@ -25,7 +28,8 @@ use crate::ui::{self, Tone};
 
 const NAME: Pixels = px(160.);
 const STANDARD: Pixels = px(108.);
-const CODE: Pixels = px(128.);
+const CODE: Pixels = px(150.);
+const ADD_HINT: &str = later("/absolute/path/to/a/repository");
 
 /// The pages beside or inside Repositories, over the one in view; nothing on any other screen.
 pub fn pages(hub: &Hub, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -47,7 +51,7 @@ pub fn pages(hub: &Hub, cx: &App) -> Option<impl IntoElement + use<>> {
             .pt(px(spacing.md))
             .when(of_one, |this| {
                 this.child(
-                    Button::new("repository-back", "Repositories")
+                    Button::new("repository-back", tr("Repositories"))
                         .small()
                         .ghost()
                         .icon(IconName::ChevronLeft)
@@ -63,23 +67,21 @@ pub struct RepositoriesView {
     add: Entity<InputState>,
     /// The repositories that need nothing are listed too.
     all: bool,
+    said_in: i18n::Lang,
     _subscriptions: Vec<Subscription>,
 }
 
 fn activity(p: Option<&Project>) -> Option<String> {
     let p = p.filter(|p| p.runs > 0)?;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    let failed = if p.failed > 0 { format!(", {} failed", p.failed) } else { String::new() };
-    Some(format!(
-        "{}{failed}, the last {}",
-        fmt::counted(p.runs, "run"),
-        p.last_activity.map_or_else(|| fmt::UNKNOWN.to_owned(), |t| fmt::ago(t, now))
-    ))
+    let failed = if p.failed > 0 { trf!(", {n} failed", n = p.failed) } else { String::new() };
+    let last = p.last_activity.map_or_else(|| fmt::UNKNOWN.to_owned(), |t| fmt::ago(t, now));
+    Some(trf!("{runs}{failed}, the last {last}", runs = trn(p.runs, "{n} run", "{n} runs"), failed = failed, last = last))
 }
 
 impl RepositoriesView {
     pub fn new(hub: Entity<Hub>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let add = cx.new(|cx| InputState::new(window, cx).placeholder("/absolute/path/to/a/repository"));
+        let add = cx.new(|cx| InputState::new(window, cx).placeholder(tr(ADD_HINT)));
         let subscriptions = vec![
             cx.observe(&hub, |_, _, cx| cx.notify()),
             cx.subscribe_in(&add, window, |this, state, event, window, cx| {
@@ -90,7 +92,7 @@ impl RepositoriesView {
                 }
             }),
         ];
-        RepositoriesView { hub, add, all: false, _subscriptions: subscriptions }
+        RepositoriesView { hub, add, all: false, said_in: i18n::lang(), _subscriptions: subscriptions }
     }
 
     fn add_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -110,7 +112,8 @@ impl RepositoriesView {
 
     /// Asks for a folder: an existing repository to read, or an empty one to start a project in.
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Add project".into()) });
+        let picked =
+            cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("Add project").into()) });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let Ok(Ok(Some(paths))) = picked.await else { return };
             if let Some(dir) = paths.into_iter().next() {
@@ -126,10 +129,10 @@ impl RepositoriesView {
         let reading = hub.certification.set.is_loading() || hub.certification.want || hub.org.docs.status.is_loading();
         let scope = match hub.org.name() {
             Some(org) if rows.iter().any(|r| r.needs().is_some()) => {
-                format!("{org}’s repositories. Choose one to see what it needs and how to settle it.")
+                trf!("{org}’s repositories. Choose one to see what it needs and how to settle it.", org = org)
             }
-            Some(org) => format!("{org}’s repositories. Choose one to see its code, its CI and its setup."),
-            None => "This machine’s projects. Choose one to see its code, its CI and its setup.".to_owned(),
+            Some(org) => trf!("{org}’s repositories. Choose one to see its code, its CI and its setup.", org = org),
+            None => tr("This machine’s projects. Choose one to see its code, its CI and its setup.").to_owned(),
         };
         h_flex()
             .items_start()
@@ -142,13 +145,13 @@ impl RepositoriesView {
                     .child(Text::new(list::headline(rows)).role(TextRole::Title1))
                     .child(ui::lead(scope, cx)),
             )
-            .when(reading, |this| this.child(ui::status("Reading…", Tone::Info, cx)))
+            .when(reading, |this| this.child(ui::status(tr("Reading…"), Tone::Info, cx)))
     }
 
     /// A project added by hand is this machine's: added with this machine chosen.
     fn adding(&self, cx: &Context<Self>) -> impl IntoElement {
         h_flex().gap_1().max_w(px(420.)).child(div().flex_1().child(ui::field(&self.add, cx))).child(
-            IconButton::new("project-pick", IconName::FolderOpen, "Choose a folder to add as a project")
+            IconButton::new("project-pick", IconName::FolderOpen, tr("Choose a folder to add as a project"))
                 .size(ControlSize::Small)
                 .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
         )
@@ -157,15 +160,15 @@ impl RepositoriesView {
     fn table(&self, id: &'static str, rows: &[&Row], projects: &[Project], selected: Option<&PathBuf>, cx: &Context<Self>) -> impl IntoElement {
         let organization = rows.iter().any(|r| r.standard.is_some());
         let spacing = cx.prism().tokens().spacing;
-        let title = |text: &'static str| ui::caption(text, cx).flex_shrink_0();
+        let title = |text: &'static str| ui::caption(tr(text), cx).flex_shrink_0();
         let head = h_flex()
             .gap(px(spacing.md))
             .px(px(spacing.lg))
             .py(px(spacing.sm))
-            .child(title("Repository").w(NAME))
-            .when(organization, |this| this.child(title("Standard").w(STANDARD)))
-            .child(title("Current code").w(CODE))
-            .child(title(if id == "needs" { "What it needs" } else { "Checks on this machine" }));
+            .child(title(later("Repository")).w(NAME))
+            .when(organization, |this| this.child(title(later("Standard")).w(STANDARD)))
+            .child(title(later("Current code")).w(CODE))
+            .child(title(if id == "needs" { later("What it needs") } else { later("Checks on this machine") }));
         let lines = rows.iter().take(MOST).enumerate().map(|(i, r)| self.row((id, i), r, organization, projects, selected, cx));
         ui::card(SharedString::from(format!("repositories-{id}")), cx).padding(0.).child(v_flex().child(head).children(lines))
     }
@@ -194,7 +197,7 @@ impl RepositoriesView {
         h_flex()
             .id(id)
             .role(Role::Button)
-            .aria_label(format!("{}: {}", r.name, needs.as_deref().unwrap_or("needs nothing")))
+            .aria_label(format!("{}: {}", r.name, needs.as_deref().unwrap_or(tr("needs nothing"))))
             .gap(px(spacing.md))
             .px(px(spacing.lg))
             .py(px(spacing.sm))
@@ -240,10 +243,10 @@ impl RepositoriesView {
                         .child(
                             v_flex()
                                 .min_w_0()
-                                .child(ui::strong(format!("{} in order: {}", rows.len(), brief::names(&names)), cx))
+                                .child(ui::strong(trf!("{n} in order: {names}", n = rows.len(), names = brief::names(&names)), cx))
                                 .child(ui::muted(list::in_order(rows), cx)),
                         )
-                        .child(Button::new("repositories-all", if self.all { "Hide them" } else { "Show them" }).small().outline().on_click(
+                        .child(Button::new("repositories-all", if self.all { tr("Hide them") } else { tr("Show them") }).small().outline().on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.all = !this.all;
                                 cx.notify();
@@ -263,7 +266,7 @@ impl RepositoriesView {
         let decide: Vec<(String, String)> = status
             .iter()
             .flat_map(|s| {
-                let problems = s.problems.iter().map(|p| ("A problem in the organization’s harness".to_owned(), p.clone()));
+                let problems = s.problems.iter().map(|p| (tr("A problem in the organization’s harness").to_owned(), p.clone()));
                 s.conflicts.iter().filter(|c| !c.resolved).map(brief::conflict).chain(problems)
             })
             .collect();
@@ -274,10 +277,10 @@ impl RepositoriesView {
             .children(hub.org.docs.status.problem().map(|p| ui::problem(p, cx)))
             .children(hub.certification.set.problem().filter(|_| hub.org.docs.status.problem().is_none()).map(|p| ui::problem(p, cx)))
             .when(!needs.is_empty(), |this| this.child(self.table("needs", &needs, projects, selected, cx)))
-            .when(!decide.is_empty(), |this| this.child(ui::section("Between repositories", cx)).child(decisions(&decide, cx)))
+            .when(!decide.is_empty(), |this| this.child(ui::section(tr("Between repositories"), cx)).child(decisions(&decide, cx)))
             .when(!quiet.is_empty(), |this| this.child(self.quiet(&quiet, projects, selected, !needs.is_empty(), cx)))
-            .when(!away.is_empty(), |this| this.child(ui::muted(format!("Not on this machine: {}.", away.join(", ")), cx)))
-            .when(hidden > 0, |this| this.child(ui::muted(format!("Only the first {MOST} of each list are shown."), cx)))
+            .when(!away.is_empty(), |this| this.child(ui::muted(trf!("Not on this machine: {names}.", names = away.join(", ")), cx)))
+            .when(hidden > 0, |this| this.child(ui::muted(trf!("Only the first {n} of each list are shown.", n = MOST), cx)))
     }
 }
 
@@ -297,6 +300,9 @@ fn decisions(all: &[(String, String)], cx: &App) -> impl IntoElement {
 
 impl Render for RepositoriesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::replace(&mut self.said_in, i18n::lang()) != i18n::lang() {
+            self.add.update(cx, |s, cx| s.set_placeholder(tr(ADD_HINT), window, cx));
+        }
         let entity = self.hub.clone();
         let hub = entity.read(cx);
         let set = hub.certification.set.value().filter(|s| s.org == hub.org.name());
@@ -352,19 +358,19 @@ impl RepositoriesView {
         match (&hub.org.selected, &hub.org.docs.status) {
             (None, _) => screen.child(self.adding(cx)).child(ui::empty(
                 IconName::Folder,
-                "No project yet",
-                "None is in the runs read. Add one by its folder.",
+                tr("No project yet"),
+                tr("None is in the runs read. Add one by its folder."),
                 cx,
             )),
             (Some(o), _) if o.harness.is_none() => screen.child(ui::empty(
                 IconName::Building2,
-                "Its repositories are not known",
-                "The organization names no harness folder: add it in Settings.",
+                tr("Its repositories are not known"),
+                tr("The organization names no harness folder: add it in Settings."),
                 cx,
             )),
             (_, Source::Failed(p)) => screen.child(ui::problem(p, cx)),
             (_, Source::Idle | Source::Loading) => screen.child(ui::reading(cx)),
-            _ => screen.child(ui::empty(IconName::Folder, "No repository", "The organization’s harness lists none.", cx)),
+            _ => screen.child(ui::empty(IconName::Folder, tr("No repository"), tr("The organization’s harness lists none."), cx)),
         }
     }
 }

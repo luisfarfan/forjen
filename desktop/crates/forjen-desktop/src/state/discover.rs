@@ -3,6 +3,7 @@
 //! `forjen harness status` there answers with its organization. The folders asked are the repositories
 //! the run history names; a folder the person picks is asked the same way.
 
+use forjen_desktop_core::i18n::tr;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -71,7 +72,7 @@ pub fn find(hub: &mut Hub, roots: Vec<PathBuf>, cx: &mut Context<Hub>) {
 
 /// The person picks the harness folder; FORJEN says whose it is.
 pub fn pick(cx: &mut Context<Hub>) {
-    crate::state::org::pick_folder("This is my organization's harness", cx, |hub, dir, cx| find(hub, vec![dir], cx));
+    crate::state::org::pick_folder(tr("This is my organization's harness"), cx, |hub, dir, cx| find(hub, vec![dir], cx));
 }
 
 /// Keeps the organizations found in the desktop's settings and shows the first.

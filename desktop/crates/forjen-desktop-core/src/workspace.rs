@@ -4,6 +4,8 @@
 //! screen, by the words and identities FORJEN gives: nothing is judged again. What FORJEN could not read
 //! is said as such, never as zero or clean.
 
+use crate::i18n::{tr, trn};
+use crate::trf;
 use std::collections::BTreeSet;
 
 use forjen_contract::harness::{CheckoutRepo, CheckoutState, HarnessDrift};
@@ -48,35 +50,35 @@ pub fn checkout_text(s: &CheckoutSummary) -> Option<String> {
         return None;
     }
     let parts = [
-        (s.uncommitted, "with uncommitted work"),
-        (s.unreadable, "unreadable"),
-        (s.harness_differs, "harness differs"),
-        (s.harness_unknown, "harness unknown"),
-        (s.missing, "missing"),
-        (s.idle, "idle 30 days"),
+        (s.uncommitted, tr("with uncommitted work")),
+        (s.unreadable, tr("unreadable")),
+        (s.harness_differs, tr("harness differs")),
+        (s.harness_unknown, tr("harness unknown")),
+        (s.missing, tr("missing")),
+        (s.idle, tr("idle 30 days")),
     ];
     let words: Vec<String> = parts.iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}")).collect();
-    let head = format!("{} checkout{}", s.total, if s.total == 1 { "" } else { "s" });
+    let head = trn(s.total, "{n} checkout", "{n} checkouts");
     Some(if words.is_empty() { head } else { format!("{head}: {}", words.join(" · ")) })
 }
 
 /// What is uncommitted in a checkout, in words: unknown and gone are said, never "clean".
 pub fn changes_text(c: &CheckoutState) -> (Level, String) {
     match (c.missing, c.changes) {
-        (true, _) => (Level::Attention, "missing".into()),
-        (false, None) => (Level::Unknown, "unreadable".into()),
-        (false, Some(0)) => (Level::Ok, "clean".into()),
-        (false, Some(n)) => (Level::Attention, format!("{n} uncommitted")),
+        (true, _) => (Level::Attention, tr("missing").into()),
+        (false, None) => (Level::Unknown, tr("unreadable").into()),
+        (false, Some(0)) => (Level::Ok, tr("clean").into()),
+        (false, Some(n)) => (Level::Attention, trf!("{n} uncommitted", n = n)),
     }
 }
 
 /// How a checkout's harness compares with the main checkout's.
 pub fn drift_text(drift: HarnessDrift) -> (Level, &'static str) {
     match drift {
-        HarnessDrift::Same => (Level::Ok, "harness same"),
-        HarnessDrift::Differs => (Level::Attention, "harness differs"),
-        HarnessDrift::Absent => (Level::Unknown, "no harness"),
-        HarnessDrift::Unknown => (Level::Unknown, "harness unknown"),
+        HarnessDrift::Same => (Level::Ok, tr("harness same")),
+        HarnessDrift::Differs => (Level::Attention, tr("harness differs")),
+        HarnessDrift::Absent => (Level::Unknown, tr("no harness")),
+        HarnessDrift::Unknown => (Level::Unknown, tr("harness unknown")),
     }
 }
 
@@ -115,7 +117,7 @@ pub fn shape_text(shape: Option<TaskShape>) -> &'static str {
         Some(TaskShape::Wrapper) => "wrapper",
         Some(TaskShape::Command) => "command",
         Some(TaskShape::Pipeline) => "pipeline",
-        None => "not read",
+        None => tr("not read"),
     }
 }
 

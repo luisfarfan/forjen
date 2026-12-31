@@ -2,6 +2,8 @@
 //! current code is proven and where the checks' time goes. Each answer opens the screen with its detail.
 //! Nothing is scored; what was not read says so, never 0.
 
+use forjen_desktop_core::i18n::{tr, trn};
+use forjen_desktop_core::trf;
 use std::time::SystemTime;
 
 use forjen_desktop_core::brief;
@@ -45,7 +47,7 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
                 .gap_4()
                 .items_stretch()
                 .flex_wrap()
-                .child(block("proven", "Is the current code proven?".into(), Module::Repositories, proven(hub, cx), cx))
+                .child(block("proven", tr("Is the current code proven?").into(), Module::Repositories, proven(hub, cx), cx))
                 .child(block("time", time_title(hub.org.docs.bottlenecks.value()), Module::Bottlenecks, time_goes(hub, cx), cx)),
         )
 }
@@ -56,7 +58,7 @@ fn organization_alerts(hub: &Hub) -> Vec<Alert> {
     let status = &hub.org.docs.status;
     let mut alerts = status.value().map(|s| brief::harness_alerts(&org, s)).unwrap_or_default();
     if let Some(problem) = status.problem() {
-        let title = format!("The harness of {org} could not be read");
+        let title = trf!("The harness of {org} could not be read", org = org);
         alerts.push(Alert { level: Level::Attention, machine: org.clone(), title, detail: problem.message(), target: Target::Repositories });
     }
     if let Some(set) = certification(hub) {
@@ -80,17 +82,16 @@ fn headline(hub: &Hub, needs: usize, cx: &App) -> impl IntoElement {
         || hub.certification.want;
     let unread = hub.certification.set.problem().is_some() || history.is_some_and(|h| h.load.problem().is_some());
     let title = match needs {
-        0 if reading => "Reading what needs you…".to_owned(),
-        0 if unread => "Nothing needs you in what could be read".to_owned(),
-        0 => "Nothing needs you".to_owned(),
-        1 => "1 thing needs you".to_owned(),
-        n => format!("{n} things need you"),
+        0 if reading => tr("Reading what needs you…").to_owned(),
+        0 if unread => tr("Nothing needs you in what could be read").to_owned(),
+        0 => tr("Nothing needs you").to_owned(),
+        n => trn(n, "{n} thing needs you", "{n} things need you"),
     };
     let scope = match hub.org.name() {
-        Some(org) => format!("From {org}’s repositories and the machines FORJEN reads."),
-        None => "From the machines FORJEN reads. Choose an organization in the sidebar to see its repositories too.".to_owned(),
+        Some(org) => trf!("From {org}’s repositories and the machines FORJEN reads.", org = org),
+        None => tr("From the machines FORJEN reads. Choose an organization in the sidebar to see its repositories too.").to_owned(),
     };
-    let scope = if needs > 1 { format!("{scope} The most important is first.") } else { scope };
+    let scope = if needs > 1 { format!("{scope} {}", tr("The most important is first.")) } else { scope };
     v_flex().gap(px(cx.prism().tokens().spacing.xs)).child(Text::new(title).role(TextRole::Title1)).child(ui::lead(scope, cx))
 }
 
@@ -117,19 +118,19 @@ fn needs_you(list: &[Alert], cx: &App) -> impl IntoElement {
 fn detail(a: &Alert) -> String {
     let of_a_machine = matches!(a.target, Target::Machine(_) | Target::Run { .. } | Target::Executions);
     match a.machine.as_str() {
-        _ if !of_a_machine || a.title.contains(&a.machine) || a.title.contains("this machine") => a.detail.clone(),
-        "local" => format!("On this machine. {}", a.detail),
-        other => format!("On {other}. {}", a.detail),
+        _ if !of_a_machine || a.title.contains(&a.machine) || a.title.contains(tr("this machine")) => a.detail.clone(),
+        "local" => trf!("On this machine. {detail}", detail = a.detail),
+        other => trf!("On {machine}. {detail}", machine = other, detail = a.detail),
     }
 }
 
 /// Where to act on it. Only the first is the primary button: it is the one to start with.
 fn go(i: usize, a: &Alert) -> Button {
     let label = match &a.target {
-        Target::Run { .. } => "Open the run",
-        Target::Machine(_) => "Open Machines",
-        Target::Executions => "Open Runs",
-        Target::Repositories => "Open Repositories",
+        Target::Run { .. } => tr("Open the run"),
+        Target::Machine(_) => tr("Open Machines"),
+        Target::Executions => tr("Open Runs"),
+        Target::Repositories => tr("Open Repositories"),
     };
     let target = a.target.clone();
     let button = Button::new(("alert", i), label).small().accessibility_label(format!("{label}: {}", a.title)).on_click(move |_, window, cx| {
@@ -148,8 +149,11 @@ fn go(i: usize, a: &Alert) -> Button {
 /// The machine's runs, whatever organization is chosen; a floor when the history read ends inside the day.
 fn last_day(day: Option<&Day>, cx: &App) -> impl IntoElement {
     let spacing = cx.prism().tokens().spacing;
-    let counted =
-        day.map(|d| format!("{}{} on this machine, every organization", if d.complete { "" } else { "At least " }, fmt::counted(d.total, "run")));
+    let counted = day.map(|d| {
+        let runs = trn(d.total, "{n} run", "{n} runs");
+        let runs = if d.complete { runs } else { trf!("At least {runs}", runs = runs) };
+        trf!("{runs} on this machine, every organization", runs = runs)
+    });
     v_flex()
         .gap(px(spacing.sm))
         .child(
@@ -157,12 +161,12 @@ fn last_day(day: Option<&Day>, cx: &App) -> impl IntoElement {
                 .justify_between()
                 .items_end()
                 .gap(px(spacing.md))
-                .child(ui::section("Checks in the last 24 hours", cx))
+                .child(ui::section(tr("Checks in the last 24 hours"), cx))
                 .children(counted.map(|c| ui::caption(c, cx))),
         )
         .child(match day {
-            None => ui::muted("The runs of this machine have not been read: no count is shown until they are.", cx).into_any_element(),
-            Some(d) if d.total == 0 => ui::muted("No check ran.", cx).into_any_element(),
+            None => ui::muted(tr("The runs of this machine have not been read: no count is shown until they are."), cx).into_any_element(),
+            Some(d) if d.total == 0 => ui::muted(tr("No check ran."), cx).into_any_element(),
             Some(d) => day_bar(d, cx).into_any_element(),
         })
 }
@@ -171,13 +175,14 @@ fn day_bar(d: &Day, cx: &App) -> impl IntoElement {
     let (c, spacing) = (cx.prism().colors(), cx.prism().tokens().spacing);
     let finished = d.passed + d.failed + d.stopped;
     let rate = (finished > 0).then(|| d.passed as f64 / finished as f64);
-    let count = |n: usize, what: &str, tone: Tone| (n > 0).then(|| Text::new(format!("{n} {what}")).role(TextRole::Callout).tone(tone.ink()));
+    let count = |n: usize, said: String, tone: Tone| (n > 0).then(|| Text::new(said).role(TextRole::Callout).tone(tone.ink()));
     h_flex()
         .gap(px(spacing.xl))
         .items_center()
         .child(
             div().flex_shrink_0().child(
-                Text::new(if finished > 0 { format!("{} passed", fmt::share(rate)) } else { "None finished".to_owned() }).role(TextRole::Title2),
+                Text::new(if finished > 0 { trf!("{share} passed", share = fmt::share(rate)) } else { tr("None finished").to_owned() })
+                    .role(TextRole::Title2),
             ),
         )
         .child(
@@ -193,16 +198,16 @@ fn day_bar(d: &Day, cx: &App) -> impl IntoElement {
                     h_flex()
                         .flex_wrap()
                         .gap_x(px(spacing.lg))
-                        .children(count(d.passed, "passed", Tone::Muted))
-                        .children(count(d.failed, "failed", Tone::Bad))
-                        .children(count(d.stopped, "stopped before the end", Tone::Warn))
-                        .children(count(d.reused, "already proven, not run again", Tone::Muted))
-                        .children(count(d.not_run, "never started", Tone::Muted))
-                        .children(count(d.unknown, "with no known result", Tone::Muted)),
+                        .children(count(d.passed, trf!("{n} passed", n = d.passed), Tone::Muted))
+                        .children(count(d.failed, trf!("{n} failed", n = d.failed), Tone::Bad))
+                        .children(count(d.stopped, trf!("{n} stopped before the end", n = d.stopped), Tone::Warn))
+                        .children(count(d.reused, trf!("{n} already proven, not run again", n = d.reused), Tone::Muted))
+                        .children(count(d.not_run, trf!("{n} never started", n = d.not_run), Tone::Muted))
+                        .children(count(d.unknown, trf!("{n} with no known result", n = d.unknown), Tone::Muted)),
                 ),
         )
         .child(
-            Button::new("overview-open-runs", "Open Runs")
+            Button::new("overview-open-runs", tr("Open Runs"))
                 .small()
                 .outline()
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenAllRuns), cx)),
@@ -221,7 +226,7 @@ fn block(id: &'static str, title: String, detail: Module, body: AnyElement, cx: 
                     .small()
                     .ghost()
                     .trailing_icon(IconName::ChevronRight)
-                    .accessibility_label(format!("Open {}", detail.title()))
+                    .accessibility_label(trf!("Open {screen}", screen = detail.title()))
                     .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(detail)), cx)),
             ),
         )
@@ -231,7 +236,7 @@ fn block(id: &'static str, title: String, detail: Module, body: AnyElement, cx: 
 /// A block being read: a still line, not a spinner. Several blocks read at once for seconds (a harness's
 /// status), and an animation redraws the window on every frame for as long as it runs.
 fn reading(cx: &App) -> AnyElement {
-    ui::muted("Reading…", cx).into_any_element()
+    ui::muted(tr("Reading…"), cx).into_any_element()
 }
 
 /// A block whose document is not read: why, and nothing else (never a zero).
@@ -248,33 +253,33 @@ fn proven(hub: &Hub, cx: &App) -> AnyElement {
     if hub.certification.want {
         return reading(cx);
     }
-    if let Some(e) = not_read(&hub.certification.set, "Not read yet: Repositories reads it.", cx) {
+    if let Some(e) = not_read(&hub.certification.set, tr("Not read yet: Repositories reads it."), cx) {
         return e;
     }
     let Some(set) = certification(hub) else { return reading(cx) };
     if set.repos.is_empty() {
-        return ui::muted("No repository to check here.", cx).into_any_element();
+        return ui::muted(tr("No repository to check here."), cx).into_any_element();
     }
     let (t, c) = (set.tally(), cx.prism().colors());
     let (mut done, mut open) = (Vec::new(), Vec::new());
     for r in set.ordered() {
         match r.state {
             Certified::Proven(_) => done.push(r.name.clone()),
-            Certified::NotOnRecord => open.push((r, "Not checked yet", Tone::Muted)),
-            Certified::NotJudged(_) => open.push((r, "Can’t be checked", Tone::Warn)),
+            Certified::NotOnRecord => open.push((r, tr("Not checked yet"), Tone::Muted)),
+            Certified::NotJudged(_) => open.push((r, tr("Can’t be checked"), Tone::Warn)),
         }
     }
     let rest: Vec<String> = open.iter().skip(ROWS).map(|(r, ..)| r.name.clone()).collect();
-    let more = (!rest.is_empty()).then(|| format!("Not proven either: {}.", brief::names(&rest)));
-    let good = (!done.is_empty()).then(|| format!("Proven: {}.", brief::names(&done)));
+    let more = (!rest.is_empty()).then(|| trf!("Not proven either: {names}.", names = brief::names(&rest)));
+    let good = (!done.is_empty()).then(|| trf!("Proven: {names}.", names = brief::names(&done)));
     v_flex()
         .gap_2()
         .child(
             h_flex()
                 .gap_2()
                 .items_baseline()
-                .child(Text::new(format!("{} of {}", t.proven, set.repos.len())).role(TextRole::Title2))
-                .child(ui::muted("repositories", cx)),
+                .child(Text::new(trf!("{a} of {b}", a = t.proven, b = set.repos.len())).role(TextRole::Title2))
+                .child(ui::muted(tr("repositories"), cx)),
         )
         .child(ui::segments(
             &[(t.proven, c.text_secondary.hsla()), (t.not_on_record, c.border_strong.hsla()), (t.not_judged, ui::tone_color(Tone::Warn, cx))],
@@ -293,21 +298,21 @@ fn proven(hub: &Hub, cx: &App) -> AnyElement {
 
 fn time_title(report: Option<&BottleneckReport>) -> String {
     match report.map(|r| ((r.to - r.from) / 86_400.0).round()) {
-        Some(days) if days >= 1.0 => format!("Where time goes, last {days} days"),
-        _ => "Where time goes".to_owned(),
+        Some(days) if days >= 1.0 => trf!("Where time goes, last {days} days", days = days),
+        _ => tr("Where time goes").to_owned(),
     }
 }
 
 fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
     if hub.org.selected.is_none() {
-        return ui::muted("Read for an organization: choose one in the sidebar.", cx).into_any_element();
+        return ui::muted(tr("Read for an organization: choose one in the sidebar."), cx).into_any_element();
     }
-    if let Some(e) = not_read(&hub.org.docs.bottlenecks, "Not read yet: Bottlenecks reads it.", cx) {
+    if let Some(e) = not_read(&hub.org.docs.bottlenecks, tr("Not read yet: Bottlenecks reads it."), cx) {
         return e;
     }
     let Some(r) = hub.org.docs.bottlenecks.value() else { return reading(cx) };
     if r.bottlenecks.is_empty() {
-        return ui::muted(format!("No check stands out in {} read.", fmt::counted(r.runs as usize, "run")), cx).into_any_element();
+        return ui::muted(trf!("No check stands out in {runs} read.", runs = trn(r.runs as usize, "{n} run", "{n} runs")), cx).into_any_element();
     }
     // FORJEN's order, which also weighs how sure it is: the hours need not go down.
     let top = &r.bottlenecks[..r.bottlenecks.len().min(ROWS)];
