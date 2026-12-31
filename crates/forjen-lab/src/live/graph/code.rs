@@ -34,7 +34,7 @@ fn worktree(repo: &Repo, tree: &Tree) -> LiveNode {
     let facts = [
         ("path", Some(tree.path.clone())),
         ("main checkout", tree.main.then(|| "yes".into())),
-        ("uncommitted", tree.changes.map(|n| n.to_string())),
+        ("uncommitted", if tree.counting { Some(super::COUNTING.into()) } else { tree.changes.map(|n| n.to_string()) }),
         ("ahead", tree.ahead.map(|n| n.to_string())),
         ("started from", Some(tree.start.clone()).filter(|s| !s.is_empty())),
     ];

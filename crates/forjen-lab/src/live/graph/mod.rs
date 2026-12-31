@@ -164,6 +164,9 @@ struct Graph<'a> {
     by_digest: BTreeMap<String, String>,
 }
 
+/// What `uncommitted` says of a working tree nobody counted yet: it is not known to be clean.
+pub const COUNTING: &str = "counting";
+
 /// A node with what every node has; the rest is filled in by whoever makes it.
 fn node(kind: LiveKind, id: String, repo: &str, label: String, (state, why): (LiveState, String), (source, evidence): (&str, String)) -> LiveNode {
     LiveNode {
@@ -255,7 +258,8 @@ impl Graph<'_> {
                 one.facts.insert(name.into(), n.to_string());
             }
             let held = repo.trees.iter().filter(|t| t.changes.is_some_and(|n| n > 0)).count();
-            one.facts.insert("uncommitted".into(), held.to_string());
+            let counting = repo.trees.iter().any(|t| t.counting);
+            one.facts.insert("uncommitted".into(), if counting { COUNTING.into() } else { held.to_string() });
             if let Some(pending) = repo.pending {
                 one.facts.insert("pending".into(), pending.to_string());
             }

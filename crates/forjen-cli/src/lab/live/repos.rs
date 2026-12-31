@@ -352,8 +352,9 @@ fn named(reference: &str, patterns: &[String]) -> String {
     if rest.is_empty() { reference.rsplit('/').next().unwrap_or(reference).into() } else { rest.into() }
 }
 
-/// Reads the repositories that changed. Returns whether any did.
-pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, (now, since): (f64, f64)) -> bool {
+/// Reads the repositories that changed. Returns whether any did. `later`: what is uncommitted, which takes
+/// longest, is left to be counted by the next call.
+pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, (now, since): (f64, f64), later: bool) -> bool {
     let due: Vec<usize> = (0..repos.len()).filter(|at| repos[*at].due(flow, now)).collect();
     let refs = each(&due, |at| repos[*at].refs(flow, since));
     for (at, refs) in due.iter().zip(refs) {
@@ -366,7 +367,7 @@ pub fn refresh(repos: &mut [Watched], flow: &FlowRefs, hot: &BTreeSet<String>, (
     let read = each(&trees, |(at, tree)| repos[*at].work(&repos[*at].facts.trees[*tree], since));
     trees.iter().zip(read).for_each(|((at, tree), read)| repos[*at].facts.trees[*tree] = read);
     due.iter().for_each(|at| repos[*at].settle(flow, now));
-    let counted = count(repos, hot, now);
+    let counted = !later && count(repos, hot, now);
     !due.is_empty() || counted
 }
 

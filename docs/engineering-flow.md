@@ -117,6 +117,11 @@ verifications, branches, pull requests, releases, deployments and what is served
 document again, one per line, each time it says something new, until its reader goes away. Nothing is
 installed in an agent, no model is run, nothing is fetched and nothing is written in a repository.
 
+With `--follow` the first document does not wait for git to count what each working tree holds uncommitted, which
+takes longest: its `uncommitted` is `counting`, of the tree and of its repository, and `certified` is left out where
+it depends on that count. The next document has the counts. `counting` is not zero, clean or an error: a count git could
+not give is left out, as before. Without `--follow` the one document has every count.
+
 | Source | What it gives | What it does not |
 | --- | --- | --- |
 | Claude Code | open sessions with their state; each agent, who started it, its model, its own tree, whether it finished | which session made a commit |

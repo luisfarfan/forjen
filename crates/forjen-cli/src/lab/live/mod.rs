@@ -86,6 +86,14 @@ struct Kept<T> {
     source: LiveSource,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// The only one: everything is waited for.
+    Only,
+    First,
+    Again,
+}
+
 struct Watch {
     chosen: repos::Chosen,
     answers: repos::Answers,
@@ -178,18 +186,20 @@ impl Watch {
         })
     }
 
-    /// Reads what changed since the last look. Returns whether anything did.
-    fn look(&mut self, now: f64, only: bool) -> bool {
+    /// Reads what changed since the last look. Returns whether anything did. The first of a follow leaves
+    /// what is uncommitted for the second: it takes longest, and the rest is of use without it.
+    fn look(&mut self, now: f64, which: Look) -> bool {
+        let later = which == Look::First;
         let since = now - self.window;
         let sessions = self.people.read(now, since);
         let mut changed = sessions != self.sessions;
         self.sessions = sessions;
         let hot = self.hot();
-        changed |= repos::refresh(&mut self.chosen.repos, &self.chosen.flow, &hot, (now, since));
+        changed |= repos::refresh(&mut self.chosen.repos, &self.chosen.flow, &hot, (now, since), later);
         changed |= self.ledger(now, since);
         changed |= self.planned(since);
         changed |= self.observed();
-        changed | self.orca.look(now, only)
+        changed | self.orca.look(now, which == Look::Only)
     }
 
     /// The working trees where a session or an agent is at work.
@@ -359,7 +369,7 @@ pub fn command(given: Given) -> Result<i32, String> {
         return Err(format!("no repository to look at: {}", watch.chosen.unknowns.join("; ")));
     }
     let now = forjen_engine::sys::now();
-    watch.look(now, !given.follow);
+    watch.look(now, if given.follow { Look::First } else { Look::Only });
     let last = watch.flow(now);
     if print(&last, &given)? && given.follow {
         follow(&mut watch, last, &given)?;
@@ -370,13 +380,14 @@ pub fn command(given: Given) -> Result<i32, String> {
 /// Looks until whoever reads goes away: its pipe closed, or the process that started this one gone.
 fn follow(watch: &mut Watch, mut last: LiveFlow, given: &Given) -> Result<(), String> {
     let reader = std::os::unix::process::parent_id();
+    let mut pause = Duration::ZERO;
     loop {
-        std::thread::sleep(LOOK);
+        std::thread::sleep(std::mem::replace(&mut pause, LOOK));
         if std::os::unix::process::parent_id() != reader {
             return Ok(());
         }
         let now = forjen_engine::sys::now();
-        if !watch.look(now, false) {
+        if !watch.look(now, Look::Again) {
             continue;
         }
         let flow = watch.flow(now);

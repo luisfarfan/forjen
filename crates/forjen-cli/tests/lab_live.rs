@@ -134,6 +134,24 @@ fn what_happens_in_a_repository_is_said_as_it_happens_and_nothing_is_written_the
 }
 
 #[test]
+fn what_is_uncommitted_is_said_to_be_counted_until_it_is() {
+    let world = World::new();
+    let api = world.repo("api", &[]);
+    put(&api, "new", "x");
+    let follow = Following::start(&world, &api);
+    let of = |flow: &Value, kind: &str| nodes(flow, kind)[0]["facts"]["uncommitted"].clone();
+    let first = follow.until("a document", |_| true);
+    assert_eq!(
+        (of(&first, "worktree"), of(&first, "repository")),
+        (json!("counting"), json!("counting")),
+        "it is not waited for, nor taken as clean"
+    );
+    let next = follow.until("another", |_| true);
+    assert_eq!((of(&next, "worktree"), of(&next, "repository")), (json!("1"), json!("1")));
+    assert_eq!(of(&live(&world, None, &["--json", &api.display().to_string()]), "worktree"), "1", "one document alone waits for it");
+}
+
+#[test]
 fn following_ends_with_whoever_started_it() {
     let world = World::new();
     let api = world.repo("api", &[]);

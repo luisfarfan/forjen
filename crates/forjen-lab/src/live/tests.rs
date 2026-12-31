@@ -370,6 +370,10 @@ fn a_certification_is_of_what_was_certified() {
     assert_eq!(of(true, false, None, false), (Some(LiveCertified::Outdated), None, said("0")), "and what cannot be counted may be there");
     assert_eq!(of(false, true, Some(0), false).0, Some(LiveCertified::Outdated));
     assert_eq!(of(false, false, Some(0), false).0, Some(LiveCertified::None));
+    let counting = || said("counting");
+    assert_eq!(of(true, false, None, true), (None, counting(), counting()), "not counted yet is neither exact nor outdated, nor clean");
+    assert_eq!(of(false, true, None, true).0, None);
+    assert_eq!(of(false, false, None, true).0, Some(LiveCertified::None), "that none is on record does not wait");
 }
 
 #[test]
