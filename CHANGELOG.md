@@ -6,6 +6,11 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- **FORJEN Desktop, next version**: a window that was closed comes back when the app is opened again. Closing it leaves
+  the app running, as on any Mac, but opening it from the Dock or Finder showed nothing until it was quit.
+
 ## [0.15.0] - 2026-12-31
 
 ### Added
