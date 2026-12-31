@@ -6,8 +6,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "¿Qué skills tienen los agentes, cuáles usan y cuáles vale la pena mejorar?",
     ),
     ("Skills", "Skills"),
-    ("Worth improving", "Vale la pena mejorar"),
-    ("Worth improving in {pack}", "Vale la pena mejorar en {pack}"),
     (
         "FORJEN looks for opportunities in one pack at a time; no installed pack has skills yet.",
         "FORJEN busca oportunidades en un paquete a la vez; ningún paquete instalado tiene skills todavía.",
@@ -43,11 +41,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Opportunities", "Oportunidades"),
     ("Versions and consumers", "Versiones y quién lo usa"),
     ("Owner", "Responsable"),
-    ("The sessions show nothing worth changing in the period.", "Las sesiones no muestran nada que valga la pena cambiar en el período."),
     ("measured", "medido"),
     ("association, not a cause", "asociación, no causa"),
-    ("seen {n}×", "visto {n}×"),
     ("Draft a proposal…", "Redactar una propuesta…"),
     ("Skills: {names}", "Skills: {names}"),
-    ("For example, session {id}", "Por ejemplo, la sesión {id}"),
 ];

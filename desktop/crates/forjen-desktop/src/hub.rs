@@ -386,7 +386,6 @@ impl Hub {
             }
             Request::LabPropose { .. } | Request::LabEvaluate(_) | Request::LabPublish { .. } => {
                 self.lab.proposals = Source::Idle;
-                self.lab.proposal.clear();
             }
             _ => {}
         }

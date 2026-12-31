@@ -61,23 +61,6 @@ pub fn render(hub: &Hub, path: &Path, row: Option<&Row>, activity: Option<String
         .into_any_element()
 }
 
-/// A command to run at a terminal, whole however narrow the panel is, and a button that copies it.
-fn command(id: &'static str, text: String, cx: &App) -> impl IntoElement {
-    let copied = text.clone();
-    v_flex()
-        .gap(px(cx.prism().tokens().spacing.xs))
-        .child(v_flex().p_2().rounded(ui::radius(cx)).bg(ui::code_fill(cx)).children(text.lines().map(|l| ui::mono(l.to_owned(), cx))))
-        .child(
-            h_flex().child(
-                Button::new(id, tr("Copy"))
-                    .small()
-                    .outline()
-                    .icon(IconName::Copy)
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
-            ),
-        )
-}
-
 /// Where it stands against the organization's standard, and what settles it.
 fn standard(hub: &Hub, r: &Row, cx: &App) -> Option<Div> {
     let state = r.standard?;
@@ -89,7 +72,7 @@ fn standard(hub: &Hub, r: &Row, cx: &App) -> Option<Div> {
             v_flex()
                 .gap(px(spacing.sm))
                 .child(ui::muted(tr("To settle it, run this in a terminal. It updates every repository that is behind, not only this one."), cx))
-                .child(command("repository-update", text, cx)),
+                .child(ui::command("repository-update", text, cx)),
         )
     };
     let body = v_flex().gap(px(spacing.sm));
@@ -134,7 +117,7 @@ fn code(path: &Path, state: Option<&Certified>, reading: bool, cx: &App) -> Div 
                     tr("To prove it, approve its commands (once, your decision) and check it. A pass in CI, on another machine or in a worktree does not count here."),
                     cx,
                 ))
-                .child(command("repository-prove", format!("forjen trust -C {path}\nforjen verify -C {path}"), cx))
+                .child(ui::command("repository-prove", format!("forjen trust -C {path}\nforjen verify -C {path}"), cx))
         }
         Some(Certified::NotJudged(why)) => body
             .child(div().flex().child(ui::pill(tr("Can’t be checked"), Tone::Bad, cx)))

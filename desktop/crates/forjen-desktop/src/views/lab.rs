@@ -4,7 +4,8 @@
 
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::i18n::{later, tr, trn};
-use forjen_desktop_core::model::lab::{Basis, ExperimentResult, Group, Insight, PerfReport, Proposal};
+use forjen_desktop_core::model::lab::{Basis, ExperimentResult, Group, Insight, NextStep, PerfReport, Proposal};
+use forjen_desktop_core::request::Org;
 use forjen_desktop_core::source::Source;
 use forjen_desktop_core::trf;
 use gpui_kit::base::StyledExt as _;
@@ -542,15 +543,10 @@ fn steps(cx: &App) -> impl IntoElement {
         h_flex()
             .gap_3()
             .items_start()
-            .child(step("1", tr("Draft"), tr("From an opportunity in Skills; confirmed here."), Tone::Info))
-            .child(step("2", tr("Evaluate"), tr("Against recorded sessions, under the engine; confirmed here."), Tone::Info))
-            .child(step(
-                "3",
-                tr("Review"),
-                tr("A person other than the author, at a terminal, against the evaluation's fingerprint. Never here, never automatic."),
-                Tone::Warn,
-            ))
-            .child(step("4", tr("Publish"), tr("Only once reviewed; confirmed here, recorded."), Tone::Info)),
+            .child(step("1", tr("Draft"), tr("By the agent you gave a brief from Skills, or confirmed here."), Tone::Info))
+            .child(step("2", tr("Evaluate"), tr("Against the cases of its pack, by the agent or confirmed here."), Tone::Info))
+            .child(step("3", tr("Review"), tr("You, at a terminal, if you did not write it. Never here, never automatic."), Tone::Warn))
+            .child(step("4", tr("Publish"), tr("Only once approved, by a person."), Tone::Info)),
     )
 }
 
@@ -559,15 +555,16 @@ fn proposals(entity: &Entity<Hub>, hub: &Hub, list: &[Proposal], cx: &App) -> im
         return v_flex().child(ui::empty(
             IconName::Inbox,
             tr("No proposals"),
-            tr("Draft one from an opportunity in Skills (or `forjen lab propose`)."),
+            tr("In Skills, copy a brief and give it to an agent: what it drafts arrives here."),
             cx,
         ));
     }
-    v_flex().gap_3().children(list.iter().rev().map(|p| proposal(entity, hub, p, cx)))
+    // What waits for a person first, the newest first in each part.
+    let (waiting, closed): (Vec<_>, Vec<_>) = list.iter().rev().partition(|p| p.next_step().is_some());
+    v_flex().gap_3().children(waiting.into_iter().chain(closed).map(|p| proposal(entity, hub, p, cx)))
 }
 
 fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoElement {
-    use forjen_desktop_core::model::lab::NextStep;
     let tone = match p.state.as_str() {
         "published" => Tone::Good,
         "rejected" | "withdrawn" => Tone::Muted,
@@ -575,26 +572,6 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
         _ => Tone::Warn,
     };
     let changes = forjen_desktop_core::governance::proposal_changes(p);
-    let next: AnyElement = match p.next_step() {
-        Some(NextStep::Evaluate) => {
-            let (h, plan) = (entity.clone(), forjen_desktop_core::ops::plan_evaluate(&p.id));
-            Button::new(SharedString::from(format!("evaluate-{}", p.id)), tr("Evaluate…"))
-                .small()
-                .primary()
-                .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx))
-                .into_any_element()
-        }
-        Some(NextStep::Review) => review(entity, hub, p, cx).into_any_element(),
-        Some(NextStep::Publish) => {
-            let (h, plan) = (entity.clone(), forjen_desktop_core::ops::plan_publish(&p.id, None));
-            Button::new(SharedString::from(format!("publish-{}", p.id)), tr("Publish…"))
-                .small()
-                .primary()
-                .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx))
-                .into_any_element()
-        }
-        None => ui::muted(tr(if p.state == "published" { later("Published.") } else { later("Closed.") }), cx).into_any_element(),
-    };
     ui::card(SharedString::from(format!("proposal-{}", p.id)), cx)
         .gap_2()
         .child(
@@ -603,9 +580,9 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
                 .items_center()
                 .child(div().font_semibold().child(if p.summary.is_empty() { p.id.clone() } else { p.summary.clone() }))
                 .child(ui::pill(p.state.clone(), tone, cx))
-                .child(ui::pill(p.kind.clone(), Tone::Muted, cx))
+                .child(ui::pill(forjen_desktop_core::discovery::kind(&p.kind), Tone::Muted, cx))
                 .child(div().flex_1())
-                .child(ui::mono_muted(fmt::short_id(&p.id).to_owned(), cx)),
+                .child(ui::mono_muted(p.id.get(..10).unwrap_or(&p.id).to_owned(), cx)),
         )
         .child(ui::kv(
             tr("Pack · skills"),
@@ -615,7 +592,7 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
         .child(ui::kv(tr("Author"), format!("{} {}", or_unknown(&p.author.kind), or_unknown(&p.author.name)), cx))
         .when(!p.base.is_empty(), |this| this.child(ui::kv(tr("Based on"), p.base.clone(), cx)))
         .when_some(p.opportunity.as_ref(), |this, o| {
-            this.child(ui::kv(tr("From"), trf!("{summary} (seen {n}×)", summary = o.summary, n = o.support), cx))
+            this.child(ui::kv(tr("From"), trf!("{summary} (sessions: {n})", summary = o.summary, n = o.support), cx))
         })
         .when(!p.review.is_empty(), |this| this.child(ui::kv(tr("Reviewed (digest)"), fmt::short_id(&p.review).to_owned(), cx)))
         .child(ui::section(trf!("Changes ({n})", n = changes.len()), cx))
@@ -625,49 +602,77 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
                 .child(ui::pill(tr(c.change), if c.change == "removed" { Tone::Bad } else { Tone::Good }, cx))
                 .child(ui::mono(c.path.clone(), cx))
         }))
-        .child(h_flex().justify_end().child(next))
+        .child(h_flex().justify_end().child(next(entity, hub, p, cx)))
+}
+
+/// What a person does next with a proposal: a button that asks first, or commands for a terminal.
+fn next(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> AnyElement {
+    use forjen_desktop_core::ops::{plan_evaluate, plan_publish};
+    let Some(step) = p.next_step() else {
+        return ui::muted(tr(if p.state == "published" { later("Published.") } else { later("Closed.") }), cx).into_any_element();
+    };
+    if step == NextStep::Review {
+        return review(hub, p, cx).into_any_element();
+    }
+    // A change is never made as an organization from here: its step is a command for a terminal.
+    if let Some(org) = hub.org.org() {
+        return at_terminal(&org, step, p, cx).into_any_element();
+    }
+    let (id, label, plan) = match step {
+        NextStep::Evaluate => ("evaluate", tr("Evaluate…"), plan_evaluate(&p.id)),
+        _ => ("publish", tr("Publish…"), plan_publish(&p.id, None)),
+    };
+    let h = entity.clone();
+    Button::new(SharedString::from(format!("{id}-{}", p.id)), label)
+        .small()
+        .primary()
+        .on_click(move |_, window, cx| crate::confirm::ask(&h, plan.clone(), window, cx))
+        .into_any_element()
+}
+
+/// The command that evaluates or publishes an organization's proposal.
+fn at_terminal(org: &Org, step: NextStep, p: &Proposal, cx: &App) -> impl IntoElement {
+    let id = fmt::shell_word(&p.id);
+    let (title, rest) = match step {
+        NextStep::Evaluate => (tr("To evaluate it, run this in a terminal."), format!("lab evaluate {id}")),
+        _ if p.source.is_empty() => (
+            tr("To publish it, run this in a terminal with the folder of the pack's source."),
+            format!("lab publish {id} --to {}", fmt::shell_word(tr("FOLDER"))),
+        ),
+        _ => (tr("To publish it, run this in a terminal."), format!("lab publish {id}")),
+    };
+    let line = forjen_desktop_core::discovery::command(Some(org), &rest);
+    v_flex().w_full().gap_1().child(ui::muted(title, cx)).child(ui::command(SharedString::from(format!("next-{}", p.id)), line, cx))
 }
 
 /// The review step: a person who did not write the proposal, at a terminal. The desktop opens the
-/// terminal and says what to type; the fingerprint the approval binds to is printed there by FORJEN.
-fn review(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl IntoElement {
-    let id = fmt::shell_word(&p.id);
-    let detail = hub.lab.proposal.get(&p.id);
-    let (h, pid) = (entity.clone(), p.id.clone());
+/// terminal and gives the commands whole; FORJEN asks the person there.
+fn review(hub: &Hub, p: &Proposal, cx: &App) -> impl IntoElement {
+    let org = hub.org.org();
+    let [approve, reject] = forjen_desktop_core::discovery::review_commands(org.as_ref(), &p.id);
     let where_ = hub.selected_project.clone().or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from)).unwrap_or_else(|| "/".into());
     v_flex()
-        .gap_1()
-        .items_end()
-        .child(ui::status(tr("Waiting for an independent review"), Tone::Warn, cx))
-        .child(ui::terminal_command(trf!("forjen lab proposals {id}   # prints the evaluation fingerprint\nforjen lab review {id}", id = id), cx))
+        .w_full()
+        .gap_2()
+        .child(h_flex().child(ui::status(tr("Waiting for your decision"), Tone::Warn, cx)))
+        .child(ui::muted(
+            tr("Read the skill's text first: the agent that wrote it shows it to you. Then approve or reject it in a terminal, with your reason. FORJEN approves it only if its evaluation passed, and says so if it did not."),
+            cx,
+        ))
+        .child(ui::command(SharedString::from(format!("approve-command-{}", p.id)), approve, cx))
+        .child(ui::command(SharedString::from(format!("reject-command-{}", p.id)), reject, cx))
         .child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Button::new(SharedString::from(format!("proposal-read-{}", p.id)), tr("Read again"))
-                        .small()
-                        .outline()
-                        .loading(detail.is_some_and(Source::is_loading))
-                        .on_click(move |_, _, cx| {
-                            h.update(cx, |hub, cx| {
-                                let caps = hub.caps.value().cloned();
-                                hub.lab.refresh_proposal(&pid, caps, &mut hub.reader, cx);
-                                cx.notify();
-                            })
-                        }),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("terminal-{}", p.id)), tr("Open a terminal"))
-                        .small()
-                        .outline()
-                        .icon(IconName::SquareTerminal)
-                        .on_click(move |_, window, cx| {
-                            if let Err(e) = crate::system::open_terminal(&where_) {
-                                use gpui_kit::component::WindowExt as _;
-                                window.push_notification(gpui_kit::component::notification::Notification::warning(e), cx);
-                            }
-                        }),
-                ),
+            h_flex().child(
+                Button::new(SharedString::from(format!("terminal-{}", p.id)), tr("Open a terminal"))
+                    .small()
+                    .outline()
+                    .icon(IconName::SquareTerminal)
+                    .on_click(move |_, window, cx| {
+                        if let Err(e) = crate::system::open_terminal(&where_) {
+                            use gpui_kit::component::WindowExt as _;
+                            window.push_notification(gpui_kit::component::notification::Notification::warning(e), cx);
+                        }
+                    }),
+            ),
         )
-        .child(ui::muted(tr("FORJEN accepts the review only from a person at a terminal, and never from the proposal's author."), cx))
 }

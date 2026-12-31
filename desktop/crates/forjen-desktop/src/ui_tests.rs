@@ -15,6 +15,7 @@ use crate::actions::{Module, Navigate};
 use crate::hub::Hub;
 use crate::shell::Shell;
 
+mod discovery;
 mod live;
 mod window;
 

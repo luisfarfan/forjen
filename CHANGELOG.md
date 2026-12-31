@@ -6,8 +6,19 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Added
+
+- **FORJEN Desktop: from what repeats to a skill.** *Skills* says of each opportunity whether it is a new skill or a
+  change to one, in how many sessions it was seen, in which repositories and which are the latest. A button copies
+  a complete brief for an agent: what was seen, the sessions to read, the exact commands and where to stop. There
+  is one for each opportunity, one to improve any skill of a pack, and one to look for what a person asks again and
+  again, which FORJEN does not keep. The desktop starts no agent, and approving stays with a person.
+
 ### Fixed
 
+- **FORJEN Desktop**: *Skill proposals* reads the proposals of the organization chosen; it read this machine's, so an
+  organization's never appeared. Its review commands are whole (`--approve` or `--reject`, with `--reason`): the one
+  it gave before was refused. A new skill is no longer offered a draft that FORJEN refuses for lack of `--consumers`.
 - **FORJEN Desktop, next version**: a window that was closed comes back when the app is opened again. Closing it leaves
   the app running, as on any Mac, but opening it from the Dock or Finder showed nothing until it was quit.
 

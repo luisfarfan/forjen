@@ -257,7 +257,6 @@ pub enum Request {
         since_days: u32,
     },
     LabProposals,
-    LabProposal(String),
     PackLint {
         pack: String,
         repo: PathBuf,
@@ -290,6 +289,10 @@ pub enum Request {
     LabOpportunities {
         since_days: u32,
         pack: String,
+    },
+    /// The sessions the lab keeps, one `lab-session` per line: where and when each was.
+    LabSessions {
+        since_days: u32,
     },
     /// Drafts a proposal from an opportunity of the last list, by its number.
     LabPropose {
@@ -384,6 +387,8 @@ pub enum Request {
 /// Limits per kind of answer: a snapshot is small, a history can be large.
 const SMALL: usize = 4 * 1024 * 1024;
 const LARGE: usize = 64 * 1024 * 1024;
+/// Every session of the period with its steps: about 40 KB each, a thousand in a busy month.
+const SESSIONS: usize = 256 * 1024 * 1024;
 
 fn repo_args(repo: &Path) -> Result<Vec<String>, String> {
     if !repo.is_absolute() {
@@ -426,8 +431,8 @@ impl Request {
             Request::LabAnalyze { .. }
             | Request::LabPerf { .. }
             | Request::LabProposals
-            | Request::LabProposal(_)
             | Request::LabOpportunities { .. }
+            | Request::LabSessions { .. }
             | Request::LabPropose { .. }
             | Request::LabEvaluate(_)
             | Request::LabPublish { .. }
@@ -517,12 +522,12 @@ impl Request {
             Request::LabAnalyze { since_days } => [words(&["lab", "analyze", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabPerf { since_days } => [words(&["lab", "perf", "--json", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabProposals => words(&["lab", "proposals", "--json"]),
-            Request::LabProposal(id) => [words(&["lab", "proposals"]), vec![name_ok(id)?], words(&["--json"])].concat(),
             // FORJEN finds opportunities in one pack at a time: `--pack` is required.
             Request::LabOpportunities { since_days, pack } => {
                 [words(&["lab", "opportunities", "--json", "--since-days"]), vec![since_days.to_string(), "--pack".to_owned(), name_ok(pack)?]]
                     .concat()
             }
+            Request::LabSessions { since_days } => [words(&["lab", "export", "--since-days"]), vec![since_days.to_string()]].concat(),
             Request::LabPropose { number, pack, expect } => {
                 let pack = pack.as_deref().map(|p| name_ok(p).map(|p| vec!["--pack".to_owned(), p])).transpose()?.unwrap_or_default();
                 let expect = expect.iter().flat_map(|e| ["--expect".to_owned(), e.clone()]).collect();
@@ -689,7 +694,7 @@ impl Request {
         match self {
             Request::Verify { .. } | Request::Mutate { .. } | Request::LabEvaluate(_) => Duration::from_secs(3 * 3600),
             Request::LabOpportunities { .. } | Request::LabExperiment { .. } | Request::FleetApply { .. } => Duration::from_secs(300),
-            Request::LabFlow { .. } | Request::LabVelocity { .. } => Duration::from_secs(300),
+            Request::LabFlow { .. } | Request::LabVelocity { .. } | Request::LabSessions { .. } => Duration::from_secs(300),
             Request::PipelineDiscover { .. } => Duration::from_secs(120),
             Request::Check { .. } | Request::VerifyStatic { .. } | Request::LabAnalyze { .. } | Request::LabPerf { .. } => Duration::from_secs(300),
             Request::Init { .. } | Request::Rollback { .. } => Duration::from_secs(120),
@@ -724,6 +729,7 @@ impl Request {
             Request::Runs(..) | Request::Check { .. } | Request::VerifyStatic { .. } | Request::Verify { .. } | Request::Mutate { .. } => LARGE,
             Request::LabAnalyze { .. } | Request::LabPerf { .. } | Request::LabOpportunities { .. } | Request::PackCatalog => LARGE,
             Request::LabFlow { .. } | Request::LabLive { .. } | Request::PipelineDiscover { .. } => LARGE,
+            Request::LabSessions { .. } => SESSIONS,
             _ => SMALL,
         }
     }
@@ -775,7 +781,7 @@ mod tests {
         assert!(Request::Runs(Machine::Local, filter).argv().is_err());
         assert!(Request::RunShow(Machine::Local, "--json".into()).argv().is_err());
         assert!(Request::Check { repo: "relative/path".into(), fresh: false }.argv().is_err());
-        assert!(Request::LabProposal("../x".into()).argv().is_err());
+        assert!(Request::LabEvaluate("../x".into()).argv().is_err());
     }
 
     #[test]

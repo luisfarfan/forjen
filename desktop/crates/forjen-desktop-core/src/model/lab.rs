@@ -360,6 +360,9 @@ pub struct Opportunity {
 pub struct Opportunities {
     pub pack: String,
     pub opportunities: Vec<Opportunity>,
+    /// The sessions they name that FORJEN could place, by id (read apart: `lab export`).
+    #[serde(skip)]
+    pub seen: std::collections::BTreeMap<String, crate::discovery::Seen>,
 }
 
 /// `forjen lab experiment FILE --json` (`perf-experiment-result`). Too few runs is a verdict of its own.

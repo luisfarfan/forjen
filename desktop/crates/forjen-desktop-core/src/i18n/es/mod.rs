@@ -2,6 +2,7 @@
 
 mod agents;
 mod appearance;
+mod discovery;
 mod executions;
 mod flow;
 mod lab;
@@ -24,6 +25,7 @@ mod workspace;
 pub(super) const TABLES: &[&[(&str, &str)]] = &[
     agents::TEXTS,
     appearance::TEXTS,
+    discovery::TEXTS,
     executions::TEXTS,
     flow::TEXTS,
     lab::TEXTS,

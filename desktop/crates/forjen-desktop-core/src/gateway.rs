@@ -4,6 +4,7 @@
 
 use crate::i18n::tr;
 use crate::trf;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -541,7 +542,26 @@ impl<G: Gateway> Lab<'_, G> {
         for (o, p) in found.opportunities.iter_mut().zip(printed) {
             o.printed = p.to_string();
         }
+        found.seen = self.sessions_seen(since_days, &found.opportunities, cancel);
         Ok(found)
+    }
+
+    /// Where and when the sessions these opportunities name were. It adds to the list and never stands in its
+    /// way: without an answer the sessions are shown by their ids.
+    fn sessions_seen(
+        &self,
+        since_days: u32,
+        list: &[crate::model::lab::Opportunity],
+        cancel: &CancelToken,
+    ) -> BTreeMap<String, crate::discovery::Seen> {
+        let wanted: BTreeSet<&str> = list.iter().flat_map(|o| o.evidence.iter().map(String::as_str)).collect();
+        if wanted.is_empty() {
+            return BTreeMap::new();
+        }
+        match self.client.gateway.ask(&self.scoped(Request::LabSessions { since_days }), cancel) {
+            Ok(answer) if answer.code == Some(0) => crate::discovery::seen(&answer.stdout, &wanted),
+            _ => BTreeMap::new(),
+        }
     }
 
     /// An experiment compared now. Too few runs exits 126 with the result saying so: a verdict, not an error.
@@ -559,16 +579,6 @@ impl<G: Gateway> Lab<'_, G> {
         }
     }
 
-    /// One proposal, with its evaluation when it has one (the fingerprint a reviewer pins).
-    pub fn proposal(&self, caps: &Capabilities, id: &str, cancel: &CancelToken) -> Result<serde_json::Value, Problem> {
-        caps.require("lab-proposal")?;
-        let answer = self.client.gateway.ask(&Request::LabProposal(id.into()), cancel)?;
-        if answer.code != Some(0) {
-            return Err(Problem::Refused { code: answer.code, message: answer.message() });
-        }
-        serde_json::from_slice(&answer.stdout).map_err(|e| Problem::Unreadable(format!("lab-proposal: {e}")))
-    }
-
     pub fn lab_report(&self, caps: &Capabilities, since_days: u32, cancel: &CancelToken) -> Result<LabReport, Problem> {
         caps.require("lab-report")?;
         self.client.get(self.scoped(Request::LabAnalyze { since_days }), &[0], "lab-report", cancel)
@@ -581,7 +591,7 @@ impl<G: Gateway> Lab<'_, G> {
 
     pub fn proposals(&self, caps: &Capabilities, cancel: &CancelToken) -> Result<Vec<Proposal>, Problem> {
         caps.require("lab-proposal")?;
-        let list: crate::model::lab::ProposalList = self.client.get(Request::LabProposals, &[0], "lab-proposal-list", cancel)?;
+        let list: crate::model::lab::ProposalList = self.client.get(self.scoped(Request::LabProposals), &[0], "lab-proposal-list", cancel)?;
         Ok(list.into_vec())
     }
 

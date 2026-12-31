@@ -24,6 +24,7 @@ Latin American Spanish, plain and short, with "tú". One word for one thing, eve
 | skill, suite, stack, token | skill, suite, stack, token |
 | verification | verificación |
 | lab | laboratorio |
+| brief (what an agent is asked to do) | encargo |
 | log | registro |
 | app | app |
 | Settings | Configuración |

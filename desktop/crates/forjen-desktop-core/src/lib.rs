@@ -7,6 +7,7 @@
 //! - [`failure`] finds in a log where a run broke, by what its tools print.
 //! - [`history`], [`projects`] and [`overview`] derive views from what was read, never from FORJEN's files.
 //! - [`delivery`] orders and words the flow, velocity and pipeline documents (FORJEN 0.6.0).
+//! - [`discovery`] writes the brief a person hands to an agent to create or improve a skill.
 //! - [`live`] lays out what is being developed now as a graph (FORJEN 0.13.0).
 //! - [`org`] keeps one organization's harness, bottlenecks and experiments apart from every other's.
 //! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview; [`repositories`] lists them with what each needs.
@@ -17,6 +18,7 @@ pub mod brief;
 pub mod cadence;
 pub mod certify;
 pub mod delivery;
+pub mod discovery;
 pub mod doc;
 pub mod exec;
 pub mod failure;
