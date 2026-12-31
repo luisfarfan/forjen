@@ -6,21 +6,19 @@ use std::sync::Arc;
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::history::Filter;
 use forjen_desktop_core::model::run::{Outcome, Provenance, Run};
-use forjen_desktop_core::ops::{self, PRIORITIES};
-use forjen_desktop_core::request::{Action, Machine};
+use forjen_desktop_core::request::Machine;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Checkbox, ControlSize, IconName, Picker, ToHsla as _};
+use prism_ui::prelude::{ActivePrism as _, Button, Checkbox, ControlSize, IconName, Picker};
 
-use crate::actions::OpenRun;
-use crate::hub::{Focus, Hub, kind_of};
-use crate::state::focus::{Follow, RECONNECTS};
+use crate::hub::{Hub, kind_of};
 use crate::ui::{self, Tone};
-use gpui_kit::component::WindowExt as _;
+
+mod detail;
 
 /// Key, heading, width, and how soon it leaves when the window is narrow (0 stays: it says which run it
 /// is and how it went).
@@ -144,6 +142,7 @@ pub struct Executions {
     seen: (u64, usize, Option<String>),
     /// The width the table has, to choose its columns by.
     room: f32,
+    panel: detail::Panel,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -174,7 +173,17 @@ impl Executions {
             }),
             cx.observe(&hub, |this, _, cx| this.sync(cx)),
         ];
-        Executions { hub, search, outcome: None, provenance: None, table, seen: (u64::MAX, 0, None), room: 0., _subscriptions: subscriptions }
+        Executions {
+            hub,
+            search,
+            outcome: None,
+            provenance: None,
+            table,
+            seen: (u64::MAX, 0, None),
+            room: 0.,
+            panel: Default::default(),
+            _subscriptions: subscriptions,
+        }
     }
 
     fn filter(&self, cx: &App) -> Filter {
@@ -191,6 +200,7 @@ impl Executions {
 
     /// Rebuilds the rows when the history changed: a revision that did not move costs nothing.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        self.panel.follow(self.hub.read(cx).focus.as_ref());
         let hub = self.hub.read(cx);
         let machine = hub.selected_machine.clone();
         let revision = hub.histories.get(&machine).map_or(0, |h| h.history.revision());
@@ -413,7 +423,7 @@ impl Render for Executions {
         let hub = hub_entity.read(cx);
         let toolbar = self.toolbar(hub, cx);
         let table = DataTable::new(&self.table).bordered(false).small();
-        let detail = hub.focus.as_ref().map(|f| detail(&hub_entity, f, cx));
+        let detail = hub.focus.as_ref().map(|f| self.detail(f, cx));
         let spacing = cx.prism().tokens().spacing;
         let (entity, room) = (cx.entity(), self.room);
         let measure = canvas(
@@ -432,268 +442,8 @@ impl Render for Executions {
             div().flex_1().min_h_0().border_t_1().border_color(ui::separator_color(cx)).child(
                 h_resizable("executions")
                     .child(resizable_panel().child(div().relative().size_full().child(measure).child(table)))
-                    .when_some(detail, |this, d| this.child(resizable_panel().size(px(440.)).size_range(px(360.)..px(900.)).child(d))),
+                    .when_some(detail, |this, d| this.child(resizable_panel().size(px(500.)).size_range(px(400.)..px(900.)).child(d))),
             ),
         )
     }
-}
-
-fn detail(hub: &Entity<Hub>, f: &Focus, cx: &App) -> AnyElement {
-    let body = ui::source(&f.detail, cx, |d| {
-        let run = &d.run;
-        v_flex()
-            .gap_3()
-            .child(head(run, cx))
-            .child(actions(hub, &f.machine, run, hub.read(cx).home_of(&f.machine).as_deref(), cx))
-            // Why it ended so is what a run is opened for: before everything that is merely true of it.
-            .child(ui::source(&f.explanation, cx, |e| explanation(e, cx).into_any_element()))
-            .child(facts(run, cx))
-            .when(!d.children.is_empty(), |this| {
-                this.child(ui::section("Runs it started", cx)).children(d.children.iter().map(|c| child_row(&f.machine, c, cx)))
-            })
-            .when(!d.events.is_empty(), |this| {
-                let start = d.events.first().map_or(0.0, |e| e.at);
-                this.child(
-                    v_flex()
-                        .gap_1()
-                        .child(ui::section("Events", cx))
-                        .children(d.events.iter().map(|e| ui::kv(e.kind.clone(), format!("+{}", fmt::seconds(e.at - start)), cx))),
-                )
-            })
-            .into_any_element()
-    });
-    v_flex()
-        .id("run-detail")
-        .size_full()
-        .overflow_y_scroll()
-        .p_4()
-        .gap_4()
-        .border_l_1()
-        .border_color(ui::separator_color(cx))
-        .child(body)
-        .child(log(hub, f, cx))
-        .into_any_element()
-}
-
-fn head(run: &Run, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(ui::title_child(cx).child(run.label.clone()))
-                .child(ui::run_state(run, cx))
-                .child(ui::provenance(run, cx)),
-        )
-        .child(ui::mono_muted(run.id.clone(), cx))
-        .when(!run.reason.is_empty(), |this| this.child(ui::muted(run.reason.clone(), cx)))
-        .when(run.provenance == Provenance::Observed, |this| {
-            this.child(ui::muted("Reported by another system: FORJEN did not supervise or measure it.", cx))
-        })
-}
-
-fn actions(hub: &Entity<Hub>, machine: &Machine, run: &Run, home: Option<&str>, cx: &App) -> AnyElement {
-    if let Err(blocked) = ops::guard(run, home) {
-        return ui::pending("Not acted on from here", &blocked.message(), cx).into_any_element();
-    }
-    let available = ops::offered(run, home);
-    if available.is_empty() {
-        let retry = if run.machine_failure() { "The machine failed, not the change: running it again is right. " } else { "" };
-        return ui::caption(format!("{retry}A finished run cannot be changed from here."), cx).into_any_element();
-    }
-    let mut row = h_flex().gap_2().flex_wrap();
-    for action in available {
-        row = match action {
-            Action::Priority => row.children(PRIORITIES.iter().map(|(word, _)| priority_button(hub, machine, run, word))),
-            _ => row.child(action_button(hub, machine, run, action)),
-        };
-    }
-    row.into_any_element()
-}
-
-/// Opens the confirmation for `action` on `run`; nothing is sent from here.
-fn ask(
-    hub: &Entity<Hub>,
-    machine: &Machine,
-    run: &Run,
-    action: Action,
-    value: Option<&'static str>,
-) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
-    let (hub, machine, run) = (hub.clone(), machine.clone(), run.clone());
-    move |_, window, cx| {
-        let home = hub.read(cx).home_of(&machine);
-        match ops::plan_for_run(&machine, &run, home.as_deref(), action, value) {
-            Ok(plan) => crate::confirm::ask(&hub, plan, window, cx),
-            Err(why) => window.push_notification(gpui_kit::component::notification::Notification::warning(why), cx),
-        }
-    }
-}
-
-fn priority_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, word: &'static str) -> Button {
-    Button::new(SharedString::from(format!("priority-{word}")), format!("Priority {word}")).small().outline().on_click(ask(
-        hub,
-        machine,
-        run,
-        Action::Priority,
-        Some(word),
-    ))
-}
-
-fn action_button(hub: &Entity<Hub>, machine: &Machine, run: &Run, action: Action) -> Button {
-    let label = match action {
-        Action::Cancel => "Cancel",
-        Action::Withdraw => "Withdraw",
-        Action::Suspend => "Suspend",
-        Action::Continue => "Continue",
-        _ => action.as_str(),
-    };
-    let button = Button::new(SharedString::from(format!("op-{}", action.as_str())), label).small();
-    let button = if matches!(action, Action::Cancel | Action::Withdraw) { button.destructive() } else { button.outline() };
-    button.on_click(ask(hub, machine, run, action, None))
-}
-
-fn facts(run: &Run, cx: &App) -> impl IntoElement {
-    let opt = |v: Option<String>| v.unwrap_or_else(|| fmt::UNKNOWN.to_owned());
-    let labels: Vec<String> = run.requester.labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    v_flex()
-        .gap_1()
-        .child(ui::section("Code", cx))
-        .child(ui::kv("Repository", run.code.repo.clone(), cx))
-        .child(ui::kv("Branch", format!("{}{}", run.code.branch, if run.code.dirty { " (uncommitted changes)" } else { "" }), cx))
-        .child(ui::kv("Commit", fmt::short_id(&run.code.commit).to_owned(), cx))
-        .child(ui::kv("Working tree", run.code.worktree.clone(), cx))
-        .child(ui::section("Who asked", cx))
-        .child(ui::kv("Requester", format!("{} {}", run.requester.kind, run.requester.name), cx))
-        .when(!run.requester.session.is_empty(), |this| this.child(ui::kv("Session (digest)", run.requester.session.clone(), cx)))
-        .when(!labels.is_empty(), |this| this.child(ui::kv("Labels (task, plan, worker…)", labels.join(" "), cx)))
-        .child(ui::section("Admission and use", cx))
-        .child(ui::kv(
-            "Profile · workers · memory",
-            format!("{} · {} · {}", run.profile, opt(run.workers.map(|w| w.to_string())), fmt::opt_megabytes(run.memory_mb)),
-            cx,
-        ))
-        .child(ui::kv("Priority · attempt", format!("{} · {}", ops::priority_word(run.priority), run.attempt), cx))
-        .child(ui::kv("Queue · run", format!("{} · {}", fmt::seconds(run.queue_seconds), fmt::seconds(run.run_seconds)), cx))
-        .child(ui::kv("Exit · signal", format!("{} · {}", opt(run.exit_code.map(|c| c.to_string())), opt(run.signal.map(|s| s.to_string()))), cx))
-        .child(ui::kv("Peak RSS · CPU", format!("{} · {}", fmt::opt_megabytes(run.usage.peak_rss_mb), fmt::opt_seconds(run.usage.cpu_seconds)), cx))
-        .when(run.usage.pressure_seconds.is_some(), |this| {
-            this.child(ui::kv("Under memory pressure", fmt::opt_seconds(run.usage.pressure_seconds), cx))
-        })
-        .child(ui::kv("Cleanup", run.cleanup.clone(), cx))
-        .when_some(run.reused_from.clone(), |this, r| this.child(ui::kv("Reused proof of", fmt::short_id(&r).to_owned(), cx)))
-        .when_some(run.retry_of.clone(), |this, r| this.child(ui::kv("Retry of", fmt::short_id(&r).to_owned(), cx)))
-        .children(ui::unknowns(&run.usage.unmeasured, cx))
-}
-
-fn explanation(e: &forjen_desktop_core::model::run::Explanation, cx: &App) -> impl IntoElement {
-    let bullet = |t: &String, tone: Tone| {
-        h_flex()
-            .gap_2()
-            .items_start()
-            .child(div().mt(px(7.)).size_1p5().rounded_full().flex_shrink_0().bg(ui::tone_color(tone, cx)))
-            .child(ui::body(t.clone(), cx).flex_1().min_w_0())
-    };
-    v_flex()
-        .gap_1()
-        .child(ui::section("Why it ended so", cx))
-        .child(ui::strong(e.verdict.clone(), cx))
-        .children(e.evidence.iter().map(|t| bullet(t, Tone::Info)))
-        .when(!e.waits.is_empty(), |this| this.children(e.waits.iter().map(|w| ui::kv(format!("waited: {}", w.reason), fmt::seconds(w.seconds), cx))))
-        .when(!e.neighbours.is_empty(), |this| {
-            this.child(ui::section("Overlapping runs", cx)).children(e.neighbours.iter().take(8).map(|n| {
-                ui::kv(
-                    format!("{} ({})", n.label, n.state),
-                    format!("{} together · {}", fmt::seconds(n.overlap_seconds), fmt::opt_megabytes(n.peak_rss_mb)),
-                    cx,
-                )
-            }))
-        })
-        .when(!e.unknown.is_empty(), |this| this.child(ui::section("Not known", cx)).children(e.unknown.iter().map(|t| bullet(t, Tone::Muted))))
-}
-
-fn child_row(machine: &Machine, run: &Run, cx: &App) -> impl IntoElement {
-    let action = OpenRun { machine: machine.name().to_owned(), id: run.id.clone() };
-    h_flex()
-        .id(SharedString::from(format!("child-{}", run.id)))
-        .gap_2()
-        .cursor_pointer()
-        .on_click(move |_, window, cx| window.dispatch_action(Box::new(action.clone()), cx))
-        .child(ui::run_state(run, cx))
-        .child(ui::body(run.label.clone(), cx))
-}
-
-/// What the follow of the log is doing, in words.
-fn follow_status(f: &Focus, cx: &App) -> Option<AnyElement> {
-    let (text, tone) = match f.follow {
-        Follow::Running => ("following live".to_owned(), Tone::Good),
-        Follow::Wanted => ("starting to follow".to_owned(), Tone::Info),
-        Follow::Waiting { attempt } => (format!("connection lost: reconnecting (attempt {attempt} of {RECONNECTS})"), Tone::Warn),
-        Follow::GaveUp => ("could not follow the log: reopen the run to try again".to_owned(), Tone::Bad),
-        Follow::Idle | Follow::Ended => return None,
-    };
-    Some(ui::status(text, tone, cx).into_any_element())
-}
-
-fn log(hub: &Entity<Hub>, f: &Focus, cx: &App) -> impl IntoElement {
-    let count = f.log.len();
-    let prism = cx.prism();
-    let (red, fg) = (prism.colors().danger.text.hsla(), prism.colors().text.hsla());
-    let mono = prism.mono_font();
-    let mono_size = px(prism.tokens().typography.mono.size);
-    let hub = hub.clone();
-    let exact = if f.offsets {
-        "positions: no line lost or repeated across reconnections"
-    } else {
-        "this FORJEN gives no positions: the log is followed from its beginning"
-    };
-    v_flex()
-        .gap_2()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_end()
-                .child(ui::section("Log", cx))
-                .children(follow_status(f, cx))
-                .child(div().flex_1())
-                .when(f.duplicates_dropped > 0, |this| this.child(ui::muted(format!("{} repeated dropped", f.duplicates_dropped), cx)))
-                .child(ui::muted(format!("{count} lines"), cx)),
-        )
-        .when(f.follow != Follow::Idle, |this| this.child(ui::muted(exact, cx)))
-        .child(match (&f.log_state, count) {
-            (s, 0) if s.problem().is_some() => ui::problem(s.problem().expect("checked"), cx).into_any_element(),
-            (_, 0) => ui::muted("No log was kept for this run, or it printed nothing.", cx).into_any_element(),
-            _ => {
-                div()
-                    .h(px(320.))
-                    .rounded(ui::radius(cx))
-                    .bg(ui::code_fill(cx))
-                    .p_2()
-                    .child(
-                        // Rows read the hub's log directly: nothing is copied on each frame.
-                        uniform_list("log-lines", count, move |range, _, cx| {
-                            let log = hub.read(cx).focus.as_ref().map(|f| &f.log);
-                            range
-                                .filter_map(|i| log.and_then(|l| l.get(i)))
-                                .map(|r| {
-                                    let err = matches!(r.stream.as_str(), "err" | "stderr");
-                                    let gap = r.stream == "gap";
-                                    div()
-                                        .font_family(mono.clone())
-                                        .text_size(mono_size)
-                                        .whitespace_nowrap()
-                                        .text_color(if err || gap { red } else { fg })
-                                        .child(if gap {
-                                            SharedString::from(format!("[forjen: {}]", r.text))
-                                        } else {
-                                            SharedString::from(r.text.clone())
-                                        })
-                                })
-                                .collect()
-                        })
-                        .h_full(),
-                    )
-                    .into_any_element()
-            }
-        })
 }

@@ -63,7 +63,7 @@ offer the data: see `engine-gaps.md`).
 
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
-| Runs, filters, detail, explanation, live log | `runs list --cursor`, `runs show/explain`, `runs logs --follow --after` | Efficiency › Runs (the organization's repositories, or every organization) | cancel, withdraw, suspend, continue, prioritise (confirmed, recorded; never on observed or another machine's runs) | Implemented |
+| Runs, filters, where a failed one broke (read from its log: Vitest, Jest, pytest, Rust, TypeScript, else its last error), explanation, live log | `runs list --cursor`, `runs show/explain`, `runs logs --follow --after` | Efficiency › Runs (the organization's repositories, or every organization) | cancel, withdraw, suspend, continue, prioritise (confirmed, recorded; never on observed or another machine's runs) | Implemented |
 | Machines, capacity, queue, reservations, resources | `engine snapshot [--remote]`, `engine reservations`, `resource list` | Efficiency › Machines | pause or resume a queue | Implemented |
 | Where the time goes, by any grouping | `lab perf` → `perf-report`, `lab experiment` | Efficiency › Performance (14 days from the history read; a day it does not cover is drawn dashed, unknown) | | Implemented; machines are the report's digests (`engine-gaps.md` #9) |
 | Bottlenecks | `lab bottlenecks` → `bottleneck-report` | Efficiency › Bottlenecks | what to investigate | Implemented |

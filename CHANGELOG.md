@@ -6,6 +6,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Changed
+
+- **FORJEN Desktop, a run that failed opens on where it broke** (not released yet): the tests, the refused code
+  or the last error its own tools name in its log, the lines around each, and a text to hand an agent. The rest
+  is under *Technical details*. Logs are drawn without the codes that colour a terminal. In Live, what several
+  sessions do alike (a branch of one name in several repositories, a repository only looked into) is one card.
+
 ## [0.14.0] - 2026-12-31
 
 ### Fixed
