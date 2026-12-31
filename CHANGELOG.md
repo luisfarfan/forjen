@@ -13,6 +13,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
   is under *Technical details*. Logs are drawn without the codes that colour a terminal. In Live, what several
   sessions do alike (a branch of one name in several repositories, a repository only looked into) is one card.
 
+## [0.14.1] - 2026-12-31
+
 ### Fixed
 
 - **A command whose reader left was aborted.** `forjen runs list | head -1` ended by a signal (134, and a

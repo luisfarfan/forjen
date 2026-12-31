@@ -1,0 +1,289 @@
+{
+  "$defs": {
+    "CodeState": {
+      "description": "The exact code a run was about.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "dirty": {
+          "default": false,
+          "description": "The working tree differs from the commit.",
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "snapshot": {
+          "description": "Digest of the uncommitted state (changes and untracked files); empty when clean or not read.",
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "FailureClass": {
+      "description": "Why a run did not pass, as far as the evidence goes. Never a guess: without evidence it is `unknown`.",
+      "oneOf": [
+        {
+          "enum": [
+            "cancellation",
+            "timeout",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "code",
+          "description": "The command judged the code and said no (a lint, a build, a type check).",
+          "type": "string"
+        },
+        {
+          "const": "test",
+          "description": "A test command ran to its end and failed.",
+          "type": "string"
+        },
+        {
+          "const": "infrastructure",
+          "description": "The machine or the tooling failed, not the code.",
+          "type": "string"
+        },
+        {
+          "const": "admission",
+          "description": "It never ran: no room, or admission could not be decided.",
+          "type": "string"
+        },
+        {
+          "const": "oom-confirmed",
+          "description": "The kernel reported killing a process of this run for memory.",
+          "type": "string"
+        },
+        {
+          "const": "killed-unknown",
+          "description": "Killed by a signal nobody here sent, with no evidence of the cause.",
+          "type": "string"
+        },
+        {
+          "const": "stalled",
+          "description": "Stopped after making no progress for the configured time.",
+          "type": "string"
+        }
+      ]
+    },
+    "Requester": {
+      "description": "Who or what asked for a run, as names and digests: never arguments, prompts or secrets.",
+      "properties": {
+        "ci": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The closed list of CI facts: repository, sha, ref, run, attempt, job, workflow, event, runner.",
+          "type": "object"
+        },
+        "kind": {
+          "default": "",
+          "description": "`agent`, `ci`, `person` or `unknown`.",
+          "type": "string"
+        },
+        "labels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Declared by the caller: task, plan, workflow, deploy and any other label of the integrating tool.",
+          "type": "object"
+        },
+        "name": {
+          "description": "The tool: `claude-code`, `codex`, `github-actions`…",
+          "type": "string"
+        },
+        "session": {
+          "description": "A short digest of the session identifier, enough to group the runs of one session.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RunState": {
+      "description": "Where a run is in its life. The first seven are open; the rest are final.",
+      "oneOf": [
+        {
+          "enum": [
+            "running",
+            "passed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "requested",
+          "description": "Recorded; its code state is being identified.",
+          "type": "string"
+        },
+        {
+          "const": "queued",
+          "description": "Waiting for room on the machine.",
+          "type": "string"
+        },
+        {
+          "const": "held",
+          "description": "Waiting while an operator has paused new admissions.",
+          "type": "string"
+        },
+        {
+          "const": "admitted",
+          "description": "Room was reserved; the command is being started.",
+          "type": "string"
+        },
+        {
+          "const": "suspended",
+          "description": "Stopped in place on request; it keeps its reservation.",
+          "type": "string"
+        },
+        {
+          "const": "orphaned",
+          "description": "Its supervisor is gone and its processes are still there.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "The command ran to its end and failed.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Stopped from outside without anyone asking: a time limit, no progress, a signal.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "Stopped on request after it had started.",
+          "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "Taken out of the queue on request before it started.",
+          "type": "string"
+        },
+        {
+          "const": "rejected",
+          "description": "Admission could not be decided safely, or the request was invalid: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "No room within the wait: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "reused",
+          "description": "An earlier proof of exactly this was reused: nothing ran.",
+          "type": "string"
+        },
+        {
+          "const": "abandoned",
+          "description": "Its supervisor disappeared: the outcome is unknown.",
+          "type": "string"
+        },
+        {
+          "const": "not-started",
+          "description": "Admitted, and the command could not be launched.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A run another system reports (`forjen runs import`): a CI job that failed before FORJEN started, a\ndeploy, a step of a pipeline. It is recorded as observed, never as supervised.",
+  "properties": {
+    "class": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FailureClass"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "code": {
+      "$ref": "#/$defs/CodeState",
+      "default": {
+        "dirty": false
+      }
+    },
+    "ended": {
+      "default": null,
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "exit_code": {
+      "default": null,
+      "format": "int32",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "label": {
+      "type": "string"
+    },
+    "parent": {
+      "default": null,
+      "description": "The supervised run this one belongs with, when the reporter knows it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "reason": {
+      "default": "",
+      "type": "string"
+    },
+    "requested": {
+      "format": "double",
+      "type": "number"
+    },
+    "requester": {
+      "$ref": "#/$defs/Requester",
+      "default": {
+        "kind": ""
+      }
+    },
+    "source": {
+      "description": "Stable in the reporting system: importing it twice records it once.",
+      "type": "string"
+    },
+    "source_id": {
+      "type": "string"
+    },
+    "started": {
+      "default": null,
+      "format": "double",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "state": {
+      "$ref": "#/$defs/RunState"
+    }
+  },
+  "required": [
+    "source",
+    "source_id",
+    "label",
+    "state",
+    "requested"
+  ],
+  "title": "ExternalRun",
+  "type": "object"
+}
