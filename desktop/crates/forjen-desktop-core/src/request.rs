@@ -30,7 +30,7 @@ impl Machine {
         }
     }
 
-    fn args(&self) -> Vec<String> {
+    pub(crate) fn args(&self) -> Vec<String> {
         match self {
             Machine::Local => vec![],
             Machine::Remote(name) => vec!["--remote".into(), name.clone()],

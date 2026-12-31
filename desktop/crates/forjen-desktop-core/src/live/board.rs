@@ -12,6 +12,7 @@ use crate::fmt;
 pub const STEPS: [&str; 5] = ["Code", "Checks", "Proposed", "Merged", "Released"];
 /// A provider's answer older than this says nothing of now, in seconds.
 const RECENT: f64 = 86_400.;
+const NOBODY: &str = "Nobody on it";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
@@ -247,7 +248,8 @@ pub fn build(flow: &LiveFlow) -> Board {
     alone.extend(proposals);
     let owners = flow.nodes.iter().filter(|n| matches!(n.kind, LiveKind::Session | LiveKind::Change));
     let mut work: Vec<Work> = owners.filter_map(|o| read.owned(o, mine.remove(o.id.as_str()).unwrap_or_default())).collect();
-    work.extend(together(alone.into_iter().map(|p| read.unowned(p)).collect()));
+    work.extend(alone.into_iter().map(|p| read.unowned(p)));
+    let mut work = together(work);
     work.extend(read.broken());
     work.retain(|w| w.group != Group::Merged || w.at >= flow.since);
     work.sort_by(|a, b| a.group.cmp(&b.group).then(b.at.total_cmp(&a.at)).then_with(|| a.id.cmp(&b.id)));
@@ -260,25 +262,54 @@ pub fn build(flow: &LiveFlow) -> Board {
     Board { work, older, left_out }
 }
 
-/// What nobody is on and has the same branch in several repositories is one change made in each.
-fn together(alone: Vec<Work>) -> Vec<Work> {
-    let mut out: BTreeMap<(Group, String), Work> = BTreeMap::new();
-    for one in alone {
-        let joins = matches!(one.group, Group::Stopped | Group::Merged);
-        let key = if joins { format!("{} {}", one.title, one.parts[0].branch) } else { one.id.clone() };
-        match out.entry((one.group, key)) {
-            std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(one);
-            }
-            std::collections::btree_map::Entry::Occupied(mut slot) => {
-                let work = slot.get_mut();
-                work.parts.extend(one.parts);
-                work.parts.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
-                (work.at, work.id) = (work.parts[0].at, work.parts[0].id.clone());
-            }
+/// What several cards would say the same of is one: a change made on branches of one name (but for the mark
+/// a tool put on each) once nobody has to act on it, and a repository several sessions only look into.
+fn same(work: &Work) -> Option<String> {
+    let one = match work.group {
+        Group::Working => work.parts.is_empty(),
+        Group::Stopped | Group::Merged => work.parts.iter().all(|p| title(&p.branch) == work.title),
+        Group::NeedsYou => false,
+    };
+    one.then(|| format!("{:?} {}", work.group, work.title))
+}
+
+fn together(all: Vec<Work>) -> Vec<Work> {
+    let mut out: BTreeMap<String, Vec<Work>> = BTreeMap::new();
+    for one in all {
+        out.entry(same(&one).unwrap_or_else(|| one.id.clone())).or_default().push(one);
+    }
+    out.into_values().filter_map(joined).collect()
+}
+
+/// Several cards as one, named by the last that moved.
+fn joined(mut all: Vec<Work>) -> Option<Work> {
+    if all.len() < 2 {
+        return all.pop();
+    }
+    all.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    let who = people(&all);
+    let mut rest = all.into_iter();
+    let mut work = rest.next()?;
+    work.who = who;
+    for one in rest {
+        work.merged += one.merged;
+        work.parts.extend(one.parts);
+    }
+    work.parts.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+    Some(work)
+}
+
+/// Who is on them: the only one, or how many and with what.
+fn people(all: &[Work]) -> String {
+    let on: Vec<&str> = all.iter().map(|w| w.who.as_str()).filter(|w| !w.starts_with(NOBODY)).collect();
+    match on.as_slice() {
+        [] => all.first().map_or_else(String::new, |w| w.who.clone()),
+        [one] => (*one).to_owned(),
+        several => {
+            let names: BTreeSet<&str> = several.iter().map(|w| w.split(',').next().unwrap_or(w)).collect();
+            format!("{} of {}", fmt::counted(several.len(), "session"), names.into_iter().collect::<Vec<_>>().join(" and "))
         }
     }
-    out.into_values().collect()
 }
 
 fn uncommitted(tree: &LiveNode) -> u32 {
@@ -462,8 +493,8 @@ impl<'a> Read<'a> {
     fn unowned(&self, part: Part) -> Work {
         let open = if self.settled(&part) { &[][..] } else { std::slice::from_ref(&part) };
         let (group, needs) = self.standing(open);
-        let who = if group == Group::Working { "Nobody on it, a check is running" } else { "Nobody on it" };
-        Work { id: part.id.clone(), title: self.called(&part), group, who: who.into(), needs, at: part.at, parts: vec![part], merged: 0 }
+        let who = if group == Group::Working { format!("{NOBODY}, a check is running") } else { NOBODY.into() };
+        Work { id: part.id.clone(), title: self.called(&part), group, who, needs, at: part.at, parts: vec![part], merged: 0 }
     }
 
     /// A planned change has a name; a session's work is called as the branch most of it is on.

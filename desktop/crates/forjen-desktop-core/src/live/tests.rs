@@ -227,6 +227,27 @@ fn one_branch_in_two_repositories_with_nobody_on_it_is_one_piece() {
 }
 
 #[test]
+fn what_several_sessions_do_alike_is_one_card_that_counts_them() {
+    let board = board_of(|f| {
+        for (session, repo, mark) in [("s2", "api", "c10a47"), ("s3", "web", "be892a")] {
+            f.nodes.push(node(LiveKind::Session, session, repo, LiveState::Done));
+            let mut tree = node(LiveKind::Worktree, &format!("t-{repo}"), repo, LiveState::Idle);
+            tree.label = format!("claude/update-notice-{mark}");
+            tree.facts.insert("ahead".into(), "1".into());
+            f.nodes.push(tree);
+            f.edges.push(edge(session, &format!("t-{repo}"), LiveRelation::WorksIn));
+        }
+        for session in ["s4", "s5"] {
+            f.nodes.push(node(LiveKind::Session, session, "quiet", LiveState::Active));
+        }
+    });
+    let stopped: Vec<_> = board.of(Group::Stopped).map(|w| (w.title.as_str(), w.who.as_str(), w.parts.len())).collect();
+    assert_eq!(stopped, [("Update notice", "2 sessions of git", 2)]);
+    let looking: Vec<_> = board.of(Group::Working).filter(|w| w.parts.is_empty()).map(|w| (w.title.as_str(), w.who.as_str())).collect();
+    assert_eq!(looking, [("Looking into quiet", "2 sessions of git")]);
+}
+
+#[test]
 fn the_same_flow_is_the_same_board_whatever_the_order_it_is_told_in() {
     assert_eq!(
         board_of(|_| ()),
