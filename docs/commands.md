@@ -13,6 +13,15 @@ Exit codes are the contract:
 
 `forjen run` returns the exit code of the command it ran.
 
+A reader that stops reading (`forjen runs list | head -1`, a closed terminal) changes neither the work nor
+the code: what is left to print is dropped, the command finishes what it was doing, a run is supervised and
+recorded to its end, and the exit code is the one the command would have had. So `forjen verify | head`
+is still `1` when the change made something worse. A command that follows (`runs logs --follow`,
+`lab live --follow`) ends with `0` at the first line nobody reads. Any other failure to print, a full disk
+under a redirection for one, is still an error that stops the command; only what `forjen run` passes on
+from its command is not, because the log has it whole. With `--remote`, the code is what the program that
+reaches the other machine ends with.
+
 ## `forjen check [--fresh] [--head REV] [--coverage FILE] [--json]`
 
 Reads the repository and reports: stacks, the commands it found (none is run), the kinds of

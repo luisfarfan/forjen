@@ -26,7 +26,7 @@ use crate::redact::Redactor;
 use crate::request::Request;
 use crate::store::{self, Ending, RunRow, Store};
 use crate::sys::{hostname, now};
-use crate::{ledger, procs, queue, resources};
+use crate::{procs, queue, resources, retention};
 
 mod turn;
 
@@ -560,7 +560,7 @@ impl Supervisor {
             eprintln!("forjen: the run could not be registered: {error}");
             return exit::REJECTED;
         }
-        ledger::prune_when_due(&self.store, &self.config, self.home());
+        retention::prune_when_due(&self.store, &self.config, self.home());
         resources::sweep_when_due(&self.store, &self.config, self.home());
         let (outcome, survivors) = match Turn::of(self).wait() {
             Ok(workers) => self.run(workers),

@@ -1,5 +1,12 @@
 //! FORJEN: forge better software, engineering discipline for the age of AI.
 
+// The standard macros abort when the reader leaves: `forjen_engine::say` has the ones to print with.
+#![warn(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
+
+// `println!` and its kin of the engine take the place of the standard ones: see `forjen_engine::say`.
+#[macro_use]
+extern crate forjen_engine;
+
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -820,7 +827,7 @@ fn main() {
     });
     let dir = cli.dir.clone().or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
     let asked = match cli.remote.clone() {
-        Some(machine) => ask_remote(&cli.command, &machine),
+        Some(machine) => remote::ask(&cli.command, &machine),
         None => dispatch(cli, &dir),
     };
     let code = match asked {
@@ -831,32 +838,6 @@ fn main() {
         }
     };
     std::process::exit(if engine::stopping() { 130 } else { code });
-}
-
-/// Sends the command to another machine's FORJEN. Only what reads its history and its queue, or asks
-/// its queue for something: everything else is about the machine and the code it is typed on.
-fn ask_remote(command: &Command, machine: &str) -> Result<i32, String> {
-    use EngineCommand as Queue;
-    use RunsCommand as Runs;
-    let travels = match command {
-        Command::Runs { command } => {
-            matches!(
-                command,
-                Runs::List { .. } | Runs::Show { .. } | Runs::Logs { .. } | Runs::Explain { .. } | Runs::Export { .. } | Runs::Cancel { .. }
-            )
-        }
-        Command::Engine { command } => {
-            matches!(command, Queue::Status | Queue::Snapshot { .. } | Queue::Profiles | Queue::Operate { .. } | Queue::Pause { .. } | Queue::Resume)
-        }
-        _ => false,
-    };
-    if !travels {
-        return Err("--remote reads another machine's history and logs and speaks to its queue (runs list, show, logs, explain, export, cancel; \
-                    engine status, snapshot, profiles, operate, pause, resume): this command only works where it is typed"
-            .into());
-    }
-    let typed: Vec<String> = std::env::args().skip(1).collect();
-    remote::forward(machine, &remote::without_remote(&typed))
 }
 
 fn dispatch(cli: Cli, dir: &std::path::Path) -> Result<i32, String> {

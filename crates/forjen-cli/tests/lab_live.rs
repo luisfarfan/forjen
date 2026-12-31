@@ -347,3 +347,24 @@ fn githubs_answers_become_observations_forjen_keeps() {
     std::fs::write(world.work().join("said"), &said.stdout).unwrap();
     assert!(world.forjen(&world.work(), &["lab", "observe", "said"]).out.starts_with("3 of 3"));
 }
+
+#[test]
+fn following_ends_quietly_when_nobody_reads_from_the_start() {
+    let world = World::new();
+    let api = world.repo("api", &[]);
+    let mut follow = Command::new(env!("CARGO_BIN_EXE_forjen"))
+        .args(args(&world, &["--follow", &api.display().to_string()]))
+        .env("FORJEN_HOME", world.home())
+        .env("FORJEN_ISOLATED_ENGINE", world.home())
+        .stdout(std::io::pipe().unwrap().1)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while follow.try_wait().unwrap().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = follow.kill();
+    let ended = follow.wait_with_output().unwrap();
+    assert_eq!((ended.status.code(), String::from_utf8_lossy(&ended.stderr).as_ref()), (Some(0), ""));
+}

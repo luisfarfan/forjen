@@ -2,7 +2,7 @@
 //! left behind. It is the queue while a run is open and the history once it is final; nothing is moved
 //! between the two, so a run has one identity for life.
 //!
-//! Rows are only ever added or completed. The single removal is retention (`ledger::prune`), which a
+//! Rows are only ever added or completed. The single removal is retention (`retention::prune`), which a
 //! person configures. Output is not here: logs are files beside the database (`logs`).
 
 use std::collections::BTreeMap;

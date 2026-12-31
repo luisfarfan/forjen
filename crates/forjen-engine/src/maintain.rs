@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::store::{self, Store};
 use crate::sys::now;
-use crate::{ledger, reconcile};
+use crate::{reconcile, retention};
 
 const DONE_AT: &str = "maintained_at";
 const EVERY: &str = "maintain_every";
@@ -20,7 +20,7 @@ const EVERY: &str = "maintain_every";
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct Report {
     pub reconciled: reconcile::Report,
-    pub pruned: ledger::Pruned,
+    pub pruned: retention::Pruned,
     /// The journal was folded back into the ledger.
     pub compacted: bool,
 }
@@ -28,7 +28,7 @@ pub struct Report {
 /// Closes what died, releases what it provably left, applies retention and compacts the ledger.
 pub fn run(store: &Store, config: &Config, home: &Path) -> Result<Report, String> {
     let reconciled = reconcile::everything(store, config, home)?;
-    let pruned = ledger::prune(store, config, home)?;
+    let pruned = retention::prune(store, config, home)?;
     // A queue nobody writes to keeps its journal as large as its busiest moment unless it is folded back.
     let compacted = store.conn().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").is_ok();
     store::set_meta(store.conn(), DONE_AT, &now().to_string())?;

@@ -38,7 +38,7 @@ services scenarios run on Linux x86_64 only. Windows is not supported.
 | 6 | An out-of-memory kill, controlled and isolated | `linux-memory-limit.sh`: the kernel kills a process of a run inside the container; the run ends `interrupted`, classed from what the kernel counted, and nothing is admitted until the cooldown passes · `classify::*` (137 alone is never "out of memory") | kernel, unit |
 | 7 | The supervisor or the machine restarts | `reconcile::a_restart_of_the_machine_abandons_everything_that_was_open_and_releases_what_it_registered` · `a_run_that_never_started_is_closed_and_stops_holding_the_queue` · `a_reused_process_number_is_never_signalled` · `store::a_run_round_trips_and_keeps_one_identity_from_queue_to_history` | unit, process |
 | 8 | Orphaned resources | `engine::what_a_run_registers_is_released_when_it_ends_only_if_it_is_provably_its_own` · `resources::what_does_not_prove_its_owner_is_never_removed` · `what_nobody_registered_is_named_with_its_size_and_left_alone` · `reconcile::unrecorded_processes_of_the_group_are_reported_and_left_alone` · `adapters.sh` (a database and a container nobody registered survive, named) | process, services |
-| 9 | A full disk and the limits of storage | `supervise::a_full_disk_for_logs_is_said_and_does_not_stop_the_run` · `logs::a_log_that_cannot_be_written_is_reported_as_lost_not_as_empty` · `a_run_that_outgrows_its_cap_keeps_its_beginning_and_its_end` · `ledger::retention_removes_old_logs_first_then_old_history_and_never_an_open_run` · `admit` (the disk floor makes a run wait) | unit, process |
+| 9 | A full disk and the limits of storage | `supervise::a_full_disk_for_logs_is_said_and_does_not_stop_the_run` · `logs::a_log_that_cannot_be_written_is_reported_as_lost_not_as_empty` · `a_run_that_outgrows_its_cap_keeps_its_beginning_and_its_end` · `retention::a_log_the_ledger_lost_sight_of_is_settled_and_no_other_is_touched` · `a_ledger_started_again_removes_no_log_that_may_still_matter` · `an_older_ledger_put_back_removes_no_log_of_a_run_it_does_not_know` · `retention_removes_old_logs_first_then_old_history_and_never_an_open_run` · `admit` (the disk floor makes a run wait) | unit, process |
 | 10 | Cancellations and retries | `supervise::an_interrupt_cancels_a_running_run_and_a_waiting_one` · `an_operator_cancels_holds_and_reorders` · `a_time_limit_ends_the_whole_tree_and_is_named_as_such` · `engine::only_failures_of_the_machine_are_tried_again` | process |
 | 11 | The control panel is lost for a while | `engine::a_panel_that_is_not_there_changes_nothing_and_looking_creates_nothing` · `control::an_operation_is_applied_once_and_answers_the_same_when_asked_again` · `the_snapshot_reads_everything_and_writes_nothing` | process, unit |
 | 12 | A working tree is deleted | `engine::the_history_and_the_output_of_a_run_outlive_the_working_tree_it_ran_in` | process |
@@ -69,8 +69,8 @@ and checks in order:
    names the machine's queue.
 3. One user cancels the other's run through the ledger and reads its log.
 4. The modes in the queue: the ledger in `ledger/` and group-writable; nothing made in the queue's own
-   directory; a run's log directory and files not writable by others and readable by the group; the
-   areas sticky.
+   directory; a run's log directory and files not writable by others and readable by the group, and
+   directly in `logs/`; `logs/` and `tmp/` sticky and root's.
 5. Only the administrator changes what the queue's directory holds: a user cannot move `tmp/`, `logs/`
    or `ledger/`, nor leave a link or a `config.toml` there. The temporary directory of one user's run,
    while the run uses it, cannot be listed, read, moved or emptied by the other, and is gone when the
@@ -78,15 +78,19 @@ and checks in order:
 6. A `config.toml` left in the shared queue is not read (a remote and an adapter it declares never run,
    the slots are the administrator's) and `doctor` says so; settings that the group can write in
    `/etc/forjen` stop the run.
-7. Links planted in the queue (in every log area, as the ledger's journal file, and in the place of an
-   area at the moment maintenance removes a log) lead nowhere: nothing outside the queue is written or
+7. Links planted in the queue (where a waiting run's log will be, in every log area of earlier versions,
+   as the ledger's journal file, and in the place of an area when maintenance removes a log) lead nowhere: nothing outside the queue is written or
    removed, and the record of a log that could not be removed stays until it can be. A hard link to
    the other user's file is refused by the system, and a ledger file that has a second name is not
    opened.
 8. After one user's supervisor is killed with a process left behind, the other user's reconciliation
    reports the process and does not signal it, and the first user's own reconciliation stops it and
    closes the run as `abandoned`.
-9. One user cannot remove or move the log of the other's run.
+9. One user cannot remove or move the log of the other's run, whichever of them was in the queue first:
+   all 256 areas an earlier version could have used are made by that user beforehand, so nothing depends
+   on the names the runs get. A log left in such an area is still read, and its user's maintenance removes
+   it; the other user's log stays. A log with no record is removed by its user's maintenance only,
+   and only once it is older than the history.
 10. `FORJEN_HOME`, `XDG_STATE_HOME` and a request for a queue apart do not leave the queue, until the
     machine file says `isolation = "allow"`.
 11. A queue laid out any other way is refused, with the commands that lay it out in the message: a

@@ -59,6 +59,32 @@ pub fn forward(name: &str, args: &[String]) -> Result<i32, String> {
     Ok(status.code().unwrap_or(exit::UNABLE))
 }
 
+/// Sends the command to another machine's FORJEN. Only what reads its history and its queue, or asks
+/// its queue for something: everything else is about the machine and the code it is typed on.
+pub fn ask(command: &crate::Command, machine: &str) -> Result<i32, String> {
+    use crate::EngineCommand as Queue;
+    use crate::RunsCommand as Runs;
+    let travels = match command {
+        crate::Command::Runs { command } => {
+            matches!(
+                command,
+                Runs::List { .. } | Runs::Show { .. } | Runs::Logs { .. } | Runs::Explain { .. } | Runs::Export { .. } | Runs::Cancel { .. }
+            )
+        }
+        crate::Command::Engine { command } => {
+            matches!(command, Queue::Status | Queue::Snapshot { .. } | Queue::Profiles | Queue::Operate { .. } | Queue::Pause { .. } | Queue::Resume)
+        }
+        _ => false,
+    };
+    if !travels {
+        return Err("--remote reads another machine's history and logs and speaks to its queue (runs list, show, logs, explain, export, cancel; \
+                    engine status, snapshot, profiles, operate, pause, resume): this command only works where it is typed"
+            .into());
+    }
+    let typed: Vec<String> = std::env::args().skip(1).collect();
+    forward(machine, &without_remote(&typed))
+}
+
 /// What a command line holds besides the machine it is for: `--remote NAME` and `--remote=NAME` gone.
 pub fn without_remote(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();

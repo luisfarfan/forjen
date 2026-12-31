@@ -7,7 +7,6 @@
 //! depending on another to run.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
 
 use forjen_contract::run::{
     Cleanup, Event, Explanation, ExternalRun, FailureClass, HostReading, Incident, Neighbour, ResourceView, RunDetail, RunKind, RunState, RunView,
@@ -17,12 +16,8 @@ use rusqlite::Connection;
 use rusqlite::types::ToSql;
 use serde::{Deserialize, Serialize};
 
-use crate::config::Config;
-use crate::logs;
 use crate::store::{self, Ending, RunRow, Store};
 use crate::sys::{new_id, now, sha256_hex};
-
-const DAY: f64 = 86_400.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
@@ -570,89 +565,32 @@ pub fn run_of_process(conn: &Connection, table: &[crate::procs::Proc], pid: i32)
     Ok(None)
 }
 
-#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
-pub struct Pruned {
-    pub runs_removed: u32,
-    pub logs_removed: u32,
-}
-
-/// A log is expired once it is gone: one this user could not remove waits for whoever can.
-fn expire_log(store: &Store, home: &Path, id: &str) -> bool {
-    logs::remove(home, id) && store::update(store.conn(), id, "", &[("log", &"expired")]).unwrap_or(false)
-}
-
-/// Applies the machine's retention: history older than its limit goes, logs older than theirs go, and
-/// past the total cap the oldest logs go first. Open runs are never touched.
-pub fn prune(store: &Store, config: &Config, home: &Path) -> Result<Pruned, String> {
-    let conn = store.conn();
-    let mut done = Pruned::default();
-    if config.history_days > 0 {
-        let before = now() - f64::from(config.history_days) * DAY;
-        for row in store::select(conn, "ended IS NOT NULL AND ended < ?1", &[&before])? {
-            let id = row.view.id.as_str();
-            // The record is what says there is a log: it stays while its log does.
-            if !logs::remove(home, id) {
-                continue;
-            }
-            for table in ["events", "samples", "incidents"] {
-                conn.execute(&format!("DELETE FROM {table} WHERE run = ?1"), [id]).map_err(|e| e.to_string())?;
-            }
-            conn.execute("DELETE FROM resources WHERE run = ?1 AND released IS NOT NULL", [id]).map_err(|e| e.to_string())?;
-            conn.execute("DELETE FROM runs WHERE id = ?1", [id]).map_err(|e| e.to_string())?;
-            done.runs_removed += 1;
-        }
-        // What is on the machine's own record, not on a run's, follows the same history.
-        conn.execute("DELETE FROM incidents WHERE run IS NULL AND at < ?1", [before]).map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM operations WHERE requested < ?1", [before]).map_err(|e| e.to_string())?;
-    }
-    let kept = "ended IS NOT NULL AND log IN ('kept', 'truncated', 'lost')";
-    let before = now() - f64::from(config.logs.keep_days) * DAY;
-    for row in store::select(conn, &format!("{kept} AND ended < ?1"), &[&before])? {
-        done.logs_removed += u32::from(expire_log(store, home, &row.view.id));
-    }
-    let cap = config.logs.max_total_mb * 1024 * 1024;
-    let mut total = 0;
-    for row in store::select(conn, &format!("{kept} ORDER BY ended DESC"), &[])? {
-        total += logs::disk_bytes(home, &row.view.id);
-        if total > cap {
-            done.logs_removed += u32::from(expire_log(store, home, &row.view.id));
-        }
-    }
-    Ok(done)
-}
-
-/// Retention at most once an hour, from whichever supervisor notices it is due.
-pub fn prune_when_due(store: &Store, config: &Config, home: &Path) {
-    if store::claim_due(store.conn(), "pruned_at", 3600.0) {
-        let _ = prune(store, config, home);
-    }
-}
-
 /// A digest that names a session without holding its identifier.
 pub fn session_digest(session: &str) -> String {
     sha256_hex(session.as_bytes())[..8].to_string()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::redact::Redactor;
+    use crate::config::Config;
+    use crate::logs;
 
-    fn setup() -> (tempfile::TempDir, Store) {
+    pub(crate) fn setup() -> (tempfile::TempDir, Store) {
         let home = tempfile::tempdir().unwrap();
         let store = Store::open(home.path()).unwrap();
         (home, store)
     }
 
-    struct Past<'a> {
-        id: &'a str,
-        repo: &'a str,
-        started: f64,
-        ended: f64,
-        state: RunState,
+    pub(crate) struct Past<'a> {
+        pub(crate) id: &'a str,
+        pub(crate) repo: &'a str,
+        pub(crate) started: f64,
+        pub(crate) ended: f64,
+        pub(crate) state: RunState,
     }
 
-    fn ran(store: &Store, past: &Past<'_>) {
+    pub(crate) fn ran(store: &Store, past: &Past<'_>) {
         let mut row = RunRow::new(past.id, "host-a", "suite", "heavy");
         row.view.requested = past.started - 2.0;
         row.view.code.repo = past.repo.into();
@@ -770,7 +708,7 @@ mod tests {
     #[test]
     fn an_export_names_runs_and_nothing_else_on_the_machine_that_reads_it() {
         let (_home_a, a) = setup();
-        let t = now() - 400.0 * DAY;
+        let t = now() - 400.0 * 86_400.0;
         ran(&a, &Past { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", repo: "api", started: t, ended: t + 10.0, state: RunState::Passed });
         let mut exported = Vec::new();
         export(a.conn(), None, &mut exported).unwrap();
@@ -787,7 +725,7 @@ mod tests {
             assert!(logs::remove(home_b.path(), name), "a name that is not a run's has no log, and nothing is removed for it");
             assert_eq!((logs::disk_bytes(home_b.path(), name), logs::summary(home_b.path(), name).is_none()), (0, true));
         }
-        prune(&b, &Config::default(), home_b.path()).unwrap();
+        crate::retention::prune(&b, &Config::default(), home_b.path()).unwrap();
         assert!(victim.join("work").is_dir(), "nothing outside the logs is ever removed");
 
         // A line may carry only the records of its own run.
@@ -842,41 +780,6 @@ mod tests {
             assert!(observe(store.conn(), "host-a", &job).unwrap_err().contains("this engine's own queue"));
         }
         assert_eq!(list(store.conn(), &Filter::default()).unwrap().len(), 1);
-    }
-
-    #[test]
-    fn retention_removes_old_logs_first_then_old_history_and_never_an_open_run() {
-        let (home, store) = setup();
-        let day = |days: f64| now() - days * DAY;
-        ran(&store, &Past { id: "a1c1e", repo: "api", started: day(400.0), ended: day(400.0) + 5.0, state: RunState::Passed });
-        ran(&store, &Past { id: "1a5730", repo: "api", started: day(40.0), ended: day(40.0) + 5.0, state: RunState::Passed });
-        ran(&store, &Past { id: "70da1", repo: "api", started: day(0.1), ended: day(0.1) + 5.0, state: RunState::Passed });
-        store::insert(store.conn(), &RunRow::new("09e1", "host-a", "t", "heavy")).unwrap();
-        for id in ["a1c1e", "1a5730", "70da1", "09e1"] {
-            let mut log = logs::Writer::create(home.path(), id, 4, Redactor::new(&[], std::iter::empty()));
-            log.write(0, b"output\n");
-            log.close();
-            store::update(store.conn(), id, "", &[("log", &"kept")]).unwrap();
-        }
-        let done = prune(&store, &Config::default(), home.path()).unwrap();
-        assert_eq!(done, Pruned { runs_removed: 1, logs_removed: 1 });
-        assert!(store::get(store.conn(), "a1c1e").unwrap().is_none());
-        let log_of = |id: &str| store::get(store.conn(), id).unwrap().unwrap().view.log;
-        assert_eq!((log_of("1a5730").as_str(), log_of("70da1").as_str(), log_of("09e1").as_str()), ("expired", "kept", "kept"));
-        assert!(
-            logs::read(home.path(), "1a5730", 0).is_empty()
-                && !logs::read(home.path(), "70da1", 0).is_empty()
-                && !logs::read(home.path(), "09e1", 0).is_empty()
-        );
-        let keep_all = Config { history_days: 0, ..Config::default() };
-        assert_eq!(prune(&store, &keep_all, home.path()).unwrap(), Pruned::default());
-        let tiny = Config { logs: crate::config::Logs { max_total_mb: 0, ..Default::default() }, ..Config::default() };
-        assert_eq!(
-            prune(&store, &tiny, home.path()).unwrap().logs_removed,
-            1,
-            "past the cap the oldest finished logs go; the open run keeps its own"
-        );
-        assert_eq!((log_of("70da1").as_str(), log_of("09e1").as_str()), ("expired", "kept"));
     }
 
     #[test]

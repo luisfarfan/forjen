@@ -119,6 +119,12 @@ impl Dir {
         u64::try_from(stat.st_size).ok()
     }
 
+    /// When the entry `name` itself was last written, in seconds since the epoch. `.` is this directory.
+    pub fn modified(&self, name: &str) -> Option<f64> {
+        let stat = nix::sys::stat::fstatat(&self.0, name, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW).ok()?;
+        Some(stat.st_mtime as f64 + stat.st_mtime_nsec as f64 / 1e9)
+    }
+
     fn file(&self, name: &str, flags: nix::fcntl::OFlag, mode: u32) -> std::io::Result<File> {
         use nix::fcntl::OFlag;
         use std::os::unix::fs::PermissionsExt;
