@@ -370,6 +370,22 @@ pub fn summary(root: &Path, run: &str) -> Option<Summary> {
     serde_json::from_str(&text).ok()
 }
 
+/// The runs with a log directly in `logs/` that is this user's, whatever the ledger says of them. A link
+/// is nobody's log, and another user's is theirs to look after.
+pub fn mine(root: &Path) -> Vec<String> {
+    let Ok(logs) = Dir::open(root).and_then(|queue| queue.enter(LOGS)) else {
+        return Vec::new();
+    };
+    let me = crate::sys::effective_uid();
+    let is_mine = |run: &String| crate::sys::is_id(run) && logs.enter(run).and_then(|dir| dir.owner()).is_ok_and(|owner| owner == me);
+    logs.names().unwrap_or_default().into_iter().filter(is_mine).collect()
+}
+
+/// True when some output of the run is on disk, and not only the note of how its log ended.
+pub fn has_output(root: &Path, run: &str) -> bool {
+    place(root, run).is_some_and(|dir| !segments(&dir).is_empty())
+}
+
 /// Bytes a run's log takes on disk.
 pub fn disk_bytes(root: &Path, run: &str) -> u64 {
     let Some(dir) = place(root, run) else {

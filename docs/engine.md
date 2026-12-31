@@ -121,9 +121,10 @@ process's environment, in this order:
   left there keeps the old weakness, and a user can also put another in front of it (`logs/<id>/` is
   read first). 0.14.0 and earlier, on the same queue, do not find the logs of newer runs: they report no
   output, and their retention marks such a log expired, or drops the record at the end of the history,
-  without removing the files. Bring every FORJEN of the machine to the same version. A log marked
-  expired is removed by a newer version at the end of the history; one whose record is gone stays until
-  somebody removes it.
+  without removing the files. Versions may be mixed all the same: whenever a newer one applies retention,
+  each user's own logs in `logs/<id>/` that are expired, or that no record names, are removed, and one an
+  older version wrote down as none, though its run left output, is kept and counted again. A user who
+  never runs a newer version again leaves theirs.
 
   The ledger file is its users' to write, so nothing in it is taken for part of the program: on every
   connection triggers and views are off (FORJEN makes none), the schema is not trusted, and SQLite's
@@ -557,8 +558,9 @@ the machine's memory went, what changed between its admission and its end, who e
 resources of other runs existed meanwhile), and, apart, **what is not known**. It never guesses.
 
 **Logs** are files, not rows: `logs/<id[0..2]>/<id>/NNNNNN.log` (`logs/<id>/NNNNNN.log` in a queue
-several users share), one record per line with the stream and the time, compressed when a segment is closed. `forjen runs logs RUN` reads them while the run is
-still going (`--follow`), partially (`--tail`), or as JSON records.
+several users share), one record per line with the stream and the time, compressed when a segment is
+closed. `forjen runs logs RUN` reads them while the run is still going (`--follow`), partially (`--tail`),
+or as JSON records.
 
 - **Redaction** happens before anything is written: tokens of known shapes, values of sensitive
   assignments, private keys, credentials in URLs, plus the patterns in `[engine.logs] redact`.
@@ -569,7 +571,8 @@ still going (`--follow`), partially (`--tail`), or as JSON records.
 - **Retention**: logs `keep_days` (30), runs `history_days` (365, 0 keeps everything). Applied at
   most once an hour by whichever supervisor notices, or now with `forjen runs prune` or
   `forjen engine maintain`. Incidents on the machine's own record and operator operations older than
-  `history_days` go with the runs. A run whose log was removed says `expired`, not nothing.
+  `history_days` go with the runs. A run whose log was removed says `expired`, not nothing. A log directly
+  in `logs/` that no record names is removed too: a run is in the ledger before its log is made.
 - **A disk that fills** is not silent: a log that cannot be written is recorded on the run
   (`log: lost`, incident `log-lost`), the run goes on, and admission holds new work below the disk
   floor.

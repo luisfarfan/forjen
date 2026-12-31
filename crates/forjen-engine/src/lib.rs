@@ -30,6 +30,7 @@ pub mod reconcile;
 pub mod redact;
 pub mod request;
 pub mod resources;
+pub mod retention;
 pub mod store;
 pub mod supervise;
 pub mod sys;

@@ -199,17 +199,19 @@ rm "/var/lib/forjen/logs/$awaited"
 as beto "forjen runs export" 2> /dev/null | grep '"label":"linked"' | head -1 > "$work/honest.jsonl"
 real="$(sed -E 's/.*"run":\{"id":"([0-9a-f]{32})".*/\1/' "$work/honest.jsonl")"
 [ "${#real}" = 32 ] || fail "there was no run to forge a line from"
-forged="ab$(printf %s "$real" | cut -c3-)"
+# Another name than the real one's, whatever that is: the ledger takes a run once.
+area=ab; case "$real" in ab*) area=cd ;; esac
+forged="$area$(printf %s "$real" | cut -c3-)"
 runuser -u beto -- mkdir "$victim/$forged" && as beto "echo precious > $victim/$forged/data"
 sed -E "s/$real/$forged/g; s/\"(requested|admitted|started|ended|at)\":[0-9.]+/\"\1\":1000000000.5/g" "$work/honest.jsonl" > "$work/forged.jsonl"
 chmod 644 "$work/forged.jsonl"
 as ana "forjen runs import $work/forged.jsonl" || fail "the forged line was not taken (the scenario needs it in the ledger)"
-[ -e /var/lib/forjen/logs/ab ] && rm -rf /var/lib/forjen/logs/ab
-as ana "ln -s $victim /var/lib/forjen/logs/ab"
+[ -e "/var/lib/forjen/logs/$area" ] && rm -rf "/var/lib/forjen/logs/$area"
+as ana "ln -s $victim /var/lib/forjen/logs/$area"
 as beto "forjen engine maintain" > /dev/null
 [ "$(cat "$victim/$forged/data")" = precious ] && [ -d "$victim/ab12" ] || fail "maintenance removed a directory of beto's through ana's link"
 as beto "forjen runs show $forged" > /dev/null || fail "the record of a log that could not be removed was dropped"
-rm /var/lib/forjen/logs/ab
+rm "/var/lib/forjen/logs/$area"
 as beto "forjen engine maintain" > /dev/null
 as beto "forjen runs show $forged" > /dev/null 2>&1 && fail "a run past the history limit, with no log left, was kept"
 if [ ! -e /var/lib/forjen/ledger/ledger-v1.sqlite3-wal ]; then
@@ -255,6 +257,7 @@ as beto "forjen runs show $run" | grep -q "abandoned" || fail "the orphaned run 
 say "each user moves and removes the logs of its own runs alone, whoever was in the queue first"
 logs=/var/lib/forjen/logs
 log_of() { find "$logs" -mindepth 1 -maxdepth 2 -type d -name "$(as beto "forjen runs list" | awk -v l="$1" '$NF == l { print $1; exit }')*" | head -1; }
+keeps() { as "$1" "forjen run --profile small --label $2 -- echo kept by $1" > "$work/run.log" 2>&1 || { cat "$work/run.log" >&2; fail "the run $2 did not pass"; }; }
 # ana tries on a log of beto's all that the owner of the directory it is in could do.
 attacked() {
     [ -n "$1" ] && [ -d "$1" ] || fail "beto's run kept no log ($2)"
@@ -267,7 +270,7 @@ attacked() {
     as ana "mv $holder $holder.gone" 2> /dev/null || true
     as beto "forjen runs logs $(basename "$1")" | grep -q "^kept by beto\$" || fail "beto no longer reads the log of his run ($2)"
 }
-as beto "forjen run --profile small --label beto-first -- echo kept by beto" > /dev/null 2>&1 || fail "the run beto-first did not pass"
+keeps beto beto-first
 # The areas as 0.14.0 made them, every one of them ana's: whatever the name of the next run, the
 # directory it would have shared is hers. Which run gets which name is not left to chance.
 for a in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do for b in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
@@ -275,20 +278,20 @@ for a in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do for b in 0 1 2 3 4 5 6 7 8 9 a b c 
 done; done > "$work/areas"
 chmod 644 "$work/areas"
 as ana "xargs mkdir -m 3770 < $work/areas" || fail "the scenario needs the areas of an earlier version"
-as beto "forjen run --profile small --label beto-second -- echo kept by beto" > /dev/null 2>&1 || fail "the run beto-second did not pass"
+keeps beto beto-second
 attacked "$(log_of beto-first)" "his was there before her areas"
 attacked "$(log_of beto-second)" "her areas were there before his"
 
 say "what an earlier version kept is still read, and retention removes it"
 # As 0.14.0 left it: the log of beto's run in an area of ana's.
-as beto "forjen run --profile small --label beto-old -- echo kept by beto" > /dev/null 2>&1 || fail "the run beto-old did not pass"
+keeps beto beto-old
 dir="$(log_of beto-old)"
 old="$(basename "$dir")"
 if [ "$(dirname "$dir")" = "$logs" ]; then
     as beto "mv $dir $logs/$(printf %s "$old" | cut -c1-2)/$old" || fail "the scenario needs a log where 0.14.0 kept it"
 fi
 as beto "forjen runs logs $old" | grep -q "^kept by beto\$" || fail "a log kept by an earlier version is not read"
-as ana "forjen run --profile small --label ana-old -- echo kept by ana" > /dev/null 2>&1 || fail "the run ana-old did not pass"
+keeps ana ana-old
 anas="$(log_of ana-old)"
 printf '\n[engine.logs]\nkeep_days = 0\n' >> /etc/forjen/config.toml
 as beto "forjen engine maintain" > /dev/null
@@ -298,6 +301,15 @@ as beto "forjen runs show $(basename "$anas") --json" | grep -q '"log": *"kept"'
 as ana "forjen engine maintain" > /dev/null
 [ ! -e "$anas" ] || fail "ana's maintenance left the log of her own run"
 settings /etc/forjen
+# A log with no record, as the retention of 0.14.0 leaves the ones it does not find: its user's maintenance
+# removes it, and nobody else's, nor what a link with such a name leads to.
+stray="$logs/$(printf '%032d' 7)" && as ana "mkdir -m 2750 $stray && echo '1 o hers' > $stray/000001.log"
+as beto "ln -s $victim $logs/$(printf '%032d' 8)"
+as beto "forjen engine maintain" > /dev/null
+[ -f "$stray/000001.log" ] || fail "beto's maintenance touched a log of ana's that has no record"
+[ "$(cat "$victim/keep")" = untouched ] || fail "maintenance went through a link with the name of a run"
+as ana "forjen engine maintain" > /dev/null
+[ ! -e "$stray" ] || fail "a log with no record stays for ever"
 
 say "neither the environment nor a request for a queue apart leaves the machine's queue"
 as ana "FORJEN_HOME=$work/elsewhere XDG_STATE_HOME=$work/xdg forjen run --profile small --label moved -- true"

@@ -12,7 +12,7 @@ use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunSta
 use forjen_engine::config::Config;
 use forjen_engine::control::{self, Ask_};
 use forjen_engine::store::{self, Store};
-use forjen_engine::{ledger, logs, queue, reconcile, resources, say, sys};
+use forjen_engine::{ledger, logs, queue, reconcile, resources, retention, say, sys};
 use serde::Serialize;
 
 use crate::context::{self, Ctx, VERSION};
@@ -474,7 +474,7 @@ pub fn observe(path: &str) -> Result<i32, String> {
 pub fn prune() -> Result<i32, String> {
     let home = context::queue()?.dir;
     let (store, config) = (Store::open(&home)?, Config::load(&home)?);
-    let done = ledger::prune(&store, &config, &home)?;
+    let done = retention::prune(&store, &config, &home)?;
     println!("removed {} run(s) past {} days and the logs of {} run(s)", done.runs_removed, config.history_days, done.logs_removed);
     Ok(exit::PASS)
 }
