@@ -232,6 +232,37 @@ fn transcripts_become_a_report_that_measures_and_never_keeps_what_was_said() {
 }
 
 #[test]
+fn what_the_list_of_opportunities_leaves_out_is_said_and_its_document_keeps_its_shape() {
+    let lab = Lab::new();
+    lab.pack();
+    let command = |shape: String| serde_json::json!({"step": "command", "at": 1.0, "shape": shape, "kind": "other", "seconds": 1.0, "failed": false});
+    let mut kept = String::new();
+    for i in 0..12 {
+        for n in 0..5 {
+            let steps: Vec<_> = ["build", "sign", "ship"].iter().map(|verb| command(format!("{verb}{i}"))).collect();
+            let session = forjen_contract::lab::Session {
+                schema: forjen_contract::SCHEMA,
+                id: format!("t:{i}-{n}"),
+                source: "t".into(),
+                started: 1.0,
+                ended: 2.0,
+                steps: serde_json::from_value(steps.into()).unwrap(),
+                ..Default::default()
+            };
+            kept += &(serde_json::to_string(&session).unwrap() + "\n");
+        }
+    }
+    lab.put("home/lab/sessions.jsonl", &kept);
+    let args = ["lab", "opportunities", "--pack", "house", "--since-days", "100000"];
+    let text = lab.ok(&args, &[]);
+    assert!(text.contains("\n2 more repeated sequence(s)"), "{text}");
+    let json = lab.forjen(&[&args[..], &["--json"]].concat(), &[]);
+    assert!(json.code == 0 && json.err.contains("2 more repeated sequence(s)"), "{}", json.err);
+    let list: forjen_contract::lab::OpportunityList = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(list.opportunities.len(), 10);
+}
+
+#[test]
 fn the_performance_lab_observes_machines_and_reads_experiments_only_with_enough_runs() {
     let lab = Lab::new();
     lab.transcripts();

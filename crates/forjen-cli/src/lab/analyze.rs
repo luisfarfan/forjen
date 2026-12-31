@@ -86,12 +86,17 @@ pub fn opportunities(pack: &str, source: Option<&std::path::Path>, since_days: f
     };
     let skills = super::skills_of(pack, &files);
     let report = report(since_days)?;
-    let list = opportunity::find(&super::recent(since_days), &skills, &report.insights, &Thresholds::default());
+    let (list, left_out) = opportunity::find(&super::recent(since_days), &skills, &report.insights, &Thresholds::default());
     // The last list is kept, so that a proposal can name one by its number.
     let found = OpportunityList { schema: forjen_contract::SCHEMA, pack: pack.into(), opportunities: list.clone() };
     super::write_json(&super::dir().join("opportunities.json"), &found)?;
+    let more = format!("{left_out} more repeated sequence(s), run by no more sessions than those listed, were left out");
     if json {
         println!("{}", serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?);
+        // The document was released closed: what the list leaves out is said beside it.
+        if left_out > 0 {
+            eprintln!("forjen: {more}");
+        }
         return Ok(exit::PASS);
     }
     if list.is_empty() {
@@ -100,6 +105,9 @@ pub fn opportunities(pack: &str, source: Option<&std::path::Path>, since_days: f
     for (index, found) in list.iter().enumerate() {
         let basis = if found.basis == Basis::Association { ", an association" } else { "" };
         println!("{:>3}. {:?} {}: {} ({} session(s){basis})", index + 1, found.kind, found.skills.join(" + "), found.summary, found.support);
+    }
+    if left_out > 0 {
+        println!("\n{more}.");
     }
     if !list.is_empty() {
         println!("\nDraft one: forjen lab propose <number>. A draft changes nothing a repository uses.");

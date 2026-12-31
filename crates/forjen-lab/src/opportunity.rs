@@ -6,7 +6,8 @@
 //!   rarely): it is a question for a person, never asked about a critical skill;
 //! - **consolidate**: two skills whose descriptions say nearly the same (words, not meaning);
 //! - **modify**: a skill whose sessions end in trouble clearly more often (an association);
-//! - **create**: a sequence of commands many sessions repeat that no skill speaks of.
+//! - **create**: a sequence of commands many sessions repeat that no skill speaks of. Two of its steps at
+//!   least say what the work was: `git add` then `git commit` is in every session and teaches nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -152,6 +153,70 @@ fn telling(kind: CommandKind, shape: &str) -> bool {
     kind != CommandKind::Wait && !PLAIN.contains(&shape) && shape != "(script)"
 }
 
+/// Steps of any work, whatever it was about: moving text and files around, starting an interpreter, saving
+/// to git. They stay in a sequence, where they join the steps that tell, and do not count as one of those.
+/// An entry also stands for its longer shapes: `git push` for `git push origin`.
+const EVERYDAY: &[&str] = &[
+    "basename",
+    "chmod",
+    "cp",
+    "cut",
+    "date",
+    "diff",
+    "dirname",
+    "id",
+    "kill",
+    "mkdir",
+    "mv",
+    "pgrep",
+    "ps",
+    "rm",
+    "seq",
+    "tee",
+    "touch",
+    "tr",
+    "uptime",
+    "xargs",
+    "bash",
+    "eval",
+    "mise",
+    "node",
+    "python",
+    "python3",
+    "sh",
+    "zsh",
+    "git add",
+    "git branch",
+    "git cat-file",
+    "git checkout",
+    "git commit",
+    "git config",
+    "git fetch",
+    "git grep",
+    "git ls-files",
+    "git ls-remote",
+    "git ls-tree",
+    "git merge-base",
+    "git pull",
+    "git push",
+    "git rev-list",
+    "git rev-parse",
+    "git stash list",
+    "git switch",
+    "git worktree list",
+];
+
+/// A step any session has: one of [`EVERYDAY`], `git` alone, or a check (every change ends in one).
+fn everyday(shape: &str) -> bool {
+    let stands = |entry: &&str| shape.strip_prefix(*entry).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+    shape == "git" || EVERYDAY.iter().any(stands) || crate::shape::kind(shape, &[]) == CommandKind::Verify
+}
+
+/// The steps of a sequence that say what the work was.
+fn tells<'a>(gram: &[&'a str]) -> BTreeSet<&'a str> {
+    gram.iter().copied().filter(|shape| !everyday(shape)).collect()
+}
+
 /// The telling commands of a session, with consecutive repeats folded (a retried command is one step).
 fn sequence(session: &Session) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
@@ -166,7 +231,14 @@ fn sequence(session: &Session) -> Vec<&str> {
     out
 }
 
-fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opportunity> {
+/// A sequence: its telling steps, all its steps in order, and the sessions that ran it.
+type Sequence<'a> = (BTreeSet<&'a str>, Vec<&'a str>, BTreeSet<&'a str>);
+
+/// Sequences listed at most; the rest are counted.
+const CREATE_LISTED: usize = 10;
+
+/// The sequences worth a skill, the most repeated first, and how many more the limit leaves out.
+fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> (Vec<Opportunity>, usize) {
     let mut seen: BTreeMap<Vec<&str>, BTreeSet<&str>> = BTreeMap::new();
     for session in sessions {
         let steps = sequence(session);
@@ -180,22 +252,28 @@ fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opp
         }
     }
     let covered = |gram: &[&str]| skills.iter().any(|s| gram.iter().all(|shape| s.text.contains(shape)));
-    let mut found: Vec<(Vec<&str>, BTreeSet<&str>)> =
-        seen.into_iter().filter(|(gram, ids)| ids.len() as u32 >= t.create_min_sessions && !covered(gram)).collect();
-    // A longer sequence with the same support says more than the shorter ones inside it.
-    let keep: Vec<bool> = found
-        .iter()
-        .map(|(gram, ids)| {
-            !found
-                .iter()
-                .any(|(other, more)| other.len() > gram.len() && more.len() >= ids.len() && other.windows(gram.len()).any(|w| w == gram.as_slice()))
-        })
+    let mut found: Vec<Sequence> = seen
+        .into_iter()
+        .filter(|(gram, ids)| ids.len() as u32 >= t.create_min_sessions && !covered(gram))
+        .map(|(gram, ids)| (tells(&gram), gram, ids))
+        .filter(|(telling, ..)| telling.len() >= 2)
         .collect();
-    let mut kept: Vec<(Vec<&str>, BTreeSet<&str>)> = found.drain(..).zip(keep).filter(|(_, k)| *k).map(|(f, _)| f).collect();
-    kept.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
-    kept.into_iter()
-        .take(10)
-        .map(|(gram, ids)| Opportunity {
+    // With the same support, the sequence that says more goes first.
+    let size = |(telling, gram, ids): &Sequence| (ids.len(), telling.len(), gram.len());
+    found.sort_by(|a, b| size(b).cmp(&size(a)).then_with(|| a.1.cmp(&b.1)));
+    // One procedure appears as many sequences: a part of it, another order, one more step. The first stands
+    // for those that share half or more of their telling steps with it.
+    let mut kept: Vec<Sequence> = Vec::new();
+    for one in found {
+        if !kept.iter().any(|(telling, ..)| 2 * one.0.intersection(telling).count() >= one.0.len()) {
+            kept.push(one);
+        }
+    }
+    let left_out = kept.len().saturating_sub(CREATE_LISTED);
+    let listed = kept
+        .into_iter()
+        .take(CREATE_LISTED)
+        .map(|(_, gram, ids)| Opportunity {
             kind: ProposalKind::Create,
             skills: vec![name_for(&gram)],
             basis: Basis::Measured,
@@ -203,7 +281,8 @@ fn create(sessions: &[Session], skills: &[SkillInfo], t: &Thresholds) -> Vec<Opp
             support: ids.len() as u32,
             evidence: crate::analyze::evidence(ids.into_iter()),
         })
-        .collect()
+        .collect();
+    (listed, left_out)
 }
 
 /// A name for a skill drawn from the commands of its sequence: plain words, joined, at most 48 characters.
@@ -228,14 +307,16 @@ pub fn name_for(gram: &[&str]) -> String {
     name
 }
 
-/// Every opportunity, in a fixed order: by kind, then by support.
-pub fn find(sessions: &[Session], skills: &[SkillInfo], insights: &[forjen_contract::lab::Insight], t: &Thresholds) -> Vec<Opportunity> {
+/// Every opportunity, in a fixed order (by kind, then by support), and how many sequences the limit of the
+/// list leaves out.
+pub fn find(sessions: &[Session], skills: &[SkillInfo], insights: &[forjen_contract::lab::Insight], t: &Thresholds) -> (Vec<Opportunity>, usize) {
     let mut out = retire(sessions, skills, t);
     out.extend(consolidate(skills, t));
     out.extend(modify(insights, skills));
-    out.extend(create(sessions, skills, t));
+    let (sequences, left_out) = create(sessions, skills, t);
+    out.extend(sequences);
     out.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| b.support.cmp(&a.support)).then_with(|| a.skills.cmp(&b.skills)));
-    out
+    (out, left_out)
 }
 
 #[cfg(test)]
@@ -334,12 +415,52 @@ mod tests {
             )
         };
         let sessions: Vec<Session> = (0..5).map(|i| flow(&format!("t:{i}"))).collect();
-        let found = create(&sessions, &[], &Thresholds::default());
+        let (found, _) = create(&sessions, &[], &Thresholds::default());
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].skills, ["flow-pnpm-install-orval-test"]);
         assert_eq!(found[0].support, 5);
         let covering = skill("generate", "d", "Run `pnpm install`, then `orval`, then `pnpm test`.");
-        assert!(create(&sessions, &[covering], &Thresholds::default()).is_empty());
-        assert!(create(&sessions[..4], &[], &Thresholds::default()).is_empty(), "four sessions are not enough");
+        assert!(create(&sessions, &[covering], &Thresholds::default()).0.is_empty());
+        assert!(create(&sessions[..4], &[], &Thresholds::default()).0.is_empty(), "four sessions are not enough");
+    }
+
+    /// `count` sessions that ran these commands, in this order.
+    fn repeated(name: &str, count: u32, shapes: &[&str]) -> Vec<Session> {
+        let steps = |shape: &&str| command(1.0, shape, crate::shape::kind(shape, &[]), 1.0, false);
+        (0..count).map(|i| session(&format!("{name}:{i}"), 0.0, shapes.iter().map(steps).collect())).collect()
+    }
+
+    fn sequences(sessions: &[Session]) -> (Vec<String>, usize) {
+        let (found, left_out) = create(sessions, &[], &Thresholds::default());
+        (found.iter().map(|o| o.summary.split('`').skip(1).step_by(2).collect::<Vec<_>>().join(", ")).collect(), left_out)
+    }
+
+    #[test]
+    fn everyday_sequences_do_not_crowd_out_a_distinctive_one() {
+        let glue = ["python3", "cut", "mise", "sh", "mkdir", "cp", "ruff", "git rev-parse", "git fetch origin", "git push origin", "date", "rm"];
+        let mut sessions: Vec<Session> = glue.iter().flat_map(|step| repeated(step, 20, &["git add src", "git commit", step, "pytest"])).collect();
+        // One step that tells is a command, not a procedure.
+        sessions.extend(repeated("one", 20, &["git add", "git commit", "terraform"]));
+        sessions.extend(repeated("release", 5, &["git push origin", "gh pr create", "gh pr checks"]));
+        assert_eq!(sequences(&sessions), (vec!["git push origin, gh pr create, gh pr checks".to_string()], 0));
+    }
+
+    #[test]
+    fn one_procedure_is_listed_once_and_another_that_shares_a_step_stays() {
+        let mut sessions = repeated("a", 9, &["git push", "gh pr create", "gh pr checks"]);
+        sessions.extend(repeated("order", 7, &["gh pr checks", "git push", "gh pr create"]));
+        sessions.extend(repeated("longer", 6, &["gh pr create", "gh pr checks", "gh pr view", "mise"]));
+        sessions.extend(repeated("other", 5, &["gh pr view", "docker logs", "docker cp"]));
+        assert_eq!(sequences(&sessions).0, ["git push, gh pr create, gh pr checks", "gh pr view, docker logs, docker cp"]);
+    }
+
+    #[test]
+    fn the_sequences_the_limit_leaves_out_are_counted() {
+        let tools: Vec<[String; 3]> = (0..13).map(|i| ["build", "sign", "ship"].map(|verb| format!("{verb}{i:02}"))).collect();
+        let sessions: Vec<Session> =
+            tools.iter().zip(5..).flat_map(|(steps, count)| repeated(&steps[0], count, &steps.each_ref().map(String::as_str))).collect();
+        let (listed, left_out) = sequences(&sessions);
+        assert_eq!((listed.len(), left_out), (10, 3));
+        assert_eq!(listed[0], "build12, sign12, ship12", "the most repeated first");
     }
 }
