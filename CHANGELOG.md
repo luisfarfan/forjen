@@ -8,15 +8,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
-- **FORJEN Desktop redrawn on PRISM UI 0.5.0** (released apart), no change to FORJEN or to what the desktop
-  sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
+- **FORJEN Desktop 0.8.0** (released apart on `desktop-v0.8.0`), redrawn on PRISM UI 0.5.0; no change to FORJEN
+  or to what the desktop sends. A screen's name is said once, in the toolbar. Overview opens with what needs a person, as one list.
   Figures are a row on the page, pairs of label and value read together, and only what asks for something has
   colour. The organization, whose runs, the machine and the grouping of Performance are menus; the filters of Runs
   are segmented controls; the list of runs takes the whole window. A run opens on why it ended so. **Live** shows
   pieces of work instead of a graph of every node: what needs a person, what moves, what was left halfway and what
-  was merged, each with its steps per repository and its story (`desktop/docs/live-board.md`). The marks of a run that waits or was stopped, which
-  drew nothing in the application, are drawn. Counts are said as a person does ("1 run", "3 runs") and moments to the
-  minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
+  was merged, each with its steps per repository and its story (`desktop/docs/live-board.md`). The marks of a run
+  that waits or was stopped, which drew nothing in the application, are drawn. Counts are said as a person does
+  ("1 run", "3 runs") and moments to the minute. A test draws every screen in each look and size and fails on cut, overlapping, unnamed or unreadable
   content.
 
 ## [0.13.0] - 2026-12-13
