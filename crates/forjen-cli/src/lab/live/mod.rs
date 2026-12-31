@@ -356,8 +356,10 @@ pub fn command(given: Given) -> Result<i32, String> {
     let now = forjen_engine::sys::now();
     watch.look(now, !given.follow);
     let last = watch.flow(now);
-    print(&last, &given).map_err(|e| e.to_string())?;
-    if given.follow {
+    let shown = print(&last, &given);
+    let read = shown.is_ok();
+    forjen_engine::say::unless_left(shown).map_err(|e| e.to_string())?;
+    if given.follow && read {
         follow(&mut watch, last, &given);
     }
     Ok(exit::PASS)

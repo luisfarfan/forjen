@@ -12,7 +12,7 @@ use forjen_contract::run::{ExternalRun, FailureClass, RunList, RunReport, RunSta
 use forjen_engine::config::Config;
 use forjen_engine::control::{self, Ask_};
 use forjen_engine::store::{self, Store};
-use forjen_engine::{ledger, logs, queue, reconcile, resources, sys};
+use forjen_engine::{ledger, logs, queue, reconcile, resources, say, sys};
 use serde::Serialize;
 
 use crate::context::{self, Ctx, VERSION};
@@ -414,7 +414,7 @@ pub fn export(since_hours: Option<f64>, out: Option<&Path>) -> Result<i32, Strin
             let mut file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
             ledger::export(store.conn(), since, &mut file)?
         }
-        None => ledger::export(store.conn(), since, &mut std::io::stdout().lock())?,
+        None => ledger::export(store.conn(), since, &mut say::Out)?,
     };
     eprintln!("forjen: exported {written} run(s)");
     Ok(exit::PASS)

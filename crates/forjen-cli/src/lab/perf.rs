@@ -339,7 +339,7 @@ pub fn export(since_days: f64, repos: &[String], out: Option<&Path>) -> Result<i
     }
     match out {
         Some(path) => crate::materialize::write_atomic(path, text.as_bytes())?,
-        None => std::io::stdout().lock().write_all(text.as_bytes()).map_err(|e| e.to_string())?,
+        None => forjen_engine::say::Out.write_all(text.as_bytes()).map_err(|e| e.to_string())?,
     }
     if repos.is_empty() {
         eprintln!("forjen: exported {} session(s)", sessions.len());

@@ -6,6 +6,10 @@
 //! file per machine and a directory of logs beside it. Where that file is, and why a process cannot
 //! choose another one by accident, is in [`authority`].
 
+// First, and with its macros: what the other modules print goes through it.
+#[macro_use]
+pub mod say;
+
 pub mod admit;
 pub mod authority;
 pub mod classify;

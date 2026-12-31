@@ -598,3 +598,62 @@ fn the_history_logs_and_queue_of_another_machine_are_read_and_operated_from_here
     assert!(unknown.code != 0 && unknown.err.contains("this queue knows other"), "{}", unknown.err);
     assert!(Home::new().forjen(&["runs", "sync"]).err.contains("declares none"));
 }
+
+/// Two pipes nobody reads any more: whatever is written to them fails from the first byte.
+fn nobody() -> (Stdio, Stdio) {
+    let end = || Stdio::from(std::io::pipe().unwrap().1);
+    (end(), end())
+}
+
+#[test]
+fn a_reader_who_leaves_ends_the_command_quietly_and_changes_nothing_it_does() {
+    let home = Home::new();
+    assert_eq!(home.forjen(&["run", "--label", "first", "--", "echo", "said"]).code, 0);
+    let id = home.runs()[0]["id"].as_str().unwrap().to_string();
+    let unread = |args: &[&str]| {
+        let (out, err) = nobody();
+        let status = home.command(args).stdout(out).stderr(err).status().unwrap();
+        // An abort has no exit code, only its signal.
+        status.code().unwrap_or_else(|| panic!("{args:?} was killed: {status}"))
+    };
+    for args in [
+        &["runs", "list"][..],
+        &["runs", "list", "--json"],
+        &["runs", "show", &id],
+        &["runs", "logs", &id],
+        &["runs", "logs", &id, "--follow"],
+        &["runs", "logs", &id, "--tail", "10"],
+        &["runs", "export"],
+        &["engine", "status"],
+        &["explain"],
+        &["--help"],
+    ] {
+        assert_eq!(unread(args), 0, "{args:?}");
+    }
+    // The code stays the one the command would have had, whoever listens.
+    assert_eq!(unread(&["runs", "show", "ffffffff"]), home.forjen(&["runs", "show", "ffffffff"]).code);
+    // What changes state is not cut halfway: the file is whole and the queue is paused.
+    let exported = home.file("exported.jsonl");
+    assert_eq!(unread(&["runs", "export", "--out", exported.to_str().unwrap()]), 0);
+    assert!(fs::read_to_string(&exported).unwrap().ends_with("}\n"));
+    assert_eq!(unread(&["engine", "pause"]), 0);
+    assert!(home.forjen(&["engine", "status"]).out.contains("paused"));
+    assert_eq!(unread(&["engine", "resume"]), 0);
+}
+
+#[test]
+fn a_run_nobody_reads_is_supervised_to_its_end_and_its_command_has_the_usual_pipes() {
+    let home = Home::new();
+    let (out, err) = nobody();
+    // The command says more than a pipe holds, writes a file at its end, and what it starts in turn
+    // still dies of a closed pipe as programs expect to (141 is SIGPIPE).
+    let script = "i=0; while [ $i -lt 3000 ]; do echo a line of output that somebody might have read; i=$((i+1)); done; \
+                  bash -c 'yes | head -1 >/dev/null; echo ${PIPESTATUS[0]}' > pipes; echo done > finished; exit 7";
+    let status = home.command(&["run", "--label", "unread", "--", "sh", "-c", script]).stdout(out).stderr(err).status().unwrap();
+    assert_eq!(status.code(), Some(7), "{status}");
+    assert_eq!(fs::read_to_string(home.file("finished")).unwrap(), "done\n");
+    assert_eq!(fs::read_to_string(home.file("pipes")).unwrap(), "141\n");
+    let run = home.runs().into_iter().find(|run| run["label"] == "unread").unwrap();
+    assert_eq!((run["state"].as_str(), run["exit_code"].as_i64()), (Some("failed"), Some(7)), "{run}");
+    assert_eq!(home.forjen(&["runs", "logs", run["id"].as_str().unwrap()]).out.lines().count(), 3000);
+}

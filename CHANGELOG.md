@@ -6,6 +6,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A command whose reader left was aborted.** `forjen runs list | head -1` ended by a signal (134, and a
+  crash report on macOS), and `forjen run` with its own output closed could stop supervising. What is left
+  to print is now dropped, on standard output and standard error: the command finishes, a run is recorded to
+  its end, and the exit code is the one it would have had. See [commands](docs/commands.md).
+
 ## [0.14.0] - 2026-12-31
 
 ### Fixed
