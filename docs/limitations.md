@@ -231,7 +231,8 @@ Stated plainly, so that nobody has to discover them.
   each collector is held to.
 - A call is timed from the call to its result: a wait for a person's approval is part of it. Findings on
   durations use medians for that reason, and still cannot tell the two apart.
-- Commands are kept as shapes: the lab cannot say what a command was about, nor replay a session.
+- Commands are kept as shapes: the lab cannot say what a command was about, nor replay a session. A tool
+  FORJEN's tables do not have is `(script)`: findings and sequences cannot name it.
 - Replayed cases need answers given from outside (`--answers`): the lab does not run an agent.
 - A review needs a person: an author never reviews their own proposal (by account name, `USER`), an agent
   that sets its markers is refused, and without a terminal the reviewer pins the fingerprint of the

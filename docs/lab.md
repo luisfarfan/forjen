@@ -34,10 +34,14 @@ engine ledger ─────────────────────┼
 | The skills available | where a session worked (`.claude/skills`, `.agents/skills` of its repository) and the user's (`~/.claude/skills`, `~/.codex/skills`): recorded **when the session starts** by FORJEN's session-start hook (`$FORJEN_HOME/lab/inventory/`, only where the lab is in use), else looked at when the session is read | each skill's name, the digest of its `SKILL.md`, the pack FORJEN wrote it from and that pack's version (from the repository's lock), and whether the repository or the user gave it; never its text |
 
 **Never kept:** prompts, answers, file contents, the output of a command, file paths, the values in a
-command, branch names. A command is kept as its **shape**: the program and the subcommand words a table
-names (`cargo test`, `git rebase`, `pnpm run test:unit`), never an argument, an option's value, a URL or
-a variable's value. The body of a here-document and anything that is not a program name (`display:`,
-`com.example.agent`) become `(script)`. A working tree and a branch are kept as digests: sessions in one
+command, branch names. A command is kept as its **shape**: the program, its subcommands and a task's name
+(`cargo test`, `git rebase`, `pnpm run test:unit`), never an argument, an option's value, a URL or a
+variable's value. A word is kept only when a table of FORJEN has it: programs in common use, their
+subcommands, the words tasks are usually named with. So `git add src` is `git add`, `make deploy-acme` is
+`make`, and a program no table has (an organization's own tool, `./deploy.sh`), like the body of a
+here-document, is `(script)`. What 0.13.0 and earlier kept beyond that is left out whenever it is read, and
+the next `lab ingest` writes `sessions.jsonl` without it (`lab ingest --source rein`, `gates.jsonl`); no session is
+lost. A proposal already drafted keeps the text it was written with. A working tree and a branch are kept as digests: sessions in one
 of them are told apart without naming it. The repository is the name of the directory that holds its git
 data, and nothing outside a repository. What is kept passes once more through the engine's redaction, in
 case a shape ever held a value.

@@ -6,6 +6,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The lab kept some arguments inside the shape of a command**: a directory (`git add src`), a container
+  (`docker exec NAME`), a branch, a repository after `git -C`, a script's own name, words of a message read
+  as a program. A word is now kept only when it is a known program, one of its subcommands or a common word
+  for a task; the rest is left out, and a program FORJEN does not know, an organization's own included, is
+  `(script)`. What was kept before is cleaned when read, and in the file by the next `lab ingest` or
+  `lab import`, with no session lost (`gates.jsonl`: `lab ingest --source rein`).
+
 ### Changed
 
 - **`lab opportunities` lists sequences worth a skill.** A `create` needs two steps that say what the work was:

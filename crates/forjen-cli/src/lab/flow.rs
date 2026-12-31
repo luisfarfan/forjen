@@ -51,7 +51,8 @@ fn save<T: serde::Serialize>(path: &Path, all: &BTreeMap<String, T>) -> Result<(
 }
 
 pub fn gates() -> BTreeMap<String, Gate> {
-    load(&gates_file(), |g: &Gate| g.id.clone())
+    let kept = load(&gates_file(), |g: &Gate| g.id.clone());
+    kept.into_iter().map(|(id, gate)| (id, forjen_lab::collect::rein::cleaned(gate))).collect()
 }
 
 pub fn changes() -> BTreeMap<String, Change> {

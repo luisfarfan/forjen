@@ -65,6 +65,15 @@ fn command_shape(command: &str) -> String {
     shapes.into_iter().map(|(shape, _)| shape).collect::<Vec<_>>().join(" && ")
 }
 
+/// A gate kept before only known words were, as it is kept now (see [`shape::cleaned`]).
+pub fn cleaned(mut gate: Gate) -> Gate {
+    for slot in gate.slots.iter_mut().filter(|slot| !slot.command.is_empty()) {
+        let shapes = slot.command.split(" && ").map(|one| shape::cleaned(one).map_or_else(|| one.to_string(), |(shape, _)| shape));
+        slot.command = shapes.collect::<Vec<_>>().join(" && ");
+    }
+    gate
+}
+
 fn slot(value: &Value) -> Option<GateSlot> {
     let name = text(value, "slot");
     if name.is_empty() {
@@ -281,5 +290,12 @@ mod tests {
         assert!((change.started - 1800000000.0).abs() < 1e-9);
         let kept = serde_json::to_string(&change).unwrap();
         assert!(!kept.contains("/home/someone") && !kept.contains("src/a.py"), "{kept}");
+    }
+
+    #[test]
+    fn a_gate_kept_before_loses_what_was_an_argument() {
+        let slot = GateSlot { command: "docker exec acme-db && pnpm run test:unit".into(), ..GateSlot::default() };
+        let gate = cleaned(Gate { slots: vec![slot, GateSlot::default()], ..Gate::default() });
+        assert_eq!(gate.slots.iter().map(|s| s.command.as_str()).collect::<Vec<_>>(), ["docker exec && pnpm run test:unit", ""]);
     }
 }

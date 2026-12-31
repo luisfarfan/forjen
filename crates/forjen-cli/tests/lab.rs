@@ -236,10 +236,13 @@ fn what_the_list_of_opportunities_leaves_out_is_said_and_its_document_keeps_its_
     let lab = Lab::new();
     lab.pack();
     let command = |shape: String| serde_json::json!({"step": "command", "at": 1.0, "shape": shape, "kind": "other", "seconds": 1.0, "failed": false});
+    let tools = "ansible aws az bazel cmake conda convert curl dig ffmpeg flyctl gcloud gpg gzip helm heroku k6 k9s kubectl make mysql \
+                 netlify ninja openssl packer pandoc psql pulumi rsync scp sftp ssh tar terraform vercel zip";
+    let tools: Vec<&str> = tools.split_whitespace().collect();
     let mut kept = String::new();
-    for i in 0..12 {
+    for (i, three) in tools.chunks(3).enumerate() {
         for n in 0..5 {
-            let steps: Vec<_> = ["build", "sign", "ship"].iter().map(|verb| command(format!("{verb}{i}"))).collect();
+            let steps: Vec<_> = three.iter().map(|tool| command(tool.to_string())).collect();
             let session = forjen_contract::lab::Session {
                 schema: forjen_contract::SCHEMA,
                 id: format!("t:{i}-{n}"),
@@ -260,6 +263,39 @@ fn what_the_list_of_opportunities_leaves_out_is_said_and_its_document_keeps_its_
     assert!(json.code == 0 && json.err.contains("2 more repeated sequence(s)"), "{}", json.err);
     let list: forjen_contract::lab::OpportunityList = serde_json::from_str(&json.out).unwrap();
     assert_eq!(list.opportunities.len(), 10);
+}
+
+#[test]
+fn an_argument_an_older_version_kept_is_not_shown_and_the_next_ingest_lets_it_go() {
+    let lab = Lab::new();
+    let session = |id: &str| {
+        let steps = ["git add acme", "docker exec acme-db", "acme-control", "cargo test"]
+            .map(|shape| serde_json::json!({"step": "command", "at": 1.0, "shape": shape, "kind": "other", "seconds": 1.0, "failed": false}));
+        let session = forjen_contract::lab::Session {
+            schema: forjen_contract::SCHEMA,
+            id: id.into(),
+            source: "t".into(),
+            machine: "m".into(),
+            started: 1.0,
+            ended: 2.0,
+            steps: serde_json::from_value(steps.to_vec().into()).unwrap(),
+            ..Default::default()
+        };
+        serde_json::to_string(&session).unwrap() + "\n"
+    };
+    lab.put("home/lab/sessions.jsonl", &(session("t:1") + &session("t:2")));
+    lab.put("older.jsonl", &session("t:3"));
+    let shown = lab.ok(&["lab", "export", "--since-days", "100000"], &[]);
+    assert!(shown.lines().count() == 2 && !shown.contains("acme"), "{shown}");
+    lab.ok(&["lab", "import", "older.jsonl"], &[]);
+    lab.put("home/lab/sessions.jsonl", &(lab.read("home/lab/sessions.jsonl") + &session("t:4")));
+    let (claude, codex) = (lab.path("none").display().to_string(), lab.path("none").display().to_string());
+    lab.ok(&["lab", "ingest", "--keep-days", "100000", "--claude-dir", &claude, "--codex-dir", &codex], &[]);
+    let kept = lab.read("home/lab/sessions.jsonl");
+    assert!(kept.lines().count() == 4 && !kept.contains("acme"), "{kept}");
+    for shape in ["\"git add\"", "\"docker exec\"", "\"(script)\"", "\"cargo test\""] {
+        assert_eq!(kept.matches(shape).count(), 4, "each step stays, as {shape}: {kept}");
+    }
 }
 
 #[test]
