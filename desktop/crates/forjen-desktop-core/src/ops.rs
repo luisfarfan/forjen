@@ -392,12 +392,13 @@ pub fn plan_propose(number: u32, pack: Option<&str>, summary: &str, expect: Opti
     )
 }
 
-/// Plans judging a proposal by the suites of its pack.
+/// Plans judging a proposal by the suites of its pack. Planned only for this machine, with no organization and
+/// so no harness: FORJEN may find no fleet, and the person knows before what a failure would mean.
 pub fn plan_evaluate(id: &str) -> Plan {
     Plan::new(
         Request::LabEvaluate(id.into()),
         trf!("Evaluate proposal {id}", id = id),
-        tr("Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill.").into(),
+        tr("Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill. No organization is chosen, so it runs without a harness: FORJEN may count every description of the pack, and a budget failure that says \"no fleet found\" is then about the folder, not the skill.").into(),
         tr("Nothing to undo: evaluating again replaces the evaluation.").into(),
         Risk::Medium,
     )
@@ -543,6 +544,7 @@ mod tests {
             assert_eq!(plan.risk, Risk::Medium, "{}", plan.title);
             assert!(plan.acknowledgement().is_none());
         }
+        assert!(plan_evaluate("p1").effect.contains("no fleet found"), "what a failure without a harness means is said before");
         assert_eq!(plan_gate(repo).command_line(), "forjen -C /w/app verify --json");
         assert_eq!(plan_pack_rollback("team", "1.2.0", Some("1.1.0")).command_line(), "forjen pack rollback team --to 1.1.0");
         assert_eq!(plan_propose(3, Some("team"), "x", None).risk, Risk::Low);

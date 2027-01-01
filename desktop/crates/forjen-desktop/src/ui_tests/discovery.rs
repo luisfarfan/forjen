@@ -42,6 +42,7 @@ fn a_brief_is_copied_and_nothing_is_sent(cx: &mut TestAppContext) {
     let first = copied(cx, &o, "brief-0");
     assert!(first.contains("- t:2 (billing)\n- t:1 (web)"), "where each session was, the latest first:\n{first}");
     assert!(first.contains("FORJEN_ORG=acme forjen lab propose 1 --pack house --consumers"), "{first}");
+    assert!(first.contains("Run it from `/work/acme-harness`"), "the harness Settings names for acme: {first}");
     let second = copied(cx, &o, "brief-1");
     assert!(second.contains("lab propose 2 --pack house --expect") && second.contains("api ends in trouble"), "{second}");
     let skill = copied(cx, &o, "improve-house-api");
@@ -100,11 +101,33 @@ fn the_proposals_are_the_organization_s_and_leave_with_it(cx: &mut TestAppContex
     navigate(cx, &o, Module::Evolution);
     assert_eq!(gateway.asked(&args(&R::LabProposals)), 0, "never the machine's while an organization is chosen");
     let approve = copied(cx, &o, "approve-command-p-acme");
-    assert_eq!(approve, "FORJEN_ORG=acme forjen lab review p-acme --approve --reason 'write why here'");
+    assert_eq!(approve, "cd /work/acme-harness && FORJEN_ORG=acme forjen lab review p-acme --approve --reason 'write why here'");
     assert!(copied(cx, &o, "reject-command-p-acme").contains(" --reject --reason "));
-    assert_eq!(copied(cx, &o, "next-p-draft"), "FORJEN_ORG=acme forjen lab evaluate p-draft");
+    assert_eq!(copied(cx, &o, "next-p-draft"), "cd /work/acme-harness && FORJEN_ORG=acme forjen lab evaluate p-draft");
     assert!(!has(cx, &o, "evaluate-p-draft"), "no change is made as an organization");
+
+    o.hub.update(cx, |hub, _| {
+        hub.selected_project = Some("/work/api".into());
+        assert_eq!(crate::views::lab::review_folder(hub), std::path::Path::new("/work/acme-harness"), "the harness, whatever project is open");
+    });
 
     o.hub.update(cx, |hub, _| hub.lab.forget_org_reads());
     o.hub.read_with(cx, |hub, _| assert!(hub.lab.proposals.value().is_none(), "another organization never sees them"));
+}
+
+#[gpui_kit::test]
+fn without_a_harness_the_commands_name_no_folder_and_the_terminal_opens_the_project(cx: &mut TestAppContext) {
+    use forjen_desktop_core::settings::{OrgEntry, Settings};
+    let acme = OrgEntry { name: "acme".into(), ..Default::default() };
+    let seed = |dir: &std::path::Path| Settings { organizations: vec![acme], ..Default::default() }.save(dir).unwrap();
+    let o = open_shared(cx, Arc::new(recorded_acme()), seed);
+    navigate(cx, &o, Module::Evolution);
+    assert_eq!(copied(cx, &o, "next-p-draft"), "FORJEN_ORG=acme forjen lab evaluate p-draft");
+    assert!(copied(cx, &o, "approve-command-p-acme").starts_with("FORJEN_ORG=acme forjen lab review p-acme --approve"));
+    o.hub.update(cx, |hub, _| {
+        hub.selected_project = Some("/work/api".into());
+        assert_eq!(crate::views::lab::review_folder(hub), std::path::Path::new("/work/api"));
+        hub.selected_project = None;
+        assert_eq!(Some(crate::views::lab::review_folder(hub)), std::env::var_os("HOME").map(std::path::PathBuf::from));
+    });
 }

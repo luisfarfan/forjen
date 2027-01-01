@@ -156,6 +156,12 @@ pub fn strong(text: impl Into<SharedString>, cx: &App) -> Div {
     audited_text(strong_child(cx), text)
 }
 
+/// A title someone else wrote (a summary, a name), in a row: as many lines as it needs, so that it never
+/// pushes out what the row says beside it.
+pub fn title(text: impl Into<SharedString>, cx: &App) -> Div {
+    strong(text, cx).min_w_0()
+}
+
 /// An empty emphasised line to put children in.
 pub fn strong_child(cx: &App) -> Div {
     let ty = cx.prism().tokens().typography.callout;

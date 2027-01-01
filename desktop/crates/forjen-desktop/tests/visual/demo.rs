@@ -300,6 +300,9 @@ fn sessions() -> Value {
     Value::String((0..14).map(|i| format!("{}\n", line(i))).collect())
 }
 
+/// Longer than the widest window draws in one line.
+const LONG: &str = "Wait for the health check before moving traffic, say which of the three regions goes first and why, keep the previous version warm until the smoke test ends, and name the person who can stop a deploy that is already half way through";
+
 /// What a screen of the skills shows in the states the usual demo is not in.
 #[derive(Clone, Copy, Debug)]
 pub enum Skills {
@@ -334,6 +337,26 @@ pub fn gateway_with(state: Skills) -> Recording {
     )
 }
 
+/// The same answers where what people and agents write as a name or a summary is a paragraph.
+pub fn gateway_in_long_words() -> Recording {
+    let long = |text: &str, short: &str| {
+        let said = text.replace(&format!("\"{short}\""), &Value::from(LONG).to_string());
+        assert_ne!(said, text, "{short:?} is no longer in the demo");
+        said
+    };
+    let experiments = R::LabExperiments { dir: "/work/acme/experiments".into() };
+    let analysis = long(&lab().to_string(), "Sessions that used db-migrations ended with more tool errors");
+    let mut g = gateway().answer(&acme(experiments), 126, &long(include_str!("../fixtures/experiments.json"), "api tests in four shards"));
+    for (request, answer) in [
+        (R::LabAnalyze { since_days: 30 }, analysis),
+        (R::LabFlow { since_days: 30 }, long(include_str!("../fixtures/flow.json"), "add-search")),
+        (R::PipelineDiscover { repo: API.into() }, long(include_str!("../fixtures/pipeline.json"), "CI")),
+    ] {
+        g = g.answer(&args(&request), 0, &answer).answer(&acme(request), 0, &answer);
+    }
+    g
+}
+
 pub fn gateway() -> Recording {
     let schemas = [
         include_str!("../fixtures/schema.txt").trim(),
@@ -352,7 +375,9 @@ pub fn gateway() -> Recording {
         {"at": "2026-12-09", "version": "1.3.0", "sha256": "cc", "event": "added", "restorable": true}]});
     let proposals = json!({"schema": 1, "proposals": [
         {"id": "p-draft", "pack": "house", "kind": "modify", "state": "draft", "summary": "Say what each API error means", "skills": ["api"], "author": {"kind": "agent", "name": "claude"}, "files": [{"path": "skills/api/SKILL.md"}]},
-        {"id": "p-eval", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]}]});
+        {"id": "2026-12-22-create-db-migrations-5e6f7a8b", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]},
+        // What an agent writes as its summary may be a paragraph: it is the card's title all the same.
+        {"id": "2026-12-22-modify-deploy-0a1b2c3d", "pack": "house", "kind": "modify", "state": "evaluated", "summary": LONG, "skills": ["deploy"], "author": {"kind": "agent", "name": "claude-code"}, "files": [{"path": "skills/deploy/SKILL.md"}]}]});
     let opportunities = opportunities(3);
     let first = R::Runs(Machine::Local, RunFilter { limit: 2000, ..Default::default() });
     let log_tail = R::RunLogs { machine: Machine::Local, run: FAILED.into(), tail: 256 * 1024, follow: false, after: None };

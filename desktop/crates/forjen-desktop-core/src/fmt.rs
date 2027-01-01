@@ -87,6 +87,17 @@ pub fn short_id(id: &str) -> &str {
     id.char_indices().nth(8).map_or(id, |(end, _)| &id[..end])
 }
 
+/// What tells a proposal from the others, short: the day and the ending of `DAY-KIND-SKILL-DIGEST`, whose
+/// middle its card says in words. An ID of another shape is left whole.
+pub fn proposal_id(id: &str) -> String {
+    let day = id.get(..10).filter(|d| d.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
+    let ending = id.rsplit_once('-').map(|(_, end)| end).filter(|end| end.len() == 8 && end.bytes().all(|b| b.is_ascii_hexdigit()));
+    match (day, ending) {
+        (Some(day), Some(ending)) => format!("{day} · {ending}"),
+        _ => id.to_owned(),
+    }
+}
+
 /// A path as a person reads it: under `home`, from `~`.
 pub fn home_path(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
@@ -133,6 +144,14 @@ mod tests {
         assert_eq!(shell_word("it's"), "'it'\\''s'");
         assert_eq!(shell_word(""), "''");
         assert_eq!(short_id("ñandú-ñandú-ñandú"), "ñandú-ña");
+    }
+
+    #[test]
+    fn proposals_of_one_day_are_told_apart_and_an_id_of_another_shape_is_whole() {
+        let of_the_day = ["2026-12-22-modify-db-migrations-0a1b2c3d", "2026-12-22-create-deploy-5e6f7a8b"].map(proposal_id);
+        assert_eq!(of_the_day, ["2026-12-22 · 0a1b2c3d", "2026-12-22 · 5e6f7a8b"]);
+        let others = ["p-draft", "2026-12-22-modify-deploy", "2026-12-22", "ñandú-ñandú-0a1b2c3d"];
+        assert_eq!(others.map(proposal_id), others);
     }
 
     #[test]

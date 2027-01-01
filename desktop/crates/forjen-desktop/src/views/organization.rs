@@ -622,8 +622,8 @@ fn experiment(e: &ListedExperiment, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(ui::strong(r.name(), cx))
+                .items_start()
+                .child(ui::title(r.name(), cx))
                 .child(ui::pill(status_word(&status), ui::level_tone(level), cx))
                 .child(div().flex_1())
                 .child(ui::mono_muted(e.file.clone(), cx)),

@@ -53,19 +53,14 @@ fn main() {
     for module in [Module::Skills, Module::Evolution].into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
         for state in [demo::Skills::Empty, demo::Skills::Many, demo::Skills::Old] {
             for (scene, language, said) in [(full[0], Language::Spanish, "-es"), (full[1], Language::English, "")] {
-                let mut app = Opened::new(scene.size(1320., 1900.), demo::gateway_with(state), language);
-                app.show(module);
-                suite.check_stage(&(format!("{module:?}-{state:?}").to_lowercase() + said), &mut app.stage);
-                if module == Module::Skills && matches!(state, demo::Skills::Many) {
-                    app.click("opportunities-more".into());
-                    suite.check_stage(&format!("skills-many-all{said}"), &mut app.stage);
-                    // The narrowest window, tall enough to see the whole list.
-                    let mut app = Opened::new(scene.size(960., 1300.), demo::gateway_with(state), language);
-                    app.show(module);
-                    suite.check_stage(&format!("skills-many{said}"), &mut app.stage);
-                }
+                draw_state(&mut suite, module, state, scene, language, said);
             }
         }
+    }
+    // A title someone wrote as a paragraph: whole in its card, and beside it what the card says of it.
+    let titled = [Module::Evolution, Module::Skills, Module::Flow, Module::Pipelines, Module::Experiments];
+    for module in titled.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
+        draw_long_titles(&mut suite, module, [full[1].size(1320., 1900.), full[2].size(960., 1900.)]);
     }
     if only.is_none() {
         // FORJEN does not answer: nothing made up, and what to do about it.
@@ -107,6 +102,31 @@ fn draw(suite: &mut Suite, module: Module, scene: Scene, language: Language) {
     if module == Module::Live {
         app.click(("live-row", 0usize).into());
         suite.check_stage(&format!("live-detail{said}"), &mut app.stage);
+    }
+}
+
+/// A screen of the skills in a state the usual demo is not in.
+fn draw_state(suite: &mut Suite, module: Module, state: demo::Skills, scene: Scene, language: Language, said: &str) {
+    let mut app = Opened::new(scene.size(1320., 1900.), demo::gateway_with(state), language);
+    app.show(module);
+    suite.check_stage(&(format!("{module:?}-{state:?}").to_lowercase() + said), &mut app.stage);
+    if module != Module::Skills || !matches!(state, demo::Skills::Many) {
+        return;
+    }
+    app.click("opportunities-more".into());
+    suite.check_stage(&format!("skills-many-all{said}"), &mut app.stage);
+    // The narrowest window, tall enough to see the whole list.
+    let mut app = Opened::new(scene.size(960., 1300.), demo::gateway_with(state), language);
+    app.show(module);
+    suite.check_stage(&format!("skills-many{said}"), &mut app.stage);
+}
+
+/// A screen whose titles are paragraphs.
+fn draw_long_titles(suite: &mut Suite, module: Module, scenes: [Scene; 2]) {
+    for scene in scenes {
+        let mut app = Opened::new(scene, demo::gateway_in_long_words(), Language::English);
+        app.show(module);
+        suite.check_stage(&format!("{module:?}-long-titles").to_lowercase(), &mut app.stage);
     }
 }
 

@@ -103,8 +103,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Evaluate proposal {id}", "Evaluar la propuesta {id}"),
     (
-        "Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill.",
-        "Evalúa la propuesta con las pruebas de su paquete: su forma, sus casos y las respuestas registradas con el skill actual y el propuesto. Escribe la evaluación; no cambia ningún skill.",
+        "Judges the proposal by its pack's suites: its form, its cases and the recorded answers with the skill as it is and as proposed. Writes the evaluation; changes no skill. No organization is chosen, so it runs without a harness: FORJEN may count every description of the pack, and a budget failure that says \"no fleet found\" is then about the folder, not the skill.",
+        "Evalúa la propuesta con las pruebas de su paquete: su forma, sus casos y las respuestas registradas con el skill actual y el propuesto. Escribe la evaluación; no cambia ningún skill. No hay una organización elegida, así que se ejecuta sin arnés: FORJEN puede contar todas las descripciones del paquete, y un fallo de budget que dice \"no fleet found\" habla entonces de la carpeta, no del skill.",
     ),
     ("Nothing to undo: evaluating again replaces the evaluation.", "No hay nada que deshacer: evaluar otra vez reemplaza la evaluación."),
     ("the source directory it was drafted against", "la carpeta de origen sobre la que se redactó"),

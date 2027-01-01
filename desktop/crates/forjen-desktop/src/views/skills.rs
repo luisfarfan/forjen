@@ -105,7 +105,10 @@ fn catalogue(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
                         let id = SharedString::from(format!("improve-{pack}-{}", r.name));
                         copy_brief(id, tr("Copy brief"), entity, move |hub| {
                             let org = hub.org.org();
-                            Some(discovery::of_skill(Place { org: org.as_ref(), pack: &pack, days: hub.settings.lab_days }, &row))
+                            Some(discovery::of_skill(
+                                Place { org: org.as_ref(), pack: &pack, days: hub.settings.lab_days, harness: hub.org.harness_root() },
+                                &row,
+                            ))
                         })
                         .ghost()
                         .into_any_element()
@@ -209,7 +212,7 @@ fn search(entity: &Entity<Hub>, pack: String, cx: &App) -> impl IntoElement {
             .child(
                 copy_brief("brief-search", tr("Copy the brief"), entity, move |hub| {
                     let org = hub.org.org();
-                    Some(discovery::of_search(Place { org: org.as_ref(), pack: &pack, days: hub.settings.lab_days }))
+                    Some(discovery::of_search(Place { org: org.as_ref(), pack: &pack, days: hub.settings.lab_days, harness: hub.org.harness_root() }))
                 })
                 .primary(),
             ),
@@ -269,7 +272,7 @@ fn opportunity(entity: &Entity<Hub>, hub: &Hub, found: &Opportunities, i: usize,
     let brief = copy_brief(SharedString::from(format!("brief-{i}")), tr("Copy brief"), entity, move |hub| {
         let found = hub.lab.opportunities.value()?;
         let org = hub.org.org();
-        let at = Place { org: org.as_ref(), pack: &found.pack, days: hub.settings.lab_days };
+        let at = Place { org: org.as_ref(), pack: &found.pack, days: hub.settings.lab_days, harness: hub.org.harness_root() };
         // Opportunities are numbered from 1 in the order FORJEN listed them (`lab propose NUMBER`).
         Some(discovery::of_opportunity(at, i + 1, found.opportunities.get(i)?, &found.seen))
     });
