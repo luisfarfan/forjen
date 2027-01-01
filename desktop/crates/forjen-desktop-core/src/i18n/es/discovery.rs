@@ -131,6 +131,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Lee primero el texto del skill: te lo muestra el agente que lo escribió. Después apruébalo o recházalo en una terminal, con tu motivo. FORJEN solo lo aprueba si pasó su evaluación, y te avisa si no la pasó.",
     ),
     ("To evaluate it, run this in a terminal.", "Para evaluarla, ejecuta esto en una terminal."),
+    (
+        "Run it from the organization's harness, the folder with `harness.toml` and `fleet.toml`: from another one FORJEN does not find who receives the pack. Name the harness in Settings and this command will go there by itself.",
+        "Ejecútalo desde el arnés de la organización, la carpeta que tiene `harness.toml` y `fleet.toml`: desde otra, FORJEN no encuentra quién recibe el paquete. Indica el arnés en Ajustes y este comando irá ahí solo.",
+    ),
     ("To publish it, run this in a terminal.", "Para publicarla, ejecuta esto en una terminal."),
     (
         "To publish it, run this in a terminal with the folder of the pack's source.",

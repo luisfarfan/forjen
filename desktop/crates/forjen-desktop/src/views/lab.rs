@@ -581,7 +581,7 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
                 .child(ui::pill(p.state.clone(), tone, cx))
                 .child(ui::pill(forjen_desktop_core::discovery::kind(&p.kind), Tone::Muted, cx))
                 .child(div().flex_1())
-                .child(ui::mono_muted(p.id.get(..10).unwrap_or(&p.id).to_owned(), cx)),
+                .child(ui::mono_muted(fmt::proposal_id(&p.id), cx)),
         )
         .child(ui::kv(
             tr("Pack · skills"),
@@ -615,7 +615,7 @@ fn next(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> AnyElement {
     }
     // A change is never made as an organization from here: its step is a command for a terminal.
     if let Some(org) = hub.org.org() {
-        return at_terminal(&org, step, p, cx).into_any_element();
+        return at_terminal(hub, &org, step, p, cx).into_any_element();
     }
     let (id, label, plan) = match step {
         NextStep::Evaluate => ("evaluate", tr("Evaluate…"), plan_evaluate(&p.id)),
@@ -629,8 +629,25 @@ fn next(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Where a proposal is judged or reviewed from: the organization's harness, else the project chosen, else the
+/// person's folder.
+pub(crate) fn review_folder(hub: &Hub) -> std::path::PathBuf {
+    let harness = hub.org.harness_root().map(std::path::Path::to_path_buf);
+    harness.or_else(|| hub.selected_project.clone()).or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from)).unwrap_or_else(|| "/".into())
+}
+
+/// For an organization whose harness Settings does not name: the command cannot go there, so a person does.
+fn from_harness(hub: &Hub, cx: &App) -> Option<Div> {
+    (hub.org.org().is_some() && hub.org.harness_root().is_none()).then(|| {
+        ui::muted(
+            tr("Run it from the organization's harness, the folder with `harness.toml` and `fleet.toml`: from another one FORJEN does not find who receives the pack. Name the harness in Settings and this command will go there by itself."),
+            cx,
+        )
+    })
+}
+
 /// The command that evaluates or publishes an organization's proposal.
-fn at_terminal(org: &Org, step: NextStep, p: &Proposal, cx: &App) -> impl IntoElement {
+fn at_terminal(hub: &Hub, org: &Org, step: NextStep, p: &Proposal, cx: &App) -> impl IntoElement {
     let id = fmt::shell_word(&p.id);
     let (title, rest) = match step {
         NextStep::Evaluate => (tr("To evaluate it, run this in a terminal."), format!("lab evaluate {id}")),
@@ -640,16 +657,20 @@ fn at_terminal(org: &Org, step: NextStep, p: &Proposal, cx: &App) -> impl IntoEl
         ),
         _ => (tr("To publish it, run this in a terminal."), format!("lab publish {id}")),
     };
-    let line = forjen_desktop_core::discovery::command(Some(org), &rest);
-    v_flex().w_full().gap_1().child(ui::muted(title, cx)).child(ui::command(SharedString::from(format!("next-{}", p.id)), line, cx))
+    let line = forjen_desktop_core::discovery::command_from(hub.org.harness_root(), Some(org), &rest);
+    v_flex().w_full().gap_1().child(ui::muted(title, cx)).children(from_harness(hub, cx)).child(ui::command(
+        SharedString::from(format!("next-{}", p.id)),
+        line,
+        cx,
+    ))
 }
 
 /// The review step: a person who did not write the proposal, at a terminal. The desktop opens the
 /// terminal and gives the commands whole; FORJEN asks the person there.
 fn review(hub: &Hub, p: &Proposal, cx: &App) -> impl IntoElement {
     let org = hub.org.org();
-    let [approve, reject] = forjen_desktop_core::discovery::review_commands(org.as_ref(), &p.id);
-    let where_ = hub.selected_project.clone().or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from)).unwrap_or_else(|| "/".into());
+    let [approve, reject] = forjen_desktop_core::discovery::review_commands(hub.org.harness_root(), org.as_ref(), &p.id);
+    let where_ = review_folder(hub);
     v_flex()
         .w_full()
         .gap_2()
@@ -658,6 +679,7 @@ fn review(hub: &Hub, p: &Proposal, cx: &App) -> impl IntoElement {
             tr("Read the skill's text first: the agent that wrote it shows it to you. Then approve or reject it in a terminal, with your reason. FORJEN approves it only if its evaluation passed, and says so if it did not."),
             cx,
         ))
+        .children(from_harness(hub, cx))
         .child(ui::command(SharedString::from(format!("approve-command-{}", p.id)), approve, cx))
         .child(ui::command(SharedString::from(format!("reject-command-{}", p.id)), reject, cx))
         .child(

@@ -14,6 +14,12 @@ behaviour; the `schema` number of each document is the compatibility contract.
   to recognise it) and says that such a failure is no reason to shorten a skill.
 - **FORJEN Desktop: long titles wrap in their card.** The summary of a proposal ran past the edge of the window and took
   the state, the kind and the ID with it. So did a finding of the lab, a change, a pipeline and an experiment.
+- **FORJEN Desktop: *Skill proposals* judges and reviews from the harness.** The commands to evaluate, review and publish an
+  organization's proposal go to its harness first, and *Open a terminal* opens it there: from another folder the
+  evaluation counted the whole pack, and FORJEN refused the review of one made in the harness. Where Settings names no
+  harness, the screen says which folder to use; evaluating with no organization says what "no fleet found" means.
+- **FORJEN Desktop: two proposals of the same day are told apart.** A card showed the first ten characters of the ID, which are
+  the date; it shows the date and the ending.
 
 ## [0.16.0] - 2027-01-01
 

@@ -122,10 +122,18 @@ pub fn command(org: Option<&Org>, rest: &str) -> String {
     org.map_or_else(|| format!("forjen {rest}"), |org| format!("FORJEN_ORG={} forjen {rest}", org.as_str()))
 }
 
+/// The same from the organization's harness, where there is one. What judges a proposal (an evaluation, and a
+/// review or a publication, which judge it again) looks for the fleet above the working directory, which
+/// `-C` does not move.
+pub fn command_from(harness: Option<&Path>, org: Option<&Org>, rest: &str) -> String {
+    let line = command(org, rest);
+    harness.map_or_else(|| line.clone(), |root| format!("cd {} && {line}", fmt::shell_word(&root.to_string_lossy())))
+}
+
 /// The commands that approve and refuse a proposal, whole: FORJEN asks for a decision and its reason.
-pub fn review_commands(org: Option<&Org>, id: &str) -> [String; 2] {
+pub fn review_commands(harness: Option<&Path>, org: Option<&Org>, id: &str) -> [String; 2] {
     let reason = fmt::shell_word(tr("write why here"));
-    ["--approve", "--reject"].map(|decision| command(org, &format!("lab review {} {decision} --reason {reason}", fmt::shell_word(id))))
+    ["--approve", "--reject"].map(|decision| command_from(harness, org, &format!("lab review {} {decision} --reason {reason}", fmt::shell_word(id))))
 }
 
 /// The brief for one opportunity, by its number in the list FORJEN gave.
@@ -440,11 +448,14 @@ mod tests {
         crate::i18n::isolate();
         let acme = Org::new("acme").unwrap();
         assert_eq!(
-            review_commands(Some(&acme), "p-1"),
+            review_commands(None, Some(&acme), "p-1"),
             [
                 "FORJEN_ORG=acme forjen lab review p-1 --approve --reason 'write why here'",
                 "FORJEN_ORG=acme forjen lab review p-1 --reject --reason 'write why here'"
             ]
         );
+        // A review judges the proposal again: from another folder it is refused, so the command goes there.
+        let [approve, _] = review_commands(Some(Path::new("/work/acme harness")), Some(&acme), "p-1");
+        assert_eq!(approve, "cd '/work/acme harness' && FORJEN_ORG=acme forjen lab review p-1 --approve --reason 'write why here'");
     }
 }

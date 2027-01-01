@@ -375,7 +375,7 @@ pub fn gateway() -> Recording {
         {"at": "2026-12-09", "version": "1.3.0", "sha256": "cc", "event": "added", "restorable": true}]});
     let proposals = json!({"schema": 1, "proposals": [
         {"id": "p-draft", "pack": "house", "kind": "modify", "state": "draft", "summary": "Say what each API error means", "skills": ["api"], "author": {"kind": "agent", "name": "claude"}, "files": [{"path": "skills/api/SKILL.md"}]},
-        {"id": "p-eval", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]},
+        {"id": "2026-12-22-create-db-migrations-5e6f7a8b", "pack": "house", "kind": "create", "state": "evaluated", "summary": "A skill for reversible migrations", "skills": ["db-migrations"], "author": {"kind": "agent", "name": "codex"}, "files": [{"path": "skills/db-migrations/SKILL.md"}]},
         // What an agent writes as its summary may be a paragraph: it is the card's title all the same.
         {"id": "2026-12-22-modify-deploy-0a1b2c3d", "pack": "house", "kind": "modify", "state": "evaluated", "summary": LONG, "skills": ["deploy"], "author": {"kind": "agent", "name": "claude-code"}, "files": [{"path": "skills/deploy/SKILL.md"}]}]});
     let opportunities = opportunities(3);
