@@ -14,6 +14,9 @@ behaviour; the `schema` number of each document is the compatibility contract.
   skill the proposal does not touch is said in the detail and no longer blocks. Everything else is as strict:
   requests (`trigger`) are still judged over the whole pack, and a skill without cases of its own no longer
   passes on the answers of another.
+- **`lab evaluate` and new skills.** The cases kept for a skill the pack does not have (still a proposal, or retired)
+  are said in the detail and no longer block every other proposal. In exchange, a proposal that creates a skill needs at least one replayed
+  case of it: without one it cannot be judged (exit `126`), where form, text and requests used to be enough.
 - **FORJEN Desktop: the briefs of *Skills* say how to prove a skill.** Test cases come before the text and a person
   reviews them; evaluating needs answers with and without the change, and a limit of calls agreed first; what cannot
   be judged is PARTIAL, and equal answers are no evidence of an improvement. They say who should receive a new

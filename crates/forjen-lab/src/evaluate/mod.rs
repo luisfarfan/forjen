@@ -72,6 +72,16 @@ fn pass_or_fail(name: &str, problems: Vec<String>) -> EvalCheck {
     if problems.is_empty() { check(name, EvalVerdict::Pass, "") } else { check(name, EvalVerdict::Fail, problems.join("; ")) }
 }
 
+/// As `pass_or_fail`, with what fails and does not count against the proposal said in the detail, and why.
+fn judged(name: &str, problems: Vec<String>, excused: &[String], why: &str) -> EvalCheck {
+    let mut check = pass_or_fail(name, problems);
+    if !excused.is_empty() {
+        let apart = if check.detail.is_empty() { "" } else { "; " };
+        check.detail.push_str(&format!("{apart}{why}: {}", excused.join("; ")));
+    }
+    check
+}
+
 /// A candidate touches only the directories of its own skills: never a rule, a policy, the pack's
 /// manifest or a suite.
 fn scope(subject: &Subject) -> EvalCheck {
@@ -151,19 +161,19 @@ fn document_cases(subject: &Subject, suite: &Suite) -> Judged {
         }
         gained += usize::from(now >= 1.0 && was < 1.0 && before.is_some());
     }
-    let mut check = pass_or_fail(&format!("document-cases:{}", suite.skill), problems);
-    if !known.is_empty() {
-        let apart = if check.detail.is_empty() { "" } else { "; " };
-        check.detail.push_str(&format!("{apart}failing today, in a skill this proposal does not change: {}", known.join("; ")));
-    }
+    let why = "failing today, in a skill this proposal does not change";
+    let check = judged(&format!("document-cases:{}", suite.skill), problems, &known, why);
     Judged { check, cases, gained }
 }
 
-/// Cases of requests: where the words of every description lead them, today and with the candidate.
+/// Cases of requests: where the words of every description lead them, today and with the candidate. Those of
+/// a skill the pack does not have, and this proposal does not write, are said and do not count against it:
+/// it is still to be created, or it was retired.
 fn trigger_cases(subject: &Subject, suite: &Suite) -> Judged {
     let after = route::inventory_after(subject);
     let home = home(subject, &suite.skill);
     let exists = subject.inventory.iter().any(|s| s.name == suite.skill);
+    let awaited = !exists && !subject.skills.contains(&suite.skill);
     let (mut problems, mut cases, mut gained) = (Vec::new(), 0, 0);
     for case in suite.cases.iter().filter(|c| c.kind == CaseKind::Trigger) {
         cases += 1;
@@ -178,17 +188,24 @@ fn trigger_cases(subject: &Subject, suite: &Suite) -> Judged {
             gained += 1;
         }
     }
-    Judged { check: pass_or_fail(&format!("trigger-cases:{}", suite.skill), problems), cases, gained }
+    let (problems, excused) = if awaited { (Vec::new(), problems) } else { (problems, Vec::new()) };
+    let check = judged(&format!("trigger-cases:{}", suite.skill), problems, &excused, "the pack does not have this skill");
+    Judged { check, cases, gained }
 }
 
 /// Replayed cases of the skills the proposal changes: each answered with today's skill and with the
 /// candidate. No case may get worse, and the candidate must not score lower on the whole. An answer is
-/// given from its skill's text and the request alone, so the cases of any other skill cannot change.
-fn replay_cases(suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Option<Comparison>) {
+/// given from its skill's text and the request alone, so the cases of any other skill cannot change. A new
+/// skill needs at least one: nothing else shows what an agent does with it.
+fn replay_cases(kind: ProposalKind, suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Option<Comparison>) {
     let cases: Vec<(String, &suite::Case)> = suites
         .iter()
         .flat_map(|s| s.cases.iter().filter(|c| c.kind == CaseKind::Replay).map(move |c| (format!("{}/{}", s.skill, c.id), c)))
         .collect();
+    if cases.is_empty() && kind == ProposalKind::Create {
+        let missing = "a new skill needs a replayed case of its own: add one (forjen lab suite --new) and judge it again with its answers";
+        return (check("replay-cases", EvalVerdict::Unable, missing), None);
+    }
     if cases.is_empty() {
         return (check("replay-cases", EvalVerdict::Pass, "no replayed case"), None);
     }
@@ -294,7 +311,7 @@ pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, 
     let judged: Vec<&Suite> = suites.iter().filter(|s| !retired(&s.skill)).collect();
     let mut tally = cases(subject, &judged, &mut checks);
     let changed: Vec<&Suite> = judged.iter().copied().filter(|s| subject.skills.contains(&s.skill)).collect();
-    let (replay, comparison) = replay_cases(&changed, answers);
+    let (replay, comparison) = replay_cases(subject.kind, &changed, answers);
     tally.own += comparison.as_ref().map_or(0, |c| c.cases as usize);
     checks.push(replay);
     let cases_hold = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);

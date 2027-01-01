@@ -224,6 +224,51 @@ fn a_case_that_fails_today_blocks_only_the_skill_it_is_about() {
 }
 
 #[test]
+fn the_requests_of_a_skill_the_pack_does_not_have_wait_for_the_proposal_that_creates_it() {
+    let inventory = inventory();
+    let triggers = |skill: &str, query: &str| {
+        Suite::parse(&format!("schema = 1\nskill = \"{skill}\"\n[[case]]\nid = \"t\"\nkind = \"trigger\"\nquery = \"{query}\"\n")).unwrap().0
+    };
+    let mut suites = vec![suite().remove(0), triggers("notes", "summarize the team meeting")];
+    let (changed, files) = (["release".to_string()], modify(&inventory[0].text));
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &files, removes: &[], inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, None, Vec::new());
+    assert_eq!(outcome.verdict, EvalVerdict::Pass, "{:?}", outcome.checks);
+    let said = &found(&outcome, "trigger-cases:notes").detail;
+    assert!(said.starts_with("the pack does not have this skill: t: ") && said.ends_with("leads to no skill"), "{said}");
+
+    // The proposal that creates it answers for them.
+    let created = ["notes".to_string()];
+    let text = "---\nname: notes\ndescription: Water the plants\n---\n# notes\n".to_string();
+    let files = BTreeMap::from([("skills/notes/SKILL.md".to_string(), text)]);
+    let subject = Subject { kind: ProposalKind::Create, skills: &created, files: &files, removes: &[], inventory: &inventory };
+    assert_eq!(found(&evaluate(&subject, &suites, None, Vec::new()), "trigger-cases:notes").verdict, EvalVerdict::Fail);
+
+    // A skill the pack has still may not lose a request to the description of another.
+    suites.push(triggers("deploy", "deployment failing tonight"));
+    let greedy = modify(
+        "---\nname: release\ndescription: Prepare a release, write the changelog, bump versions; deployment failing tonight\n---\n## Steps\n\nRun `forjen verify`.\n",
+    );
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &greedy, removes: &[], inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, None, Vec::new());
+    assert_eq!((outcome.verdict, found(&outcome, "trigger-cases:deploy").verdict), (EvalVerdict::Fail, EvalVerdict::Fail), "{:?}", outcome.checks);
+}
+
+#[test]
+fn a_new_skill_is_not_judged_without_a_replayed_case_of_its_own() {
+    let inventory = vec![inventory().remove(1)];
+    let (created, files) = (["release".to_string()], modify(&self::inventory()[0].text));
+    let subject = Subject { kind: ProposalKind::Create, skills: &created, files: &files, removes: &[], inventory: &inventory };
+    let others = answered(&[("deploy", "done")], &[("deploy", "done")]);
+    let outcome = evaluate(&subject, &[suite().remove(0), replayed("deploy", "Steps")], Some(&others), Vec::new());
+    assert_eq!((outcome.verdict, outcome.level), (EvalVerdict::Unable, EvalLevel::Structural), "{:?}", outcome.checks);
+    assert!(found(&outcome, "replay-cases").detail.contains("needs a replayed case of its own"));
+    let answers = answered(&[("release", "no")], &[("release", "done")]);
+    let outcome = evaluate(&subject, &[replayed("release", "Steps")], Some(&answers), Vec::new());
+    assert_eq!(outcome.verdict, EvalVerdict::Pass, "{:?}", outcome.checks);
+}
+
+#[test]
 fn an_improvement_is_shown_by_cases_that_hold_now_and_did_not_before() {
     let skills = ["release".to_string()];
     let narrow = vec![skill("release", "Tagging"), inventory()[1].clone()];

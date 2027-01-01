@@ -321,12 +321,15 @@ said to prove little. Splits (`train`, `val`, `test`) are a case's own or a stab
   directory, a description an agent shows whole, no `TODO(forjen)` left;
 - **document-cases** and **trigger-cases** of every suite of the pack (a retirement is judged by the
   suites of the skills that remain). In a skill the proposal does not change, a document case that already
-  fails today is said in the detail and does not block; in one it changes, every case must hold;
+  fails today is said in the detail and does not block; in one it changes, every case must hold.
+  The requests of a skill the pack does not have (still a proposal, or retired) are said and do not block either, except for the
+  proposal that creates it; those of every skill the pack has do;
 - **replay-cases**, only of the skills the proposal changes (all those of a consolidation): a fresh context
   answers from the skill's text and the query alone, so the cases of any other skill cannot change. The
   answers with the skill as it is (`DIR/baseline/<skill>/<case>.md`) and as proposed (`DIR/candidate/...`)
   are compared case by case: mean, difference, 95% bootstrap interval, sign test. Any case that gets worse
-  fails. Without answers, replayed cases cannot be judged: exit `126`;
+  fails. Without answers, replayed cases cannot be judged: exit `126`; neither can a new skill (`create`)
+  that has no replayed case of its own;
 - **hidden**: characters a reviewer cannot see; **budget**: the pack's budget of descriptions after the
   change, counted as `forjen pack lint` counts it: what each repository of the fleet that receives the
   pack would carry (the fleet is the `fleet.toml` of the harness root above the pack's source, or above the working directory for an installed pack; tags come
