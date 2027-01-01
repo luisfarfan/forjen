@@ -14,6 +14,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
   skill the proposal does not touch is said in the detail and no longer blocks. Everything else is as strict:
   requests (`trigger`) are still judged over the whole pack, and a skill without cases of its own no longer
   passes on the answers of another.
+- **FORJEN Desktop: the briefs of *Skills* say how to prove a skill.** Test cases come before the text and a person
+  reviews them; evaluating needs answers with and without the change, and a limit of calls agreed first; what cannot
+  be judged is PARTIAL, and equal answers are no evidence of an improvement. They say who should receive a new
+  skill, and ask which version counts when there are several. Choosing a candidate and writing it are two steps.
 
 ### Added
 

@@ -25,6 +25,8 @@ Latin American Spanish, plain and short, with "tú". One word for one thing, eve
 | verification | verificación |
 | lab | laboratorio |
 | brief (what an agent is asked to do) | encargo |
+| test case (of a skill) | caso de prueba |
+| limit of calls (what an evaluation may cost) | tope de llamadas |
 | log | registro |
 | app | app |
 | Settings | Configuración |
