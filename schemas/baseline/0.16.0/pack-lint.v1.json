@@ -1,0 +1,108 @@
+{
+  "$defs": {
+    "Level": {
+      "description": "How much a finding of `forjen pack lint` weighs.",
+      "oneOf": [
+        {
+          "const": "info",
+          "description": "Something a reader should know: nothing to fix.",
+          "type": "string"
+        },
+        {
+          "const": "warning",
+          "description": "Worth fixing; fails the lint with `--strict`.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "The pack cannot be distributed as it is.",
+          "type": "string"
+        }
+      ]
+    },
+    "LintFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/Level"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The file of the pack, or `pack.toml`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "path",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen pack lint --json`.",
+  "properties": {
+    "description_chars": {
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/LintFinding"
+      },
+      "type": "array"
+    },
+    "pack": {
+      "type": "string"
+    },
+    "repo": {
+      "description": "The repository the selection and the budgets were judged for: its name and tags.",
+      "type": "string"
+    },
+    "rules_bytes": {
+      "description": "What that repository would carry in every session: bytes of rules, characters of descriptions.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "selected": {
+      "default": [],
+      "description": "The files of the pack that repository would receive (for Claude Code, which reads every kind),\nby their path in the pack.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "tags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema",
+    "pack",
+    "version",
+    "repo",
+    "tags",
+    "rules_bytes",
+    "description_chars",
+    "findings"
+  ],
+  "title": "LintReport",
+  "type": "object"
+}

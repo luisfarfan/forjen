@@ -1,0 +1,154 @@
+{
+  "$defs": {
+    "CheckoutRepo": {
+      "additionalProperties": false,
+      "description": "One repository and its checkouts.",
+      "properties": {
+        "checkouts": {
+          "items": {
+            "$ref": "#/$defs/CheckoutState"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "As `harness discover` names it: relative to the root.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "checkouts"
+      ],
+      "type": "object"
+    },
+    "CheckoutState": {
+      "additionalProperties": false,
+      "description": "One checkout of a repository, as git and this machine's ledger know it. Read, never changed: FORJEN\ndoes not create, move, clean or remove a worktree.",
+      "properties": {
+        "branch": {
+          "description": "The branch it is on; empty when its HEAD is detached.",
+          "type": "string"
+        },
+        "changes": {
+          "description": "Paths with uncommitted changes (`git status --porcelain`, untracked included); absent when the\ncheckout could not be read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessDrift",
+          "description": "Its `forjen.lock` against the main checkout's."
+        },
+        "head": {
+          "type": "string"
+        },
+        "last_run": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "main": {
+          "description": "The repository's main checkout (the one that holds its git directory).",
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "git still lists it, but its directory is gone (`git worktree prune` would forget it).",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "As git lists it: absolute.",
+          "type": "string"
+        },
+        "rein_change": {
+          "description": "The `rein ship` change whose worktree it is, by the ship state a repository of the root keeps.",
+          "type": "string"
+        },
+        "runs": {
+          "description": "Runs this machine's ledger saw start in it in the last 30 days, and when the last was asked for\n(Unix seconds).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "main",
+        "head",
+        "harness",
+        "runs"
+      ],
+      "type": "object"
+    },
+    "HarnessDrift": {
+      "description": "How a checkout's harness compares with its main checkout's, by the bytes of `forjen.lock`.",
+      "oneOf": [
+        {
+          "const": "same",
+          "description": "The same bytes (or this is the main checkout).",
+          "type": "string"
+        },
+        {
+          "const": "differs",
+          "description": "Other bytes: another FORJEN or another pack wrote it, or a person edited it.",
+          "type": "string"
+        },
+        {
+          "const": "absent",
+          "description": "Neither has a `forjen.lock`.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "One has a lock and the other none, or it could not be read.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Every checkout git knows of each repository under a root (`harness checkouts ROOT --json`), inside the\nroot or not, the main one first. Read, never changed.",
+  "properties": {
+    "forjen": {
+      "type": "string"
+    },
+    "repos": {
+      "items": {
+        "$ref": "#/$defs/CheckoutRepo"
+      },
+      "type": "array"
+    },
+    "root": {
+      "type": "string"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "unknowns": {
+      "description": "What could not be read, and what is not known by construction.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "root",
+    "repos",
+    "unknowns"
+  ],
+  "title": "CheckoutReport",
+  "type": "object"
+}
