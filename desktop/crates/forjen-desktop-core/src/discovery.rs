@@ -3,6 +3,7 @@
 //! person approves. Nothing here starts an agent.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::Deserialize;
 
@@ -99,12 +100,14 @@ pub fn kind(kind: &str) -> String {
     .to_owned()
 }
 
-/// Where a brief's commands are run: the organization, the pack and the period the screen shows.
+/// Where a brief's commands are run: the organization, the pack and the period the screen shows, and the
+/// organization's harness when Settings names it.
 #[derive(Clone, Copy)]
 pub struct Place<'a> {
     pub org: Option<&'a Org>,
     pub pack: &'a str,
     pub days: u32,
+    pub harness: Option<&'a Path>,
 }
 
 impl Place<'_> {
@@ -160,7 +163,7 @@ pub fn of_opportunity(at: Place, number: usize, o: &Opportunity, seen: &BTreeMap
     }
     // A retirement is judged by the cases of the skills that stay: it has none to write and no answers to give.
     let steps = if o.kind == "retire" {
-        vec![how, trf!("Evaluate it with `{evaluate}`.", evaluate = at.command("lab evaluate ID"))]
+        vec![how, trf!("Evaluate it with `{evaluate}`.\n\n{folder}", evaluate = at.command("lab evaluate ID"), folder = folder(at))]
     } else {
         vec![cases(at, o.kind == "create"), how, evaluation(at)]
     };
@@ -222,9 +225,26 @@ fn cases(at: Place, new: bool) -> String {
 fn evaluation(at: Place) -> String {
     let evaluate = at.command(&format!("lab evaluate ID --answers {}", fmt::shell_word(tr("ANSWERS"))));
     trf!(
-        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
-        evaluate = evaluate
+        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
+        evaluate = evaluate,
+        folder = folder(at)
     )
+}
+
+/// Where an evaluation is run from. FORJEN counts the `budget` check for the repositories of the fleet it finds
+/// in the harness above the working directory: without one it counts every description of the pack.
+fn folder(at: Place) -> String {
+    let from = match at.harness {
+        Some(root) => trf!("Run it from `{root}`, the organization's harness.", root = root.display()),
+        None => {
+            tr("Run it from the harness of the pack's organization: the folder with `harness.toml` and `fleet.toml`. Ask me if you do not find it.")
+                .to_owned()
+        }
+    };
+    let why = tr(
+        "There FORJEN finds which repositories receive each skill. From another folder it may find no fleet and count every description of the pack: a `budget` failure that says `no fleet found` is then about the folder, not the skill. Do not shorten any text for it: evaluate again from the harness.",
+    );
+    format!("{from} {why}")
 }
 
 /// Keeping a candidate written in a folder of its own.
@@ -347,7 +367,7 @@ mod tests {
     fn a_brief_carries_the_pattern_its_sessions_and_the_exact_draft() {
         crate::i18n::isolate();
         let acme = Org::new("acme").unwrap();
-        let at = Place { org: Some(&acme), pack: "house", days: 30 };
+        let at = Place { org: Some(&acme), pack: "house", days: 30, harness: None };
         let o = opportunity("create");
         let text = of_opportunity(at, 3, &o, &known(&o));
         for part in [
@@ -360,6 +380,7 @@ mod tests {
             "FORJEN_ORG=acme forjen lab propose 3 --pack house --consumers REPOSITORY --expect '{\"summary\":\"it'\\''s this one\"}'",
             "FORJEN_ORG=acme forjen lab suite FILE --pack house --new",
             "FORJEN_ORG=acme forjen lab evaluate ID --answers ANSWERS",
+            "Run it from the harness of the pack's organization: the folder with `harness.toml` and `fleet.toml`.",
             "propose those where it was seen",
             "Do not approve or publish",
         ] {
@@ -374,7 +395,7 @@ mod tests {
     #[test]
     fn the_search_chooses_then_writes_cases_then_the_skill_and_every_line_is_in_its_step() {
         crate::i18n::isolate();
-        let text = of_search(Place { org: None, pack: "house", days: 30 });
+        let text = of_search(Place { org: None, pack: "house", days: 30, harness: None });
         let order = ["4. Show me at most five", "5. Write the test cases", "6. Write it in a temporary folder", "7. Evaluate it", "8. Finish by"];
         let found: Vec<usize> = order.iter().map(|step| text.find(step).unwrap_or_else(|| panic!("{step:?} is not in\n{text}"))).collect();
         assert!(found.is_sorted(), "{text}");
@@ -388,7 +409,7 @@ mod tests {
     #[test]
     fn a_skill_a_person_chose_is_briefed_with_its_use_and_unseen_is_never_zero() {
         crate::i18n::isolate();
-        let at = Place { org: None, pack: "house", days: 30 };
+        let at = Place { org: None, pack: "house", days: 30, harness: None };
         let row =
             SkillRow { name: "api".into(), pack: Some("house".into()), use_: Some(SkillUse { sessions: 9, troubled: 2, ..Default::default() }) };
         let text = of_skill(at, &row);
@@ -396,6 +417,22 @@ mod tests {
         let unseen = of_skill(at, &SkillRow { use_: None, ..row });
         assert!(unseen.contains("has not seen it used"), "{unseen}");
         assert!(of_search(at).contains("--kind create --skill NAME --consumers REPOSITORY"));
+    }
+
+    /// From another folder FORJEN finds no fleet and the budget fails for skills nobody receives together.
+    #[test]
+    fn every_brief_that_evaluates_says_from_which_folder_and_what_a_failure_elsewhere_means() {
+        crate::i18n::isolate();
+        let at = Place { org: None, pack: "house", days: 30, harness: Some(Path::new("/work/acme-harness")) };
+        let row = SkillRow { name: "api".into(), pack: Some("house".into()), use_: None };
+        let kinds = ["create", "modify", "consolidate", "retire"].map(|kind| of_opportunity(at, 1, &opportunity(kind), &BTreeMap::new()));
+        for text in kinds.into_iter().chain([of_skill(at, &row), of_search(at)]) {
+            let step = text.split("Evaluate it with").nth(1).and_then(|rest| rest.split("Finish by").next()).unwrap();
+            for part in ["\n\n   Run it from `/work/acme-harness`", "`budget` failure that says `no fleet found`", "Do not shorten any text"] {
+                assert!(step.contains(part), "{part:?} is not in\n{text}");
+            }
+            assert!(!text.contains("harness.toml"), "the folder is known: {text}");
+        }
     }
 
     #[test]

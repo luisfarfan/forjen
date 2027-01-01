@@ -186,8 +186,8 @@ fn repeat(i: usize, r: &Repeat, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(ui::strong(format!("{}{change} · {}", r.repo, r.slot), cx))
+                .items_start()
+                .child(ui::title(format!("{}{change} · {}", r.repo, r.slot), cx))
                 .child(ui::pill(basis, if proven { Tone::Good } else { Tone::Warn }, cx))
                 .child(div().flex_1())
                 .child(ui::muted(format!("{}× · {}", r.executions, fmt::seconds(r.seconds)), cx)),
@@ -203,8 +203,8 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(ui::strong(c.change.clone(), cx))
+                .items_start()
+                .child(ui::title(c.change.clone(), cx))
                 .when(!c.phase.is_empty(), |this| this.child(ui::pill(c.phase.clone(), Tone::Muted, cx)))
                 .child(div().flex_1())
                 .child(ui::muted(

@@ -96,8 +96,8 @@ fn pipeline(repo: &str, p: &Pipeline, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(ui::strong(title, cx))
+                .items_start()
+                .child(ui::title(title, cx))
                 .when(p.reusable, |this| this.child(ui::pill(tr("reusable"), Tone::Info, cx)))
                 .children(p.triggers.iter().map(|t| ui::pill(t.event.clone(), Tone::Muted, cx)))
                 .child(div().flex_1())

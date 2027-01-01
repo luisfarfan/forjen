@@ -42,6 +42,7 @@ fn a_brief_is_copied_and_nothing_is_sent(cx: &mut TestAppContext) {
     let first = copied(cx, &o, "brief-0");
     assert!(first.contains("- t:2 (billing)\n- t:1 (web)"), "where each session was, the latest first:\n{first}");
     assert!(first.contains("FORJEN_ORG=acme forjen lab propose 1 --pack house --consumers"), "{first}");
+    assert!(first.contains("Run it from `/work/acme-harness`"), "the harness Settings names for acme: {first}");
     let second = copied(cx, &o, "brief-1");
     assert!(second.contains("lab propose 2 --pack house --expect") && second.contains("api ends in trouble"), "{second}");
     let skill = copied(cx, &o, "improve-house-api");

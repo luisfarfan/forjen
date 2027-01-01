@@ -6,6 +6,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Fixed
+
+- **FORJEN Desktop: the briefs of *Skills* say where to evaluate.** `lab evaluate` counts the descriptions each
+  repository of the fleet receives, and finds the fleet in the harness above the folder it runs in; from another
+  one it counts the whole pack and `budget` may fail for nothing. The brief names the organization's harness (or how
+  to recognise it) and says that such a failure is no reason to shorten a skill.
+- **FORJEN Desktop: long titles wrap in their card.** The summary of a proposal ran past the edge of the window and took
+  the state, the kind and the ID with it. So did a finding of the lab, a change, a pipeline and an experiment.
+
 ## [0.16.0] - 2027-01-01
 
 ### Changed

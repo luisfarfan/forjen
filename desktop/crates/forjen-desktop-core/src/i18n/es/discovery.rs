@@ -96,10 +96,19 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Antes de cambiar el texto, comprueba que el skill tenga casos de prueba para lo que vas a cambiar. Si falta alguno, escríbelo, muéstramelo y espera mi revisión; después guárdalos con `{keep}`.",
     ),
     (
-        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
-        "Evalúalo con `{evaluate}` y corrige lo que falle. RESPUESTAS es una carpeta con las respuestas a los casos `replay` sin tu cambio y con él (paso 7 de la guía). Acuerda conmigo un tope de llamadas antes de empezar y detente al llegar.\n\n- Si no se puede juzgar, repórtalo como PARTIAL y di qué falta.\n- Si las respuestas son igual de buenas sin tu cambio, di que no hay prueba de que mejore nada.",
+        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
+        "Evalúalo con `{evaluate}` y corrige lo que falle. RESPUESTAS es una carpeta con las respuestas a los casos `replay` sin tu cambio y con él (paso 7 de la guía). Acuerda conmigo un tope de llamadas antes de empezar y detente al llegar.\n\n{folder}\n\n- Si no se puede juzgar, repórtalo como PARTIAL y di qué falta.\n- Si las respuestas son igual de buenas sin tu cambio, di que no hay prueba de que mejore nada.",
     ),
-    ("Evaluate it with `{evaluate}`.", "Evalúalo con `{evaluate}`."),
+    ("Evaluate it with `{evaluate}`.\n\n{folder}", "Evalúalo con `{evaluate}`.\n\n{folder}"),
+    ("Run it from `{root}`, the organization's harness.", "Ejecútalo desde `{root}`, el arnés de la organización."),
+    (
+        "Run it from the harness of the pack's organization: the folder with `harness.toml` and `fleet.toml`. Ask me if you do not find it.",
+        "Ejecútalo desde el arnés de la organización del paquete: la carpeta que tiene `harness.toml` y `fleet.toml`. Pregúntame si no la encuentras.",
+    ),
+    (
+        "There FORJEN finds which repositories receive each skill. From another folder it may find no fleet and count every description of the pack: a `budget` failure that says `no fleet found` is then about the folder, not the skill. Do not shorten any text for it: evaluate again from the harness.",
+        "Ahí FORJEN encuentra qué repositorios reciben cada skill. Desde otra carpeta puede no encontrar la flota y contar todas las descripciones del paquete: un fallo de `budget` que dice `no fleet found` habla entonces de la carpeta, no del skill. No acortes ningún texto por eso: vuelve a evaluar desde el arnés.",
+    ),
     (
         "Finish by showing me the full text of the skill (what changes, if it existed), what the evaluation said and the proposal's ID. If you made several versions, say which one counts and which I should reject.",
         "Termina mostrándome el texto completo del skill (qué cambia, si ya existía), qué dijo la evaluación y el ID de la propuesta. Si hiciste varias versiones, di cuál vale y cuáles debo rechazar.",

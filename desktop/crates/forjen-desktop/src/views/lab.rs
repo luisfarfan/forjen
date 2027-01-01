@@ -8,7 +8,6 @@ use forjen_desktop_core::model::lab::{Basis, ExperimentResult, Group, Insight, N
 use forjen_desktop_core::request::Org;
 use forjen_desktop_core::source::Source;
 use forjen_desktop_core::trf;
-use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,8 +29,8 @@ pub fn insight_row(i: &Insight, cx: &App) -> impl IntoElement {
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(ui::strong(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }, cx))
+                .items_start()
+                .child(ui::title(if i.summary.is_empty() { i.kind.clone() } else { i.summary.clone() }, cx))
                 .child(basis)
                 .child(div().flex_1())
                 .child(ui::muted(format!("{:.1} {}", i.measure, i.unit), cx)),
@@ -466,7 +465,7 @@ fn experiment(entity: &Entity<Hub>, file: &std::path::Path, source: &Source<Expe
             };
             v_flex()
                 .gap_1()
-                .child(h_flex().gap_2().child(div().font_semibold().child(e.name())).child(ui::pill(word, tone, cx)).child(ui::muted(e.metric(), cx)))
+                .child(h_flex().gap_2().items_start().child(ui::title(e.name(), cx)).child(ui::pill(word, tone, cx)).child(ui::muted(e.metric(), cx)))
                 .when(e.insufficient(), |this| {
                     this.child(ui::muted(
                         tr("Too few runs on one side to say anything: this is not \"no difference\". Let more runs happen, then compare again."),
@@ -577,8 +576,8 @@ fn proposal(entity: &Entity<Hub>, hub: &Hub, p: &Proposal, cx: &App) -> impl Int
         .child(
             h_flex()
                 .gap_2()
-                .items_center()
-                .child(div().font_semibold().child(if p.summary.is_empty() { p.id.clone() } else { p.summary.clone() }))
+                .items_start()
+                .child(ui::title(if p.summary.is_empty() { p.id.clone() } else { p.summary.clone() }, cx))
                 .child(ui::pill(p.state.clone(), tone, cx))
                 .child(ui::pill(forjen_desktop_core::discovery::kind(&p.kind), Tone::Muted, cx))
                 .child(div().flex_1())
