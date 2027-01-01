@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "Basis": {
+      "description": "What the lab knows of an insight: measured, or seen together and nothing more.",
+      "oneOf": [
+        {
+          "const": "measured",
+          "description": "Counted directly from the records (a wait, a repeated run): a fact about what happened.",
+          "type": "string"
+        },
+        {
+          "const": "association",
+          "description": "Two things seen together. It says where to look, never what caused what.",
+          "type": "string"
+        }
+      ]
+    },
+    "Opportunity": {
+      "additionalProperties": false,
+      "description": "An opportunity: what the records suggest about the skills, before anyone writes a candidate.",
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/Basis"
+        },
+        "evidence": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProposalKind"
+        },
+        "skills": {
+          "description": "The skills it is about; for `create`, the name it would take.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "support": {
+          "description": "Sessions that support it, and how many.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "skills",
+        "basis",
+        "summary",
+        "support"
+      ],
+      "type": "object"
+    },
+    "ProposalKind": {
+      "description": "What a proposal changes about the skills of a pack.",
+      "oneOf": [
+        {
+          "enum": [
+            "create",
+            "modify",
+            "retire"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "consolidate",
+          "description": "Several skills become one.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`forjen lab opportunities --json`, and what `forjen lab propose` reads back: the opportunities found\nfor one pack.",
+  "properties": {
+    "opportunities": {
+      "items": {
+        "$ref": "#/$defs/Opportunity"
+      },
+      "type": "array"
+    },
+    "pack": {
+      "type": "string"
+    },
+    "schema": {
+      "default": 1,
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "pack",
+    "opportunities"
+  ],
+  "title": "OpportunityList",
+  "type": "object"
+}

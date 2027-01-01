@@ -6,6 +6,8 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+## [0.16.0] - 2027-01-01
+
 ### Changed
 
 - **`lab evaluate` judges a proposal by what it changes.** Replayed cases need answers only for the skills the
@@ -17,7 +19,7 @@ behaviour; the `schema` number of each document is the compatibility contract.
 - **`lab evaluate` and new skills.** The cases kept for a skill the pack does not have (still a proposal, or retired)
   are said in the detail and no longer block every other proposal. In exchange, a proposal that creates a skill needs at least one replayed
   case of it: without one it cannot be judged (exit `126`), where form, text and requests used to be enough.
-- **FORJEN Desktop: the briefs of *Skills* say how to prove a skill.** Test cases come before the text and a person
+- **FORJEN Desktop 0.12.0: the briefs of *Skills* say how to prove a skill.** Test cases come before the text and a person
   reviews them; evaluating needs answers with and without the change, and a limit of calls agreed first; what cannot
   be judged is PARTIAL, and equal answers are no evidence of an improvement. They say who should receive a new
   skill, and ask which version counts when there are several. Choosing a candidate and writing it are two steps.

@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "LockedPack": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "description": "`embedded` for packs shipped inside the binary, else where it was read from.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Hash of the pack's contents: what was installed is what is recorded.",
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "sha256",
+        "origin"
+      ],
+      "type": "object"
+    },
+    "Managed": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "description": "Which entry of the document, for kinds that own one of several (the hook's event).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ManagedKind"
+        },
+        "path": {
+          "description": "Repository-relative path, with `/`.",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Hash of what FORJEN wrote (the file, the block body or the entry). If the current content differs,\nthe user edited it and FORJEN keeps their version.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the content comes from: `pack/item`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "sha256",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ManagedKind": {
+      "oneOf": [
+        {
+          "const": "file",
+          "description": "FORJEN owns the whole file.",
+          "type": "string"
+        },
+        {
+          "const": "block",
+          "description": "FORJEN owns one marked block inside a file that belongs to the user.",
+          "type": "string"
+        },
+        {
+          "const": "json-entry",
+          "description": "FORJEN owns one entry of a JSON document that belongs to the user (an agent hook).",
+          "type": "string"
+        }
+      ]
+    },
+    "Mode": {
+      "oneOf": [
+        {
+          "const": "versioned",
+          "description": "Managed files are committed: they travel with clones, worktrees and CI.",
+          "type": "string"
+        },
+        {
+          "const": "local",
+          "description": "Managed files are kept out of version control (`.git/info/exclude`), for adopters whose team does\nnot use FORJEN and for organizations that change their harness often.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "files": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Managed"
+      },
+      "type": "array"
+    },
+    "forjen": {
+      "description": "Version of FORJEN that wrote the lock. A binary older than this refuses to judge.",
+      "type": "string"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode"
+    },
+    "packs": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/LockedPack"
+      },
+      "type": "array"
+    },
+    "schema": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "template": {
+      "description": "Version of the embedded templates that wrote the files of an organization's harness root\n(`harness.lock`). Absent in a repository's lock.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "forjen",
+    "mode"
+  ],
+  "title": "Lock",
+  "type": "object"
+}
