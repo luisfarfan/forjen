@@ -88,16 +88,43 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Para un skill que existe, parte de sus archivos actuales y usa `--kind modify` sin `--consumers`.",
     ),
     (
-        "Write the test cases before the skill: a new one has none. Show them to me and wait for my review; then keep them with `{keep}` (without `--new` if the skill exists).",
-        "Escribe los casos de prueba antes que el skill: uno nuevo no los tiene. Muéstramelos y espera mi revisión; después guárdalos con `{keep}` (sin `--new` si el skill ya existe).",
+        "Before writing anything, check that the command that will answer the cases works and is signed in (signing in is mine to do). Tell me the minimum of calls FORJEN needs and agree a limit with me: stop at it. The minimum is two per `replay` case of the skill, old and new (without your change and with it), less the kept answers, in `lab/proposals/<ID>/evidence/`, whose skill text, question and command are still the same.",
+        "Antes de escribir nada, comprueba que el comando que responderá los casos funciona y tiene la sesión iniciada (iniciarla me toca a mí). Dime el mínimo de llamadas que FORJEN necesita y acuerda conmigo un tope: detente al llegar. El mínimo es dos por caso `replay` del skill, viejos y nuevos (sin tu cambio y con él), menos las respuestas guardadas, en `lab/proposals/<ID>/evidence/`, cuyo texto del skill, pregunta y comando siguen siendo los mismos.",
+    ),
+    ("Write the test cases before the skill.", "Escribe los casos de prueba antes que el skill."),
+    (
+        "Before changing the text, write the test cases the skill lacks for what you will change.",
+        "Antes de cambiar el texto, escribe los casos de prueba que le falten al skill para lo que vas a cambiar.",
     ),
     (
-        "Before changing the text, check that the skill has test cases for what you will change. If any is missing, write it, show it to me and wait for my review; then keep them with `{keep}`.",
-        "Antes de cambiar el texto, comprueba que el skill tenga casos de prueba para lo que vas a cambiar. Si falta alguno, escríbelo, muéstramelo y espera mi revisión; después guárdalos con `{keep}`.",
+        "Each question sets up the situation where it went wrong, without naming what was missed. Each check must fail a bad answer that repeats the question's words and pass several right ones worded differently: try it on examples of your own.",
+        "Cada pregunta plantea la situación en la que se falló, sin nombrar lo que faltó. Cada comprobación debe rechazar una respuesta mala que repita las palabras de la pregunta y aceptar varias correctas dichas de otra forma: pruébala con ejemplos tuyos.",
     ),
     (
-        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
-        "Evalúalo con `{evaluate}` y corrige lo que falle. RESPUESTAS es una carpeta con las respuestas a los casos `replay` sin tu cambio y con él (paso 7 de la guía). Acuerda conmigo un tope de llamadas antes de empezar y detente al llegar.\n\n{folder}\n\n- Si no se puede juzgar, repórtalo como PARTIAL y di qué falta.\n- Si las respuestas son igual de buenas sin tu cambio, di que no hay prueba de que mejore nada.",
+        "Show them to me and wait for my review; then keep them with `{keep}` (without `--new` if the skill exists).",
+        "Muéstramelos y espera mi revisión; después guárdalos con `{keep}` (sin `--new` si el skill ya existe).",
+    ),
+    ("Show them to me and wait for my review; then keep them with `{keep}`.", "Muéstramelos y espera mi revisión; después guárdalos con `{keep}`."),
+    (
+        "The file replaces the one the skill had: include its earlier cases.",
+        "El archivo reemplaza al que tenía el skill: incluye sus casos anteriores.",
+    ),
+    (
+        "Then, before writing the skill, get the answers to the `replay` cases of this change with today's text (with no skill, if it is new), as step 7 of the guide says. Save them in `ANSWERS/baseline/<skill>/<case>.md`, where the evaluation will use them, and apply the checks yourself.",
+        "Luego, antes de escribir el skill, consigue las respuestas a los casos `replay` de este cambio con el texto de hoy (sin skill, si es nuevo), como dice el paso 7 de la guía. Guárdalas en `RESPUESTAS/baseline/<skill>/<caso>.md`, donde las usará la evaluación, y aplica tú las comprobaciones.",
+    ),
+    ("What they answer well today is what the merged skill must keep.", "Lo que hoy responden bien es lo que el skill unido debe conservar."),
+    (
+        "If they all pass, or fail only for their wording, stop and tell me: there is nothing to prove.",
+        "Si todas pasan, o fallan solo por la redacción, detente y dímelo: no hay nada que demostrar.",
+    ),
+    (
+        "After seeing answers, do not change the checks: report apart a failure that is only wording.",
+        "Después de ver respuestas, no cambies las comprobaciones: informa aparte de un fallo que sea solo de redacción.",
+    ),
+    (
+        "Evaluate it with `{evaluate}` and fix in the skill what fails. ANSWERS also needs the answers with your change, in `candidate/<skill>/<case>.md`, and both for the skill's other `replay` cases.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
+        "Evalúalo con `{evaluate}` y corrige en el skill lo que falle. RESPUESTAS también necesita las respuestas con tu cambio, en `candidate/<skill>/<caso>.md`, y las dos de los demás casos `replay` del skill.\n\n{folder}\n\n- Si no se puede juzgar, repórtalo como PARTIAL y di qué falta.\n- Si las respuestas son igual de buenas sin tu cambio, di que no hay prueba de que mejore nada.",
     ),
     ("Evaluate it with `{evaluate}`.\n\n{folder}", "Evalúalo con `{evaluate}`.\n\n{folder}"),
     ("Run it from `{root}`, the organization's harness.", "Ejecútalo desde `{root}`, el arnés de la organización."),
@@ -106,8 +133,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Ejecútalo desde el arnés de la organización del paquete: la carpeta que tiene `harness.toml` y `fleet.toml`. Pregúntame si no la encuentras.",
     ),
     (
-        "There FORJEN finds which repositories receive each skill. From another folder it may find no fleet and count every description of the pack: a `budget` failure that says `no fleet found` is then about the folder, not the skill. Do not shorten any text for it: evaluate again from the harness.",
-        "Ahí FORJEN encuentra qué repositorios reciben cada skill. Desde otra carpeta puede no encontrar la flota y contar todas las descripciones del paquete: un fallo de `budget` que dice `no fleet found` habla entonces de la carpeta, no del skill. No acortes ningún texto por eso: vuelve a evaluar desde el arnés.",
+        "There FORJEN finds which repositories receive each skill. From another folder, a `budget` failure that says `no fleet found` is about the folder, not the skill: evaluate again from the harness, and do not shorten any text for it.",
+        "Ahí FORJEN encuentra qué repositorios reciben cada skill. Desde otra carpeta, un fallo de `budget` que dice `no fleet found` habla de la carpeta, no del skill: vuelve a evaluar desde el arnés y no acortes ningún texto por eso.",
     ),
     (
         "Finish by showing me the full text of the skill (what changes, if it existed), what the evaluation said and the proposal's ID. If you made several versions, say which one counts and which I should reject.",
