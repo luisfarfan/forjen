@@ -88,8 +88,12 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Para un skill que existe, parte de sus archivos actuales y usa `--kind modify` sin `--consumers`.",
     ),
     (
-        "Before writing anything, check that the command that will answer the cases works and is signed in (signing in is mine to do). Tell me the minimum of calls FORJEN needs and agree a limit with me: stop at it. The minimum is two per `replay` case of the skill, old and new (without your change and with it), less the kept answers, in `lab/proposals/<ID>/evidence/`, whose skill text, question and command are still the same.",
-        "Antes de escribir nada, comprueba que el comando que responderá los casos funciona y tiene la sesión iniciada (iniciarla me toca a mí). Dime el mínimo de llamadas que FORJEN necesita y acuerda conmigo un tope: detente al llegar. El mínimo es dos por caso `replay` del skill, viejos y nuevos (sin tu cambio y con él), menos las respuestas guardadas, en `lab/proposals/<ID>/evidence/`, cuyo texto del skill, pregunta y comando siguen siendo los mismos.",
+        "Before writing anything, check that the command that will answer the cases works and is signed in: signing in is mine to do.",
+        "Antes de escribir nada, comprueba que el comando que responderá los casos funciona y tiene la sesión iniciada: iniciarla me toca a mí.",
+    ),
+    (
+        "Show them to me with the minimum of calls, and wait for my review and my limit: ask no model for answers before, and stop at the limit. The minimum has two parts: first, one per `replay` case of this change, with today's text; then, if the work goes on, one more for each of those and two for each of the skill's others, less the kept answers, in `lab/proposals/<ID>/evidence/`, whose skill text, question and command are still the same.",
+        "Muéstramelos con el mínimo de llamadas y espera mi revisión y mi tope: antes no le pidas respuestas a ningún modelo, y detente al llegar al tope. El mínimo tiene dos partes: primero, una por cada caso `replay` de este cambio, con el texto de hoy; después, si el trabajo sigue, otra por cada uno de esos y dos por cada uno de los demás del skill, menos las respuestas guardadas, en `lab/proposals/<ID>/evidence/`, cuyo texto del skill, pregunta y comando siguen siendo los mismos.",
     ),
     ("Write the test cases before the skill.", "Escribe los casos de prueba antes que el skill."),
     (
@@ -100,18 +104,15 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Each question sets up the situation where it went wrong, without naming what was missed. Each check must fail a bad answer that repeats the question's words and pass several right ones worded differently: try it on examples of your own.",
         "Cada pregunta plantea la situación en la que se falló, sin nombrar lo que faltó. Cada comprobación debe rechazar una respuesta mala que repita las palabras de la pregunta y aceptar varias correctas dichas de otra forma: pruébala con ejemplos tuyos.",
     ),
-    (
-        "Show them to me and wait for my review; then keep them with `{keep}` (without `--new` if the skill exists).",
-        "Muéstramelos y espera mi revisión; después guárdalos con `{keep}` (sin `--new` si el skill ya existe).",
-    ),
-    ("Show them to me and wait for my review; then keep them with `{keep}`.", "Muéstramelos y espera mi revisión; después guárdalos con `{keep}`."),
+    ("Then keep them with `{keep}` (without `--new` if the skill exists).", "Después guárdalos con `{keep}` (sin `--new` si el skill ya existe)."),
+    ("Then keep them with `{keep}`.", "Después guárdalos con `{keep}`."),
     (
         "The file replaces the one the skill had: include its earlier cases.",
         "El archivo reemplaza al que tenía el skill: incluye sus casos anteriores.",
     ),
     (
-        "Then, before writing the skill, get the answers to the `replay` cases of this change with today's text (with no skill, if it is new), as step 7 of the guide says. Save them in `ANSWERS/baseline/<skill>/<case>.md`, where the evaluation will use them, and apply the checks yourself.",
-        "Luego, antes de escribir el skill, consigue las respuestas a los casos `replay` de este cambio con el texto de hoy (sin skill, si es nuevo), como dice el paso 7 de la guía. Guárdalas en `RESPUESTAS/baseline/<skill>/<caso>.md`, donde las usará la evaluación, y aplica tú las comprobaciones.",
+        "Before writing the skill, get the answers to the `replay` cases of this change with today's text (with no skill, if it is new), as step 7 of the guide says. Save them in `ANSWERS/baseline/<skill>/<case>.md`, where the evaluation will use them, and apply the checks yourself.",
+        "Antes de escribir el skill, consigue las respuestas a los casos `replay` de este cambio con el texto de hoy (sin skill, si es nuevo), como dice el paso 7 de la guía. Guárdalas en `RESPUESTAS/baseline/<skill>/<caso>.md`, donde las usará la evaluación, y aplica tú las comprobaciones.",
     ),
     ("What they answer well today is what the merged skill must keep.", "Lo que hoy responden bien es lo que el skill unido debe conservar."),
     (

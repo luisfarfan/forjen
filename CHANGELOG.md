@@ -9,10 +9,10 @@ behaviour; the `schema` number of each document is the compatibility contract.
 ### Changed
 
 - **FORJEN Desktop: the briefs of *Skills* prove a change is needed before writing it.** The agent first checks the
-  command that answers the cases, says the minimum of calls and agrees a limit; once the cases are reviewed it answers
-  them with today's text, and stops if they already pass. Those answers are the evaluation's baseline, so they are
-  asked once. The brief also says how to write a question that does not give the answer away and a check that wording
-  alone does not decide, and that `lab suite` replaces the cases a skill had.
+  command that answers the cases; it shows the cases with the minimum of calls, so that one answer reviews them and
+  sets the limit; then it answers them with today's text, and stops if they already pass. Those answers are the
+  evaluation's baseline, so they are asked once. The brief also says how to write a question that does not give the
+  answer away and a check that wording alone does not decide, and that `lab suite` replaces the cases a skill had.
 
 ### Fixed
 
