@@ -154,6 +154,75 @@ fn replayed_cases_compare_both_answers_and_refuse_a_regression() {
     assert_eq!(evaluate(&subject, &suites, Some(&traded), Vec::new()).verdict, EvalVerdict::Fail, "a case that got worse is not paid for by another");
 }
 
+/// A suite of `skill` with one replayed case, `r`, and one of its text that only a section `section` holds.
+fn replayed(skill: &str, section: &str) -> Suite {
+    let text = format!(
+        "schema = 1\nskill = \"{skill}\"\n[[case]]\nid = \"text\"\nkind = \"document\"\n[[case.check]]\nop = \"section_present\"\narg = \"{section}\"\n\
+         [[case]]\nid = \"r\"\nkind = \"replay\"\nquery = \"q\"\n[[case.check]]\nop = \"contains\"\narg = \"done\"\n"
+    );
+    Suite::parse(&text).unwrap().0
+}
+
+fn answered(baseline: &[(&str, &str)], candidate: &[(&str, &str)]) -> Answers {
+    let side = |list: &[(&str, &str)]| list.iter().map(|(k, v)| (format!("{k}/r"), v.to_string())).collect();
+    Answers { baseline: side(baseline), candidate: side(candidate) }
+}
+
+fn found<'a>(outcome: &'a Outcome, name: &str) -> &'a forjen_contract::lab::EvalCheck {
+    outcome.checks.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("no {name} in {:?}", outcome.checks))
+}
+
+#[test]
+fn answers_are_asked_only_for_the_skills_a_proposal_changes() {
+    let suites = [replayed("release", "Steps"), replayed("deploy", "Steps")];
+    let inventory = inventory();
+    let (changed, files) = (["release".to_string()], modify(&inventory[0].text));
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &files, removes: &[], inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, Some(&answered(&[("release", "done")], &[("release", "done")])), Vec::new());
+    assert_eq!(outcome.verdict, EvalVerdict::Pass, "{:?}", outcome.checks);
+    assert_eq!(outcome.comparison.as_ref().unwrap().cases, 1, "only its own case is compared");
+    let worse = evaluate(&subject, &suites, Some(&answered(&[("release", "done")], &[("release", "no")])), Vec::new());
+    assert_eq!(found(&worse, "replay-cases").verdict, EvalVerdict::Fail, "its own case still may not get worse");
+    let none = evaluate(&subject, &suites, Some(&answered(&[("deploy", "done")], &[("deploy", "done")])), Vec::new());
+    assert_eq!(found(&none, "replay-cases").detail, "no answer for release/r", "its own answers are still required");
+
+    // A consolidation changes the skill that stays and every one it folds in.
+    let both = ["release".to_string(), "deploy".to_string()];
+    let removes = ["skills/deploy/SKILL.md".to_string()];
+    let subject = Subject { kind: ProposalKind::Consolidate, skills: &both, files: &files, removes: &removes, inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, Some(&answered(&[("release", "done")], &[("release", "done")])), Vec::new());
+    assert_eq!(found(&outcome, "replay-cases").detail, "no answer for deploy/r");
+}
+
+#[test]
+fn a_skill_without_cases_is_not_judged_by_the_answers_of_another() {
+    let inventory = inventory();
+    let (changed, files) = (["release".to_string()], modify(&inventory[0].text));
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &files, removes: &[], inventory: &inventory };
+    let answers = answered(&[("deploy", "done")], &[("deploy", "done")]);
+    let outcome = evaluate(&subject, &[replayed("deploy", "Steps")], Some(&answers), Vec::new());
+    assert_eq!((outcome.verdict, outcome.level), (EvalVerdict::Unable, EvalLevel::Structural), "{:?}", outcome.checks);
+}
+
+#[test]
+fn a_case_that_fails_today_blocks_only_the_skill_it_is_about() {
+    let inventory = inventory();
+    let suites = [suite().remove(0), replayed("deploy", "Rollback")];
+    let (changed, files) = (["release".to_string()], modify(&inventory[0].text));
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &files, removes: &[], inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, None, Vec::new());
+    assert_eq!(outcome.verdict, EvalVerdict::Pass, "{:?}", outcome.checks);
+    let said = &found(&outcome, "document-cases:deploy").detail;
+    assert!(said.contains("does not change: text: 0% of its checks hold (today: 0%)"), "the failure is still said: {said}");
+
+    // The same case, of a skill the proposal does change, blocks: failing today is no excuse there.
+    let changed = ["deploy".to_string()];
+    let files = BTreeMap::from([("skills/deploy/SKILL.md".to_string(), inventory[1].text.clone())]);
+    let subject = Subject { kind: ProposalKind::Modify, skills: &changed, files: &files, removes: &[], inventory: &inventory };
+    let outcome = evaluate(&subject, &suites, Some(&answered(&[("deploy", "done")], &[("deploy", "done")])), Vec::new());
+    assert_eq!(found(&outcome, "document-cases:deploy").verdict, EvalVerdict::Fail);
+}
+
 #[test]
 fn an_improvement_is_shown_by_cases_that_hold_now_and_did_not_before() {
     let skills = ["release".to_string()];

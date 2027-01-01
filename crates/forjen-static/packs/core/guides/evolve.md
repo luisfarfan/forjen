@@ -22,10 +22,10 @@ A skill changes when sessions show why, reviewed cases show it got no worse, and
 6. **The candidate.** `forjen lab propose N --expect '<entry>'` (fill each `TODO(forjen)`), or
    `DIR/skills/<name>/SKILL.md`:
    `forjen lab propose --from DIR --pack NAME --kind KIND --skill NAME --summary TEXT`.
-7. **Evaluate, cheapest first.** State a call budget; stop at it: cut-short results are PARTIAL,
-   never a pass. (a) `forjen lab evaluate ID`: form, budget, governance, documents (126 until
-   answers exist). (b) Replay few cases, 1 sample per side, to drop weak ones: a fresh context sees the skill and
-   the query only. (c) The promising: held-out cases, 3+ samples per side and a blind pairwise judgement
+7. **Evaluate, cheapest first.** State a call budget; stop at it: cut short is PARTIAL, never a
+   pass. (a) `forjen lab evaluate ID`: form, budget, governance, documents (126 until the changed
+   skills have answers). (b) Few replay cases, 1 sample a side, to drop weak ones: a fresh context
+   sees the skill and query only. (c) The promising: held-out cases, 3+ samples a side and a blind pairwise judgement
    outside FORJEN; evaluate takes one answer per case (the judge's pick),
    `DIR/baseline/<skill>/<case>.md` and `DIR/candidate/...`: `forjen lab evaluate ID --answers DIR`
    (0 pass, few cases is weak; 1 fail; 126 unjudged). (d) A problem only long sessions show needs a

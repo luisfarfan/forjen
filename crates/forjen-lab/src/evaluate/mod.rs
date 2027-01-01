@@ -136,19 +136,27 @@ struct Judged {
 }
 
 /// Cases on the skill's own text: the candidate must satisfy each, and every case today's skill satisfies.
+/// In a skill the proposal does not change, a case that fails today is said and does not count against it.
 fn document_cases(subject: &Subject, suite: &Suite) -> Judged {
     let (before, after) = texts(subject, &suite.skill);
-    let (mut problems, mut cases, mut gained) = (Vec::new(), 0, 0);
+    let own = subject.skills.contains(&suite.skill);
+    let (mut problems, mut known, mut cases, mut gained) = (Vec::new(), Vec::new(), 0, 0);
     for case in suite.cases.iter().filter(|c| c.kind == CaseKind::Document) {
         cases += 1;
         let now = after.map_or(0.0, |text| judge::score(&case.checks, text));
         let was = before.map_or(0.0, |text| judge::score(&case.checks, text));
-        if now < 1.0 && (subject.kind != ProposalKind::Retire || was >= 1.0) {
-            problems.push(format!("{}: {:.0}% of its checks hold (today: {:.0}%)", case.id, now * 100.0, was * 100.0));
+        if now < 1.0 {
+            let said = format!("{}: {:.0}% of its checks hold (today: {:.0}%)", case.id, now * 100.0, was * 100.0);
+            if own || was >= 1.0 { problems.push(said) } else { known.push(said) }
         }
         gained += usize::from(now >= 1.0 && was < 1.0 && before.is_some());
     }
-    Judged { check: pass_or_fail(&format!("document-cases:{}", suite.skill), problems), cases, gained }
+    let mut check = pass_or_fail(&format!("document-cases:{}", suite.skill), problems);
+    if !known.is_empty() {
+        let apart = if check.detail.is_empty() { "" } else { "; " };
+        check.detail.push_str(&format!("{apart}failing today, in a skill this proposal does not change: {}", known.join("; ")));
+    }
+    Judged { check, cases, gained }
 }
 
 /// Cases of requests: where the words of every description lead them, today and with the candidate.
@@ -173,8 +181,9 @@ fn trigger_cases(subject: &Subject, suite: &Suite) -> Judged {
     Judged { check: pass_or_fail(&format!("trigger-cases:{}", suite.skill), problems), cases, gained }
 }
 
-/// Replayed cases: each answered with today's skill and with the candidate. No case may get worse, and
-/// the candidate must not score lower on the whole.
+/// Replayed cases of the skills the proposal changes: each answered with today's skill and with the
+/// candidate. No case may get worse, and the candidate must not score lower on the whole. An answer is
+/// given from its skill's text and the request alone, so the cases of any other skill cannot change.
 fn replay_cases(suites: &[&Suite], answers: Option<&Answers>) -> (EvalCheck, Option<Comparison>) {
     let cases: Vec<(String, &suite::Case)> = suites
         .iter()
@@ -273,7 +282,9 @@ fn level(kind: ProposalKind, cases_hold: bool, tally: &Tally, comparison: Option
 ///
 /// The suites judged are those of the skills that stay: a retirement is judged by what it leaves to the
 /// other skills, never by the cases of the skill it removes, and a consolidation judges the cases of the
-/// skills it folds in against the one that stays. `extra` are the checks only the caller can make
+/// skills it folds in against the one that stays. Answers are asked only for the skills the proposal
+/// changes; requests (`trigger`) are judged over the whole pack, since a new description can take another
+/// skill's. `extra` are the checks only the caller can make
 /// (characters a reviewer cannot see, the pack's budgets).
 pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, extra: Vec<EvalCheck>) -> Outcome {
     let mut checks = vec![scope(subject), documents(subject)];
@@ -282,7 +293,8 @@ pub fn evaluate(subject: &Subject, suites: &[Suite], answers: Option<&Answers>, 
     let retired = |skill: &str| subject.kind == ProposalKind::Retire && subject.skills.iter().any(|s| s == skill);
     let judged: Vec<&Suite> = suites.iter().filter(|s| !retired(&s.skill)).collect();
     let mut tally = cases(subject, &judged, &mut checks);
-    let (replay, comparison) = replay_cases(&judged, answers);
+    let changed: Vec<&Suite> = judged.iter().copied().filter(|s| subject.skills.contains(&s.skill)).collect();
+    let (replay, comparison) = replay_cases(&changed, answers);
     tally.own += comparison.as_ref().map_or(0, |c| c.cases as usize);
     checks.push(replay);
     let cases_hold = checks.iter().all(|c| c.verdict == EvalVerdict::Pass);

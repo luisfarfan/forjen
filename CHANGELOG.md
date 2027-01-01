@@ -6,6 +6,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ## [Unreleased]
 
+### Changed
+
+- **`lab evaluate` judges a proposal by what it changes.** Replayed cases need answers only for the skills the
+  proposal changes (all those of a consolidation), not for every suite of the pack: an answer is given from its
+  skill's text and the request alone, so the others cannot change. A document case that already fails today in a
+  skill the proposal does not touch is said in the detail and no longer blocks. Everything else is as strict:
+  requests (`trigger`) are still judged over the whole pack, and a skill without cases of its own no longer
+  passes on the answers of another.
+
 ### Added
 
 - **FORJEN Desktop 0.11.0: from what repeats to a skill.** *Skills* lists the opportunities in one card, two lines each: the
