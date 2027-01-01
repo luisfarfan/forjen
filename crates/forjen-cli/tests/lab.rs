@@ -632,7 +632,8 @@ fn the_life_of_a_skill_respects_who_receives_it() {
     lab.put("source/skills/api/SKILL.md", "---\nname: api\ndescription: Work on the api and its errors.\n---\n\n# api\n");
     lab.put("source/skills/web/SKILL.md", "---\nname: web\ndescription: Build screens of the web.\n---\n\n# web\n");
     let source = lab.path("source").to_string_lossy().into_owned();
-    lab.put("suite.toml", "schema = 1\nskill = \"release\"\n[[case]]\nid = \"r\"\nkind = \"trigger\"\nquery = \"prepare a release and tag it\"\n");
+    let trigger = "schema = 1\nskill = \"release\"\n[[case]]\nid = \"r\"\nkind = \"trigger\"\nquery = \"prepare a release and tag it\"\n";
+    lab.put("suite.toml", trigger);
     let suite = lab.path("suite.toml").to_string_lossy().into_owned();
     assert!(lab.forjen(&["lab", "suite", &suite, "--pack", "house", "--source", &source], &[]).err.contains("--new"));
     lab.ok(&["lab", "suite", &suite, "--pack", "house", "--source", &source, "--new"], &[]);
@@ -644,7 +645,19 @@ fn the_life_of_a_skill_respects_who_receives_it() {
     assert!(lab.forjen(&propose, &[]).err.contains("reaches nobody by default"));
     assert!(lab.forjen(&[&propose[..], &["--consumers", "_all"]].concat(), &[]).err.contains("change of its own"));
     let id = proposal_id(&lab.ok(&[&propose[..], &["--consumers", "backend,proxima-api"]].concat(), &[]));
+    // Its requests alone do not judge it: a new skill needs a replayed case of its own, and its answers.
     let evaluate = lab.forjen(&["lab", "evaluate", &id], &[]);
+    assert_eq!(evaluate.code, 126, "{}", evaluate.out);
+    assert!(evaluate.out.contains("a new skill needs a replayed case of its own"), "{}", evaluate.out);
+    lab.put(
+        "suite.toml",
+        &format!("{trigger}[[case]]\nid = \"tags\"\nkind = \"replay\"\nquery = \"release it\"\n[[case.check]]\nop = \"contains\"\narg = \"tag\"\n"),
+    );
+    lab.ok(&["lab", "suite", &suite, "--pack", "house", "--source", &source, "--new"], &[]);
+    lab.put("answers/baseline/release/tags.md", "It is out.");
+    lab.put("answers/candidate/release/tags.md", "It has its tag.");
+    let given = lab.path("answers").to_string_lossy().into_owned();
+    let evaluate = lab.forjen(&["lab", "evaluate", &id, "--answers", &given], &[]);
     assert_eq!(evaluate.code, 0, "{}", evaluate.out);
     assert!(evaluate.out.contains("evidence: no-regression"), "{}", evaluate.out);
     review_pinned(&lab, &id, "named consumers only");
@@ -664,7 +677,7 @@ fn the_life_of_a_skill_respects_who_receives_it() {
     let both = lab.path("both").to_string_lossy().into_owned();
     let consolidate = ["lab", "propose", "--from", &both, "--pack", "house", "--source", &source, "--kind", "consolidate", "--skill", "release,web"];
     let id = proposal_id(&lab.ok(&consolidate, &[]));
-    assert_eq!(lab.forjen(&["lab", "evaluate", &id], &[]).code, 0);
+    assert_eq!(lab.forjen(&["lab", "evaluate", &id, "--answers", &given], &[]).code, 0);
     review_pinned(&lab, &id, "one skill for both");
     lab.ok(&["lab", "publish", &id], &[]);
     let manifest = lab.read("source/pack.toml");

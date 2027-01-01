@@ -156,12 +156,15 @@ pub fn of_opportunity(at: Place, number: usize, o: &Opportunity, seen: &BTreeMap
         draft = draft
     );
     if o.kind == "create" {
-        how.push_str(&format!(
-            "\n\n{}",
-            tr("--consumers names the repositories or tags that receive the skill: propose which, and ask me if it is not clear.")
-        ));
+        how.push_str(&format!("\n\n{}", consumers()));
     }
-    whole(at, goal, &found, &how)
+    // A retirement is judged by the cases of the skills that stay: it has none to write and no answers to give.
+    let steps = if o.kind == "retire" {
+        vec![how, trf!("Evaluate it with `{evaluate}`.", evaluate = at.command("lab evaluate ID"))]
+    } else {
+        vec![cases(at, o.kind == "create"), how, evaluation(at)]
+    };
+    whole(at, goal, &found, steps)
 }
 
 /// The brief to improve a skill a person chose, whatever the lab found about it.
@@ -176,7 +179,8 @@ pub fn of_skill(at: Place, row: &SkillRow) -> String {
         None => trf!("FORJEN has not seen it used in the last {days} days.", days = at.days),
     };
     let found = format!("{}\n{used}", trf!("Skill: {name}", name = row.name));
-    whole(at, tr("Find what this skill gets wrong or leaves out, and improve it."), &found, &by_hand(at, "modify", &row.name))
+    let steps = vec![cases(at, false), by_hand(at, "modify", &row.name), evaluation(at)];
+    whole(at, tr("Find what this skill gets wrong or leaves out, and improve it."), &found, steps)
 }
 
 /// The brief to look for what FORJEN cannot count: what the person asks again and again.
@@ -185,14 +189,42 @@ pub fn of_search(at: Place) -> String {
         "FORJEN counts only the commands that repeat; it does not keep what I ask. Read my requests in the sessions of the last {days} days, only those of the repositories that use this pack, and look for instructions, explanations or corrections I repeat.",
         days = at.days
     );
-    let how = format!(
-        "{}\n\n{}",
-        tr(
-            "First show me at most five candidates, each with what repeats, how many times, in which sessions, and whether it is a new skill or an improvement of one that exists. Wait for me to choose."
-        ),
-        by_hand(at, "create", tr("NAME"))
+    let choose = tr(
+        "Show me at most five candidates, each with what repeats, how many times, in which sessions, and whether it is a new skill or an improvement of one that exists. Write nothing until I choose.",
     );
-    whole(at, tr("Find what I repeat in my sessions that deserves a skill."), &found, &how)
+    let steps = vec![choose.to_owned(), cases(at, true), by_hand(at, "create", tr("NAME")), evaluation(at)];
+    whole(at, tr("Find what I repeat in my sessions that deserves a skill."), &found, steps)
+}
+
+/// Who receives a new skill.
+fn consumers() -> &'static str {
+    tr("`--consumers` names the repositories or tags that receive the skill: propose those where it was seen, and ask me if it is not clear.")
+}
+
+/// The cases come before the text they judge, and a person reviews them.
+fn cases(at: Place, new: bool) -> String {
+    let keep =
+        at.command(&format!("lab suite {} --pack {}{}", fmt::shell_word(tr("FILE")), fmt::shell_word(at.pack), if new { " --new" } else { "" }));
+    if new {
+        trf!(
+            "Write the test cases before the skill: a new one has none. Show them to me and wait for my review; then keep them with `{keep}` (without `--new` if the skill exists).",
+            keep = keep
+        )
+    } else {
+        trf!(
+            "Before changing the text, check that the skill has test cases for what you will change. If any is missing, write it, show it to me and wait for my review; then keep them with `{keep}`.",
+            keep = keep
+        )
+    }
+}
+
+/// Judging it: how much it may cost, what it needs, and when to stop.
+fn evaluation(at: Place) -> String {
+    let evaluate = at.command(&format!("lab evaluate ID --answers {}", fmt::shell_word(tr("ANSWERS"))));
+    trf!(
+        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
+        evaluate = evaluate
+    )
 }
 
 /// Keeping a candidate written in a folder of its own.
@@ -211,24 +243,32 @@ fn by_hand(at: Place, kind: &str, skill: &str) -> String {
         keep = keep
     );
     if kind == "create" {
-        format!("{how}\n\n{}", tr("For a skill that exists, start from its current files and use `--kind modify` without `--consumers`."))
+        format!(
+            "{how}\n\n{} {}",
+            consumers(),
+            tr("For a skill that exists, start from its current files and use `--kind modify` without `--consumers`.")
+        )
     } else {
         how
     }
 }
 
-/// What every brief says: what was found, how to work, and where the agent stops.
-fn whole(at: Place, goal: &str, found: &str, how: &str) -> String {
+/// What every brief says: what was found, how to work (`how`, the steps of this one), and where the agent stops.
+fn whole(at: Place, goal: &str, found: &str, how: Vec<String>) -> String {
     let org = at.org.map(|o| format!("\n{}", trf!("Organization: {org}", org = o.as_str()))).unwrap_or_default();
-    let steps = [
+    let mut steps = vec![
         trf!("Read `{guide}`: it is the method.", guide = at.command("guide evolve")),
         tr("Read the original sessions before deciding, at least three when there are that many. In Claude Code, `claude-code:ID` is `~/.claude/projects/*/ID.jsonl`; in Codex, `codex:ID` is a file under `~/.codex/sessions/` whose name has the ID. Some may no longer exist: say which you could not read.").to_owned(),
         trf!("Check the skills that exist (`{show}`). If one covers this, improve it instead of creating another. If it is not worth it, tell me why and stop: that is a good answer.", show = at.command(&format!("pack show {}", fmt::shell_word(at.pack)))),
-        how.to_owned(),
-        trf!("Evaluate it with `{evaluate}` and fix what fails.", evaluate = at.command("lab evaluate ID")),
-        tr("Finish by showing me the full text of the skill (what changes, if it existed), what the evaluation said and the proposal's ID.").to_owned(),
     ];
-    let steps: String = steps.iter().enumerate().map(|(i, s)| format!("{}. {s}\n", i + 1)).collect();
+    steps.extend(how);
+    steps.push(
+        tr("Finish by showing me the full text of the skill (what changes, if it existed), what the evaluation said and the proposal's ID. If you made several versions, say which one counts and which I should reject.")
+            .to_owned(),
+    );
+    // What follows a step's first line is indented, so that it stays in the list.
+    let steps: String =
+        steps.iter().enumerate().map(|(i, s)| format!("{}. {}\n", i + 1, s.replace('\n', "\n   ").replace("\n   \n", "\n\n"))).collect();
     format!(
         "# {goal}\n\n{}{org}\n\n## {}\n\n{}\n\n## {}\n\n{steps}\n## {}\n\n{}\n",
         trf!("Pack: {pack}", pack = at.pack),
@@ -318,12 +358,31 @@ mod tests {
             "Provisional name: flow-build-sign",
             "FORJEN_ORG=acme forjen guide evolve",
             "FORJEN_ORG=acme forjen lab propose 3 --pack house --consumers REPOSITORY --expect '{\"summary\":\"it'\\''s this one\"}'",
+            "FORJEN_ORG=acme forjen lab suite FILE --pack house --new",
+            "FORJEN_ORG=acme forjen lab evaluate ID --answers ANSWERS",
+            "propose those where it was seen",
             "Do not approve or publish",
         ] {
             assert!(text.contains(part), "{part:?} is not in\n{text}");
         }
         let modify = of_opportunity(Place { org: None, ..at }, 1, &opportunity("modify"), &BTreeMap::new());
-        assert!(!modify.contains("--consumers") && !modify.contains("FORJEN_ORG"), "{modify}");
+        assert!(!modify.contains("--consumers") && !modify.contains("FORJEN_ORG") && !modify.contains("--new"), "{modify}");
+        let retire = of_opportunity(Place { org: None, ..at }, 1, &opportunity("retire"), &BTreeMap::new());
+        assert!(!retire.contains("lab suite") && !retire.contains("--answers"), "it has no cases to write: {retire}");
+    }
+
+    #[test]
+    fn the_search_chooses_then_writes_cases_then_the_skill_and_every_line_is_in_its_step() {
+        crate::i18n::isolate();
+        let text = of_search(Place { org: None, pack: "house", days: 30 });
+        let order = ["4. Show me at most five", "5. Write the test cases", "6. Write it in a temporary folder", "7. Evaluate it", "8. Finish by"];
+        let found: Vec<usize> = order.iter().map(|step| text.find(step).unwrap_or_else(|| panic!("{step:?} is not in\n{text}"))).collect();
+        assert!(found.is_sorted(), "{text}");
+        assert!(text.contains("PARTIAL") && text.contains("no evidence that it improves") && text.contains("propose those where it was seen"));
+        let steps = text.split("## What to do\n\n").nth(1).and_then(|rest| rest.split("\n## ").next()).unwrap();
+        let loose: Vec<&str> =
+            steps.lines().filter(|l| !l.is_empty() && !l.starts_with("   ") && !l.starts_with(|c: char| c.is_ascii_digit())).collect();
+        assert!(loose.is_empty(), "outside the list: {loose:?}");
     }
 
     #[test]
