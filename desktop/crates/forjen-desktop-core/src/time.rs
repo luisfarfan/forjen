@@ -19,6 +19,10 @@ pub const FIRST: usize = 3;
 const TELLING: f64 = 1.0 / 3.0;
 /// A check whose runs take less than this on average costs by how often it runs, not by how slow it is.
 const SHORT: f64 = 60.0;
+/// Waiting speaks up from this share of the check's own running time on.
+const LONG_WAIT: f64 = 0.5;
+/// A wait below this share of the costliest check is small beside the rest, however short its check is.
+const SMALL: f64 = 0.1;
 /// A name longer than this is cut: some checks are named after their whole command.
 const NAME: usize = 56;
 
@@ -98,6 +102,8 @@ pub struct Wait {
     pub check: String,
     pub hours: f64,
     pub runs: u32,
+    /// The time the runs of the same check took, when FORJEN listed it.
+    pub ran: Option<f64>,
 }
 
 impl Wait {
@@ -108,6 +114,11 @@ impl Wait {
     /// How long each of its runs waited, on average.
     pub fn each(&self) -> Option<f64> {
         mean(self.hours, self.runs)
+    }
+
+    /// Its wait as a share of the time it ran.
+    fn share(&self) -> Option<f64> {
+        self.ran.filter(|ran| *ran > 0.0).map(|ran| self.hours / ran)
     }
 }
 
@@ -161,16 +172,30 @@ pub fn read(report: &BottleneckReport, experiments: Option<&ExperimentList>, fol
         .bottlenecks
         .iter()
         .filter(waiting)
-        .map(|b| Wait { repo: b.repo.clone(), check: b.check.clone(), hours: b.hours, runs: b.runs })
+        .map(|b| Wait {
+            ran: checks.iter().find(|c| !c.partial && c.repo == b.repo && c.check == b.check).map(|c| c.hours),
+            repo: b.repo.clone(),
+            check: b.check.clone(),
+            hours: b.hours,
+            runs: b.runs,
+        })
         .collect();
     waits.sort_by(|a, b| b.hours.total_cmp(&a.hours));
-    WhereTimeGoes { checks, waits, days: window_days(report), runs: report.runs }
+    let mut all = WhereTimeGoes { checks, waits, days: window_days(report), runs: report.runs };
+    for i in 0..all.checks.len() {
+        if let Some(w) = all.long_wait(&all.checks[i]) {
+            let waited = trf!("They also waited {time} for a turn.", time = hours(w.hours));
+            all.checks[i].says = format!("{} {waited}", all.checks[i].says);
+        }
+    }
+    all
 }
 
 fn check(group: &[&Bottleneck], experiments: Option<&ExperimentList>, folder: bool) -> Option<Check> {
     let ran = || group.iter().copied().filter(|b| b.kind != "waiting");
     let whole = ran().find(|b| b.kind == "slow");
-    let part = costliest(ran().filter(|b| b.kind != "slow"));
+    let parts: Vec<&Bottleneck> = ran().filter(|b| b.kind != "slow").collect();
+    let part = costliest(parts.iter().copied());
     let base = whole.or(part)?;
     let telling = match whole {
         Some(w) => part.filter(|p| p.hours >= w.hours * TELLING),
@@ -189,15 +214,15 @@ fn check(group: &[&Bottleneck], experiments: Option<&ExperimentList>, folder: bo
         hours: base.hours,
         runs: base.runs,
         partial: whole.is_none(),
-        says: says(whole, part),
+        says: says(whole, &parts),
         fix: fix(group, &wrong, experiments, folder),
         open: openable_runs(shows).first().map(|id| (*id).to_owned()),
         wrong,
     })
 }
 
-/// "64 runs, about 9 minutes each. 14 failed on code that passed in other runs."
-fn says(whole: Option<&Bottleneck>, part: Option<&Bottleneck>) -> String {
+/// "64 runs, about 9 minutes each on average. 14 of 64 failed, and the same code passed in other runs."
+fn says(whole: Option<&Bottleneck>, parts: &[&Bottleneck]) -> String {
     let ran = whole.map(|w| {
         let runs = trn(w.runs as usize, "{n} run", "{n} runs");
         match mean(w.hours, w.runs) {
@@ -205,12 +230,22 @@ fn says(whole: Option<&Bottleneck>, part: Option<&Bottleneck>) -> String {
             None => format!("{runs}."),
         }
     });
-    let did = part.map(|p| {
-        let n = p.runs as usize;
-        match p.kind.as_str() {
-            "failing" => trf!("{n} failed.", n = n),
-            "flaky" => trn(n, "{n} failed, and the same code passed in another run.", "{n} failed, and the same code passed in other runs."),
-            "repeated" => trn(n, "{n} run checked code that had already passed.", "{n} runs checked code that had already passed."),
+    let did = costliest(parts.iter().copied()).map(|p| {
+        // A failure is counted either as failing or as flaky: together they are the runs that failed.
+        let failed = parts.iter().filter(|b| matches!(b.kind.as_str(), "failing" | "flaky")).map(|b| b.runs).sum::<u32>();
+        match (p.kind.as_str(), whole.map(|w| w.runs)) {
+            ("failing", Some(all)) => trf!("{n} of {all} failed.", n = failed, all = all),
+            ("failing", None) => trn(failed as usize, "{n} run failed.", "{n} runs failed."),
+            ("flaky", Some(all)) => trf!("{n} of {all} failed, and the same code passed in other runs.", n = p.runs, all = all),
+            ("flaky", None) => trn(
+                p.runs as usize,
+                "{n} run failed, and the same code passed in another run.",
+                "{n} runs failed, and the same code passed in other runs.",
+            ),
+            ("repeated", Some(all)) => trf!("{n} of {all} checked code that had already passed.", n = p.runs, all = all),
+            ("repeated", None) => {
+                trn(p.runs as usize, "{n} run checked code that had already passed.", "{n} runs checked code that had already passed.")
+            }
             _ => p.measure.clone(),
         }
     });
@@ -308,10 +343,25 @@ impl WhereTimeGoes {
         self.waits.first().filter(|w| self.checks.first().is_none_or(|c| w.hours > c.hours))
     }
 
+    /// Whether a wait is a problem: as big as the biggest checks, or a good part of what its own check ran.
+    fn speaks(&self, w: &Wait) -> bool {
+        let first = self.checks.first().map_or(0.0, |c| c.hours);
+        let third = self.checks.iter().take(FIRST).next_back().map_or(0.0, |c| c.hours);
+        w.hours >= third || (w.hours >= first * SMALL && w.share().is_some_and(|s| s >= LONG_WAIT))
+    }
+
+    /// The wait of a check, when it is long beside the time the check ran.
+    fn long_wait(&self, c: &Check) -> Option<&Wait> {
+        self.waits.iter().find(|w| w.repo == c.repo && w.check == c.check && w.share().is_some_and(|s| s >= LONG_WAIT) && self.speaks(w))
+    }
+
     /// The answer, in one sentence.
     pub fn title(&self) -> String {
         match (self.waiting_first(), self.checks.first()) {
             (Some(_), _) => tr("Waiting for a turn takes the most time").to_owned(),
+            (None, Some(c)) if self.long_wait(c).is_some() => {
+                trf!("{check} takes the most time, and waits long for its turn", check = placed(&c.name(), &c.repo))
+            }
             (None, Some(c)) => trf!("{check} takes the most time", check = placed(&c.name(), &c.repo)),
             (None, None) => tr("No check takes much time").to_owned(),
         }
@@ -340,35 +390,36 @@ impl WhereTimeGoes {
         }
     }
 
-    /// Whether waiting is one of the biggest costs, and the line that says it.
+    /// Whether waiting is a problem, and the line that says how much there was: its biggest case, beside
+    /// the time the same check ran. A quiet line gives the figures and judges nothing.
     pub fn waiting(&self) -> (bool, String) {
-        let Some(worst) = self.waits.first() else {
-            return (false, tr("Waiting for a turn is not among the biggest costs.").to_owned());
+        let loud = self.waits.iter().find(|w| self.speaks(w));
+        let Some(w) = loud.or(self.waits.first()) else {
+            return (false, tr("FORJEN lists no wait for a turn among the biggest costs.").to_owned());
         };
-        let bar = self.checks.iter().take(FIRST).next_back().map_or(0.0, |c| c.hours);
-        let each = worst.each().map_or_else(|| fmt::UNKNOWN.to_owned(), fmt::about);
-        let (check, time) = (placed(&worst.name(), &worst.repo), hours(worst.hours));
-        if worst.hours >= bar {
-            (
-                true,
+        let (check, time) = (placed(&w.name(), &w.repo), hours(w.hours));
+        let said = match (w.share(), w.ran.map(hours)) {
+            (Some(s), Some(ran)) if s > 1.0 => {
+                trf!("The runs of {check} waited {time} for a turn, longer than the {ran} they ran.", check = check, time = time, ran = ran)
+            }
+            (Some(s), Some(ran)) if s >= 0.75 => {
+                trf!("The runs of {check} waited {time} for a turn, almost as long as the {ran} they ran.", check = check, time = time, ran = ran)
+            }
+            (Some(s), Some(ran)) if s >= LONG_WAIT => {
                 trf!(
-                    "Waiting for a turn is a problem: the runs of {check} waited {time}, {each} each on average.",
+                    "The runs of {check} waited {time} for a turn, at least half as long as the {ran} they ran.",
                     check = check,
                     time = time,
-                    each = each
-                ),
-            )
-        } else {
-            (
-                false,
-                trf!(
-                    "Waiting for a turn is not the main problem. The most is {check}: {time}, {each} a run on average.",
-                    check = check,
-                    time = time,
-                    each = each
-                ),
-            )
-        }
+                    ran = ran
+                )
+            }
+            (_, Some(ran)) => trf!("The runs of {check} waited {time} for a turn, and ran for {ran}.", check = check, time = time, ran = ran),
+            _ => {
+                let each = w.each().map_or_else(|| fmt::UNKNOWN.to_owned(), fmt::about);
+                trf!("The runs of {check} waited {time} for a turn, {each} each on average.", check = check, time = time, each = each)
+            }
+        };
+        if loud.is_some() { (true, said) } else { (false, trf!("The longest wait: {said}", said = said)) }
     }
 }
 
@@ -476,9 +527,9 @@ mod tests {
         assert_eq!(t.checks.len(), 2);
         let (first, second) = (&t.checks[0], &t.checks[1]);
         assert_eq!((first.name().as_str(), first.hours, &first.wrong), ("test", 9.4, &Wrong::Slow), "the most hours first");
-        assert_eq!(first.says, "64 runs, about 9 minutes each on average. 8 failed.");
+        assert_eq!(first.says, "64 runs, about 9 minutes each on average. 8 of 64 failed.");
         assert_eq!((second.hours, &second.wrong), (6.0, &Wrong::Unreliable), "its parts are not added to it, nor its wait");
-        assert_eq!(second.says, "30 runs, about 12 minutes each on average. 14 failed, and the same code passed in other runs.");
+        assert_eq!(second.says, "30 runs, about 12 minutes each on average. 14 of 30 failed, and the same code passed in other runs.");
         assert_eq!(second.fix.detail, "Start with a run that failed");
         assert_eq!(t.title(), "test in api takes the most time");
         assert_eq!(t.lead(), "9.4 h in the last 30 days. Next comes e2e in web, with 6.0 h.");
@@ -501,19 +552,71 @@ mod tests {
         assert_eq!(t.checks[0].fix.title, "Not known if anything was tried", "no folder of experiments: not the same as none");
     }
 
+    /// Three checks that ran 20, 10 and 8 hours, and a wait of `check`.
+    fn with_wait(check: &str, hours: f64) -> WhereTimeGoes {
+        let ran = [b("slow", "a", "x", 20.0, 10), b("slow", "a", "y", 10.0, 10), b("slow", "a", "z", 8.0, 10), b("slow", "a", "tiny", 0.2, 10)];
+        read(&report(ran.into_iter().chain([b("waiting", "a", check, hours, 60)]).collect()), None, true)
+    }
+
     #[test]
-    fn waiting_speaks_up_only_when_it_is_among_the_biggest_costs() {
-        let ran = vec![b("slow", "a", "x", 9.0, 10), b("slow", "a", "y", 5.0, 10), b("slow", "a", "z", 3.0, 10)];
-        let with = |hours: f64| read(&report(ran.iter().cloned().chain([b("waiting", "a", "w", hours, 60)]).collect()), None, true);
+    fn a_wait_speaks_up_beside_the_biggest_checks() {
+        // Its own check is not listed: only the ranking can tell.
         assert_eq!(
-            with(2.0).waiting(),
-            (false, "Waiting for a turn is not the main problem. The most is w in a: 2.0 h, about 2 minutes a run on average.".into())
+            with_wait("w", 7.9).waiting(),
+            (false, "The longest wait: The runs of w in a waited 7.9 h for a turn, about 8 minutes each on average.".into())
         );
-        assert!(with(4.0).waiting().0);
-        assert_eq!(with(4.0).title(), "x in a takes the most time");
-        assert_eq!(with(10.0).title(), "Waiting for a turn takes the most time");
-        assert_eq!(with(10.0).lead(), "w in a waited 10.0 h in the last 30 days.");
-        assert!(!read(&report(ran), None, true).waiting().0);
+        assert_eq!(with_wait("w", 8.0).waiting(), (true, "The runs of w in a waited 8.0 h for a turn, about 8 minutes each on average.".into()));
+        assert_eq!(with_wait("x", 9.0).waiting(), (true, "The runs of x in a waited 9.0 h for a turn, and ran for 20.0 h.".into()));
+    }
+
+    #[test]
+    fn a_wait_speaks_up_beside_the_time_its_own_check_ran() {
+        assert_eq!(
+            with_wait("y", 4.9).waiting(),
+            (false, "The longest wait: The runs of y in a waited 4.9 h for a turn, and ran for 10.0 h.".into())
+        );
+        let half = with_wait("y", 5.0);
+        assert_eq!(half.waiting(), (true, "The runs of y in a waited 5.0 h for a turn, at least half as long as the 10.0 h they ran.".into()));
+        assert_eq!(half.checks[1].says, "10 runs, about 60 minutes each on average. They also waited 5.0 h for a turn.");
+        assert!(with_wait("y", 7.5).waiting().1.contains("almost as long as the 10.0 h they ran"));
+        assert!(with_wait("y", 10.1).waiting().1.contains("longer than the 10.0 h they ran"));
+        assert!(!with_wait("tiny", 1.9).waiting().0, "many times what it ran, and still small beside the rest");
+        assert!(!read(&report(vec![b("slow", "a", "x", 9.0, 10)]), None, true).waiting().0);
+    }
+
+    #[test]
+    fn a_long_wait_outside_the_biggest_one_speaks_up_too() {
+        let t = read(
+            &report(vec![
+                b("slow", "a", "x", 40.0, 10),
+                b("slow", "a", "y", 30.0, 10),
+                b("slow", "a", "z", 20.0, 10),
+                b("slow", "a", "short", 6.0, 10),
+                b("waiting", "a", "x", 10.0, 10),
+                b("waiting", "a", "short", 5.0, 10),
+            ]),
+            None,
+            true,
+        );
+        assert_eq!(t.waiting(), (true, "The runs of short in a waited 5.0 h for a turn, almost as long as the 6.0 h they ran.".into()));
+    }
+
+    #[test]
+    fn the_title_follows_the_same_rule() {
+        assert_eq!(with_wait("x", 9.9).title(), "x in a takes the most time");
+        assert_eq!(with_wait("x", 10.0).title(), "x in a takes the most time, and waits long for its turn");
+        assert_eq!(with_wait("y", 10.0).title(), "x in a takes the most time", "another check's wait is told under it");
+        assert_eq!(with_wait("w", 20.1).title(), "Waiting for a turn takes the most time");
+        assert_eq!(with_wait("w", 20.1).lead(), "w in a waited 20.1 h in the last 30 days.");
+    }
+
+    #[test]
+    fn failures_are_counted_together_beside_their_total() {
+        let of = |list: Vec<Bottleneck>| read(&report(list), None, true).checks[0].says.clone();
+        let both = of(vec![b("slow", "a", "x", 9.0, 90), b("failing", "a", "x", 2.0, 20), b("flaky", "a", "x", 1.0, 5)]);
+        assert!(both.ends_with("25 of 90 failed."), "{both}");
+        assert_eq!(of(vec![b("failing", "a", "x", 2.0, 20)]), "20 runs failed.");
+        assert!(of(vec![b("slow", "a", "x", 9.0, 90), b("repeated", "a", "x", 2.0, 20)]).ends_with("20 of 90 checked code that had already passed."));
     }
 
     #[test]
@@ -586,7 +689,7 @@ mod tests {
         assert_eq!(t.lead(), "9.4 h en los últimos 30 días.");
         assert_eq!(
             t.checks[0].says,
-            "64 ejecuciones, unos 9 minutos cada una en promedio. 14 fallaron, y el mismo código pasó en otras ejecuciones."
+            "64 ejecuciones, unos 9 minutos cada una en promedio. Fallaron 14 de 64, y el mismo código pasó en otras ejecuciones."
         );
     }
 }

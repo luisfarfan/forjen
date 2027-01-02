@@ -66,7 +66,7 @@ fn found_checks(entity: &Entity<Hub>, hub: &Hub, t: &WhereTimeGoes, cx: &App) ->
         .when(!t.checks.is_empty(), |this| {
             this.child(checks(entity, t, shown, cx))
                 .child(ui::caption(
-                    tr("Hours add up every run, also the ones made at the same time. A CI job and a check that runs inside it are listed apart, so these hours are not added together."),
+                    tr("Hours are the time the runs took, without their wait, added up also when they ran at the same time. A CI job and a check that runs inside it are listed apart, so these hours are not added together."),
                     cx,
                 ))
                 .child(lengths(&hub.lab.flow, &t.checks[..compared], cx))
@@ -180,10 +180,10 @@ fn lengths(flow: &Source<FlowReport>, checks: &[Check], cx: &App) -> Div {
         }
         length_table(&list, cx).into_any_element()
     };
-    ui::stack(cx)
-        .child(ui::section(tr("How long each check takes"), cx))
-        .child(ui::source(flow, cx, of))
-        .child(ui::caption(tr("Usual: half the runs take less. Slow runs: one in twenty takes longer than this."), cx))
+    ui::stack(cx).child(ui::section(tr("How long each check takes"), cx)).child(ui::source(flow, cx, of)).child(ui::caption(
+        tr("Usual: half the runs take less. Slow runs: one in twenty takes longer than this. The bar shows both, on one scale."),
+        cx,
+    ))
 }
 
 fn length_table(list: &[Length], cx: &App) -> impl IntoElement {
@@ -192,14 +192,15 @@ fn length_table(list: &[Length], cx: &App) -> impl IntoElement {
         ui::Column::number(later("Runs"), 56.),
         ui::Column::number(later("Usual"), 80.),
         ui::Column::number(later("Slow runs"), 92.),
-        ui::Column::fixed(later("Usual beside slow"), 300.).optional(),
+        ui::Column::fixed("", 300.).optional(),
     ];
     let c = cx.prism().colors();
     let most = list.iter().map(|l| l.slowest).fold(0.0, f64::max);
     let tenths = |seconds: f64| (seconds * 10.0) as usize;
     let rows = list
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let of = l.place.map_or_else(|| l.repo.clone(), |place| format!("{} · {place}", l.repo));
             vec![
                 h_flex()
@@ -211,15 +212,25 @@ fn length_table(list: &[Length], cx: &App) -> impl IntoElement {
                 ui::muted(fmt::count(u64::from(l.runs)), cx).into_any_element(),
                 ui::body(fmt::seconds(l.usual), cx).into_any_element(),
                 ui::muted(fmt::seconds(l.slowest), cx).into_any_element(),
-                ui::segments(
-                    &[
-                        (tenths(l.usual), c.accent.hsla()),
-                        (tenths(l.slowest - l.usual), c.border_strong.hsla()),
-                        (tenths(most - l.slowest), transparent_black()),
-                    ],
-                    cx,
-                )
-                .into_any_element(),
+                div()
+                    .id(SharedString::from(format!("time-length-{i}")))
+                    .role(Role::Image)
+                    .aria_label(trf!(
+                        "{check}: usually {usual}, its slow runs {slow}",
+                        check = l.name,
+                        usual = fmt::seconds(l.usual),
+                        slow = fmt::seconds(l.slowest)
+                    ))
+                    .w_full()
+                    .child(ui::segments(
+                        &[
+                            (tenths(l.usual), c.accent.hsla()),
+                            (tenths(l.slowest - l.usual), c.border_strong.hsla()),
+                            (tenths(most - l.slowest), transparent_black()),
+                        ],
+                        cx,
+                    ))
+                    .into_any_element(),
             ]
         })
         .collect();
@@ -239,7 +250,7 @@ fn fold_title(fold: Fold) -> &'static str {
 
 /// The records behind the answer, closed until they are asked for.
 fn folds(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
-    v_flex().items_start().child(ui::section(tr("More detail"), cx)).children(Fold::ALL.map(|fold| {
+    v_flex().items_start().child(ui::section(tr("More detail"), cx).pb(px(cx.prism().tokens().spacing.sm))).children(Fold::ALL.map(|fold| {
         let open = hub.time.open.contains(&fold);
         let icon = if open { IconName::ChevronDown } else { IconName::ChevronRight };
         let hub_entity = entity.clone();

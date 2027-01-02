@@ -16,7 +16,7 @@ offer the data: see `engine-gaps.md`).
 |---|---|---|---|---|
 | How is our engineering? | `engine-snapshot` per machine, `run-list` (24 h, the machine's runs of every organization; a floor, said once beside the title, when the history read ends inside the day: Runs › Load older completes it), `harness-report`, `certification`, `bottleneck-report` | Overview | where to look first; each block opens its detail | Implemented |
 | What needs attention, and why? | the alerts of the snapshots and the history, `harness-report` (drift, moved, not judged, conflicts not decided), `certification` (BLOCKED, unless the harness already says why); up to two of a kind are named, more are one line | Overview → the list at the top | open the run, machine, harness or certification behind it | Implemented |
-| Where are we losing time? | `bottleneck-report` (FORJEN's order, hours per check, never added) | Overview, Bottlenecks | which bottleneck to investigate | Implemented |
+| Where are we losing time? | `bottleneck-report` (one line per check, most hours first, never added), `perf-experiment-list` (where its fix stands), `flow-report` (how long its runs take) | Overview, Where time goes | which check to fix first, and whether waiting for a turn is the problem | Implemented |
 | What is certified or blocked? | `certification` per repository of the harness (or this machine's projects) | Overview, Repositories | where `forjen verify` must run; what FORJEN could not judge | Implemented |
 | Which improvements produce results? | `perf-experiment-list` (`[record]`, `after`) | Experiments | adopt, reject or roll back, on a verdict that compares runs | Implemented |
 | A single engineering score | none, on purpose (constitution: not a single quality score) | none | none | Not shown |
@@ -54,8 +54,8 @@ offer the data: see `engine-gaps.md`).
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
 | What is being developed now, and how far each change has come | `lab live --follow` → `live-flow` (the organization chosen, or this machine's repositories) | Live: the pieces of work by what they need, each with its steps per repository, and the story of the one selected | what needs a person and why; what moves; what was left halfway; what was merged | Implemented from FORJEN 0.13; pull requests, releases and served revisions appear once `lab observe` was given them, and say so until then |
-| Where verification goes, plan to integration | `lab flow` → `flow-report` (as the organization chosen) | Verification: the process plan → task → agent → worktree → commit → integration → CI → release → production, with how many changes each step is known in; per change its chain and its tasks (agent, model, attempts, red gates) | which gate repeats proof; where the trace stops and why | Implemented; gates without a planner's records are *unknown*, not 0, with `forjen lab ingest --source rein` |
-| Delivery (lead time, throughput, change failure) | `lab velocity` → `velocity-report` | Delivery | | Implemented; a measure without evidence is absent with its reason |
+| Where verification goes, plan to integration | `lab flow` → `flow-report` (as the organization chosen) | Where time goes › Each change, from its plan to production: the process plan → task → agent → worktree → commit → integration → CI → release → production, with how many changes each step is known in; per change its chain and its tasks (agent, model, attempts, failed checks); › Checks made again on code that had not changed | which check repeats proof; where the trace stops and why | Implemented; gates without a planner's records are *unknown*, not 0, with `forjen lab ingest --source rein` |
+| Delivery (time to reach the main branch, changes landed, changes undone) | `lab velocity` → `velocity-report` | Delivery | | Implemented; a measure without evidence is absent with its reason |
 | Agents, models, tokens, tools | `lab analyze` → `lab-report` (as the organization chosen) | Agents (tokens without cache reads; its runs are the machine's, every organization) | | Partial: no session → subagent tree, runs not filtered by organization (`engine-gaps.md` 3, 11); no session read is said, not drawn as 0 |
 | Sessions, worktrees and the `rein ship` change owning them | `harness checkouts` | Repositories › Standard (asked) | | Implemented |
 
@@ -65,15 +65,15 @@ offer the data: see `engine-gaps.md`).
 |---|---|---|---|---|
 | Runs, filters, where a failed one broke (read from its log: Vitest, Jest, pytest, Rust, TypeScript, esbuild, else its last error), explanation, live log | `runs list --cursor`, `runs show/explain`, `runs logs --follow --after` | Runs (the organization's repositories, or every organization) | cancel, withdraw, suspend, continue, prioritise (confirmed, recorded; never on observed or another machine's runs) | Implemented |
 | Machines, capacity, queue, reservations, resources | `engine snapshot [--remote]`, `engine reservations`, `resource list` | Machines | pause or resume a queue | Implemented |
-| Where the time goes, by any grouping | `lab perf` → `perf-report`, `lab experiment` | Performance (14 days from the history read; a day it does not cover is drawn dashed, unknown) | | Implemented; machines are the report's digests (`engine-gaps.md` #9) |
-| Bottlenecks | `lab bottlenecks` → `bottleneck-report` | Bottlenecks | what to investigate | Implemented |
+| Where the time goes, by any grouping | `lab perf` → `perf-report`, `lab analyze` → `lab-report` | Where time goes › This machine's runs, by repository, agent or machine; › day by day (14 days from the history read; a day it does not cover is drawn dashed, unknown) | | Implemented; machines are the report's digests (`engine-gaps.md` #9) |
+| Every measure of a check, its confidence and the runs behind it | `lab bottlenecks` → `bottleneck-report` | Where time goes › Every measure | which runs to check by hand | Implemented |
 
 ## Evolution
 
 | Capability | Command → document | Screen | Decision | Status |
 |---|---|---|---|---|
 | The improvement loop and `forjen-improve` | `forjen guide improve` (named, never run) | Experiments | how an agent a person invokes takes a bottleneck through the loop | Implemented (guidance) |
-| Experiments, records, verdicts after adoption | `lab experiments DIR` → `perf-experiment-list` | Experiments (grouped running, proposed, adopted, rejected, rolled back; baseline, candidate and after side by side) | adopt, reject, roll back | Implemented |
+| Experiments, records, verdicts after adoption | `lab experiments DIR` → `perf-experiment-list` | Experiments (grouped running, proposed, adopted, rejected, rolled back; baseline, candidate and after side by side); one file outside the folder can be compared there too (`lab experiment`) | adopt, reject, roll back | Implemented |
 | Skill proposals: draft, evaluate, review, publish | `lab propose/proposals/evaluate/publish`; `lab review` at a terminal | Skill proposals | evaluate and publish after a person's review | Implemented |
 | SkillLens, SkillOpt-Sleep | `lab extend NAME` | Skill proposals (named) | | Partial: their reports are not a versioned contract |
 | The FORJEN binary's evolution | `self check` (network, cached an hour) → `self-check` | none | | Not shown: reaches the network; the constitution allows it only when a person asks |

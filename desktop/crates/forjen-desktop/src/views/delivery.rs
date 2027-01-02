@@ -57,12 +57,7 @@ fn report(r: &VelocityReport, cx: &App) -> Div {
     let (known, absent): (Vec<&Measure>, Vec<&Measure>) = r.measures.iter().partition(|m| delivery::figure(m).is_some());
     ui::stack(cx)
         .child(ui::muted(
-            trf!(
-                "{repo} on {branch} (its first-parent history), over the last {days} days.",
-                repo = r.repo,
-                branch = r.branch,
-                days = delivery::number(days)
-            ),
+            trf!("{repo}, what reached {branch} in the last {days} days.", repo = r.repo, branch = r.branch, days = delivery::number(days)),
             cx,
         ))
         .child(ui::figures(cx).children(known.iter().map(|m| measured(m, cx))))
@@ -70,7 +65,7 @@ fn report(r: &VelocityReport, cx: &App) -> Div {
             this.child(ui::section(tr("How each is measured"), cx))
                 .children(known.iter().map(|m| ui::kv(delivery::measure_title(&m.name), m.basis.clone(), cx)))
         })
-        .when(!absent.is_empty(), |this| this.child(ui::section(tr("Absent, and why"), cx)).children(absent.iter().map(|m| missing(m, cx))))
+        .when(!absent.is_empty(), |this| this.child(ui::section(tr("Not known, and why"), cx)).children(absent.iter().map(|m| missing(m, cx))))
 }
 
 fn measured(m: &Measure, cx: &App) -> impl IntoElement {

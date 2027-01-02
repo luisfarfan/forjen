@@ -112,6 +112,7 @@ impl Module {
             Module::Organization => later("harness tools workspace checkouts worktrees inventory update"),
             Module::Governance => later("fleet versions policy approvals"),
             Module::Time => later("verification performance bottlenecks slow queue waiting flow changes process"),
+            Module::Delivery => later("lead time throughput deployment frequency failure rate recovery"),
             _ => "",
         }
     }

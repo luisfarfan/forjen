@@ -98,12 +98,12 @@ pub fn changes_by_cost(report: &FlowReport) -> Vec<&ChangeTrace> {
 /// A measure's name for people. One FORJEN adds later is shown by its own name.
 pub fn measure_title(name: &str) -> String {
     let known = match name {
-        "lead-time" => later("Lead time"),
-        "throughput" => later("Throughput"),
-        "deployment-frequency" => later("Deployment frequency"),
-        "change-failure-rate" => later("Change failure rate"),
-        "recovery-time" => later("Recovery time"),
-        "verification-minutes-per-change" => later("Verification per change"),
+        "lead-time" => later("Time to reach the main branch"),
+        "throughput" => later("Changes landed"),
+        "deployment-frequency" => later("Releases"),
+        "change-failure-rate" => later("Changes undone"),
+        "recovery-time" => later("Time to undo a change that broke something"),
+        "verification-minutes-per-change" => later("Checking per change"),
         "tokens-per-change" => later("Tokens per change"),
         other => return other.replace('-', " "),
     };
@@ -164,7 +164,7 @@ pub fn observed(m: &Measure) -> String {
     let n = n as usize;
     match m.name.as_str() {
         "lead-time" => trn(n, "{n} merge", "{n} merges"),
-        "change-failure-rate" => trn(n, "{n} revert of landed changes", "{n} reverts of landed changes"),
+        "change-failure-rate" => trn(n, "{n} landed change undone", "{n} landed changes undone"),
         "recovery-time" => trn(n, "{n} recovery", "{n} recoveries"),
         "deployment-frequency" => trn(n, "{n} release", "{n} releases"),
         "throughput" | "tokens-per-change" | "verification-minutes-per-change" => trn(n, "{n} change landed", "{n} changes landed"),
@@ -172,10 +172,13 @@ pub fn observed(m: &Measure) -> String {
     }
 }
 
-/// Its quantiles, when it has them.
+/// How much it varies, when it has more than one value to vary.
 pub fn spread(m: &Measure) -> Option<String> {
     match (m.p50, m.p90) {
-        (Some(p50), Some(p90)) => Some(format!("p50 {} · p90 {} {}", number(p50), number(p90), unit(&m.unit))),
+        _ if m.count == 1 => None,
+        (Some(p50), Some(p90)) => {
+            Some(trf!("half under {half}, nine in ten under {most} {unit}", half = number(p50), most = number(p90), unit = unit(&m.unit)))
+        }
         _ => None,
     }
 }
@@ -292,15 +295,16 @@ mod tests {
         let lead = Measure { value: Some(15.3), p50: Some(10.2), p90: Some(31.7), unit: "hours".into(), ..Default::default() };
         assert_eq!(figure(&lead).as_deref(), Some("15.3 hours"));
         let failures = Measure { name: "change-failure-rate".into(), count: 1, ..Default::default() };
-        assert_eq!(observed(&failures), "1 revert of landed changes", "a rate's count is of its events");
+        assert_eq!(observed(&failures), "1 landed change undone", "a rate's count is of its events");
         let gates =
             Measure { name: "verification-minutes-per-change".into(), value: Some(0.0), unit: "minutes".into(), count: 169, ..Default::default() };
         assert_eq!(figure(&gates), None, "no gate recorded is not 0 minutes");
         assert!(why_absent(&gates).starts_with("No planner gate is recorded"));
         let tokens = Measure { name: "tokens-per-change".into(), value: Some(245_025.0), unit: "tokens".into(), ..Default::default() };
         assert_eq!(figure(&tokens).as_deref(), Some("245.0k tokens"));
-        assert_eq!(spread(&lead).as_deref(), Some("p50 10.2 · p90 31.7 hours"));
-        assert_eq!(measure_title("lead-time"), "Lead time");
+        assert_eq!(spread(&lead).as_deref(), Some("half under 10.2, nine in ten under 31.7 hours"));
+        assert_eq!(spread(&Measure { count: 1, ..lead }), None, "one value does not vary");
+        assert_eq!(measure_title("lead-time"), "Time to reach the main branch");
         assert_eq!(measure_title("queue-depth"), "queue depth");
     }
 

@@ -40,7 +40,7 @@ run list as observed runs: the desktop offers no queue action on them.
 
 ## Read by the desktop from 0.6.0
 
-`flow-report` (`lab flow --json --since-days N`, Verification Flow), `velocity-report` (`lab velocity DIR
+`flow-report` (`lab flow --json --since-days N`, Where time goes), `velocity-report` (`lab velocity DIR
 --json --since-days N`, Delivery) and `pipeline-map` (`pipeline discover DIR --json`, Pipelines), as the
 contract's own closed types. Each is asked only when the binary lists its schema; an older one gets the
 screen's "needs 0.6" badge and a banner saying so. The desktop passes no `--release-tags` (deployment

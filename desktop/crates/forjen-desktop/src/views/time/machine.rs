@@ -3,7 +3,7 @@
 
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::i18n::{later, tr, trn};
-use forjen_desktop_core::model::lab::{Group, LabReport, PerfReport};
+use forjen_desktop_core::model::lab::{Correlation, Group, LabReport, PerfReport, SessionGroup};
 use forjen_desktop_core::trf;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -87,7 +87,7 @@ pub fn trend(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
         ),
         (false, _, _) => trf!("Today: {n} runs, too few to compare (fewer than {min}).", n = today.runs, min = forjen_desktop_core::perf::MIN_RUNS),
         (true, Some(t), Some(u)) => {
-            trf!("Today's median run {today} against {usual} on the other days.", today = fmt::seconds(t), usual = fmt::seconds(u))
+            trf!("Today a run usually takes {today}; on the other days, {usual}.", today = fmt::seconds(t), usual = fmt::seconds(u))
         }
         _ => tr("Not enough days with runs to compare.").to_owned(),
     };
@@ -101,12 +101,12 @@ pub fn trend(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> AnyElement {
 /// What the bars' colours mean, and how many days the history read does not cover.
 fn legend(unread: usize) -> String {
     if unread == 0 {
-        return tr("Grey: fewer runs than a percentile needs. Red: more than one run in five failed.").to_owned();
+        return tr("Grey: too few runs to compare. Red: more than one run in five failed.").to_owned();
     }
     trn(
         unread,
-        "Grey: fewer runs than a percentile needs. Red: more than one run in five failed. Dashed: {n} day not in the history read, unknown.",
-        "Grey: fewer runs than a percentile needs. Red: more than one run in five failed. Dashed: {n} days not in the history read, unknown.",
+        "Grey: too few runs to compare. Red: more than one run in five failed. Dashed: {n} day not in the history read, unknown.",
+        "Grey: too few runs to compare. Red: more than one run in five failed. Dashed: {n} days not in the history read, unknown.",
     )
 }
 
@@ -115,9 +115,9 @@ fn now() -> f64 {
 }
 
 /// Groups drawn in the table; the section's title says how many there are.
-const GROUPS_SHOWN: usize = 25;
+const GROUPS_SHOWN: usize = 12;
 
-/// One row per group: how many runs, how they ended, how long they waited and ran (p50 and p95), and
+/// One row per group: how many runs, how they ended, how long they waited and ran (the usual run and the slow ones), and
 /// their peak memory. A blank key is the runs that recorded no value for the grouping.
 fn group_table(groups: &[&Group], cx: &App) -> Card {
     let p = |a: Option<f64>, b: Option<f64>| format!("{} / {}", fmt::opt_seconds(a), fmt::opt_seconds(b));
@@ -126,8 +126,8 @@ fn group_table(groups: &[&Group], cx: &App) -> Card {
         ui::Column::text(later("Group")),
         ui::Column::number(later("Runs"), 44.),
         ui::Column::number(later("Failed"), 112.),
-        ui::Column::number(later("Queue p50 / p95"), 104.),
-        ui::Column::number(later("Run p50 / p95"), 112.),
+        ui::Column::number(later("Wait: usual / slow"), 148.),
+        ui::Column::number(later("Takes: usual / slow"), 148.),
     ];
     if any_peak {
         columns.push(ui::Column::number(later("Peak"), 52.));
@@ -137,13 +137,13 @@ fn group_table(groups: &[&Group], cx: &App) -> Card {
         .take(GROUPS_SHOWN)
         .map(|g| {
             let enough = forjen_desktop_core::perf::enough(g);
-            let key = if g.key.is_empty() { tr("no value recorded").to_owned() } else { g.key.clone() };
+            let key = named(&g.key);
             let mut name = v_flex().min_w_0().child(ui::body(key, cx).truncate());
             if let Some(facts) = resource_facts(g) {
                 name = name.child(ui::caption(facts, cx).truncate());
             }
             if !enough {
-                name = name.child(ui::caption(tr("too few runs for a percentile"), cx));
+                name = name.child(ui::caption(tr("too few runs to say how long they take"), cx));
             }
             let failed = format!(
                 "{}{}",
@@ -210,7 +210,7 @@ pub fn perf(entity: &Entity<Hub>, hub: &Hub, p: &PerfReport, cx: &App) -> impl I
             match p.machines.len() {
                 0 => trf!("Machines: {list}", list = fmt::UNKNOWN),
                 n => trf!(
-                    "{machines}, named by the lab as digests of their names ({list}): the report does not say which is which.",
+                    "{machines}. The report gives each a code, not its name ({list}), and does not say which is which.",
                     machines = trn(n, "{n} machine", "{n} machines"),
                     list = p.machines.join(", ")
                 ),
@@ -271,53 +271,72 @@ fn ranking(entity: &Entity<Hub>, hub: &Hub) -> prism_ui::prelude::SegmentedContr
     })
 }
 
+/// Lines of each list below the table; the rest are counted.
+const LINES: usize = 8;
+
+/// What was recorded of a line, without what is nothing: zeros say nothing a person can act on.
+fn recorded(facts: impl IntoIterator<Item = (u32, String)>) -> String {
+    let said: Vec<String> = facts.into_iter().filter(|(n, _)| *n > 0).map(|(_, said)| said).collect();
+    if said.is_empty() { tr("nothing recorded").to_owned() } else { said.join(" · ") }
+}
+
+/// How many lines of a list are not shown, when some are not.
+fn rest(all: usize, cx: &App) -> Option<Div> {
+    all.checked_sub(LINES).filter(|n| *n > 0).map(|n| ui::caption(trf!("{n} more not shown.", n = n), cx))
+}
+
+/// A group's name, or that none was recorded.
+fn named(key: &str) -> String {
+    if key.is_empty() { tr("no value recorded").to_owned() } else { key.to_owned() }
+}
+
 /// Repositories and branches seen across supervised runs, agent sessions, REIN and CI.
 fn correlated(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
     if p.correlated.is_empty() {
         return None;
     }
-    Some(v_flex().gap_3().child(ui::section(tr("Across agents, REIN and CI"), cx)).child(ui::card("lab-4", cx).children(p.correlated.iter().take(20).map(|c| {
-                ui::kv(
-                    format!("{} · {}", c.repo, if c.branch.is_empty() { fmt::UNKNOWN } else { &c.branch }),
-                    trf!(
-                        "{runs} runs ({failed} failed, {reused} reused, saved {saved}) · {sessions} sessions ({time}) · {rebases} rebases · REIN {rein_runs} runs / {rein_sessions} sessions · CI {ci_runs} runs ({ci_failed} failed) · {worktrees}",
-                        runs = c.runs,
-                        failed = c.failed,
-                        reused = c.reused,
-                        saved = fmt::opt_seconds(c.reused_seconds_saved),
-                        sessions = c.sessions,
-                        time = fmt::opt_seconds(c.session_seconds),
-                        rebases = c.rebases,
-                        rein_runs = c.rein_runs,
-                        rein_sessions = c.rein_sessions,
-                        ci_runs = c.ci_runs,
-                        ci_failed = c.ci_failed,
-                        worktrees = trn(c.worktrees as usize, "{n} worktree", "{n} worktrees")
-                    ),
-                    cx,
-                )
-            }))))
+    let line = |c: &Correlation| {
+        recorded([
+            (c.runs, trn(c.runs as usize, "{n} run", "{n} runs")),
+            (c.failed, trf!("{n} failed", n = c.failed)),
+            (c.reused, trf!("{n} reused, which saved {time}", n = c.reused, time = fmt::opt_seconds(c.reused_seconds_saved))),
+            (c.ci_runs, trf!("{n} in CI, {failed} of them failed", n = c.ci_runs, failed = c.ci_failed)),
+            (c.rein_runs, trf!("{n} of REIN", n = c.rein_runs)),
+            (c.sessions, trn(c.sessions as usize, "{n} agent session", "{n} agent sessions")),
+            (c.rein_sessions, trn(c.rein_sessions as usize, "{n} session of REIN", "{n} sessions of REIN")),
+            (c.rebases, trn(c.rebases as usize, "{n} rebase", "{n} rebases")),
+            (c.worktrees, trn(c.worktrees as usize, "{n} worktree", "{n} worktrees")),
+        ])
+    };
+    let lines = p.correlated.iter().take(LINES).map(|c| {
+        let label = if c.branch.is_empty() { c.repo.clone() } else { format!("{} · {}", c.repo, c.branch) };
+        ui::kv(label, line(c), cx)
+    });
+    Some(
+        v_flex()
+            .gap_3()
+            .child(ui::section(tr("Across agents, REIN and CI"), cx))
+            .child(ui::card("lab-4", cx).children(lines).children(rest(p.correlated.len(), cx))),
+    )
 }
 
 fn sessions<'a>(p: &'a PerfReport, cx: &'a App) -> impl Iterator<Item = Card> + 'a {
-    p.sessions.iter().map(|(by, groups)| {
-        ui::card(SharedString::from(format!("sessions-{by}")), cx).child(ui::card_title(trf!("Sessions by {by}", by = by), cx)).children(
-            groups.iter().take(15).map(|g| {
-                ui::kv(
-                    g.key.clone(),
-                    trf!(
-                        "{sessions} sessions · {time} · {verifications} verifications · {rebases} rebases ({rebase_time}) · {oom} out of memory",
-                        sessions = g.sessions,
-                        time = fmt::seconds(g.seconds),
-                        verifications = g.verifications,
-                        rebases = g.rebases,
-                        rebase_time = fmt::seconds(g.rebase_seconds),
-                        oom = g.oom
-                    ),
-                    cx,
-                )
-            }),
-        )
+    let line = |g: &SessionGroup| {
+        recorded([
+            (
+                g.sessions,
+                trf!("{sessions}, {time}", sessions = trn(g.sessions as usize, "{n} session", "{n} sessions"), time = fmt::seconds(g.seconds)),
+            ),
+            (g.verifications, trn(g.verifications as usize, "{n} verification", "{n} verifications")),
+            (g.rebases, trn(g.rebases as usize, "{n} rebase", "{n} rebases")),
+            (g.oom, trf!("{n} out of memory", n = g.oom)),
+        ])
+    };
+    p.sessions.iter().map(move |(by, groups)| {
+        ui::card(SharedString::from(format!("sessions-{by}")), cx)
+            .child(ui::card_title(trf!("Sessions by {by}", by = by), cx))
+            .children(groups.iter().take(LINES).map(|g| ui::kv(named(&g.key), line(g), cx)))
+            .children(rest(groups.len(), cx))
     })
 }
 
@@ -325,7 +344,7 @@ fn critical_paths(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
     if p.critical.is_empty() {
         return None;
     }
-    Some(v_flex().gap_3().child(ui::section(tr("Critical paths"), cx)).children(p.critical.iter().take(5).map(|c| {
+    Some(v_flex().gap_3().child(ui::section(tr("The longest runs, step by step"), cx)).children(p.critical.iter().take(5).map(|c| {
         ui::card("lab-6", cx)
             .gap_1()
             .child(ui::kv(
@@ -336,7 +355,7 @@ fn critical_paths(p: &PerfReport, cx: &App) -> Option<impl IntoElement> {
             .children(c.steps.iter().map(|s| {
                 ui::muted(
                     trf!(
-                        "→ {step} · queue {queue} · run {run}",
+                        "→ {step} · waited {queue} · ran {run}",
                         step = s.label,
                         queue = fmt::seconds(s.queue_seconds),
                         run = fmt::seconds(s.run_seconds)

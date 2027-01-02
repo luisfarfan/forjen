@@ -103,12 +103,15 @@ fn many() -> (String, String) {
         .iter()
         .enumerate()
         .map(|(i, name)| {
-            (repos[(i * 3 + i / 4) % 4], name.as_str(), 168. / (i + 1) as f64, 2600 - 150 * i as u32, 12. * (i + 1) as f64, 90. * (i + 1) as f64)
+            let (hours, runs) = (168. / (i + 1) as f64, 1600 - 90 * i as u32);
+            // Half of the runs take a little less than the average; the slow ones pull it up.
+            let mean = hours * 3600. / f64::from(runs);
+            (repos[(i * 3 + i / 4) % 4], name.as_str(), hours, runs, mean * 0.8, mean * 2.4)
         })
         .collect();
     let adopted = json!([{"file": "a.toml", "name": "one", "status": "adopted"}, {"file": "b.toml", "name": "two", "status": "adopted"}]);
     let mut list: Vec<Value> = checks.iter().enumerate().map(|(i, c)| slow(*c, if i == 0 { adopted.clone() } else { json!([]) })).collect();
-    list.push(measure("failing", (checks[2].0, checks[2].1, 40., 900), json!([])));
-    list.push(measure("waiting", (checks[1].0, checks[1].1, 85., 2450), json!([])));
-    (report(21_480, list), flow_of(&checks))
+    list.push(measure("failing", (checks[2].0, checks[2].1, 40., 620), json!([])));
+    list.push(measure("waiting", (checks[1].0, checks[1].1, 61., 1510), json!([])));
+    (report(15_480, list), flow_of(&checks))
 }

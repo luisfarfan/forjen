@@ -24,8 +24,8 @@ impl Rank {
 
     pub fn label(self) -> &'static str {
         match self {
-            Rank::QueueP95 => tr("Waiting (p95)"),
-            Rank::RunP95 => tr("Running (p95)"),
+            Rank::QueueP95 => tr("Slow waits"),
+            Rank::RunP95 => tr("Slow runs"),
             Rank::Failures => tr("Failures"),
             Rank::Memory => tr("Peak memory"),
             Rank::Runs => tr("Runs"),
