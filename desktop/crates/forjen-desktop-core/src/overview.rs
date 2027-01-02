@@ -129,13 +129,14 @@ fn machine_alerts(name: &str, source: &Source<Snapshot>, now: f64) -> Vec<Alert>
     let mut alerts = Vec::new();
     let Some(s) = source.value() else {
         if let Some(problem) = source.problem() {
-            // This machine's own refusal says what to fix; another's is a line of ssh, which Machines shows.
+            // FORJEN gives no reason apart from its words: a machine that is off and a program that is
+            // missing here look the same, so the title says only what is known and the words follow.
             let (title, detail) = if name == Machine::Local.name() {
                 (tr("FORJEN does not answer on this machine").to_owned(), problem.message())
             } else {
                 (
-                    trf!("{name} does not answer", name = name),
-                    tr("Its runs and its load are unknown until it does. Machines shows what it said.").to_owned(),
+                    trf!("FORJEN could not read {name}", name = name),
+                    trf!("Its runs and its load are unknown. FORJEN said: {message}", message = problem.message()),
                 )
             };
             alerts.push(alert(Level::Attention, name, title, detail, Target::Machine(name.to_owned())));
@@ -234,12 +235,14 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_did_not_answer_is_said() {
+    fn a_machine_that_could_not_be_read_is_said_with_forjen_s_words_and_no_guess() {
         let mut down = Source::default();
-        down.settle(Err(Problem::Unreachable("ssh: timeout".into())), SystemTime::now());
-        let o = assess(&[("legion".into(), &down)], None, 100.0);
+        let message = "forjen: machine `builder`: cannot start vmctl: No such file or directory (os error 2)";
+        down.settle(Err(Problem::Refused { code: Some(126), message: message.into() }), SystemTime::now());
+        let o = assess(&[("builder".into(), &down)], None, 100.0);
         assert_eq!(o.alerts.len(), 1);
-        assert_eq!(o.alerts[0].title, "legion does not answer");
+        assert_eq!(o.alerts[0].title, "FORJEN could not read builder", "it is not said that the machine does not answer");
+        assert!(o.alerts[0].detail.contains(message), "{}", o.alerts[0].detail);
         assert_eq!(o.day, None);
     }
 

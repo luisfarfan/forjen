@@ -222,13 +222,16 @@ fn block(id: &'static str, title: String, detail: Module, body: AnyElement, cx: 
         .min_w(px(340.))
         .gap_3()
         .child(
-            h_flex().justify_between().items_center().gap_2().child(ui::card_title(title, cx)).child(
-                Button::new(SharedString::from(format!("overview-open-{id}")), detail.title())
-                    .small()
-                    .ghost()
-                    .trailing_icon(IconName::ChevronRight)
-                    .accessibility_label(trf!("Open {screen}", screen = detail.title()))
-                    .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(detail)), cx)),
+            // The title wraps where there is no room; the link stays whole.
+            h_flex().items_center().gap_2().child(div().flex_1().min_w_0().child(ui::card_title(title, cx))).child(
+                div().flex_shrink_0().child(
+                    Button::new(SharedString::from(format!("overview-open-{id}")), tr("See all"))
+                        .small()
+                        .ghost()
+                        .trailing_icon(IconName::ChevronRight)
+                        .accessibility_label(trf!("See all: {screen}", screen = detail.title()))
+                        .on_click(move |_, window, cx| window.dispatch_action(Box::new(Navigate(detail)), cx)),
+                ),
             ),
         )
         .child(body)

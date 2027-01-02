@@ -2,6 +2,7 @@
 //! without a name, contrast measured on the pixels. `cargo test --test visual` writes the captures and
 //! `report.json` to `target/prism-visual/forjen-desktop/`. `FORJEN_SCREEN=Live` draws only that one.
 
+mod cards;
 mod demo;
 mod time;
 
@@ -18,7 +19,9 @@ use forjen_desktop_core::settings::{Language, Look, Settings, ThemeChoice};
 use gpui_kit::base::Root;
 use gpui_kit::{App, AppContext, ElementId, Entity};
 use prism_ui::prelude::{ColorMode, Prism, VisualLanguage};
-use prism_visual::{Scene, Stage, Suite};
+use prism_visual::{Scene, Stage};
+
+use cards::Suite;
 
 fn main() {
     if !prism_visual::supported() {
@@ -73,6 +76,16 @@ fn main() {
             let mut app = Opened::new(full[0], Default::default(), Language::English);
             app.show(module);
             suite.check_stage(&format!("silent-{module:?}").to_lowercase(), &mut app.stage);
+        }
+    }
+    // Another machine could not be read: FORJEN's words, whole, and where the way to it is written.
+    for module in [Module::Overview, Module::Machines].into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
+        for (scene, language, said) in [(full[0], Language::Spanish, "-es"), (full[1], Language::English, ""), (full[2], Language::Spanish, "-es")] {
+            let mut app = Opened::new(scene.size(scene.width, 1300.), demo::gateway_with_an_unread_machine(), language);
+            // Other machines are read when their screen opens, and then only now and then.
+            app.show(Module::Machines);
+            app.show(module);
+            suite.check_stage(&(format!("unread-{module:?}").to_lowercase() + said), &mut app.stage);
         }
     }
     suite.finish();

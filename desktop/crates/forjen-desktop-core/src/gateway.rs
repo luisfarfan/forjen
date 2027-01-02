@@ -126,16 +126,13 @@ pub fn recorded_as(request: &Request) -> Result<String, String> {
     Ok(env.into_iter().chain(request.argv()?).collect::<Vec<_>>().join(" "))
 }
 
-/// Where the `forjen` binary is. A desktop app does not inherit the shell's `PATH`, so the usual places
-/// are looked at too.
+/// Where the `forjen` binary is: the one named, the person's own, then the folders of [`crate::path`].
 pub fn locate_binary(configured: Option<&Path>) -> Option<PathBuf> {
     let from_env = std::env::var_os("FORJEN_DESKTOP_BIN").map(PathBuf::from);
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     let mut candidates: Vec<PathBuf> = from_env.into_iter().chain(configured.map(Path::to_path_buf)).collect();
     candidates.extend(home.iter().flat_map(|h| [h.join(".local/bin").join(binary_name()), h.join(".cargo/bin").join(binary_name())]));
-    candidates.extend(path_dirs.into_iter().map(|d| d.join(binary_name())));
-    candidates.extend(["/opt/homebrew/bin/forjen", "/usr/local/bin/forjen", "/usr/bin/forjen"].map(PathBuf::from));
+    candidates.extend(crate::path::here().into_iter().map(|d| d.join(binary_name())));
     candidates.into_iter().find(|c| c.is_absolute() && c.is_file())
 }
 

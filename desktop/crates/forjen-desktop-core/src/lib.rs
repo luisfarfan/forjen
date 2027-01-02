@@ -1,6 +1,7 @@
 //! FORJEN Desktop's core: everything except the window.
 //!
 //! - [`exec`] runs the `forjen` binary (argument list, process group, limits, cancellation).
+//! - [`path`] says where the programs of a person are, for an app that macOS opens without their shell.
 //! - [`request`] is the closed set of questions; [`gateway`] asks them and reads the versioned documents.
 //! - [`model`] holds what the screens show; [`source`] how old it is and why it may be missing.
 //! - [`ops`] plans operations for confirmation; [`audit`] records what a person confirmed.
@@ -34,6 +35,7 @@ pub mod onboarding;
 pub mod ops;
 pub mod org;
 pub mod overview;
+pub mod path;
 pub mod perf;
 pub mod projects;
 pub mod repositories;
