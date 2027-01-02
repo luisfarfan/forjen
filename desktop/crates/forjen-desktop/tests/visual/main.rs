@@ -2,6 +2,7 @@
 //! without a name, contrast measured on the pixels. `cargo test --test visual` writes the captures and
 //! `report.json` to `target/prism-visual/forjen-desktop/`. `FORJEN_SCREEN=Live` draws only that one.
 
+mod cards;
 mod demo;
 mod time;
 
@@ -18,7 +19,9 @@ use forjen_desktop_core::settings::{Language, Look, Settings, ThemeChoice};
 use gpui_kit::base::Root;
 use gpui_kit::{App, AppContext, ElementId, Entity};
 use prism_ui::prelude::{ColorMode, Prism, VisualLanguage};
-use prism_visual::{Scene, Stage, Suite};
+use prism_visual::{Scene, Stage};
+
+use cards::Suite;
 
 fn main() {
     if !prism_visual::supported() {

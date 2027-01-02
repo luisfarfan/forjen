@@ -116,10 +116,14 @@ pub fn run_cell(run: &Run, cx: &App) -> Div {
         .child(Text::new(run.state_words().to_owned()).role(TextRole::Callout).tone(if quiet { Ink::Secondary } else { tone.ink() }))
 }
 
+/// The id of what marks the edges of a card. It draws nothing and takes no clicks.
+const CARD_EDGE: &str = "card-edge";
+
 /// A content card. Its material is PRISM's for cards: never native glass under the Balanced policy,
 /// because cards repeat.
 pub fn card(id: impl Into<ElementId>, _: &App) -> Card {
-    Card::new(id)
+    // A card does not clip: where it ends is marked for the visual suite, which fails on a control past it.
+    Card::new(id).child(div().id(CARD_EDGE).test_support().absolute().inset_0())
 }
 
 pub fn card_title(title: impl Into<SharedString>, _: &App) -> Text {
@@ -494,5 +498,5 @@ pub fn table(id: impl Into<SharedString>, columns: &[Column], rows: Vec<Vec<AnyE
         if c.numeric { column.trailing() } else { column }
     });
     let table = columns.fold(Table::new(SharedString::from(format!("{id}-table")), id.clone()), Table::column);
-    Card::new(id).padding(cx.prism().tokens().spacing.xs).child(table.rows(rows))
+    card(id, cx).padding(cx.prism().tokens().spacing.xs).child(table.rows(rows))
 }

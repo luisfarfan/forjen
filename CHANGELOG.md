@@ -31,6 +31,9 @@ behaviour; the `schema` number of each document is the compatibility contract.
 - **FORJEN Desktop: a machine that could not be read is no longer said not to answer.** Overview and *Machines* say
   that FORJEN could not read it and show FORJEN's own sentence, and *Machines* says where the command that reaches it
   is written.
+- **FORJEN Desktop: the links of Overview's cards stay inside their card.** In Spanish, in the narrowest window, the one of
+  *Where time goes* ran past the edge, and repeated the card's title. Both cards now say *See all*, the title wraps when
+  there is no room, and the visual suite fails on any control drawn past the edge of its card.
 - **FORJEN Desktop 0.12.1: the briefs of *Skills* say where to evaluate.** `lab evaluate` counts the descriptions each
   repository of the fleet receives, and finds the fleet in the harness above the folder it runs in; from another
   one it counts the whole pack and `budget` may fail for nothing. The brief names the organization's harness (or how
