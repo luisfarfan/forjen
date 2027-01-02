@@ -36,12 +36,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Between {between}.", "Entre {between}."),
     ("The code of {name} can’t be checked", "No se puede comprobar el código de {name}"),
     ("The code of {n} repositories can’t be checked", "No se puede comprobar el código de {n} repositorios"),
-    ("Slow: about {time} each time", "Lento: unos {time} cada vez"),
-    ("Slow", "Lento"),
-    ("Waits for its turn: {runs}", "Espera su turno: {runs}"),
-    ("Fails: {runs}", "Falla: {runs}"),
-    ("Unreliable: it fails and passes on the same code", "Poco fiable: falla y pasa con el mismo código"),
-    ("Repeated: {runs} on code already proven", "Repetido: {runs} sobre código ya probado"),
     ("Orphaned run {name}", "Ejecución huérfana {name}"),
     (
         "{n} run left something that could not be removed or proven theirs.",
@@ -116,7 +110,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("No repository to check here.", "No hay repositorios que comprobar aquí."),
     ("repositories", "repositorios"),
     ("Read for an organization: choose one in the sidebar.", "Se lee por organización: elige una en la barra lateral."),
-    ("Not read yet: Bottlenecks reads it.", "Aún sin leer: Cuellos de botella lo lee."),
     (
         "{repo} on {branch} (its first-parent history), over the last {days} days.",
         "{repo} en {branch} (su historial de primer padre), en los últimos {days} días.",

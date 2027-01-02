@@ -1,10 +1,6 @@
 //! Verification flow.
 
 pub const TEXTS: &[(&str, &str)] = &[
-    (
-        "How does a change go from plan to production, and where does its verification time go? From the planner's records (REIN) and this machine's runs, last {days} days.",
-        "¿Cómo pasa un cambio del plan a producción, y en qué se va su tiempo de verificación? Según los registros del planificador (REIN) y las ejecuciones de esta máquina, últimos {days} días.",
-    ),
     ("The process, as the changes' records join it", "El proceso, como lo unen los registros de los cambios"),
     ("Where the planner's gates go", "En qué se van los controles del planificador"),
     (
@@ -14,7 +10,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("No gate of the planner in the window.", "No hay ningún control del planificador en el período."),
     ("Counted apart, never added", "Se cuentan aparte, nunca se suman"),
     ("No supervised or CI run in the window.", "No hay ejecuciones supervisadas ni de CI en el período."),
-    ("Proofs made again", "Pruebas repetidas"),
     (
         "The same check run again on code that did not change: time that reusing the first pass would save. \"Measured\" when FORJEN proved the code was the same; \"likely\" when it could not.",
         "La misma comprobación repetida sobre código que no cambió: tiempo que se ahorraría reutilizando el primer resultado. \"Medido\" cuando FORJEN probó que el código era el mismo; \"probable\" cuando no pudo.",

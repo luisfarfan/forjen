@@ -68,9 +68,8 @@ pub struct Hub {
     /// projects added, organization): an unchanged search that found none is not repeated on every
     /// notification, since without an organization it asks the disk which working trees still exist.
     default_project_seen: Option<(Vec<u64>, usize, Option<String>)>,
-    /// How the Performance Lab ranks its groups, and which grouping it shows.
-    pub perf_rank: forjen_desktop_core::perf::Rank,
-    pub perf_by: Option<String>,
+    /// How the person left Where time goes.
+    pub time: crate::state::time::TimeScreen,
     last_asked: HashMap<Machine, Instant>,
     poll: Option<Task<()>>,
     /// Bumped on every change, for views that rebuild rows only when needed.
@@ -123,8 +122,7 @@ impl Hub {
             choosing_project: false,
             runs_every_org: false,
             default_project_seen: None,
-            perf_rank: forjen_desktop_core::perf::Rank::QueueP95,
-            perf_by: None,
+            time: Default::default(),
             last_asked: HashMap::new(),
             poll: None,
             revision: 0,
@@ -222,7 +220,7 @@ impl Hub {
         self.ensure_history(&Machine::Local, false, cx);
         match self.module {
             Module::Executions => self.ensure_history(&self.selected_machine.clone(), true, cx),
-            Module::Agents | Module::Skills | Module::Performance | Module::Evolution | Module::Governance | Module::Flow => {
+            Module::Agents | Module::Skills | Module::Evolution | Module::Governance => {
                 for doc in docs_of(self.module) {
                     self.refresh_lab(doc, cx);
                 }
@@ -237,7 +235,8 @@ impl Hub {
             }
             Module::Machines => self.refresh_reservations(cx),
             Module::Delivery | Module::Pipelines => refresh_repo_doc(self, true, cx),
-            Module::Organization | Module::Bottlenecks | Module::Experiments => crate::state::org::refresh(self, true, cx),
+            Module::Time => crate::state::time::refresh(self, true, cx),
+            Module::Organization | Module::Experiments => crate::state::org::refresh(self, true, cx),
             Module::Overview => crate::state::org::overview(self, true, cx),
         }
     }
@@ -437,11 +436,12 @@ impl Hub {
                 return refresh_repo_doc(self, false, cx);
             }
             Module::Settings if self.doctor.value().is_none() => return self.refresh_doctor(cx),
-            Module::Organization | Module::Bottlenecks | Module::Experiments => {
+            Module::Time => return crate::state::time::refresh(self, false, cx),
+            Module::Organization | Module::Experiments => {
                 return crate::state::org::refresh(self, false, cx);
             }
             Module::Machines if self.reservations.value().is_none() => return self.refresh_reservations(cx),
-            Module::Agents | Module::Performance => self.ensure_history(&Machine::Local, false, cx),
+            Module::Agents => self.ensure_history(&Machine::Local, false, cx),
             _ => {}
         }
         for doc in docs_of(self.module) {
@@ -562,10 +562,8 @@ pub fn docs_of(module: Module) -> Vec<LabDoc> {
     match module {
         Module::Agents => vec![LabDoc::Report],
         Module::Skills => vec![LabDoc::Report, LabDoc::Packs, LabDoc::Opportunities],
-        Module::Performance => vec![LabDoc::Perf, LabDoc::Report],
         Module::Evolution => vec![LabDoc::Proposals, LabDoc::Opportunities],
         Module::Governance => vec![LabDoc::Fleet, LabDoc::Packs],
-        Module::Flow => vec![LabDoc::Flow],
         _ => vec![],
     }
 }
@@ -575,7 +573,7 @@ pub fn org_view(module: Module) -> Option<forjen_desktop_core::org::OrgView> {
     use forjen_desktop_core::org::OrgView;
     match module {
         Module::Organization => Some(OrgView::Harness),
-        Module::Bottlenecks => Some(OrgView::Bottlenecks),
+        Module::Time => Some(OrgView::Bottlenecks),
         Module::Experiments => Some(OrgView::Experiments),
         _ => None,
     }

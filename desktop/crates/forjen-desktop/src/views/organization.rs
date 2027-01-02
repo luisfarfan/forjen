@@ -1,6 +1,6 @@
 //! Organization: one organization at a time, chosen at the top, and what FORJEN says about it: its
-//! harness (where each repository stands, what an update would change, what a workspace holds), where
-//! its verification time went (bottlenecks) and the experiments written down against them. Every request
+//! harness (where each repository stands, what an update would change, what a workspace holds) and the
+//! experiments written down against what takes its time. Every request
 //! is made with `FORJEN_ORG` set to the organization chosen; choosing another forgets what was shown.
 //! FORJEN's order and words are kept: nothing is ranked or scored again here, and what it does not
 //! measure (what a fix costs, what it could break) is said, never filled in.
@@ -9,14 +9,14 @@ use forjen_contract::harness::{Conflict, HarnessRepo};
 use forjen_desktop_core::fmt;
 use forjen_desktop_core::i18n;
 use forjen_desktop_core::i18n::{later, tr, trn};
-use forjen_desktop_core::model::org::{BottleneckReport, ExperimentList, ListedExperiment};
+use forjen_desktop_core::model::org::{ExperimentList, ListedExperiment};
 use forjen_desktop_core::model::{HarnessDiscovery, HarnessReport};
 use forjen_desktop_core::org::{self, OrgDoc, OrgView};
 use forjen_desktop_core::trf;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{ActivePrism as _, Button, Card, IconName};
+use prism_ui::prelude::{ActivePrism as _, Button, IconName};
 
 use crate::actions::{Module, Navigate, OpenRun};
 use crate::hub::Hub;
@@ -41,11 +41,12 @@ const RUNS_OFFERED: usize = 2;
 pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
     let header = match hub.org.view {
         OrgView::Harness => ui::lead(tr("Is every repository in step with the organization's standard?"), cx),
-        OrgView::Bottlenecks => ui::lead(tr("Where is verification time lost?"), cx),
-        OrgView::Experiments => ui::lead(tr("Did the changes we tried actually help? A verdict compares runs; it does not prove a cause."), cx),
+        _ => ui::lead(tr("Did the changes we tried actually help? A verdict compares runs; it does not prove a cause."), cx),
     };
+    // One file can be compared with no organization chosen.
+    let compared = (hub.org.view != OrgView::Harness).then(|| super::lab::compared(entity, hub, cx));
     if hub.settings.organizations.is_empty() {
-        return ui::screen(cx).child(header).child(no_organization(cx));
+        return ui::screen(cx).child(header).child(no_organization(cx)).children(compared);
     }
     // "This machine" chosen: these screens read an organization's harness, so they say which to choose.
     if hub.org.selected.is_none() {
@@ -54,18 +55,21 @@ pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
             tr("Choose an organization"),
             tr("This screen reads an organization's harness (FORJEN_ORG): choose one in the toolbar. With this machine chosen, its projects are in Repositories and its runs in Runs."),
             cx,
-        ));
+        )).children(compared);
     }
     let view = hub.org.view;
-    ui::screen(cx).child(header).child(selector(entity, hub, cx)).child(match view {
-        OrgView::Harness => harness(entity, hub, cx).into_any_element(),
-        OrgView::Bottlenecks => bottlenecks(hub, cx).into_any_element(),
-        OrgView::Experiments => experiments(entity, hub, cx).into_any_element(),
-    })
+    ui::screen(cx)
+        .child(header)
+        .child(selector(entity, hub, cx))
+        .child(match view {
+            OrgView::Harness => harness(entity, hub, cx).into_any_element(),
+            _ => experiments(entity, hub, cx).into_any_element(),
+        })
+        .children(compared)
 }
 
 /// FORJEN has no command that lists organizations: the person names them.
-fn no_organization(cx: &App) -> Div {
+pub(super) fn no_organization(cx: &App) -> Div {
     ui::stack(cx)
         .child(ui::empty(
             IconName::Building2,
@@ -85,7 +89,7 @@ fn no_organization(cx: &App) -> Div {
 /// view again.
 fn selector(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
     let h_read = entity.clone();
-    let busy = [hub.org.docs.status.is_loading(), hub.org.docs.bottlenecks.is_loading(), hub.org.docs.experiments.is_loading()].contains(&true);
+    let busy = hub.org.docs.status.is_loading() || hub.org.docs.experiments.is_loading();
     let entry = hub.org.selected.as_ref();
     let root = entry.and_then(|o| o.harness.as_ref()).map_or_else(|| tr("no harness root").to_owned(), |p| p.display().to_string());
     h_flex()
@@ -334,100 +338,8 @@ fn discovered_row(r: &forjen_contract::harness::DiscoveredRepo, height: Pixels, 
         .child(ui::caption(detail, cx).flex_1().min_w_0().truncate())
 }
 
-// Bottlenecks
-
-fn bottlenecks(hub: &Hub, cx: &App) -> Div {
-    let folder = hub.org.experiments_dir().map(|d| d.display().to_string());
-    ui::stack(cx)
-        .child(ui::muted(
-            match folder {
-                Some(dir) => {
-                    trf!(
-                        "Ranked by FORJEN over the last {days} days; experiments of {dir} marked against what they answer.",
-                        days = hub.settings.lab_days,
-                        dir = dir
-                    )
-                }
-                None => trf!(
-                    "Ranked by FORJEN over the last {days} days. Choose an experiments folder (Experiments) to see what was tried.",
-                    days = hub.settings.lab_days
-                ),
-            },
-            cx,
-        ))
-        .child(ui::source(&hub.org.docs.bottlenecks, cx, |r| ranking(r, cx).into_any_element()))
-}
-
-fn ranking(r: &BottleneckReport, cx: &App) -> Div {
-    let window = org::window_days(r).map_or_else(|| fmt::UNKNOWN.to_owned(), |d| trf!("{n} days", n = forjen_desktop_core::delivery::number(d)));
-    ui::stack(cx)
-        .child(
-            ui::figures(cx).child(ui::stat(tr("Runs read"), fmt::count(u64::from(r.runs)), trf!("over {window} of runs", window = window), Tone::Muted, cx))
-                .child(ui::stat(tr("Bottlenecks"), r.bottlenecks.len().to_string(), tr("in FORJEN's order: hours weighted by confidence"), Tone::Muted, cx)),
-        )
-        .child(ui::caption(
-            tr("Facts read from the runs, none a cause. Hours are the time these checks took, summed over overlapping runs: not time a fix would give back. What a fix would cost or save, and what it could break, are not measured."),
-            cx,
-        ))
-        .when(r.bottlenecks.is_empty(), |this| this.child(ui::muted(tr("No bottleneck in the window: too few runs or too few hours anywhere."), cx)))
-        .when(!r.bottlenecks.is_empty(), |this| this.child(bottleneck_table(r, cx)))
-        .children(ui::unknowns(&r.unknowns, cx))
-}
-
-/// One row per bottleneck, in FORJEN's order: what, of which kind, how much time, how sure, what was
-/// tried, and the runs to check by hand.
-fn bottleneck_table(r: &BottleneckReport, cx: &App) -> Card {
-    let columns = [
-        ui::Column::number("#", 24.),
-        ui::Column::text(later("Check")),
-        ui::Column::fixed(later("Kind"), 72.),
-        ui::Column::number(later("Hours"), 44.),
-        ui::Column::number(later("Runs"), 84.),
-        ui::Column::fixed(later("Confidence"), 72.),
-        ui::Column::fixed(later("Evidence"), 176.),
-    ];
-    let rows = r
-        .bottlenecks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            let runs = org::openable_runs(b);
-            let tried = if b.tried.is_empty() {
-                String::new()
-            } else {
-                trf!(" · tried: {list}", list = b.tried.iter().map(|t| format!("{} ({})", t.name, t.status)).collect::<Vec<_>>().join(", "))
-            };
-            vec![
-                ui::caption(format!("{}", i + 1), cx).into_any_element(),
-                {
-                    // One line each in the table; the whole of what was measured on hover.
-                    let full: SharedString = format!("{} · {}\n{}{tried}", b.repo, b.check, b.measure).into();
-                    v_flex()
-                        .id(SharedString::from(format!("bottleneck-text-{}", b.id)))
-                        .min_w_0()
-                        .tooltip(move |window, cx| prism_ui::components::kit::Tooltip::new(full.clone()).build(window, cx))
-                        .child(ui::strong(format!("{} · {}", b.repo, b.check), cx).truncate())
-                        .child(ui::caption(format!("{}{tried}", b.measure), cx).truncate())
-                        .into_any_element()
-                },
-                ui::pill(b.kind.clone(), Tone::Muted, cx).into_any_element(),
-                ui::body(forjen_desktop_core::delivery::number(b.hours), cx).into_any_element(),
-                ui::body(b.runs.to_string(), cx).into_any_element(),
-                ui::caption(b.confidence.clone(), cx).into_any_element(),
-                if runs.is_empty() {
-                    ui::caption(tr("no run to open"), cx).into_any_element()
-                } else {
-                    evidence(&b.id, &runs, cx).into_any_element()
-                },
-            ]
-        })
-        .collect();
-    ui::table("bottlenecks-table", &columns, rows, cx)
-}
-
-/// Runs to check by hand, each opening in Executions.
 /// The first runs behind a figure, to open; how many more there are, said, not drawn (a row stays one line).
-fn evidence(scope: &str, runs: &[&str], cx: &App) -> Div {
+pub(super) fn evidence(scope: &str, runs: &[&str], cx: &App) -> Div {
     let more = runs.len().saturating_sub(RUNS_OFFERED);
     h_flex()
         .gap_1()
@@ -471,7 +383,7 @@ fn experiments(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> Div {
 /// an agent a person invokes investigates and changes the code; this desktop runs neither.
 fn the_loop(cx: &App) -> impl IntoElement {
     let steps: [(&str, &str, &str); 6] = [
-        (later("Observe"), later("Bottlenecks ranks where verification time goes, with the runs behind each."), "forjen lab bottlenecks"),
+        (later("Observe"), later("Where time goes shows the checks that take the most time, with the runs behind each."), "forjen lab bottlenecks"),
         (
             later("Investigate"),
             later(

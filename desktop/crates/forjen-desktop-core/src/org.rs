@@ -204,7 +204,7 @@ impl OrgState {
             OrgView::Harness => {
                 (&[OrgDoc::Status, OrgDoc::Tools], &[OrgDoc::Plan, OrgDoc::Discovery, OrgDoc::Checkouts, OrgDoc::Inventory, OrgDoc::InventoryTasks])
             }
-            OrgView::Bottlenecks => (&[OrgDoc::Bottlenecks], &[]),
+            OrgView::Bottlenecks => (&[OrgDoc::Bottlenecks, OrgDoc::Experiments], &[]),
             OrgView::Experiments => (&[OrgDoc::Experiments], &[]),
         };
         let possible = |d: &&OrgDoc| match d {
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Tools], "plan and discovery wait to be asked");
         state.docs.plan.begin();
         assert_eq!(state.to_read(OrgView::Harness, true), [OrgDoc::Status, OrgDoc::Tools, OrgDoc::Plan], "and are read again once they were");
-        assert_eq!(state.to_read(OrgView::Bottlenecks, false), [OrgDoc::Bottlenecks]);
+        assert_eq!(state.to_read(OrgView::Bottlenecks, false), [OrgDoc::Bottlenecks], "the experiments too, once their folder is chosen");
         assert!(state.to_read(OrgView::Experiments, false).is_empty(), "no folder of experiments chosen yet");
         state.select(Some(entry("beta", None)));
         assert!(state.to_read(OrgView::Harness, false).is_empty(), "no harness root, nothing asked");

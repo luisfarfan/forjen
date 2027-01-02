@@ -13,6 +13,7 @@ use forjen_desktop_core::model::org::BottleneckReport;
 use forjen_desktop_core::overview::{self, Alert, Day, Level, Target};
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::source::Source;
+use forjen_desktop_core::time;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -48,7 +49,7 @@ pub fn render(hub: &Hub, cx: &App) -> impl IntoElement {
                 .items_stretch()
                 .flex_wrap()
                 .child(block("proven", tr("Is the current code proven?").into(), Module::Repositories, proven(hub, cx), cx))
-                .child(block("time", time_title(hub.org.docs.bottlenecks.value()), Module::Bottlenecks, time_goes(hub, cx), cx)),
+                .child(block("time", time_title(hub.org.docs.bottlenecks.value()), Module::Time, time_goes(hub, cx), cx)),
         )
 }
 
@@ -307,32 +308,30 @@ fn time_goes(hub: &Hub, cx: &App) -> AnyElement {
     if hub.org.selected.is_none() {
         return ui::muted(tr("Read for an organization: choose one in the sidebar."), cx).into_any_element();
     }
-    if let Some(e) = not_read(&hub.org.docs.bottlenecks, tr("Not read yet: Bottlenecks reads it."), cx) {
+    if let Some(e) = not_read(&hub.org.docs.bottlenecks, tr("Not read yet: Where time goes reads it."), cx) {
         return e;
     }
     let Some(r) = hub.org.docs.bottlenecks.value() else { return reading(cx) };
-    if r.bottlenecks.is_empty() {
+    let found = time::read(r, hub.org.docs.experiments.value(), hub.org.experiments_dir().is_some());
+    if found.checks.is_empty() {
         return ui::muted(trf!("No check stands out in {runs} read.", runs = trn(r.runs as usize, "{n} run", "{n} runs")), cx).into_any_element();
     }
-    // FORJEN's order, which also weighs how sure it is: the hours need not go down.
-    let top = &r.bottlenecks[..r.bottlenecks.len().min(ROWS)];
-    let most = top.iter().map(|b| b.hours).fold(0.0, f64::max);
+    let most = found.checks[0].hours;
     v_flex()
         .gap_3()
-        .children(top.iter().map(|b| {
-            let what = if b.check.is_empty() { b.repo.clone() } else { format!("{} {}", b.repo, b.check) };
-            let share = if most > 0.0 { (b.hours / most) as f32 } else { 0.0 };
+        .children(found.checks.iter().take(ROWS).map(|c| {
+            let share = if most > 0.0 { (c.hours / most) as f32 } else { 0.0 };
             v_flex()
                 .gap_1()
                 .child(
                     h_flex()
                         .justify_between()
                         .gap_2()
-                        .child(ui::strong(what, cx).min_w_0().truncate())
-                        .child(ui::strong(format!("{:.1} h", b.hours), cx).flex_shrink_0()),
+                        .child(ui::strong(format!("{} · {}", c.name(), c.repo), cx).min_w_0().truncate())
+                        .child(ui::strong(time::hours(c.hours), cx).flex_shrink_0()),
                 )
-                .child(ProgressBar::new(SharedString::from(format!("overview-time-{}", b.id)), share).animate(false))
-                .child(ui::caption(brief::why_slow(b), cx))
+                .child(ProgressBar::new(SharedString::from(format!("overview-time-{}", c.id)), share).animate(false))
+                .child(ui::caption(format!("{}. {}", c.wrong.word(), c.says), cx))
         }))
         .into_any_element()
 }

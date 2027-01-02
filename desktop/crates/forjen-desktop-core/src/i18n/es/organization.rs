@@ -35,16 +35,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("{n} conflict waiting", "{n} conflicto pendiente"),
     ("{n} conflicts waiting", "{n} conflictos pendientes"),
-    (
-        "Ranked by FORJEN over the last {days} days; experiments of {dir} marked against what they answer.",
-        "Ordenado por FORJEN según los últimos {days} días; los experimentos de {dir} se marcan junto a lo que responden.",
-    ),
-    (
-        "Ranked by FORJEN over the last {days} days. Choose an experiments folder (Experiments) to see what was tried.",
-        "Ordenado por FORJEN según los últimos {days} días. Elige una carpeta de experimentos (Experimentos) para ver qué se probó.",
-    ),
-    ("{n} days", "{n} días"),
-    ("over {window} of runs", "en {window} de ejecuciones"),
     (" · tried: {list}", " · probado: {list}"),
     ("not run yet: no run compared", "aún sin ejecutar: no se comparó ninguna"),
     ("{runs}, {failed} failed, median {median}", "{runs}, {failed} con fallo, mediana {median}"),
@@ -56,10 +46,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Confidence", "Confianza"),
     ("Evidence", "Evidencia"),
     ("Observe", "Observar"),
-    (
-        "Bottlenecks ranks where verification time goes, with the runs behind each.",
-        "Cuellos de botella ordena en qué se va el tiempo de verificación, con las ejecuciones detrás de cada uno.",
-    ),
     ("Investigate", "Investigar"),
     (
         "A person asks their agent (Claude Code, Codex…) to work on one bottleneck with the forjen-improve skill, which follows FORJEN's own guide.",
@@ -133,16 +119,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Conflicts", "Conflictos"),
     ("resolved", "resuelto"),
-    ("Runs read", "Ejecuciones leídas"),
-    ("in FORJEN's order: hours weighted by confidence", "en el orden de FORJEN: horas ponderadas por confianza"),
-    (
-        "Facts read from the runs, none a cause. Hours are the time these checks took, summed over overlapping runs: not time a fix would give back. What a fix would cost or save, and what it could break, are not measured.",
-        "Datos leídos de las ejecuciones, ninguno es una causa. Las horas son el tiempo que tomaron estas comprobaciones, sumando ejecuciones que se solapan: no es el tiempo que devolvería un arreglo. No se mide cuánto costaría o ahorraría un arreglo ni qué podría romper.",
-    ),
-    (
-        "No bottleneck in the window: too few runs or too few hours anywhere.",
-        "Ningún cuello de botella en el periodo: muy pocas ejecuciones u horas en todo.",
-    ),
     ("no run to open", "sin ejecución que abrir"),
     ("Choose another folder…", "Elegir otra carpeta…"),
     ("Choose the experiments folder…", "Elegir la carpeta de experimentos…"),
@@ -164,7 +140,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("After (candidate)", "Después (propuesta)"),
     ("Chance it is luck (p) · failures", "Probabilidad de que sea azar (p) · fallos"),
     ("Is every repository in step with the organization's standard?", "¿Todos los repositorios siguen el estándar de la organización?"),
-    ("Where is verification time lost?", "¿Dónde se pierde el tiempo de verificación?"),
     (
         "Did the changes we tried actually help? A verdict compares runs; it does not prove a cause.",
         "¿Los cambios que probamos ayudaron de verdad? Un veredicto compara ejecuciones; no demuestra una causa.",

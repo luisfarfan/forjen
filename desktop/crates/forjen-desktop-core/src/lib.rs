@@ -11,6 +11,7 @@
 //! - [`live`] lays out what is being developed now as a graph (FORJEN 0.13.0).
 //! - [`org`] keeps one organization's harness, bottlenecks and experiments apart from every other's.
 //! - [`certify`] and [`brief`] say what is proven and what needs a person, for the Overview; [`repositories`] lists them with what each needs.
+//! - [`time`] says which checks take the most time, what is wrong with each and where its fix stands.
 //! - [`workspace`] counts a workspace's checkouts and groups what each repository is made of.
 
 pub mod audit;
@@ -40,4 +41,5 @@ pub mod request;
 pub mod settings;
 pub mod skills;
 pub mod source;
+pub mod time;
 pub mod workspace;

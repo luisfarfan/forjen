@@ -3,6 +3,7 @@
 //! `report.json` to `target/prism-visual/forjen-desktop/`. `FORJEN_SCREEN=Live` draws only that one.
 
 mod demo;
+mod time;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use forjen_desktop::actions::{Module, Navigate};
 use forjen_desktop::hub::Hub;
 use forjen_desktop::shell::Shell;
+use forjen_desktop::state::time::{Fold, toggle};
 use forjen_desktop_core::i18n;
 use forjen_desktop_core::request::Machine;
 use forjen_desktop_core::settings::{Language, Look, Settings, ThemeChoice};
@@ -57,8 +59,11 @@ fn main() {
             }
         }
     }
+    if only.as_ref().is_none_or(|o| o == "Time") {
+        draw_time(&mut suite, full);
+    }
     // A title someone wrote as a paragraph: whole in its card, and beside it what the card says of it.
-    let titled = [Module::Evolution, Module::Skills, Module::Flow, Module::Pipelines, Module::Experiments];
+    let titled = [Module::Evolution, Module::Skills, Module::Pipelines, Module::Experiments];
     for module in titled.into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
         draw_long_titles(&mut suite, module, [full[1].size(1320., 1900.), full[2].size(960., 1900.)]);
     }
@@ -119,6 +124,28 @@ fn draw_state(suite: &mut Suite, module: Module, state: demo::Skills, scene: Sce
     let mut app = Opened::new(scene.size(960., 1300.), demo::gateway_with(state), language);
     app.show(module);
     suite.check_stage(&format!("skills-many{said}"), &mut app.stage);
+}
+
+/// Where time goes: each state its data can be in, whole, and its detail open.
+fn draw_time(suite: &mut Suite, [dark, light, narrow]: [Scene; 3]) {
+    let scenes = [(dark, Language::Spanish, "-es"), (light, Language::English, ""), (narrow, Language::Spanish, "-es")];
+    for state in time::State::ALL {
+        for (scene, language, said) in scenes {
+            let mut app = Opened::new(scene.size(scene.width, 1300.), time::gateway_with(state), language);
+            app.show(Module::Time);
+            suite.check_stage(&(format!("time-{state:?}").to_lowercase() + said), &mut app.stage);
+            if matches!(state, time::State::Many) {
+                app.click("time-more".into());
+                suite.check_stage(&format!("time-many-all{said}"), &mut app.stage);
+            }
+        }
+    }
+    for (scene, language, said) in scenes {
+        let mut app = Opened::new(scene.size(scene.width, 4200.), demo::gateway(), language);
+        app.show(Module::Time);
+        app.hub(|hub, cx| Fold::ALL.into_iter().for_each(|fold| toggle(hub, fold, cx)));
+        suite.check_stage(&format!("time-open{said}"), &mut app.stage);
+    }
 }
 
 /// A screen whose titles are paragraphs.

@@ -21,10 +21,7 @@ pub enum Module {
     Organization,
     Governance,
     Machines,
-    // Where time goes.
-    Flow,
-    Performance,
-    Bottlenecks,
+    Time,
     Delivery,
     // The agents and what they are taught.
     Agents,
@@ -35,7 +32,7 @@ pub enum Module {
 }
 
 impl Module {
-    pub const ALL: [Module; 19] = [
+    pub const ALL: [Module; 17] = [
         Module::Overview,
         Module::Live,
         Module::Executions,
@@ -46,9 +43,7 @@ impl Module {
         Module::Organization,
         Module::Governance,
         Module::Machines,
-        Module::Flow,
-        Module::Performance,
-        Module::Bottlenecks,
+        Module::Time,
         Module::Delivery,
         Module::Agents,
         Module::Skills,
@@ -62,7 +57,7 @@ impl Module {
     pub const OF_ALL_REPOSITORIES: [Module; 3] = [Module::Repositories, Module::Organization, Module::Governance];
 
     /// Each screen's title and icon, in the order of [`Module::ALL`] (the order the enum declares).
-    const LOOK: [(&'static str, IconName); 19] = [
+    const LOOK: [(&'static str, IconName); 17] = [
         (later("Overview"), IconName::LayoutDashboard),
         (later("Live"), IconName::Play),
         (later("Runs"), IconName::SquareTerminal),
@@ -73,9 +68,7 @@ impl Module {
         (later("Standard"), IconName::Building2),
         (later("Packs"), IconName::Inbox),
         (later("Machines"), IconName::HardDrive),
-        (later("Verification"), IconName::Map),
-        (later("Performance"), IconName::Network),
-        (later("Bottlenecks"), IconName::TriangleAlert),
+        (later("Where time goes"), IconName::Clock),
         (later("Delivery"), IconName::Calendar),
         (later("Agents"), IconName::Bot),
         (later("Skills"), IconName::BookOpen),
@@ -118,6 +111,7 @@ impl Module {
             Module::Setup => later("adopt adoption stack commands improvement plan rollback"),
             Module::Organization => later("harness tools workspace checkouts worktrees inventory update"),
             Module::Governance => later("fleet versions policy approvals"),
+            Module::Time => later("verification performance bottlenecks slow queue waiting flow changes process"),
             _ => "",
         }
     }
@@ -208,7 +202,7 @@ mod tests {
 
     #[test]
     fn a_screen_is_in_the_menu_or_inside_one_that_is() {
-        assert_eq!(Module::menu().count(), 14);
+        assert_eq!(Module::menu().count(), 12);
         for m in Module::ALL {
             assert!(m.parent().is_none_or(|p| p.parent().is_none()), "{m:?}");
         }

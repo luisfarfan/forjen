@@ -10,19 +10,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("FORJEN has not answered yet.", "FORJEN todavía no respondió."),
     (
-        "Where does each check's time go: waiting in the queue or running?",
-        "¿En qué se va el tiempo de cada comprobación: esperando en la cola o ejecutándose?",
-    ),
-    ("The performance lab", "El laboratorio de rendimiento"),
-    ("By day on this machine, up to 14 days, from the history read", "Por día en esta máquina, hasta 14 días, según el historial leído"),
-    ("Bottlenecks", "Cuellos de botella"),
-    ("Controlled experiments", "Experimentos controlados"),
-    ("Compare an experiment…", "Comparar un experimento…"),
-    (
-        "An experiment is written down before the change (TOML: what is compared, the metric, the periods). FORJEN keeps no list of them: the ones compared in this session are shown here.",
-        "Un experimento se escribe antes del cambio (TOML: qué se compara, la medida, los períodos). FORJEN no guarda una lista: aquí se muestran los que comparaste en esta sesión.",
-    ),
-    (
         "The history read holds the last {n} runs, {hours} h: not one whole day, so no day is drawn or compared.",
         "El historial leído tiene las últimas {n} ejecuciones, {hours} h: no llega a un día completo, así que no se dibuja ni compara ningún día.",
     ),
