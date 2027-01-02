@@ -173,7 +173,7 @@ pub fn of_opportunity(at: Place, number: usize, o: &Opportunity, seen: &BTreeMap
     let steps = if o.kind == "retire" {
         vec![how, trf!("Evaluate it with `{evaluate}`.\n\n{folder}", evaluate = at.command("lab evaluate ID"), folder = folder(at))]
     } else {
-        vec![cases(at, o.kind == "create"), how, evaluation(at)]
+        vec![cases(at, &o.kind), how, evaluation(at)]
     };
     whole(at, goal, &found, steps)
 }
@@ -190,7 +190,7 @@ pub fn of_skill(at: Place, row: &SkillRow) -> String {
         None => trf!("FORJEN has not seen it used in the last {days} days.", days = at.days),
     };
     let found = format!("{}\n{used}", trf!("Skill: {name}", name = row.name));
-    let steps = vec![cases(at, false), by_hand(at, "modify", &row.name), evaluation(at)];
+    let steps = vec![cases(at, "modify"), by_hand(at, "modify", &row.name), evaluation(at)];
     whole(at, tr("Find what this skill gets wrong or leaves out, and improve it."), &found, steps)
 }
 
@@ -203,7 +203,7 @@ pub fn of_search(at: Place) -> String {
     let choose = tr(
         "Show me at most five candidates, each with what repeats, how many times, in which sessions, and whether it is a new skill or an improvement of one that exists. Write nothing until I choose.",
     );
-    let steps = vec![choose.to_owned(), cases(at, true), by_hand(at, "create", tr("NAME")), evaluation(at)];
+    let steps = vec![choose.to_owned(), cases(at, "create"), by_hand(at, "create", tr("NAME")), evaluation(at)];
     whole(at, tr("Find what I repeat in my sessions that deserves a skill."), &found, steps)
 }
 
@@ -212,28 +212,47 @@ fn consumers() -> &'static str {
     tr("`--consumers` names the repositories or tags that receive the skill: propose those where it was seen, and ask me if it is not clear.")
 }
 
-/// The cases come before the text they judge, and a person reviews them.
-fn cases(at: Place, new: bool) -> String {
+/// The cases come before the text they judge. A person reviews them and sets the limit of calls at once, since
+/// their number gives the minimum; today's answers then say whether there is anything to prove. A merge is the exception: what the skills answer well today is what it must keep.
+fn cases(at: Place, kind: &str) -> String {
+    let new = kind == "create";
     let keep =
         at.command(&format!("lab suite {} --pack {}{}", fmt::shell_word(tr("FILE")), fmt::shell_word(at.pack), if new { " --new" } else { "" }));
-    if new {
-        trf!(
-            "Write the test cases before the skill: a new one has none. Show them to me and wait for my review; then keep them with `{keep}` (without `--new` if the skill exists).",
-            keep = keep
-        )
+    let ready = tr("Before writing anything, check that the command that will answer the cases works and is signed in: signing in is mine to do.");
+    let write = if new {
+        tr("Write the test cases before the skill.")
     } else {
-        trf!(
-            "Before changing the text, check that the skill has test cases for what you will change. If any is missing, write it, show it to me and wait for my review; then keep them with `{keep}`.",
-            keep = keep
-        )
-    }
+        tr("Before changing the text, write the test cases the skill lacks for what you will change.")
+    };
+    let question = tr(
+        "Each question sets up the situation where it went wrong, without naming what was missed. Each check must fail a bad answer that repeats the question's words and pass several right ones worded differently: try it on examples of your own.",
+    );
+    let calls = tr(
+        "Show them to me with the minimum of calls, and wait for my review and my limit: ask no model for answers before, and stop at the limit. The minimum has two parts: first, one per `replay` case of this change, with today's text; then, if the work goes on, one more for each of those and two for each of the skill's others, less the kept answers, in `lab/proposals/<ID>/evidence/`, whose skill text, question and command are still the same.",
+    );
+    let review = if new {
+        trf!("Then keep them with `{keep}` (without `--new` if the skill exists).", keep = keep)
+    } else {
+        trf!("Then keep them with `{keep}`.", keep = keep)
+    };
+    let whole_file = tr("The file replaces the one the skill had: include its earlier cases.");
+    let today = tr(
+        "Before writing the skill, get the answers to the `replay` cases of this change with today's text (with no skill, if it is new), as step 7 of the guide says. Save them in `ANSWERS/baseline/<skill>/<case>.md`, where the evaluation will use them, and apply the checks yourself.",
+    );
+    let verdict = if kind == "consolidate" {
+        tr("What they answer well today is what the merged skill must keep.")
+    } else {
+        tr("If they all pass, or fail only for their wording, stop and tell me: there is nothing to prove.")
+    };
+    let fixed = tr("After seeing answers, do not change the checks: report apart a failure that is only wording.");
+    format!("{ready} {write} {question}\n\n{calls}\n\n{review} {whole_file}\n\n{today} {verdict} {fixed}")
 }
 
-/// Judging it: how much it may cost, what it needs, and when to stop.
+/// Judging it: what it needs, and when to stop.
 fn evaluation(at: Place) -> String {
     let evaluate = at.command(&format!("lab evaluate ID --answers {}", fmt::shell_word(tr("ANSWERS"))));
     trf!(
-        "Evaluate it with `{evaluate}` and fix what fails. ANSWERS is a folder with the answers to the `replay` cases without your change and with it (step 7 of the guide). Agree a limit of calls with me before you start, and stop at it.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
+        "Evaluate it with `{evaluate}` and fix in the skill what fails. ANSWERS also needs the answers with your change, in `candidate/<skill>/<case>.md`, and both for the skill's other `replay` cases.\n\n{folder}\n\n- If it cannot be judged, report PARTIAL and what is missing.\n- If the answers are as good without your change, say there is no evidence that it improves anything.",
         evaluate = evaluate,
         folder = folder(at)
     )
@@ -250,7 +269,7 @@ fn folder(at: Place) -> String {
         }
     };
     let why = tr(
-        "There FORJEN finds which repositories receive each skill. From another folder it may find no fleet and count every description of the pack: a `budget` failure that says `no fleet found` is then about the folder, not the skill. Do not shorten any text for it: evaluate again from the harness.",
+        "There FORJEN finds which repositories receive each skill. From another folder, a `budget` failure that says `no fleet found` is about the folder, not the skill: evaluate again from the harness, and do not shorten any text for it.",
     );
     format!("{from} {why}")
 }
@@ -404,7 +423,7 @@ mod tests {
     fn the_search_chooses_then_writes_cases_then_the_skill_and_every_line_is_in_its_step() {
         crate::i18n::isolate();
         let text = of_search(Place { org: None, pack: "house", days: 30, harness: None });
-        let order = ["4. Show me at most five", "5. Write the test cases", "6. Write it in a temporary folder", "7. Evaluate it", "8. Finish by"];
+        let order = ["4. Show me at most five", "5. Before writing anything", "6. Write it in a temporary folder", "7. Evaluate it", "8. Finish by"];
         let found: Vec<usize> = order.iter().map(|step| text.find(step).unwrap_or_else(|| panic!("{step:?} is not in\n{text}"))).collect();
         assert!(found.is_sorted(), "{text}");
         assert!(text.contains("PARTIAL") && text.contains("no evidence that it improves") && text.contains("propose those where it was seen"));
@@ -412,6 +431,44 @@ mod tests {
         let loose: Vec<&str> =
             steps.lines().filter(|l| !l.is_empty() && !l.starts_with("   ") && !l.starts_with(|c: char| c.is_ascii_digit())).collect();
         assert!(loose.is_empty(), "outside the list: {loose:?}");
+    }
+
+    /// What can stop the work comes before the work: the command, the person's review and limit, today's answers.
+    #[test]
+    fn a_change_is_proved_needed_before_the_skill_is_written() {
+        crate::i18n::isolate();
+        let at = Place { org: None, pack: "house", days: 30, harness: None };
+        let row = SkillRow { name: "api".into(), pack: Some("house".into()), use_: None };
+        let of = |kind: &str| of_opportunity(at, 1, &opportunity(kind), &BTreeMap::new());
+        for (text, writes) in [
+            (of("create"), "Draft it with"),
+            (of("modify"), "Draft it with"),
+            (of_skill(at, &row), "Write it in a temporary folder"),
+            (of_search(at), "Write it in a temporary folder"),
+        ] {
+            let order = [
+                "is signed in",
+                "rite the test cases",
+                "without naming what was missed",
+                "repeats the question's words",
+                "Show them to me with the minimum of calls, and wait for my review and my limit",
+                "ask no model for answers before",
+                "one per `replay` case of this change, with today's text",
+                "if the work goes on, one more for each of those and two for each of the skill's others",
+                "include its earlier cases",
+                "`ANSWERS/baseline/<skill>/<case>.md`",
+                "there is nothing to prove",
+                "do not change the checks",
+                writes,
+                "`candidate/<skill>/<case>.md`",
+            ];
+            let found: Vec<usize> = order.iter().map(|part| text.find(part).unwrap_or_else(|| panic!("{part:?} is not in\n{text}"))).collect();
+            assert!(found.is_sorted(), "{found:?}\n{text}");
+            assert_eq!(text.matches("wait for my").count(), 1, "the cases and the limit are one stop: {text}");
+        }
+        let merge = of("consolidate");
+        assert!(merge.contains("what the merged skill must keep") && !merge.contains("nothing to prove"), "{merge}");
+        assert!(!of("retire").contains("signed in"), "a retirement asks for no answers");
     }
 
     #[test]
@@ -436,7 +493,7 @@ mod tests {
         let kinds = ["create", "modify", "consolidate", "retire"].map(|kind| of_opportunity(at, 1, &opportunity(kind), &BTreeMap::new()));
         for text in kinds.into_iter().chain([of_skill(at, &row), of_search(at)]) {
             let step = text.split("Evaluate it with").nth(1).and_then(|rest| rest.split("Finish by").next()).unwrap();
-            for part in ["\n\n   Run it from `/work/acme-harness`", "`budget` failure that says `no fleet found`", "Do not shorten any text"] {
+            for part in ["\n\n   Run it from `/work/acme-harness`", "`budget` failure that says `no fleet found`", "do not shorten any text"] {
                 assert!(step.contains(part), "{part:?} is not in\n{text}");
             }
             assert!(!text.contains("harness.toml"), "the folder is known: {text}");
