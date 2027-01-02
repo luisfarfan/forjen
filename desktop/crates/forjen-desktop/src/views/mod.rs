@@ -4,7 +4,6 @@
 pub mod agents;
 pub mod delivery;
 pub mod executions;
-pub mod flow;
 pub mod lab;
 pub mod live;
 pub mod machines;
@@ -17,4 +16,5 @@ pub mod repositories;
 pub mod settings;
 pub mod setup;
 pub mod skills;
+pub mod time;
 pub mod workspace;

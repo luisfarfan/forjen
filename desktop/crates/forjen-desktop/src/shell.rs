@@ -218,8 +218,8 @@ impl Shell {
                     ui::h_row(cx).child(mark).child(v_flex().min_w_0().child(Text::headline("FORJEN")).child(Text::caption(version).truncate())),
                 ),
             )
-            .section(group(SidebarSection::untitled(), Module::Overview, Module::Flow))
-            .section(group(SidebarSection::new(tr("Time and delivery")), Module::Flow, Module::Agents))
+            .section(group(SidebarSection::untitled(), Module::Overview, Module::Time))
+            .section(group(SidebarSection::new(tr("Time and delivery")), Module::Time, Module::Agents))
             .section(group(SidebarSection::new(tr("Agents and skills")), Module::Agents, Module::Settings))
             // Pinned below the scrolling list: always one click away, whatever the window's height.
             .footer_section(SidebarSection::untitled().item(item(Module::Settings)))
@@ -336,12 +336,9 @@ impl Shell {
             Module::Agents => views::agents::render(hub, cx).into_any_element(),
             Module::Skills => views::skills::render(&self.hub, hub, cx).into_any_element(),
             Module::Governance => views::packs::governance(&self.hub, hub, cx).into_any_element(),
-            Module::Performance => views::lab::performance(&self.hub, hub, cx).into_any_element(),
             Module::Evolution => views::lab::evolution(&self.hub, hub, cx).into_any_element(),
             Module::Setup => views::setup::render(&self.hub, hub, cx).into_any_element(),
-            Module::Flow | Module::Delivery | Module::Pipelines | Module::Organization | Module::Bottlenecks | Module::Experiments => {
-                self.engineering(hub, cx)
-            }
+            Module::Time | Module::Delivery | Module::Pipelines | Module::Organization | Module::Experiments => self.engineering(hub, cx),
             Module::Settings => self.settings.clone().into_any_element(),
         }
     }
@@ -349,7 +346,7 @@ impl Shell {
     /// The screens of the engineering flow and the organization: drawn from the hub alone.
     fn engineering(&self, hub: &Hub, cx: &App) -> AnyElement {
         match hub.module {
-            Module::Flow => views::flow::render(&self.hub, hub, cx).into_any_element(),
+            Module::Time => views::time::render(&self.hub, hub, cx).into_any_element(),
             Module::Delivery => views::delivery::render(&self.hub, hub, cx).into_any_element(),
             Module::Pipelines => views::pipelines::render(&self.hub, hub, cx).into_any_element(),
             _ => views::organization::render(&self.hub, hub, cx).into_any_element(),

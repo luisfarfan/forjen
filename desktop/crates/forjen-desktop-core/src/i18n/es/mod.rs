@@ -19,6 +19,7 @@ mod settings;
 mod shell;
 mod skills;
 mod state;
+mod time;
 mod window;
 mod workspace;
 
@@ -42,6 +43,7 @@ pub(super) const TABLES: &[&[(&str, &str)]] = &[
     shell::TEXTS,
     skills::TEXTS,
     state::TEXTS,
+    time::TEXTS,
     window::TEXTS,
     workspace::TEXTS,
 ];

@@ -35,7 +35,12 @@ Latin American Spanish, plain and short, with "tú". One word for one thing, eve
 | Proven | probado |
 | Behind / Moved (a repository) | atrasado / movido |
 | quality gate | control de calidad |
-| bottleneck / experiment | cuello de botella / experimento |
+| experiment | experimento |
+| Where time goes (never "bottlenecks" on a screen) | En qué se va el tiempo |
+| wait for a turn (not "queue") | esperar turno |
+| usual / slow runs (not p50 / p95) | lo habitual / las lentas |
+| Slow / Runs very often / Fails often / Unreliable / Repeated (a check) | Lenta / Muy frecuente / Falla mucho / Poco fiable / Repetida |
+| "{n} of {all} failed" | "Fallaron {n} de {all}" |
 | baseline / candidate | base / propuesta |
 
 Never translated: what FORJEN prints (reasons, rule and check names, log lines), commands, paths, branch

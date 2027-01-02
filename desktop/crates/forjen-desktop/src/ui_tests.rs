@@ -397,7 +397,7 @@ fn recorded_lab() -> Recording {
 fn the_lab_screens_draw_and_a_review_is_never_a_button(cx: &mut TestAppContext) {
     let gateway = Arc::new(recorded_lab());
     let o = open_shared(cx, gateway.clone(), |_| {});
-    for module in [Module::Skills, Module::Governance, Module::Evolution, Module::Performance] {
+    for module in [Module::Skills, Module::Governance, Module::Evolution, Module::Time] {
         navigate(cx, &o, module);
     }
     o.hub.read_with(cx, |hub, _| {
@@ -517,7 +517,7 @@ fn flow_delivery_and_pipelines_show_what_forjen_measured_and_what_it_did_not(cx:
     let gateway = Arc::new(recorded_flow());
     let o = open_shared(cx, gateway.clone(), |_| {});
     let (velocity, pipelines) = (args(&R::LabVelocity { repo: DEMO.into(), since_days: 30 }), args(&R::PipelineDiscover { repo: DEMO.into() }));
-    navigate(cx, &o, Module::Flow);
+    navigate(cx, &o, Module::Time);
     navigate(cx, &o, Module::Delivery);
     navigate(cx, &o, Module::Pipelines);
     assert_eq!((gateway.asked(&velocity), gateway.asked(&pipelines)), (0, 0), "read per project: nothing before one is open");
@@ -545,14 +545,17 @@ fn flow_delivery_and_pipelines_show_what_forjen_measured_and_what_it_did_not(cx:
         let map = repo.pipelines.value().expect("its pipelines");
         assert_eq!((map.repos[0].summary.jobs, map.repos[0].summary.unknown), (3, 2));
     });
-    navigate(cx, &o, Module::Flow);
-    assert!(has(cx, &o, "flow-read"), "Flow drew its report");
+    navigate(cx, &o, Module::Time);
+    for fold in ["time-fold-Again", "time-fold-Changes", "time-fold-Measures"] {
+        click(cx, &o, fold);
+    }
+    assert!(has(cx, &o, "time-fold-Unknown"), "the records are drawn under their titles, without an organization too");
 }
 
 #[gpui_kit::test]
 fn a_forjen_before_060_says_flow_is_not_offered(cx: &mut TestAppContext) {
     let o = open(cx, recorded_lab());
-    navigate(cx, &o, Module::Flow);
+    navigate(cx, &o, Module::Time);
     o.hub.read_with(cx, |hub, _| {
         let problem = hub.lab.flow.problem().expect("said, not hidden");
         assert!(matches!(problem, forjen_desktop_core::source::Problem::Unsupported { .. }), "{problem:?}");
@@ -591,12 +594,12 @@ fn recorded_org(offers_bottlenecks: bool) -> Recording {
         .answer(&for_org("acme", R::LabExperiments { dir: "/work/acme/experiments".into() }), 126, include_str!("../tests/fixtures/experiments.json"))
 }
 
-/// Opens the screen of an organization's view (Harness, Bottlenecks, Experiments).
+/// Opens the screen of an organization's view (Harness, Where time goes, Experiments).
 fn show(cx: &mut TestAppContext, o: &Opened, view: forjen_desktop_core::org::OrgView) {
     use forjen_desktop_core::org::OrgView;
     let module = match view {
         OrgView::Harness => Module::Organization,
-        OrgView::Bottlenecks => Module::Bottlenecks,
+        OrgView::Bottlenecks => Module::Time,
         OrgView::Experiments => Module::Experiments,
     };
     navigate(cx, o, module);
@@ -623,8 +626,11 @@ fn an_organization_is_read_on_demand_and_never_shows_another_s_answers(cx: &mut 
     });
 
     show(cx, &o, OrgView::Bottlenecks);
+    assert!(has(cx, &o, "time-open-slow:api:test"), "the check that takes the most time, and what to do about it");
     let first_run = "run-slow:api:test-dd88ddc79034b87836c8c22382a749e2";
-    assert!(has(cx, &o, first_run), "FORJEN's first bottleneck is drawn, its runs offered to open");
+    assert!(!has(cx, &o, first_run), "its runs wait, folded");
+    click(cx, &o, "time-fold-Measures");
+    assert!(has(cx, &o, first_run), "then each is offered to open");
     o.hub.read_with(cx, |hub, _| {
         let ids: Vec<String> = hub.org.docs.bottlenecks.value().expect("ranked").bottlenecks.iter().map(|b| b.id.clone()).collect();
         assert_eq!(ids, ["slow:api:test", "flaky:web:e2e", "repeated:api:lint"], "in FORJEN's order");
@@ -839,5 +845,5 @@ fn a_forjen_without_bottlenecks_says_so(cx: &mut TestAppContext) {
         let problem = hub.org.docs.bottlenecks.problem().expect("said, not hidden");
         assert!(matches!(problem, forjen_desktop_core::source::Problem::Unsupported { .. }), "{problem:?}");
     });
-    assert!(has(cx, &o, "org-read"), "the screen still draws");
+    assert!(has(cx, &o, "time-fold-Days"), "the screen still draws what this machine knows");
 }

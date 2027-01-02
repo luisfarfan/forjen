@@ -29,11 +29,11 @@ fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs_f64()
 }
 
-fn args(request: &R) -> String {
+pub fn args(request: &R) -> String {
     request.argv().expect("a request").join(" ")
 }
 
-fn acme(request: R) -> String {
+pub fn acme(request: R) -> String {
     recorded_as(&R::InOrg { org: Org::new("acme").expect("a name"), request: Box::new(request) }).expect("a request")
 }
 
@@ -349,7 +349,7 @@ pub fn gateway_in_long_words() -> Recording {
     let mut g = gateway().answer(&acme(experiments), 126, &long(include_str!("../fixtures/experiments.json"), "api tests in four shards"));
     for (request, answer) in [
         (R::LabAnalyze { since_days: 30 }, analysis),
-        (R::LabFlow { since_days: 30 }, long(include_str!("../fixtures/flow.json"), "add-search")),
+        (R::LabFlow { since_days: 30 }, long(&crate::time::flow(), "add-search")),
         (R::PipelineDiscover { repo: API.into() }, long(include_str!("../fixtures/pipeline.json"), "CI")),
     ] {
         g = g.answer(&args(&request), 0, &answer).answer(&acme(request), 0, &answer);
@@ -394,7 +394,7 @@ pub fn gateway() -> Recording {
         .answer(&args(&log_tail), 0, &log())
         .answer(&acme(R::LabLive { roots: vec!["/work/acme-harness".into()] }), 0, &live())
         .answer(&acme(R::HarnessStatus { root: "/work/acme-harness".into() }), 0, status)
-        .answer(&acme(R::LabBottlenecks { since_days: 30, experiments }), 0, include_str!("../fixtures/bottlenecks.json"))
+        .answer(&acme(R::LabBottlenecks { since_days: 30, experiments }), 0, &crate::time::bottlenecks())
         .answer(&acme(R::LabExperiments { dir: "/work/acme/experiments".into() }), 126, include_str!("../fixtures/experiments.json"));
     // Read for the organization or for this machine, whichever screen asks.
     for (request, answer) in [
@@ -410,8 +410,9 @@ pub fn gateway() -> Recording {
         let said = answer.as_str().map_or_else(|| answer.to_string(), str::to_owned);
         g = g.answer(&args(&request), 0, &said).answer(&acme(request), 0, &said);
     }
+    let flow = crate::time::flow();
     for (request, answer) in [
-        (R::LabFlow { since_days: 30 }, include_str!("../fixtures/flow.json")),
+        (R::LabFlow { since_days: 30 }, flow.as_str()),
         (R::LabVelocity { repo: API.into(), since_days: 30 }, include_str!("../fixtures/velocity.json")),
         (R::PipelineDiscover { repo: API.into() }, include_str!("../fixtures/pipeline.json")),
     ] {

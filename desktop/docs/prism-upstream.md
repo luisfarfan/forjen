@@ -19,7 +19,7 @@ release. Nothing here is a fork or a restyled copy. Numbers are kept: other docu
 | 10 | The colour gate in the adoption guide | Corrected |
 | 11 | A `ProgressBar` that does not animate | `ProgressBar::animate(false)`; `ui::meter` is that bar |
 | 12 | Icons outside the bundle draw nothing | A debug build logs the icon that is missing |
-| 14 | `Picker` for what is global context | `Picker`: the organization, whose runs, the machine, the grouping of Performance |
+| 14 | `Picker` for what is global context | `Picker`: the organization, whose runs, the machine, the grouping of this machine's runs |
 | 15 | A dense, read-only table | `Table`; `ui::table` is that table in a card |
 
 ## Still open

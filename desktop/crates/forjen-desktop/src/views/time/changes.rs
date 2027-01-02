@@ -1,4 +1,4 @@
-//! Verification Flow (`flow-report`, FORJEN 0.6.0): how this machine's verification is spent from a plan
+//! The changes' own records (`flow-report`, FORJEN 0.6.0): how this machine's verification is spent from a plan
 //! to an integrated change. The planner's gates are one count; the runs the engine supervised and the runs
 //! CI reported are counted apart and never added to it, because FORJEN cannot tell which run was which
 //! gate. A repeat is "proven" only where FORJEN measured it; each change shows how far its chain is known.
@@ -12,55 +12,52 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::hub::{Hub, LabDoc};
 use crate::ui::{self, Tone};
-use crate::views::lab::refresh_button;
 
 /// Changes shown, the costliest first; the rest are counted.
 const CHANGES: usize = 25;
+/// Checks made again that are shown, the same way.
+const REPEATS: usize = 10;
 
-pub fn render(entity: &Entity<Hub>, hub: &Hub, cx: &App) -> impl IntoElement {
-    let subtitle = trf!(
-        "How does a change go from plan to production, and where does its verification time go? From the planner's records (REIN) and this machine's runs, last {days} days.",
-        days = hub.settings.lab_days
-    );
-    ui::screen(cx)
-        .child(h_flex().justify_between().child(ui::lead(subtitle, cx)).child(refresh_button(
-            "flow-read",
-            entity,
-            hub.lab.flow.is_loading(),
-            LabDoc::Flow,
-        )))
-        .child(ui::source(&hub.lab.flow, cx, |r| report(r, cx).into_any_element()))
+/// The same check made again on code that did not change.
+pub fn again(r: &FlowReport, cx: &App) -> Div {
+    let mut repeats: Vec<&Repeat> = r.repeats.iter().collect();
+    repeats.sort_by(|a, b| b.seconds.total_cmp(&a.seconds));
+    let hidden = repeats.len().saturating_sub(REPEATS);
+    ui::stack(cx)
+        .child(ui::caption(tr("The same check run again on code that did not change: time that reusing the first pass would save. \"Measured\" when FORJEN proved the code was the same; \"likely\" when it could not."), cx))
+        .when(r.repeats.is_empty(), |this| this.child(ui::muted(tr("Nothing was checked again on the same code, as far as the records say."), cx)))
+        .children(repeats.iter().take(REPEATS).enumerate().map(|(i, p)| repeat(i, p, cx)))
+        .when(hidden > 0, |this| this.child(ui::muted(trf!("{n} more, with less time, not shown.", n = hidden), cx)))
 }
 
-fn report(r: &FlowReport, cx: &App) -> Div {
+/// The checks that took the most time in CI and under FORJEN's supervision, as the flow counts them.
+pub fn checks(r: &FlowReport, cx: &App) -> Div {
+    ui::stack(cx).children(rows(&delivery::costliest(r, false, 12), tr("No supervised or CI run in the window."), cx))
+}
+
+/// How each change went from its plan on, and what the planner's own checks took.
+pub fn render(r: &FlowReport, cx: &App) -> Div {
     let changes = delivery::changes_by_cost(r);
     let hidden = changes.len().saturating_sub(CHANGES);
     ui::stack(cx)
         .child(totals(r, cx))
         .child(ui::caption(sources(r), cx))
-        .when(!r.changes.is_empty(), |this| this.child(ui::section(tr("The process, as the changes' records join it"), cx)).child(process(r, cx)))
-        .child(ui::section(tr("Where the planner's gates go"), cx))
-        .child(ui::caption(
-            tr("Each gate, most time first: times run · time summed · p50 (half the runs took less) · p95 (the slow ones) · served from cache · failed. Under it, why it ran: after a red, again after a green, the gate itself."),
-            cx,
-        ))
-        .children(rows(&delivery::costliest(r, true, 12), tr("No gate of the planner in the window."), cx))
-        .child(ui::section(tr("Counted apart, never added"), cx))
-        .child(apart(r, cx))
-        .children(rows(&delivery::costliest(r, false, 5), tr("No supervised or CI run in the window."), cx))
-        .child(ui::section(tr("Proofs made again"), cx))
-        .child(ui::caption(tr("The same check run again on code that did not change: time that reusing the first pass would save. \"Measured\" when FORJEN proved the code was the same; \"likely\" when it could not."), cx))
-        .when(r.repeats.is_empty(), |this| this.child(ui::muted(tr("No pass was made again on the same code, as far as the records say."), cx)))
-        .children(r.repeats.iter().enumerate().map(|(i, p)| repeat(i, p, cx)))
+        .when(!r.changes.is_empty(), |this| this.child(ui::section(tr("How far each step is on record"), cx)).child(process(r, cx)))
         .child(ui::section(trf!("Changes, traced ({n})", n = r.changes.len()), cx))
         .children(changes.into_iter().take(CHANGES).enumerate().map(|(i, c)| change(i, c, cx)))
-        .when(hidden > 0, |this| this.child(ui::muted(trn(hidden, "{n} more change, with less time in gates, not shown.", "{n} more changes, with less time in gates, not shown."), cx)))
+        .when(hidden > 0, |this| this.child(ui::muted(trn(hidden, "{n} more change, with less time in checks, not shown.", "{n} more changes, with less time in checks, not shown."), cx)))
+        .child(ui::section(tr("The planner's checks that took the most time"), cx))
+        .child(ui::caption(
+            tr("Most time first: times run, time added up, how long it usually takes, how long the slow runs take, reused, failed. Under it, why it ran, in FORJEN's words."),
+            cx,
+        ))
+        .children(rows(&delivery::costliest(r, true, 12), tr("The planner ran no check in the period."), cx))
+        .child(ui::section(tr("Runs counted apart from these"), cx))
+        .child(apart(r, cx))
         .when(!r.scenarios.is_empty(), |this| {
-            this.child(ui::section(tr("Scenarios (estimates from medians, not measurements)"), cx)).children(r.scenarios.iter().map(|s| scenario(s, cx)))
+            this.child(ui::section(tr("If several changes landed at once (estimates, not measured)"), cx)).children(r.scenarios.iter().map(|s| scenario(s, cx)))
         })
-        .children(ui::unknowns(&r.unknowns, cx))
 }
 
 fn totals(r: &FlowReport, cx: &App) -> Div {
@@ -75,13 +72,13 @@ fn totals(r: &FlowReport, cx: &App) -> Div {
                     .gap_3()
                     .flex_wrap()
                     .child(unknown(tr("Changes")))
-                    .child(unknown(tr("Gate executions")))
-                    .child(unknown(tr("Time in gates")))
-                    .child(unknown(tr("Proved again"))),
+                    .child(unknown(tr("Checks run")))
+                    .child(unknown(tr("Time in checks")))
+                    .child(unknown(tr("Checked again"))),
             )
             .child(ui::pending(
-                tr("No planner's gates were recorded on this machine"),
-                tr("The figures above are unknown, not zero: the engine's and CI's runs below are all that was read. Record REIN's gates, then read again:"),
+                tr("This machine has no record of the planner's checks"),
+                tr("The figures above are unknown, not zero: the runs of this machine and of CI below are all that was read. Record REIN's checks, then read again:"),
                 cx,
             ))
             .child(ui::terminal_command(delivery::INGEST_PLANNER, cx));
@@ -91,17 +88,17 @@ fn totals(r: &FlowReport, cx: &App) -> Div {
     ui::figures(cx)
         .child(ui::stat(tr("Changes"), t.changes.to_string(), trf!("at most {n} under way at once", n = r.concurrency.max_changes), Tone::Muted, cx))
         .child(ui::stat(
-            tr("Gate executions"),
+            tr("Checks run"),
             fmt::count(u64::from(t.executions)),
-            trf!("{gates} gates · {cached} served from cache · {failed} failed", gates = t.gates, cached = t.cached, failed = t.failed),
+            trf!("{gates} different · {cached} reused · {failed} failed", gates = t.gates, cached = t.cached, failed = t.failed),
             if t.failed > 0 { Tone::Warn } else { Tone::Muted },
             cx,
         ))
-        .child(ui::stat(tr("Time in gates"), fmt::seconds(t.seconds), tr("the planner's checks that ran"), Tone::Muted, cx))
+        .child(ui::stat(tr("Time in checks"), fmt::seconds(t.seconds), tr("the planner's checks that ran"), Tone::Muted, cx))
         .child(ui::stat(
-            tr("Proved again"),
+            tr("Checked again"),
             fmt::seconds(t.repeated_seconds),
-            trf!("{share} of the time in gates", share = fmt::share(share)),
+            trf!("{share} of the time in checks", share = fmt::share(share)),
             repeated_tone,
             cx,
         ))
@@ -132,7 +129,7 @@ fn apart(r: &FlowReport, cx: &App) -> Div {
                 .child(ui::stat(tr("CI runs"), fmt::count(u64::from(t.ci)), took(t.ci, t.ci_seconds), Tone::Muted, cx)),
         )
         .child(ui::muted(
-            tr("Runs the engine supervised and runs CI reported may be the same executions as the gates above: no identifier joins them, so they are never added."),
+            tr("The runs FORJEN supervised and the ones CI reported may be the same as the checks above: nothing on record joins them, so they are not added."),
             cx,
         ))
 }
@@ -164,11 +161,11 @@ fn verification(v: &Verification, cx: &App) -> impl IntoElement {
                 .child(ui::pill(v.source.clone(), Tone::Info, cx))
                 .child(ui::muted(
                     trf!(
-                        "{runs}× · {time} · p50 {p50} · p95 {p95} · {cached} cached · {failed} failed",
+                        "{runs}× · {time} · usual {usual} · slow runs {slow} · {cached} reused · {failed} failed",
                         runs = v.executions,
                         time = fmt::seconds(v.seconds),
-                        p50 = fmt::seconds(v.p50),
-                        p95 = fmt::seconds(v.p95),
+                        usual = fmt::seconds(v.p50),
+                        slow = fmt::seconds(v.p95),
                         cached = v.cached,
                         failed = v.failed
                     ),
@@ -209,7 +206,7 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
                 .child(div().flex_1())
                 .child(ui::muted(
                     trf!(
-                        "{gates} gates · {time} in gates · tests {tests} · {span} from first to last",
+                        "{gates} checks · {time} in checks · tests {tests} · {span} from first to last",
                         gates = c.gates,
                         time = fmt::seconds(c.gate_seconds),
                         tests = fmt::seconds(c.test_seconds),
@@ -245,12 +242,12 @@ fn change(i: usize, c: &ChangeTrace, cx: &App) -> impl IntoElement {
             ui::kv(
                 format!("{} · {}", t.id, t.repo),
                 trf!(
-                    "{agent} {model} · {status} · {attempts} · {gates}, {red} red · {time}",
+                    "{agent} {model} · {status} · {attempts} · {gates}, {red} failed · {time}",
                     agent = t.agent,
                     model = t.model,
                     status = t.status,
                     attempts = trn(t.attempts as usize, "{n} attempt", "{n} attempts"),
-                    gates = trn(t.gates as usize, "{n} gate", "{n} gates"),
+                    gates = trn(t.gates as usize, "{n} check", "{n} checks"),
                     red = t.red_gates,
                     time = fmt::seconds(t.gate_seconds)
                 ),
@@ -307,7 +304,7 @@ fn scenario(s: &Scenario, cx: &App) -> impl IntoElement {
         .gap_1()
         .child(ui::strong(
             trf!(
-                "{n} changes at once in {repo} (medians of {sample})",
+                "{n} changes at once in {repo} (from the usual times of {sample})",
                 n = s.changes,
                 repo = s.repo,
                 sample = trn(s.sample as usize, "{n} change", "{n} changes")

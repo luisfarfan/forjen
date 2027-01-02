@@ -6,7 +6,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Setup", "Preparación"),
     ("Standard", "Estándar"),
     ("Machines", "Máquinas"),
-    ("Verification", "Verificación"),
     ("Delivery", "Entrega"),
     ("Agents", "Agentes"),
     ("Experiments", "Experimentos"),

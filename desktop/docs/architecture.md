@@ -48,7 +48,7 @@ a growing pause, records already held dropped, capped), `Repos`, `Lab`, `Operati
 was chosen since, so one organization's documents are never shown for another. A snapshot older
 than the one shown is dropped. Reads run on the background executor; only their results touch the state.
 
-**Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: Verification Flow, Delivery and
+**Versions.** The desktop is built for FORJEN 0.7.1 and reads 0.4.0: the flow in Where time goes, Delivery and
 Pipelines need 0.6.0's documents and say so on an older binary; the proof of current code in Repositories needs `certification` and
 Harness's tools `tools-report` (both listed by `forjen schema` when offered, verified against 0.11.1). `schema --features` names the features a
 binary offers (`runs-list-cursor`, `runs-logs-after`, `snapshot-remotes`, `lab-propose-expect`), and each
@@ -59,6 +59,12 @@ is used only where offered. A remote may run another FORJEN than this machine; i
 own, and ends it when the person leaves, chooses another organization or closes the app. A follow that drops is
 started again six times with a growing pause, then said. The core puts a document together as pieces of
 work (`live-board.md`), only from the relations FORJEN states.
+
+**Where time goes.** `forjen-desktop-core::time` decides what the screen and the Overview say: one line per check from
+the measures FORJEN lists of it, its order, the word for what is wrong, when waiting speaks up (its limits are
+constants there, tested on both sides) and where the fix stands. The view only lays it out. Opening the screen reads
+the bottlenecks, the experiments and the flow; the machine's report, the lab's and the history are read when their
+fold is opened (`state/time`).
 
 **No unnecessary polling.** One timer, only for what the current screen shows live, at the pace of
 the fastest machine on it (`cadence.rs`: slower when the window is in the background, never for
@@ -75,7 +81,7 @@ are still fixed in points.
 **Navigation.** `Module` is a screen and the unit of `Navigate`. The menu lists the ones that are not inside
 another (`Module::parent`): the pages of one repository (Code quality, CI/CD, Setup) and what the
 organization gives them all (Standard, Packs) open from Repositories. The organization chosen
-(`OrgState`) is shown in the toolbar on every screen; Repositories, Bottlenecks, Experiments, the Overview and a fleet derived from the
+(`OrgState`) is shown in the toolbar on every screen; Repositories, Where time goes, Experiments, the Overview and a fleet derived from the
 harness's `fleet.toml` all follow it, and each forgets what it read for another.
 
 **Views** are functions of the hub plus small entities for input state (search, settings fields).

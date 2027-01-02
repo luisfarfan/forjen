@@ -1,5 +1,5 @@
 //! The Overview's answers for the organization chosen, from documents FORJEN already gave: which of its
-//! repositories need a person, and why its checks take the time they take. A document not read gives no
+//! repositories need a person. A document not read gives no
 //! answer, never a zero.
 
 use crate::i18n::{tr, trn};
@@ -9,7 +9,6 @@ use std::path::{Component, Path, PathBuf};
 use forjen_contract::harness::{Conflict, HarnessRepo, HarnessReport, HarnessState};
 
 use crate::certify::{CertificationSet, Certified, RepoCertification};
-use crate::model::org::Bottleneck;
 use crate::overview::{Alert, Level, Target};
 
 /// How many of one kind are said one by one; more are one line that counts them.
@@ -169,20 +168,6 @@ pub fn certification_alerts(org: &str, set: &CertificationSet, harness: Option<&
     .collect()
 }
 
-/// Why a check costs its time, in a sentence. A kind FORJEN may add later keeps its own word.
-pub fn why_slow(b: &Bottleneck) -> String {
-    let runs = trn(b.runs as usize, "{n} run", "{n} runs");
-    match b.kind.as_str() {
-        "slow" if b.runs > 0 => trf!("Slow: about {time} each time", time = crate::fmt::seconds(b.hours * 3600.0 / f64::from(b.runs))),
-        "slow" => tr("Slow").to_owned(),
-        "waiting" => trf!("Waits for its turn: {runs}", runs = runs),
-        "failing" => trf!("Fails: {runs}", runs = runs),
-        "flaky" => tr("Unreliable: it fails and passes on the same code").to_owned(),
-        "repeated" => trf!("Repeated: {runs} on code already proven", runs = runs),
-        other => format!("{other}: {runs}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,14 +225,5 @@ mod tests {
         let harness = report(vec![repo("../billing", HarnessState::Unable), repo("../web", HarnessState::Current)]);
         assert_eq!(titles(&certification_alerts("acme", &set, Some(&harness))), ["The code of web can’t be checked"]);
         assert_eq!(certification_alerts("acme", &set, None).len(), 2, "without the harness's word, each is said");
-    }
-
-    #[test]
-    fn the_cost_of_a_check_is_said_in_plain_words() {
-        let b = |kind: &str, hours: f64, runs: u32| Bottleneck { kind: kind.into(), hours, runs, ..Default::default() };
-        assert_eq!(why_slow(&b("slow", 9.0, 60)), "Slow: about 9m 00s each time");
-        assert_eq!(why_slow(&b("slow", 9.0, 0)), "Slow", "no run counted: no average made up");
-        assert_eq!(why_slow(&b("repeated", 1.0, 7)), "Repeated: 7 runs on code already proven");
-        assert_eq!(why_slow(&b("someday", 1.0, 1)), "someday: 1 run");
     }
 }

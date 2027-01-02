@@ -1,6 +1,6 @@
 //! Numbers for people. An unknown value is "—", never 0.
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trn};
 use crate::trf;
 
 pub const UNKNOWN: &str = "—";
@@ -14,6 +14,19 @@ pub fn seconds(value: f64) -> String {
         v if v < 60.0 => format!("{v:.1} s"),
         v if v < 3600.0 => format!("{}m {:02}s", (v / 60.0) as u64, (v % 60.0) as u64),
         v => format!("{}h {:02}m", (v / 3600.0) as u64, ((v % 3600.0) / 60.0) as u64),
+    }
+}
+
+/// A length of time in a sentence, rounded: "about 9 minutes".
+pub fn about(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return UNKNOWN.into();
+    }
+    match seconds {
+        s if s < 0.5 => tr("less than a second").into(),
+        s if s < 59.5 => trn(s.round() as usize, "about {n} second", "about {n} seconds"),
+        s if s < 5400.0 => trn((s / 60.0).round() as usize, "about {n} minute", "about {n} minutes"),
+        s => trf!("about {n} hours", n = format!("{:.1}", s / 3600.0)),
     }
 }
 
@@ -160,6 +173,10 @@ mod tests {
         assert_eq!(seconds(12.34), "12.3 s");
         assert_eq!(seconds(125.0), "2m 05s");
         assert_eq!(seconds(7300.0), "2h 01m");
+        assert_eq!(
+            [0.2, 1.0, 59.6, 748.0, 6000.0].map(about),
+            ["less than a second", "about 1 second", "about 1 minute", "about 12 minutes", "about 1.7 hours"]
+        );
         assert_eq!(megabytes(512), "512 MB");
         assert_eq!(megabytes(1536), "1.5 GB");
         assert_eq!(megabytes(49152), "48 GB");
