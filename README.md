@@ -21,10 +21,10 @@ and certifies the exact tree that passed. One native binary. No server, no telem
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/overview-dark.webp">
-  <img src="docs/assets/readme/overview-light.webp" alt="FORJEN Desktop, Overview: the state of certification, runs and machines for a synthetic organization of eight repositories" width="100%">
+  <img src="docs/assets/readme/overview-light.webp" alt="FORJEN Desktop, Overview: what needs a person, how the checks of the last day went, which code is proven and where time goes, for a synthetic organization of five repositories" width="100%">
 </picture>
 
-<sub>FORJEN Desktop 0.6.0, and 0.7.0 for Live. Every Desktop capture on this page shows a synthetic organization, “acme”; Machines shows the Mac the demo ran on.</sub>
+<sub>FORJEN Desktop 0.13.0. Every Desktop capture on this page is drawn from made-up data of a synthetic organization, “acme”.</sub>
 
 </div>
 
@@ -103,22 +103,18 @@ verification cost, task by task. REIN is a separate tool, and FORJEN does not ne
 The engineering control plane: a native app (Rust, [PRISM UI](https://github.com/luisfarfan/prism-ui), no WebView)
 over the same CLI. It owns no data. It shows what `forjen` reports, and asks `forjen` to act once you confirm.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/live-dark.webp"><img src="docs/assets/readme/live-light.webp" alt="Live: sessions, agents, working trees, candidates, checks, branches, releases and what is served, for each repository of a synthetic organization" width="100%"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/live-dark.webp"><img src="docs/assets/readme/live-light.webp" alt="Live: the changes that need a person, those moving on their own, and how far each has got in every repository" width="100%"></picture>
 
-<sub><b>Live.</b> What is being developed now, as it happens: who works where, and how far each change has got.</sub>
+<sub><b>Live.</b> What needs you, what moves on its own, and how far each change has got.</sub>
 
 <table>
 <tr>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/certification-view-dark.webp"><img src="docs/assets/readme/certification-view-light.webp" alt="Certification: which repositories have a certified tree"></picture><br><sub><b>Certification.</b> Which exact trees have a pass on record.</sub></td>
-<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/flow-dark.webp"><img src="docs/assets/readme/flow-light.webp" alt="Engineering Flow: gates and changes with their cost"></picture><br><sub><b>Engineering Flow.</b> What each check cost, and why it ran.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/repositories-dark.webp"><img src="docs/assets/readme/repositories-light.webp" alt="Repositories: which need something, and what"></picture><br><sub><b>Repositories.</b> Which follow the standard, whose code is proven, what each needs.</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/time-dark.webp"><img src="docs/assets/readme/time-light.webp" alt="Where time goes: the costliest checks, what is wrong with each and where its fix stands"></picture><br><sub><b>Where time goes.</b> The costliest checks, what is wrong, what was tried.</sub></td>
 </tr>
 <tr>
 <td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/runs-dark.webp"><img src="docs/assets/readme/runs-light.webp" alt="Runs: the history of supervised runs"></picture><br><sub><b>Runs.</b> What ran, how it ended, what it used and printed.</sub></td>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/machines-dark.webp"><img src="docs/assets/readme/machines-light.webp" alt="Machines: capacity and queue of the machine"></picture><br><sub><b>Machines.</b> Capacity, queue and health.</sub></td>
-</tr>
-<tr>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/performance-dark.webp"><img src="docs/assets/readme/performance-light.webp" alt="Performance: waiting and run time by check"></picture><br><sub><b>Performance.</b> Where each check's time goes: waiting or running.</sub></td>
-<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/experiments-dark.webp"><img src="docs/assets/readme/experiments-light.webp" alt="Experiments: one running and one adopted, with runs before and after"></picture><br><sub><b>Experiments.</b> What was tried, what it changed, who decided.</sub></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/skills-dark.webp"><img src="docs/assets/readme/skills-light.webp" alt="Skills: what is worth a skill, and which skills agents use"></picture><br><sub><b>Skills.</b> What repeats, and a brief to hand to an agent.</sub></td>
 </tr>
 </table>
 

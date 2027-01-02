@@ -8,15 +8,15 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Changed
 
-- **FORJEN Desktop: *Where time goes* replaces *Verification*, *Performance* and *Bottlenecks*.** One screen names the
+- **FORJEN Desktop 0.13.0: *Where time goes* replaces *Verification*, *Performance* and *Bottlenecks*.** One screen names the
   checks that take the most time, what is wrong with each in a word, where its fix stands and the one thing to do next,
   then how long each usually takes and how long its slow runs take. Waiting for a turn speaks up when it is as big as
   the biggest checks or at least half of what its own check ran, and gives both figures. What the three screens showed
   is folded below, in the same plain words, and read when opened; comparing one experiment file is in *Experiments*.
   The Overview says the same sentences, and search still finds the screen by the old names.
-- **FORJEN Desktop: *Delivery* says its measures in plain words**: time to reach the main branch, changes landed,
+- **FORJEN Desktop 0.13.0: *Delivery* says its measures in plain words**: time to reach the main branch, changes landed,
   changes undone; "half under 10 hours, nine in ten under 32" instead of p50 and p90.
-- **FORJEN Desktop: the briefs of *Skills* prove a change is needed before writing it.** The agent first checks the
+- **FORJEN Desktop 0.13.0: the briefs of *Skills* prove a change is needed before writing it.** The agent first checks the
   command that answers the cases; it shows the cases with the minimum of calls, so that one answer reviews them and
   sets the limit; then it answers them with today's text, and stops if they already pass. Those answers are the
   evaluation's baseline, so they are asked once. The brief also says how to write a question that does not give the
