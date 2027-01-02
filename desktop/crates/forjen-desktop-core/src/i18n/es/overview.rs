@@ -48,11 +48,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{n} run of another queue: admission does not count it.", "{n} ejecución de otra cola: la admisión no la cuenta."),
     ("{n} runs of another queue: admission does not count them.", "{n} ejecuciones de otra cola: la admisión no las cuenta."),
     ("FORJEN does not answer on this machine", "FORJEN no responde en esta máquina"),
-    ("{name} does not answer", "{name} no responde"),
-    (
-        "Its runs and its load are unknown until it does. Machines shows what it said.",
-        "Sus ejecuciones y su carga no se conocen hasta que responda. Máquinas muestra lo que dijo.",
-    ),
+    ("FORJEN could not read {name}", "FORJEN no pudo leer {name}"),
+    ("Its runs and its load are unknown. FORJEN said: {message}", "No se conocen sus ejecuciones ni su carga. FORJEN dijo: {message}"),
     ("{name}: showing an older reading", "{name}: se muestra una lectura anterior"),
     ("{n} run ran out of memory in the last 24 hours", "{n} ejecución se quedó sin memoria en las últimas 24 horas"),
     ("{n} runs ran out of memory in the last 24 hours", "{n} ejecuciones se quedaron sin memoria en las últimas 24 horas"),

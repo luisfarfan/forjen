@@ -357,6 +357,15 @@ pub fn gateway_in_long_words() -> Recording {
     g
 }
 
+/// This machine declares another one, and the program that reaches it is not installed.
+pub fn gateway_with_an_unread_machine() -> Recording {
+    let mut here = snapshot();
+    here["remotes"] = json!(["build-linux"]);
+    let there = Machine::remote("build-linux").expect("a name");
+    let said = "forjen: machine `build-linux`: cannot start vmctl: No such file or directory (os error 2)\n";
+    gateway().answer(&args(&R::Snapshot(Machine::Local)), 0, &here.to_string()).refuse(&args(&R::Snapshot(there)), 126, said)
+}
+
 pub fn gateway() -> Recording {
     let schemas = [
         include_str!("../fixtures/schema.txt").trim(),

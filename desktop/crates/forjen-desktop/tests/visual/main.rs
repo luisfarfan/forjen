@@ -75,6 +75,16 @@ fn main() {
             suite.check_stage(&format!("silent-{module:?}").to_lowercase(), &mut app.stage);
         }
     }
+    // Another machine could not be read: FORJEN's words, whole, and where the way to it is written.
+    for module in [Module::Overview, Module::Machines].into_iter().filter(|m| only.as_ref().is_none_or(|o| *o == format!("{m:?}"))) {
+        for (scene, language, said) in [(full[0], Language::Spanish, "-es"), (full[1], Language::English, ""), (full[2], Language::Spanish, "-es")] {
+            let mut app = Opened::new(scene.size(scene.width, 1300.), demo::gateway_with_an_unread_machine(), language);
+            // Other machines are read when their screen opens, and then only now and then.
+            app.show(Module::Machines);
+            app.show(module);
+            suite.check_stage(&(format!("unread-{module:?}").to_lowercase() + said), &mut app.stage);
+        }
+    }
     suite.finish();
 }
 

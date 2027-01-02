@@ -24,6 +24,13 @@ behaviour; the `schema` number of each document is the compatibility contract.
 
 ### Fixed
 
+- **FORJEN Desktop: another machine is read when macOS opens the app.** An app opened from the Dock, Finder or at login
+  gets only the system's folders in its `PATH`, so FORJEN did not find the program that reaches the machine and the
+  app said the machine did not answer. What the app runs now also looks in the usual folders of a person's programs
+  (`~/.local/bin`, `~/.cargo/bin`, `~/.orbstack/bin`, Homebrew's, `/usr/local/bin`), after the ones it was given.
+- **FORJEN Desktop: a machine that could not be read is no longer said not to answer.** Overview and *Machines* say
+  that FORJEN could not read it and show FORJEN's own sentence, and *Machines* says where the command that reaches it
+  is written.
 - **FORJEN Desktop 0.12.1: the briefs of *Skills* say where to evaluate.** `lab evaluate` counts the descriptions each
   repository of the fleet receives, and finds the fleet in the harness above the folder it runs in; from another
   one it counts the whole pack and `budget` may fail for nothing. The brief names the organization's harness (or how

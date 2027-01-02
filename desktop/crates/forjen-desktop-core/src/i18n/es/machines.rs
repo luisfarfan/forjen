@@ -11,6 +11,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "FORJEN has never run work here: there is no history yet. Nothing is wrong.",
         "FORJEN nunca ha ejecutado trabajo aquí: todavía no hay historial. No hay ningún problema.",
     ),
+    (
+        "FORJEN reaches it with the command under `[engine.remotes.{name}]` in its `config.toml`, usually in the queue's folder, which `forjen doctor` names. If that command's program is not found, install it or write its full path there.",
+        "FORJEN llega a ella con el comando de `[engine.remotes.{name}]` en su `config.toml`, normalmente en la carpeta de la cola, que `forjen doctor` nombra. Si no se encuentra el programa de ese comando, instálalo o escribe ahí su ruta completa.",
+    ),
     ("Memory in use", "Memoria en uso"),
     ("{n} run of another FORJEN queue here", "{n} ejecución de otra cola de FORJEN aquí"),
     ("{n} runs of another FORJEN queue here", "{n} ejecuciones de otra cola de FORJEN aquí"),

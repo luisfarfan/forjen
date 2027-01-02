@@ -9,10 +9,11 @@ use forjen_desktop_core::fmt;
 use forjen_desktop_core::model::snapshot::Snapshot;
 use forjen_desktop_core::ops::plan_for_queue;
 use forjen_desktop_core::request::{Action, Machine};
+use forjen_desktop_core::source::Problem;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use prism_ui::prelude::{Button, Card, IconName};
+use prism_ui::prelude::{Banner, Button, Card, IconName};
 
 use crate::actions::OpenRun;
 use crate::hub::{Hub, kind_of};
@@ -46,7 +47,26 @@ fn machine(entity: &Entity<Hub>, hub: &Hub, m: &Machine, cx: &App) -> Card {
     ui::card(SharedString::from(format!("machine-{}", m.name())), cx)
         .gap_4()
         .child(h_flex().justify_between().items_center().child(ui::title_child(cx).child(title)).child(ui::freshness(&source, max_age, cx)))
-        .child(ui::source(&source, cx, |s| body(entity, m, s, cx).into_any_element()))
+        .child(match source.problem() {
+            Some(problem) if *m != Machine::Local => {
+                unread(m, problem, cx).children(source.value().map(|s| body(entity, m, s, cx))).into_any_element()
+            }
+            _ => ui::source(&source, cx, |s| body(entity, m, s, cx).into_any_element()),
+        })
+}
+
+/// Another machine FORJEN could not read: its words, and where the way to reach it is written. Whether
+/// the machine is off or the program that reaches it is missing here is only in those words.
+fn unread(m: &Machine, problem: &Problem, cx: &App) -> Div {
+    ui::stack(cx)
+        .child(Banner::new(Tone::Warn.status(), trf!("FORJEN could not read {name}", name = m.name())).message(problem.message()))
+        .child(ui::muted(
+            trf!(
+                "FORJEN reaches it with the command under `[engine.remotes.{name}]` in its `config.toml`, usually in the queue's folder, which `forjen doctor` names. If that command's program is not found, install it or write its full path there.",
+                name = m.name()
+            ),
+            cx,
+        ))
 }
 
 fn body(entity: &Entity<Hub>, m: &Machine, s: &Snapshot, cx: &App) -> Div {

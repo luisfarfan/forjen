@@ -29,8 +29,9 @@ cd desktop
 cargo run --release -p forjen-desktop
 ```
 
-It finds `forjen` in `FORJEN_DESKTOP_BIN`, Settings, `PATH`, `~/.cargo/bin`, `~/.local/bin` or
-`/opt/homebrew/bin`. Remotes are the names `forjen --remote NAME` already knows (Settings → Remotes).
+It finds `forjen` in `FORJEN_DESKTOP_BIN`, Settings, `~/.local/bin`, `~/.cargo/bin`, `PATH`, then the usual
+folders of a person's programs, which macOS leaves out of an app's `PATH`; what it runs gets that same list after
+the `PATH` it was opened with (`crates/forjen-desktop-core/src/path.rs`). Remotes are the names `forjen --remote NAME` already knows (Settings → Remotes).
 Its own files (settings, the log of operations) live in `FORJEN_DESKTOP_HOME`, else the platform's
 application-data folder.
 

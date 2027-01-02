@@ -89,9 +89,12 @@ const GRACE: Duration = Duration::from_millis(500);
 /// can hold it open for ever, and the desktop does not wait for that.
 const DRAIN: Duration = Duration::from_secs(2);
 
+/// The one place where the desktop starts `forjen`, for an answer or to follow it. The spec's own
+/// environment comes last: it wins.
 fn spawn(spec: &Spec) -> Result<Child, ExecError> {
     let mut command = Command::new(&spec.program);
     command.args(&spec.args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.env("PATH", crate::path::for_commands());
     for (key, value) in &spec.env {
         command.env(key, value);
     }
